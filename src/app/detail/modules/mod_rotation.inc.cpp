@@ -47,7 +47,7 @@
                         if (o.id != hud_group_pose.ids[i]) continue;
                         o.position.x = hud_group_pose.pivot_x + rx;
                         o.position.y = hud_group_pose.pivot_y + ry;
-                        if (i < hud_group_pose.start_yaw.size()) o.rotation_deg.x = hud_group_pose.start_yaw[i] + delta;
+                        if (i < hud_group_pose.start_yaw.size()) turn_object_yaw(o, hud_group_pose.start_yaw[i] + delta, &hud_group_pose.ids);
                         sync_object_gpu(o);
                         break;
                     }
@@ -79,7 +79,7 @@
                     auto& o = edit_objects[static_cast<std::size_t>(group_grab_index[i])];
                     o.position.x = group_pivot_x + rx;
                     o.position.y = group_pivot_y + ry;
-                    if (i < group_start_yaw.size()) o.rotation_deg.x = group_start_yaw[i] + delta;
+                    if (i < group_start_yaw.size()) turn_object_yaw(o, group_start_yaw[i] + delta, &group_grab_ids);
                     sync_object_gpu(o);
                 } else {
                     auto& sp = edit_splines[static_cast<std::size_t>(group_grab_index[i])];
@@ -94,7 +94,7 @@
         }
         if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size()) {
             auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
-            o.rotation_deg.x = abs_yaw;
+            turn_object_yaw(o, abs_yaw);
             sync_object_gpu(o);
             show_object_at(static_cast<std::size_t>(selected_object));
         } else if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size()) {

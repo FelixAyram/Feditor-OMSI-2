@@ -316,7 +316,7 @@ bool Work::load_lines() {
         if (v.osm_id) {
             s->set_stage(std::string(tr_lit("Bajando el recorrido: ")) + called);
             if (!fetch_relation(v.osm_id, osm, err, &s->job)) l.error = err.empty() ? tr_lit("no se pudo bajar") : err;
-            else if (nodes[i] = route_nodes(osm, osm.rels.at(v.osm_id)); nodes[i].size() < 2) nodes[i].clear(), l.error = tr_lit("no se pudo ubicar sobre las calles");
+            else if (nodes[i] = v.rail ? rail_nodes(osm, v) : route_nodes(osm, osm.rels.at(v.osm_id)); nodes[i].size() < 2) nodes[i].clear(), l.error = tr_lit("no se pudo ubicar sobre las calles");
         } else {
             if (!is_place(v)) s->set_stage(std::string(tr_lit("Leyendo el recorrido del GTFS: ")) + called);
             if (!line_trip(opt, v, trips[i], err)) {
@@ -371,7 +371,10 @@ bool Work::load_lines() {
                 }
                 (pl ? plats : halts).push_back({p, std::move(name)});
             }
-            for (auto& [p, name] : plats.size() >= halts.size() ? plats : halts) l.stops.push_back(p), l.stop_names.push_back(std::move(name));
+            for (auto& [p, name] : l.v.rail ? (halts.size() >= 2 ? halts : plats) : plats.size() >= halts.size() ? plats : halts) {
+                if (l.v.rail && std::none_of(l.pts.begin(), l.pts.end(), [&, at = p](V2d q) { return len(q - at) < 200; })) continue; // (off the part of it that is wanted)
+                l.stops.push_back(p), l.stop_names.push_back(std::move(name));
+            }
         }
         if (is_place(l.v)) continue;
         for (std::size_t k = 1; k < l.pts.size(); ++k) l.km += len(l.pts[k] - l.pts[k - 1]) * 0.001;
@@ -521,6 +524,9 @@ void Work::ask_others() { // the other lines on the map's tiles
 
 void Work::match() {
     matched = true;
+    std::vector<const std::vector<std::pair<double, double>>*> drawn;
+    for (const auto& [i, shape] : shapes) drawn.push_back(&shape);
+    open_to_buses(osm, fr, drawn);
     for (const auto& [i, shape] : shapes) {
         if (s->job.cancelled()) return;
         const auto& v = lines[i].v;
@@ -1221,7 +1227,7 @@ std::vector<EditSeg> streets_of_tile(const Preview& p, TileXY t) {
     return {out.begin(), out.end()};
 }
 
-std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot) {
+std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot, const std::function<int(const PreviewLine&)>& of) {
     std::vector<EditSeg> out;
     if (depot.size() < 2) return out;
     struct Go {
@@ -1274,11 +1280,15 @@ std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t
     bool first = true, some = false;
     for (const auto& l : p.lines) { // (a line it cannot get to goes without; none at all: no depot)
         if (l.pts.size() < 2 || is_place(l.v)) continue;
+        const int want = of ? of(l) : 3;
+        if (!want) continue;
         std::vector<std::int64_t> from{depot[0], depot[1]};
         std::vector<std::int64_t> by;
-        if (first) by.assign(depot.begin() + 2, depot.end());
-        first = false;
-        by.push_back(nearest(l.pts.front()));
+        if (want & 1) {
+            if (first) by.assign(depot.begin() + 2, depot.end());
+            first = false;
+            by.push_back(nearest(l.pts.front()));
+        }
         for (const auto n : by) {
             const auto [ok, v] = way(from, n);
             if (!n || !ok) break;
@@ -1286,13 +1296,55 @@ std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t
             all.insert(v.begin(), v.end());
             from = {n};
         }
-        const auto end = nearest(l.pts.back());
+        const auto end = want & 2 ? nearest(l.pts.back()) : 0;
         if (!end) continue;
         const auto [ok, v] = way({end}, depot[0]);
         if (!ok) continue;
         all.insert(v.begin(), v.end());
     }
     if (some) out.assign(all.begin(), all.end());
+    return out;
+}
+
+std::vector<std::vector<double>> depot_metres(const Preview& p, const std::vector<std::vector<std::int64_t>>& depots) {
+    std::vector<std::vector<double>> out(p.lines.size(), std::vector<double>(depots.size(), 1e18));
+    std::unordered_map<std::int64_t, std::vector<std::pair<std::int64_t, double>>> next;
+    std::vector<std::pair<std::int64_t, double>> start(p.lines.size(), {0, 200.0}); // the node of a line's street nearest to its first point
+    for (const auto& st : p.streets) {
+        if (st.path) continue;
+        for (std::size_t i = 0; i + 1 < st.nodes.size(); ++i) {
+            const double c = len(st.pts[i + 1] - st.pts[i]);
+            if (st.cls.fwd > 0) next[st.nodes[i]].push_back({st.nodes[i + 1], c});
+            if (st.cls.back > 0) next[st.nodes[i + 1]].push_back({st.nodes[i], c});
+            if (i >= st.on.size() || st.on[i] != 2) continue;
+            for (std::size_t l = 0; l < p.lines.size(); ++l)
+                for (const std::size_t k : {i, i + 1})
+                    if (!p.lines[l].pts.empty())
+                        if (const double d = len(st.pts[k] - p.lines[l].pts.front()); d < start[l].second) start[l] = {st.nodes[k], d};
+        }
+    }
+    for (std::size_t k = 0; k < depots.size(); ++k) {
+        if (depots[k].size() < 2) continue;
+        std::unordered_map<std::int64_t, double> got;
+        std::set<std::pair<double, std::int64_t>> todo;
+        for (const auto n : {depots[k][0], depots[k][1]}) got[n] = 0.0, todo.insert({0.0, n});
+        while (!todo.empty()) {
+            const auto [c, n] = *todo.begin();
+            todo.erase(todo.begin());
+            if (c > kDepotReach) break;
+            const auto g = next.find(n);
+            if (g == next.end()) continue;
+            for (const auto& [to, more] : g->second) {
+                const auto had = got.find(to);
+                if (had != got.end() && had->second <= c + more) continue;
+                if (had != got.end()) todo.erase({had->second, to});
+                got[to] = c + more;
+                todo.insert({c + more, to});
+            }
+        }
+        for (std::size_t l = 0; l < p.lines.size(); ++l)
+            if (const auto i = got.find(start[l].first); start[l].first && i != got.end()) out[l][k] = i->second;
+    }
     return out;
 }
 

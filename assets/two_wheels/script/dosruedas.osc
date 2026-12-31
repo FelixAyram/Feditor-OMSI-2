@@ -25,7 +25,7 @@
 '	el torso se queda mas derecho que la maquina
 	1 (L.L.dosruedas_parado) - (L.L.dosruedas_inclina) * -0.16 * (L.L.dosruedas_manubrio) 0.20 * - (S.L.dosruedas_contra)
 
-'	el nivel de detalle lo pone el editor por la distancia (0 cerca, 1 desde 25 m, 2 desde 80 m; nadie lo pone: 0)
+'	el nivel de detalle lo pone el editor por el alto en pantalla (0 cerca, 1, 2, 3 menos de 12 puntos; nadie lo pone: 0)
 	(L.L.dosruedas_nivel) 1.5 < s7 (S.L.dosruedas_ver_piernas)
 	l7 (L.L.dosruedas_parado) 0 = && (S.L.dosruedas_ver_marcha)
 	l7 (L.L.dosruedas_parado) 1 = && (S.L.dosruedas_ver_pie)

@@ -27,12 +27,24 @@ const BIKE_LIMIT: f32 = 71.0;
 /// An electric kick scooter by its file's name: one of the bicycles, but not every second one of them.
 const KICK: [&str; 3] = ["monopatin", "eroller", "escooter"];
 const KICK_WEIGHT: f32 = 0.6;
-/// The script variable of the editor's own models that picks their detail, and from how many metres on the
-/// second and the third level show (as seen through a 45 degree lens).
+/// The script variable of the editor's own models that picks their detail, and below how many pixels on the screen (a
+/// rider is `TALL` metres high) the second, the third and the fourth level show. On a screen 1080 lines high, through a
+/// 45 degree lens: from 25, 80 and 195 m on.
 const LEVEL: &str = "dosruedas_nivel";
-const FAR: [f32; 2] = [25.0, 80.0];
-/// A level is left again this much nearer (it would flicker between two of them).
-const BACK: f32 = 0.88;
+const TALL: f32 = 1.8;
+const SMALL: [f32; 3] = [94.0, 29.0, 12.0];
+/// A level is left again only this much bigger (it would flicker between two of them).
+const BACK: f32 = 1.14;
+
+/// How high a rider `d` m away is on a screen `height` lines high, through a lens of `fov` degrees up and down.
+fn pixels(d: f32, fov: f32, height: f32) -> f32 {
+    TALL * height / (2.0 * (fov.clamp(4.0, 130.0).to_radians() * 0.5).tan() * d.max(0.5))
+}
+
+/// The level of detail for `px` pixels, now at `is`.
+fn level(is: f32, px: f32) -> f32 {
+    SMALL.iter().enumerate().filter(|(k, small)| px < if is > *k as f32 + 0.5 { **small * BACK } else { **small }).count() as f32
+}
 
 #[derive(Default)]
 pub(super) struct Pool {
@@ -46,6 +58,15 @@ pub(super) struct Pool {
     read: bool,
     /// When `detail` last went over the riders (`TrafficSim::time`).
     looked: f64,
+    /// The picture's height in pixels (0: not told yet).
+    screen: f32,
+}
+
+impl Pool {
+    /// The picture's height in pixels.
+    pub(super) fn height(&self) -> f32 {
+        if self.screen > 0.0 { self.screen } else { 1080.0 }
+    }
 }
 
 /// A two-wheeler for lane `li` if there are fewer of them about than there should be (None: a car).
@@ -87,7 +108,7 @@ fn is_kick(path: &Path) -> bool {
     KICK.iter().any(|k| file.contains(k))
 }
 
-/// The riders' level of detail by how far they are from the camera, and the pace of an electric scooter
+/// The riders' level of detail by how big they are on the screen, and the pace of an electric scooter
 /// (20 to 25 km/h, brisk off the line: a rider's own numbers are a cyclist's). Ten times a second, before the
 /// scripts run; a model without the variable has one level and keeps it.
 pub(super) fn detail(t: &mut OoTraffic, center: DVec3) {
@@ -96,8 +117,8 @@ pub(super) fn detail(t: &mut OoTraffic, center: DVec3) {
         return;
     }
     t.two_wheels.looked = now;
-    // (a longer lens brings them nearer)
-    let lens = t.view.map_or(1.0, |(_, fov, _)| (fov.clamp(4.0, 130.0).to_radians() * 0.5).tan() / 22.5f32.to_radians().tan());
+    let fov = t.view.map_or(45.0, |v| v.1);
+    let height = if t.two_wheels.screen > 0.0 { t.two_wheels.screen } else { 1080.0 };
     for c in t.sim.cars.iter_mut() {
         let Some(r) = c.rider.as_deref() else { continue };
         if r.ride == Ride::Bike && (5.0..20.0).contains(&c.state.max_speed_kmh) && is_kick(&c.vehicle.ty.def.path) {
@@ -106,15 +127,7 @@ pub(super) fn detail(t: &mut OoTraffic, center: DVec3) {
             c.state.accel = c.state.accel.max(1.4);
         }
         let Some(is) = c.vehicle.var(LEVEL) else { continue };
-        let d = (c.vehicle.position - center).length() as f32 * lens;
-        let from = |k: usize| if is > k as f32 + 0.5 { FAR[k] * BACK } else { FAR[k] };
-        let level = if d > from(1) {
-            2.0
-        } else if d > from(0) {
-            1.0
-        } else {
-            0.0
-        };
+        let level = level(is, pixels((c.vehicle.position - center).length() as f32, fov, height));
         if level != is {
             c.vehicle.set_var(LEVEL, level);
         }
@@ -236,6 +249,12 @@ pub extern "C" fn oo_traffic_set_two_wheels(t: *mut OoTraffic, moto_pct: f32, bi
     })
 }
 
+/// How high the editor's picture is, in pixels: a rider's detail goes by the size on the screen.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_set_screen(t: *mut OoTraffic, height_px: f32) {
+    with_t(t, (), |t| t.two_wheels.screen = if height_px.is_finite() { height_px.clamp(0.0, 8640.0) } else { 0.0 })
+}
+
 /// The bike lane beside a lane: path `path` of spline `owner` (`reversed` as handed over), its two edges `x0`
 /// < `x1` in metres from the lane's middle, + to the right of its driving direction. Handed over with the lane
 /// or before it; x1 <= x0 takes it away.
@@ -329,7 +348,7 @@ fn listed(folder: &Path) -> Option<Listed> {
 /// was another in the set that is there, takes out what only an earlier version had - by name, so nothing
 /// somebody else put into the folder. One file that will not go (open in the game) does not stop the others;
 /// the list goes last, and only after all of them, so what failed is tried again the next time.
-fn renew(from: &Path, to: &Path) -> std::io::Result<i32> {
+pub(super) fn renew(from: &Path, to: &Path) -> std::io::Result<i32> {
     use std::io::{Error, ErrorKind};
     let new = listed(from).ok_or_else(|| Error::new(ErrorKind::NotFound, format!("no {LIST} in {}", from.display())))?;
     let old = listed(to).unwrap_or_default();
@@ -380,4 +399,32 @@ fn write_over(a: &Path, b: &Path) -> std::io::Result<()> {
         std::fs::set_permissions(b, p)
     });
     std::fs::copy(a, b).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_detail_goes_by_the_size_on_the_screen() {
+        let at = |d: f32, fov: f32, h: f32| level(0.0, pixels(d, fov, h));
+        assert_eq!([10.0, 40.0, 120.0, 300.0].map(|d| at(d, 45.0, 1080.0)), [0.0, 1.0, 2.0, 3.0]);
+        // (a longer lens or a finer screen: more of it to be seen)
+        assert!(at(120.0, 15.0, 1080.0) < 2.0 && at(120.0, 45.0, 2160.0) < 2.0);
+        assert_eq!(at(0.0, 45.0, 1080.0), 0.0);
+    }
+
+    #[test]
+    fn it_does_not_flicker_between_two_levels() {
+        for edge in SMALL {
+            let (mut is, mut changes) = (level(0.0, edge * 1.3), 0);
+            for k in 0..200 {
+                let new = level(is, edge * if k % 2 == 0 { 0.98 } else { 1.05 });
+                changes += (new != is) as u32;
+                is = new;
+            }
+            assert_eq!(changes, 1);
+            assert!(level(is, edge * 1.3) < is, "and nearer it comes back");
+        }
+    }
 }

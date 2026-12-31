@@ -1,4 +1,5 @@
 #include "omsi/tt_hof.hpp"
+#include "omsi/game_text.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "ui/i18n.hpp"
 
@@ -32,20 +33,13 @@ std::wstring from_cp(const std::string& s, unsigned cp) {
     return o;
 }
 
-// A file of the game's as Windows-1252 (OMSI 2 writes some of its own in UTF-16)
-std::string read_text(const fs::path& p) {
+// A file of the game's, in UTF-8 whatever it was written in
+std::string read_text(const fs::path& p, unsigned usual = 0, text::Coding* how = nullptr) {
     std::ifstream in(p, std::ios::binary);
-    std::string s((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (s.size() >= 2 && static_cast<unsigned char>(s[0]) == 0xFF && static_cast<unsigned char>(s[1]) == 0xFE) {
-        std::wstring w;
-        for (std::size_t i = 2; i + 1 < s.size(); i += 2) w += static_cast<wchar_t>(static_cast<unsigned char>(s[i]) | static_cast<unsigned char>(s[i + 1]) << 8);
-        return to_cp(w, 1252);
-    }
-    if (s.size() >= 3 && s.compare(0, 3, "\xEF\xBB\xBF") == 0) return to_cp(from_cp(s.substr(3), CP_UTF8), 1252);
-    return s;
+    return text::decode(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), how, usual);
 }
-std::vector<std::string> lines_of(const fs::path& p, bool keep_blanks = false) {
-    std::istringstream in(read_text(p));
+std::vector<std::string> lines_of(const fs::path& p, bool keep_blanks = false, unsigned usual = 0) {
+    std::istringstream in(read_text(p, usual));
     std::vector<std::string> v;
     for (std::string s; std::getline(in, s);) {
         while (!s.empty() && (s.back() == '\r' || (!keep_blanks && (s.back() == ' ' || s.back() == '\t')))) s.pop_back();
@@ -64,36 +58,54 @@ std::string lower(std::string s) {
 }
 std::string ext_of(const fs::path& p) { return lower(path_text(p.extension())); }
 
-// The matrix displays: capitals, the umlauts they have, no other accents
+// The matrix displays: capitals, the umlauts they have, no other accents, the other alphabets in Latin letters
 std::string capitals(const std::string& s) {
-    static const char* const kPlain = "AAAA\xC4" "AACEEEEIIIIDNOOOO\xD6xOUUU\xDCYTsAAAA\xC4" "AACEEEEIIIIDNOOOO\xD6/OUUU\xDCYTY"; // 0xC0..0xFF
     std::string o;
-    for (const char ch : s) {
-        const auto c = static_cast<unsigned char>(ch);
-        if (c == 0xDF) o += "SS";
-        else if (c >= 0xC0) o += kPlain[c - 0xC0];
-        else if (c < 0x80) o += static_cast<char>(std::toupper(c));
-        else if (c == 0x92 || c == 0xB4) o += '\'';
-        else if (c == 0xA0) o += ' ';
+    std::string some; // what stands between two umlauts
+    const auto end = [&] {
+        for (const char c : text::to_latin(some)) o += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        some.clear();
+    };
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (static_cast<unsigned char>(s[i]) == 0xC3 && i + 1 < s.size()) {
+            const auto c = static_cast<unsigned char>(s[i + 1]);
+            if (c == 0x84 || c == 0x96 || c == 0x9C || c == 0xA4 || c == 0xB6 || c == 0xBC) { // Ä Ö Ü, ä ö ü
+                end();
+                o += '\xC3', o += static_cast<char>(c >= 0xA0 ? c - 0x20 : c), ++i;
+                continue;
+            }
+        }
+        some += s[i];
     }
+    end();
     return o;
 }
+// letters, not bytes
+std::size_t letters(const std::string& s) {
+    return static_cast<std::size_t>(std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+}
+std::size_t byte_of(const std::string& s, std::size_t n) { // where the letter n begins
+    std::size_t i = 0;
+    for (; i < s.size(); ++i)
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && n-- == 0) break;
+    return i;
+}
 std::string cut(std::string s, std::size_t n) {
-    if (s.size() > n) s.resize(n);
+    s.resize(byte_of(s, n));
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
 }
 std::string centred(const std::string& s, std::size_t n) {
     const std::string c = cut(s, n);
-    return std::string((n - c.size()) / 2, ' ') + c;
+    return std::string((n - letters(c)) / 2, ' ') + c;
 }
 
 // Short enough for a display: the usual abbreviations first, one at a time, then without its small words, then cut
 std::string fit(const std::string& s, std::size_t n) {
-    if (s.size() <= n) return s;
+    if (letters(s) <= n) return s;
     static const std::pair<const char*, const char*> kShort[] = {
-        {"hauptbahnhof", "Hbf."}, {"bahnhof", "Bhf."}, {"krankenhaus", "Krkhs."}, {"friedhof", "Frdhf."}, {"strasse", "Str."}, {"stra\xDF" "e", "Str."},
-        {"platz", "Pl."}, {"avenida", "Av."}, {"calle", "C."}, {"estaci\xF3n", "Est."}, {"estacion", "Est."}, {"terminal", "Term."},
+        {"hauptbahnhof", "Hbf."}, {"bahnhof", "Bhf."}, {"krankenhaus", "Krkhs."}, {"friedhof", "Frdhf."}, {"strasse", "Str."}, {"stra\xC3\x9F" "e", "Str."},
+        {"platz", "Pl."}, {"avenida", "Av."}, {"calle", "C."}, {"estaci\xC3\xB3n", "Est."}, {"estacion", "Est."}, {"terminal", "Term."},
         {"hospital", "Hosp."}, {"plaza", "Pza."}, {"plazoleta", "Plta."}, {"general", "Gral."}, {"presidente", "Pte."}, {"universidad", "Univ."},
         {"escuela", "Esc."}, {"piazza", "P.za"}, {"piazzale", "P.le"}, {"viale", "V.le"}, {"stazione", "Staz."}, {"ospedale", "Osp."},
         {"capolinea", "Cap."}, {"supermercato", "Superm."}, {"cimitero", "Cim."}, {"cimiteri", "Cim."}, {"strada", "Str."}, {"avenue", "Av."},
@@ -113,38 +125,40 @@ std::string fit(const std::string& s, std::size_t n) {
         for (const auto& [a, b] : kShort) {
             const std::string x = a;
             const bool whole = l == x;
-            const bool tail = !whole && l.size() > x.size() + 2 && l.compare(l.size() - x.size(), x.size(), x) == 0 && (x == "strasse" || x == "stra\xDF" "e" || x == "platz" || x == "bahnhof");
+            const bool tail = !whole && l.size() > x.size() + 2 && l.compare(l.size() - x.size(), x.size(), x) == 0 && (x == "strasse" || x == "stra\xC3\x9F" "e" || x == "platz" || x == "bahnhof");
             if (!whole && !tail) continue;
             std::string y = b;
             if (tail) y = lower(y);
             q = (whole ? std::string() : q.substr(0, q.size() - x.size())) + (caps ? capitals(y) : y);
             break;
         }
-        if (const auto o = joined(); o.size() <= n) return o;
+        if (const auto o = joined(); letters(o) <= n) return o;
     }
     static const std::set<std::string> kSmall{"de", "del", "la", "las", "los", "el", "di", "della", "dello", "dei", "delle", "der", "die", "das", "am", "an", "y", "e", "da", "do", "of", "the"};
     for (auto& q : w) {
         if (!kSmall.count(lower(q))) continue;
         q.clear();
-        if (const auto o = joined(); o.size() <= n) return o;
+        if (const auto o = joined(); letters(o) <= n) return o;
     }
     return cut(joined(), n);
 }
 
 // on two lines of n characters, broken between words, the two as even as they get
 std::pair<std::string, std::string> two_lines(const std::string& s, std::size_t n) {
-    if (s.size() <= n) return {s, ""};
+    const std::size_t all = letters(s);
+    if (all <= n) return {s, ""};
     std::size_t best = std::string::npos;
-    const auto worse = [&](std::size_t a) { return (std::max)(a, s.size() - a - 1); };
+    const auto before = [&](std::size_t at) { return letters(s.substr(0, at)); };
+    const auto worse = [&](std::size_t at) { return (std::max)(before(at), all - before(at) - 1); };
     for (auto at = s.find(' '); at != std::string::npos; at = s.find(' ', at + 1)) {
-        if (at > n || s.size() - at - 1 > n) continue;
+        if (worse(at) > n) continue;
         if (best == std::string::npos || worse(at) < worse(best)) best = at;
     }
     if (best != std::string::npos) return {s.substr(0, best), s.substr(best + 1)};
     const std::string f = fit(s, 2 * n);
-    if (f.size() <= n) return {f, ""};
-    std::size_t at = f.rfind(' ', n);
-    if (at == std::string::npos || at == 0) at = n;
+    if (letters(f) <= n) return {f, ""};
+    std::size_t at = f.rfind(' ', byte_of(f, n));
+    if (at == std::string::npos || at == 0) at = byte_of(f, n);
     return {cut(f.substr(0, at), n), cut(trim(f.substr(at)), n)};
 }
 
@@ -152,10 +166,10 @@ std::pair<std::string, std::string> two_lines(const std::string& s, std::size_t 
 std::string plain(const std::string& s) {
     std::string o;
     for (const char c : capitals(s))
-        if (std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0xC0) o += c;
+        if (std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80) o += c;
     return o;
 }
-std::string plain_stem(const fs::path& p) { return plain(to_cp(p.stem().wstring(), 1252)); }
+std::string plain_stem(const fs::path& p) { return plain(to_cp(p.stem().wstring(), CP_UTF8)); }
 
 int number(const std::string& s) { return std::atoi(s.c_str()); }
 
@@ -171,9 +185,6 @@ std::vector<std::string> split_tabs(const std::string& s) {
 fs::path blind_dir(const fs::path& root) { return root / "Vehicles" / "Anzeigen" / "Rollband_SD79"; }
 
 } // namespace
-
-std::string hof_utf8(const std::string& s) { return to_cp(from_cp(s, 1252), CP_UTF8); }
-std::string hof_ansi(const std::string& s) { return to_cp(from_cp(s, CP_UTF8), 1252); }
 
 bool read_hof(const fs::path& file, Hof& h) {
     const auto l = lines_of(file, true);
@@ -246,16 +257,19 @@ bool read_hof_map(const fs::path& map_dir, HofMap& m) {
     std::error_code ec;
     std::map<int, std::string> stop_of; // the stop objects by their number
     std::vector<fs::path> files;
+    text::Coding how; // (its list of stops has the letters to tell the alphabet of all of them)
+    (void)read_text(map_dir / "TTData" / "Busstops.cfg", 0, &how);
+    const unsigned page = how.kind == text::Coding::ansi ? how.page : 0;
     for (fs::directory_iterator it(map_dir / "TTData", ec), end; !ec && it != end; it.increment(ec)) {
         if (ext_of(it->path()) == ".ttp") files.push_back(it->path());
         if (lower(path_text(it->path().filename())) != "busstops.cfg") continue;
-        const auto l = lines_of(it->path());
+        const auto l = lines_of(it->path(), false, page);
         for (std::size_t i = 0; i + 3 < l.size(); ++i)
             if (l[i] == "[busstop]") stop_of[number(l[i + 3])] = l[i + 1], i += 3;
     }
     std::sort(files.begin(), files.end());
     for (const auto& f : files) {
-        const auto l = lines_of(f);
+        const auto l = lines_of(f, false, page);
         HofMap::Route r;
         const auto stop = [&](const std::string& n) {
             if (!n.empty() && (r.stops.empty() || r.stops.back() != n)) r.stops.push_back(n);
@@ -279,7 +293,7 @@ bool read_hof_map(const fs::path& map_dir, HofMap& m) {
             if (seen.insert(s).second) m.stops.push_back(s);
     }
     std::map<std::string, int> uses;
-    const auto l = lines_of(map_dir / "ailists.cfg");
+    const auto l = lines_of(map_dir / "ailists.cfg", false, page);
     for (std::size_t i = 0; i + 2 < l.size(); ++i)
         if (l[i] == "[aigroup_depot]" && !trim(l[i + 2]).empty()) {
             const auto n = trim(l[i + 2]);
@@ -346,7 +360,7 @@ std::vector<HofFolder> by_matches(const fs::path& dir, const std::vector<std::st
             for (fs::recursive_directory_iterator f(it->path(), e2), fe; !e2 && f != fe && --left > 0; f.increment(e2)) one(f->path());
         else
             for (fs::directory_iterator f(it->path(), e2), fe; !e2 && f != fe && --left > 0; f.increment(e2)) one(f->path());
-        if (!had.empty()) v.push_back({to_cp(it->path().filename().wstring(), 1252), static_cast<int>(had.size())});
+        if (!had.empty()) v.push_back({to_cp(it->path().filename().wstring(), CP_UTF8), static_cast<int>(had.size())});
     }
     std::stable_sort(v.begin(), v.end(), [](const HofFolder& a, const HofFolder& b) { return a.matches > b.matches; });
     return v;
@@ -362,7 +376,7 @@ Hof suggest_hof(const fs::path& root, const HofMap& map, const Hof* base, const 
     // the name the map's timetable asks for: another one and no tour finds its depot. (A map made by Feditor leaves its AI
     // buses at Grundorf's: two files of that name in the game's list would be one too many)
     std::vector<std::string> asked = map.depots;
-    const std::string own = to_cp(map.dir.filename().wstring(), 1252);
+    const std::string own = to_cp(map.dir.filename().wstring(), CP_UTF8);
     if (own.find("Grundorf") == std::string::npos) std::erase(asked, "Grundorf");
     if (!base || h.name.empty() || (!asked.empty() && std::find(asked.begin(), asked.end(), h.name) == asked.end())) h.name = asked.empty() ? own : asked.front();
     // (the same destination more than once in the file)
@@ -385,8 +399,8 @@ Hof suggest_hof(const fs::path& root, const HofMap& map, const Hof* base, const 
     std::map<std::string, std::string> picture;
     if (!h.globals[1].empty()) {
         std::error_code ec;
-        for (fs::directory_iterator it(blind_dir(root) / from_cp(h.globals[1], 1252), ec), end; !ec && it != end; it.increment(ec))
-            if (const auto e = ext_of(it->path()); e == ".tga" || e == ".bmp" || e == ".jpg" || e == ".dds") picture[plain_stem(it->path())] = to_cp(it->path().filename().wstring(), 1252);
+        for (fs::directory_iterator it(blind_dir(root) / from_cp(h.globals[1], CP_UTF8), ec), end; !ec && it != end; it.increment(ec))
+            if (const auto e = ext_of(it->path()); e == ".tga" || e == ".bmp" || e == ".jpg" || e == ".dds") picture[plain_stem(it->path())] = to_cp(it->path().filename().wstring(), CP_UTF8);
     }
     const auto picture_of = [&](const std::string& name) {
         const std::string w = plain(name);
@@ -467,7 +481,7 @@ std::vector<std::string> check_hof(const Hof& h) {
     std::vector<std::string> v;
     const auto say = [&](const char* f, const std::string& s) {
         char b[400];
-        std::snprintf(b, sizeof(b), f, hof_utf8(s).c_str());
+        std::snprintf(b, sizeof(b), f, s.c_str());
         v.emplace_back(b);
     };
     using omsi::ui::i18n::tr_lit;
@@ -494,8 +508,9 @@ std::vector<std::string> check_hof(const Hof& h) {
 
 bool made_by_feditor(const fs::path& hof) {
     std::ifstream in(hof, std::ios::binary);
-    std::string s(200, '\0');
-    in.read(s.data(), 200);
+    std::string s(400, '\0');
+    in.read(s.data(), 400);
+    std::erase(s, '\0'); // (in UTF-16 too: the mark is ASCII)
     return s.find(kMark) != std::string::npos;
 }
 
@@ -580,7 +595,12 @@ bool write_hof(const Hof& h, const fs::path& out, bool replace) {
     }
     fs::create_directories(out.parent_path(), ec);
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
-    f << o.str();
+    // Byte by byte the game takes each as the letter of that number, right only for the western ones; with the mark of
+    // UTF-16 it reads any.
+    const std::string t = o.str();
+    bool latin1 = true;
+    for (const wchar_t c : from_cp(t, CP_UTF8)) latin1 = latin1 && (c < 0x80 || (c >= 0xA0 && c < 0x100));
+    f << text::encode(t, latin1 ? text::Coding{text::Coding::ansi, 1252} : text::Coding{text::Coding::utf16, 0});
     f.close();
     return static_cast<bool>(f);
 }
@@ -641,8 +661,8 @@ std::vector<VehicleDir> find_vehicles(const fs::path& root, const std::atomic<bo
             }
             if (trailer || !cabin) continue;
             // a bus one drives: it has a name in the game's list, a cabin, and the many scripts of a real dashboard
-            const bool drives = !name.empty() && scripts >= 8 && !dir_ai && !says_ai(name) && !says_ai(to_cp(f.stem().wstring(), 1252));
-            if (drives || d.model.empty()) d.model = hof_utf8(name);
+            const bool drives = !name.empty() && scripts >= 8 && !dir_ai && !says_ai(name) && !says_ai(to_cp(f.stem().wstring(), CP_UTF8));
+            if (drives || d.model.empty()) d.model = name;
             d.kind = drives ? VehicleKind::bus : VehicleKind::ai;
             if (drives) break;
         }

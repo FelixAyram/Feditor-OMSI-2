@@ -25,20 +25,37 @@ use crate::{cstr, global, guard, say};
 
 #[path = "traffic_reader.rs"]
 mod reader;
+pub(crate) use reader::train_cars;
 #[path = "traffic_life.rs"]
 mod life;
+#[path = "traffic_smooth.rs"]
+pub(crate) mod smooth;
+#[path = "traffic_drivers.rs"]
+mod drivers;
+#[path = "traffic_strike.rs"]
+pub(crate) mod strike;
 #[path = "traffic_service.rs"]
 mod service;
 #[path = "traffic_jolts.rs"]
 mod jolts;
 #[path = "traffic_audio.rs"]
 mod traffic_audio;
+#[path = "rail_sound.rs"]
+pub(crate) mod rail_sound;
+#[path = "wear.rs"]
+pub(crate) mod wear;
 #[path = "tyre_sound.rs"]
 pub(crate) mod tyre_sound;
 #[path = "two_wheels.rs"]
 mod two_wheels;
+#[path = "own_cars.rs"]
+pub(crate) mod own_cars;
 #[path = "car_people.rs"]
 mod car_people;
+#[path = "fares.rs"]
+mod fares;
+#[path = "folk.rs"]
+mod folk;
 #[path = "people.rs"]
 mod people;
 
@@ -82,10 +99,19 @@ pub struct OoTraffic {
     audio: traffic_audio::TrafficAudio,
     /// motorbikes and bicycles to put among the cars (`two_wheels.rs`)
     two_wheels: two_wheels::Pool,
+    /// the editor's own cars (`own_cars.rs`)
+    own_cars: own_cars::Pool,
     /// what the timetable buses still have before them (`traffic_service.rs`)
     trips: std::collections::HashMap<u64, service::Trip>,
     trips_look: f32,
     trips_last: u64,
+    /// the drivers' traits and nerves (`traffic_drivers.rs`)
+    drivers: drivers::Drivers,
+    /// which vehicles' meshes are due for the next picture (`traffic_smooth.rs`)
+    due: smooth::Due,
+    /// who was run down in the last step (`traffic_strike.rs`; the people take it), and (vehicle, where, when) of late
+    pub(crate) strikes: Vec<strike::Strike>,
+    struck: Vec<(u64, DVec3, f32)>,
 }
 
 #[repr(C)]
@@ -280,7 +306,9 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
         let random = random_types(&g.root, &dir);
         let reader = reader::Reader::new(&g.root, &dir, random.types.iter().map(|t| &t.0));
         // (right before left between unsigned crossing paths: see Network::right_before_left)
-        let net = omsi_sim::traffic::Network { left_hand: left_hand != 0, right_before_left: true, ..Default::default() };
+        // (the map says which side it drives on; `left_hand` only forces it)
+        let left = left_hand != 0 || people::map_drives_left(&dir);
+        let net = omsi_sim::traffic::Network { left_hand: left, right_before_left: true, ..Default::default() };
         let mut sim = TrafficSim::assemble(
             &g.root,
             net,
@@ -318,9 +346,14 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
             life: Default::default(),
             audio: Default::default(),
             two_wheels: Default::default(),
+            own_cars: Default::default(),
             trips: Default::default(),
             trips_look: 0.0,
             trips_last: 0,
+            drivers: Default::default(),
+            due: Default::default(),
+            strikes: Vec::new(),
+            struck: Vec::new(),
         }))
     })
 }
@@ -667,6 +700,9 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     if t.sim.types.is_empty() {
         return; // (random_types has said why)
     }
+    if own_cars::waits(t) {
+        return;
+    }
     if t.sim.cars.len() >= target {
         t.initial &= target == 0;
         filling_word(t, target);
@@ -730,7 +766,7 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
         let ty = match two_wheels::pick(t, li) {
             Some(ty) => ty,
             None => match t.sim.pick_type(LaneKind::Street, Some(li)) {
-                Some(ty) => ty,
+                Some(ty) => own_cars::instead(t, li, ty),
                 None => {
                     t.filling.no_type += 1;
                     continue;
@@ -747,7 +783,7 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
             continue;
         };
         let seed = next_rng(&mut t.rng);
-        let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
+        let scheme = if ty.paint_schemes.is_empty() { None } else { own_cars::scheme(&t.sim, &ty, seed >> 8) };
         let vehicle = life::new_vehicle(t, &ty, scheme, &parts);
         t.sim.place_car(vehicle, LaneKind::Street, li, s, ty, seed, scheme, None, None, None);
         spawned += 1;
@@ -788,10 +824,17 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
         };
         life::before(t, center, fwd);
         two_wheels::detail(t, center);
+        own_cars::step(t, center, dt);
+        // (the open doors of parked cars: whoever comes goes round them, `ai_traffic::doors`)
+        let open: Vec<_> = own_cars::door_boxes(t).iter().map(|d| (d.car, d.center.extend(d.z0), d.fwd, d.half_len, d.half_w)).collect();
+        t.sim.set_doors(open);
         jolts::before(t);
         t.sim.tick(dt, pb);
         jolts::after(t, dt);
+        strike::look(t);
         patience(t, dt);
+        drivers::nerves(t, dt);
+        standing(t);
         life::unjam(t, dt);
         service::carry_on(t, dt);
         release_done_buses(t);
@@ -799,17 +842,52 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
     })
 }
 
-/// A driver giving way takes his turn either after 10 s or after 2 to 4 cars have gone by (one rule or the
+/// FEDITOR_AI_STILL=1 (test): every 10 s, who has stood in the street for over 12 s, and why.
+pub(crate) fn still_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("FEDITOR_AI_STILL").is_some())
+}
+
+fn standing(t: &mut OoTraffic) {
+    static NEXT: std::sync::Mutex<f32> = std::sync::Mutex::new(0.0);
+    if !still_on() {
+        return;
+    }
+    let mut next = NEXT.lock().unwrap();
+    if t.sim.time < *next {
+        return;
+    }
+    *next = t.sim.time + 10.0;
+    let (mut all, mut light, mut still) = (0, 0, 0);
+    for c in &t.sim.cars {
+        if c.curb.is_some() || c.is_rail() {
+            continue;
+        }
+        all += 1;
+        if c.stopped < 12.0 {
+            continue;
+        }
+        if c.light_hold {
+            light += 1;
+            continue;
+        }
+        still += 1;
+        let p = c.vehicle.position;
+        eprintln!("STILL {} {:.0}s why {:?} yield {} to {:?} waits {:?} lead {:?} lane {} s {:.0}/{:.0} at {:.0},{:.0} bus {} exit_wait {} hold {:?} jw {}", c.id, c.stopped, c.why, c.yielding, c.yield_to, c.waits_on, c.lead_info, c.state.lane, c.state.s, t.sim.net.lanes.get(c.state.lane).map_or(0.0, |l| l.length()), p.x, p.y, c.bus.is_some(), c.exit_wait, c.holds, c.junction_why);
+    }
+    eprintln!("STILL sum t {:.0} cars {all} at_light {light} still {still}", t.sim.time);
+}
+
+/// A driver giving way takes his turn either after 2.5 to 8 s or after 1 to 3 cars have gone by (one rule or the
 /// other, by driver): openOMSI's deadlock pass (`yield_pass`) - the right of way stops holding him for a
 /// while; bodies in the way, people, lights and a full exit still do, so nobody is driven into anybody.
-/// 30 s of giving way in all (the passes that did not get him going count on) is the limit for every driver
-/// not held by a light: then the cars he waits for that stand themselves give up their claims on the junction
-/// (a circle of drivers each waiting for the other's claim never broke: one stood 63 s), and he is let go
-/// again every few seconds until he moves.
+/// The cars he waits for that stand themselves give up their claims on the junction with it (a circle of drivers
+/// each waiting for the other's claim never broke: one stood 63 s). 12 s of giving way in all (the passes that did
+/// not get him going count on) is the limit for every driver not held by a light: then he is let go again every few
+/// seconds until he moves.
 fn patience(t: &mut OoTraffic, dt: f32) {
     use omsi_sim::ai_traffic::deadlock::Hold;
-    const WAIT: f32 = 10.0;
-    const CAP: f32 = 30.0;
+    const CAP: f32 = 12.0;
     const PASS: f32 = 6.0;
     let now = t.sim.time;
     let mut seen = std::collections::HashSet::new();
@@ -835,18 +913,18 @@ fn patience(t: &mut OoTraffic, dt: f32) {
         if c.yield_pass > now {
             continue; // (a pass is running)
         }
-        // one rule per driver, by its id: half of them take their turn after 10 s of giving way, the other
-        // half once 2 to 4 cars have gone by
+        // one rule per driver, by its id: half of them take their turn after some seconds of giving way, the other
+        // half once 1 to 3 cars have gone by - how long and how many, by who they are (`drivers::gives_way`)
         let h = c.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33;
         let by_time = h % 2 == 0;
-        let need = 2 + ((h >> 1) % 3) as u8;
-        let turn = if by_time { e.0 > WAIT } else { e.2 >= need };
+        let (wait, need) = drivers::gives_way(&crate::traits::Traits::driver(c.seed));
+        let turn = if by_time { e.0 > wait } else { e.2 >= need };
         let first = e.3 == f32::MIN;
         let stuck = e.0 > CAP && now - e.3 > PASS;
         if (turn && first) || stuck {
             c.yield_pass = now + PASS;
             e.3 = now;
-            if e.0 > CAP {
+            {
                 for (o, why) in &c.holds {
                     if !matches!(why, Hold::Body) {
                         release.push(*o);
@@ -922,6 +1000,87 @@ pub extern "C" fn oo_traffic_car_part_file(t: *mut OoTraffic, i: i32, k: i32, bu
             Some(p) => &c.vehicle.trailers[p].ty,
         };
         crate::write_cstr(&ty.def.path.to_string_lossy(), buf, cap)
+    })
+}
+
+/// Which part of car i mesh k is of: 0 the vehicle in front, 1.. its trailers, -1 no such mesh.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_car_mesh_part(t: *mut OoTraffic, i: i32, k: i32) -> i32 {
+    with_t(t, -1, |t| {
+        let Some(c) = t.sim.cars.get(i.max(0) as usize) else { return -1 };
+        car_mesh(&c.vehicle, k.max(0) as usize).map_or(-1, |(part, _)| part.map_or(0, |p| p as i32 + 1))
+    })
+}
+
+/// Car i's trailers, five floats each: x, y, z and the way it points (x, y). At most `cap`; returns how many.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_car_tail(t: *mut OoTraffic, i: i32, out: *mut f32, cap: i32) -> i32 {
+    if out.is_null() || cap <= 0 {
+        return 0;
+    }
+    with_t(t, 0, |t| {
+        let Some(c) = t.sim.cars.get(i.max(0) as usize) else { return 0 };
+        let n = c.vehicle.trailers.len().min(cap as usize);
+        for (k, p) in c.vehicle.trailers.iter().take(n).enumerate() {
+            let (at, h) = (p.position.as_vec3(), p.heading.to_radians());
+            let v = [at.x, at.y, at.z, h.sin() as f32, h.cos() as f32];
+            unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out.add(k * 5), 5) };
+        }
+        n as i32
+    })
+}
+
+/// Car i's body and each of its trailers in the world, 16 floats each (as `oo_traffic_car_body`), `cap` of them at most;
+/// how many. What `oo_traffic_car_mesh_local` is relative to.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_car_parts(t: *mut OoTraffic, i: i32, out: *mut f32, cap: i32) -> i32 {
+    if out.is_null() || cap <= 0 {
+        return 0;
+    }
+    with_t(t, 0, |t| {
+        let Some(c) = t.sim.cars.get(i.max(0) as usize) else { return 0 };
+        let v = &c.vehicle;
+        let all = std::iter::once(v.world_transform()).chain(v.trailers.iter().map(|p| p.world_transform()));
+        let mut n = 0;
+        for m in all.take(cap as usize) {
+            unsafe { std::ptr::copy_nonoverlapping(m.to_cols_array().as_ptr(), out.add(n * 16), 16) };
+            n += 1;
+        }
+        n as i32
+    })
+}
+
+/// Mesh k of car i in the frame of its part (`oo_traffic_car_mesh_part`): 0 none, 1 shown, 2 hidden.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_car_mesh_local(t: *mut OoTraffic, i: i32, k: i32, out16: *mut f32) -> i32 {
+    if out16.is_null() {
+        return 0;
+    }
+    with_t(t, 0, |t| {
+        let Some(c) = t.sim.cars.get(i.max(0) as usize) else { return 0 };
+        let v = &c.vehicle;
+        let Some((part, m)) = car_mesh(v, k.max(0) as usize) else { return 0 };
+        let (mat, ty) = match part {
+            None => (v.body_rotation().transpose() * v.mesh_local_transform(m), &v.ty),
+            Some(p) => (v.trailers[p].body_rotation().transpose() * v.trailers[p].mesh_local_transform(m), &v.trailers[p].ty),
+        };
+        unsafe { std::ptr::copy_nonoverlapping(mat.to_cols_array().as_ptr(), out16, 16) };
+        let vis = ty.meshes.get(m).and_then(|me| ty.model.meshes.get(me.def_index)).and_then(|d| d.visible_by(|n| v.var(n))).unwrap_or(true);
+        if vis { 1 } else { 2 }
+    })
+}
+
+/// Whether vehicle `id`'s meshes are to be worked out in this step, the `turn`th: `away` m from the eye, within `near_m`
+/// every time, further off down to every `every`th, not `seen` hardly ever (`close`: a mirror or its shadow may show it).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn oo_traffic_meshes_due(t: *mut OoTraffic, id: u64, turn: u32, away: f32, near_m: f32, every: u32, seen: i32, close: i32) -> i32 {
+    with_t(t, 1, |t| {
+        if turn % 1024 == 0 && id == t.sim.cars.first().map_or(0, |c| c.id) {
+            let on: std::collections::HashSet<u64> = t.sim.cars.iter().map(|c| c.id).collect();
+            t.due.keep(|id| on.contains(&id));
+        }
+        t.due.ask(id, turn, away, near_m, every, seen != 0, close != 0) as i32
     })
 }
 
@@ -1081,6 +1240,7 @@ pub extern "C" fn oo_traffic_lamps_of(t: *mut OoTraffic, cx: f64, cy: f64, radiu
             }
             let (car, from) = (&t.sim.cars[i], v.len());
             crate::vehicle_lamps(&car.vehicle, &mut v, cap);
+            t.audio.rails.glows(car.id, &mut v, cap);
             let at = car.vehicle.position.as_vec3().to_array();
             for k in from..v.len() {
                 unsafe {
@@ -1132,7 +1292,12 @@ pub(crate) fn meet(t: *mut OoTraffic, at: DVec3, on: bool, hits: Vec<omsi_sim::v
         if !hits.is_empty() {
             t.sim.player_impacts(hits);
         }
-        if on { t.sim.boxes(at, 80.0) } else { Vec::new() }
+        if !on {
+            return Vec::new();
+        }
+        let mut all = t.sim.boxes(at, 80.0);
+        all.extend(own_cars::obstacles(t, at, 80.0));
+        all
     })
 }
 
@@ -1362,7 +1527,7 @@ fn place_service(t: &mut OoTraffic, bus: &reader::Bus, route: Vec<usize>, rest: 
         }
     }
     let seed = next_rng(&mut t.rng);
-    let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
+    let scheme = if ty.paint_schemes.is_empty() { None } else { own_cars::scheme(&t.sim, &ty, seed >> 8) };
     // its depot file (.hof): the termini, codes and texts its signs show. Without one (hof: None, as before) the
     // script had no terminus to look up and every destination sign stayed blank.
     let hof = bus.hof.clone();

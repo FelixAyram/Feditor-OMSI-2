@@ -22,6 +22,7 @@
         std::size_t n_obj = 0, n_spl = 0;
         double t = -10.0;
         bool more = false;
+        bool rails = false; // the net is of tracks: a train is driven
         // the way
         std::uint64_t trip_gen = ~std::uint64_t{0};
         const void* bus = nullptr;
@@ -66,8 +67,10 @@
         if (n > 1) out.push_back(get(n - 1));
     };
 
+    std::function<const float*()> minimap_walker = [] { return static_cast<const float*>(nullptr); }; // x, y, heading (mod_play_mode)
     auto minimap_read_roads = [&](float x, float y, double now) -> bool {
-        const bool moved = std::hypot(x - minimap.cx, y - minimap.cy) > 100.f || minimap.ox != tile_ox || minimap.oy != tile_oy;
+        const bool rails = bus_drive_active && omsi_bus && omsi_bus->oo && oo_is_rail(omsi_bus->oo) != 0;
+        const bool moved = std::hypot(x - minimap.cx, y - minimap.cy) > 100.f || minimap.ox != tile_ox || minimap.oy != tile_oy || minimap.rails != rails;
         const bool grown = minimap.n_obj != edit_objects.size() || minimap.n_spl != edit_splines.size();
         if (!moved && !grown && !minimap.more) return false;
         if (now - minimap.t < (moved || minimap.more ? 0.25 : 1.0)) return false; // (more: the crossings come after the roads, a few at a time)
@@ -75,10 +78,11 @@
         AiNet keep = std::move(ai_net);
         ai_net = AiNet{};
         ai_build_quiet = true;
+        ai_build_rails = minimap.rails = rails;
         ai_build_most = 600;
         ai_build(x, y);
         ai_build_most = 0;
-        ai_build_quiet = false;
+        ai_build_quiet = ai_build_rails = false;
         minimap.net = std::move(ai_net);
         ai_net = std::move(keep);
         minimap.more = ai_build_more;
@@ -241,9 +245,12 @@
                         break;
                     }
         }
+        // (the story's goal beyond what is loaded: as near to it as the streets here lead)
+        const bool towards = goals.empty() && !lanes && stop && stop->exact && v.trip.empty();
+        float nearest = 1e9f;
         std::swap(ai_net, minimap.net); // (ai_next and ai_lane_at read ai_net)
         std::size_t start_pt = 0;
-        const AiLane start = goals.empty() ? AiLane{} : ai_lane_at(x, y, heading_deg, start_pt);
+        const AiLane start = goals.empty() && !towards ? AiLane{} : ai_lane_at(x, y, heading_deg, start_pt);
         std::vector<AiLane> seq;
         if (start.path >= 0) {
             const auto key = [](const AiLane& l) { return l.path * 2 + (l.rev ? 1 : 0); };
@@ -262,6 +269,10 @@
                 if (goals.count(cur.path) && (!lanes || cur.rev == (cp.dir == 1) || cp.dir == 2)) {
                     end = k;
                     break;
+                }
+                if (towards && !cp.pts.empty()) {
+                    const auto& last = cur.rev ? cp.pts.front() : cp.pts.back();
+                    if (const float m = std::hypot(last[0] - stop->x, last[1] - stop->y); m < nearest) nearest = m, end = k;
                 }
                 const float nd = d + static_cast<float>(cp.pts.size());
                 if (nd > 3000.f) continue;
@@ -291,25 +302,44 @@
     // (true: a setting of it was changed by hand)
     auto minimap_frame = [&]() -> bool {
         auto& g = panel.imgui_state().gfx;
-        if (!g.minimap || !omsi_bus || !bus_drive_active) return false;
+        const bool foot = play_shared.on && coop_walk_active_ref(); // (playing, whoever walks has it too)
+        if (!g.minimap || (!foot && (!omsi_bus || !bus_drive_active))) return false;
+        const float* const me = minimap_walker();
+        if (foot && !me) return false;
+        const OmsiBusInst* const ride = foot ? nullptr : omsi_bus.get();
         const auto t0 = std::chrono::steady_clock::now();
         const double now = glfwGetTime();
-        const float x = omsi_bus->x, y = omsi_bus->y, head = omsi_bus->heading_deg, frame_dt = ImGui::GetIO().DeltaTime;
-        const omsi::duty::View duty = omsi::duty::current();
+        const float x = ride ? ride->x : me[0], y = ride ? ride->y : me[1], head = ride ? ride->heading_deg : me[2], frame_dt = ImGui::GetIO().DeltaTime;
+        omsi::duty::View duty = omsi::duty::current();
+        if (!duty.active && story_shared.goal) { // (the story's customer or parcel: one stop, by the streets)
+            duty = {};
+            duty.active = true;
+            duty.next_stop = 0;
+            duty.destination = story_shared.name;
+            duty.gen = (std::uint64_t{1} << 63) | story_shared.gen;
+            omsi::duty::Stop s{};
+            s.name = story_shared.name;
+            s.x = static_cast<float>(story_shared.wx - tile_ox);
+            s.y = static_cast<float>(story_shared.wy - tile_oy);
+            s.z = story_shared.z;
+            s.has_pos = s.exact = true;
+            duty.stops.push_back(std::move(s));
+        }
+        const bool to_goal = duty.active && duty.trip.empty() && story_shared.goal;
         // another trip, or another bus
         bool fresh = false;
-        if (minimap.trip_gen != duty.gen || minimap.bus != static_cast<const void*>(omsi_bus->oo)) {
+        if (minimap.trip_gen != duty.gen || minimap.bus != (ride ? static_cast<const void*>(ride->oo) : nullptr)) {
             if (minimap.trip_gen != duty.gen) {
                 minimap.entry = 0;
                 minimap.lanes.clear();
-                if (duty.active) {
+                if (duty.active && !to_goal) {
                     minimap.lanes = trip_lanes(duty.trip);
                     if (std::none_of(minimap.lanes.begin(), minimap.lanes.end(), [](const auto& e) { return e.second >= 0; })) minimap.lanes.clear();
                     log::info("navigator: trip '" + duty.trip + "', " + std::to_string(minimap.lanes.size()) + " lanes, " + std::to_string(duty.stops.size()) + " stops");
                 }
             }
             minimap.trip_gen = duty.gen;
-            minimap.bus = omsi_bus->oo;
+            minimap.bus = ride ? static_cast<const void*>(ride->oo) : nullptr;
             minimap.off_t = 0.0;
             minimap.limit_t = -10.0;
             fresh = true;
@@ -340,9 +370,10 @@
             }
         }
         OoStatus bst{};
-        if (omsi_bus->oo) oo_status(omsi_bus->oo, &bst);
+        if (ride && ride->oo) oo_status(ride->oo, &bst);
         minimap.kmh = std::fabs(bst.speed_kmh);
-        if (now - minimap.limit_t > 0.5) {
+        if (foot) minimap.limit = 0.f;
+        else if (now - minimap.limit_t > 0.5) {
             minimap.limit_t = now;
             std::swap(ai_net, minimap.net);
             std::size_t pt = 0;
@@ -399,7 +430,7 @@
         const float top_h = trip ? unit * 3.1f : 0.f, bottom_h = trip ? unit * (later || here ? 3.7f : 2.2f) : 0.f;
         const float high = (std::min)(side + top_h + bottom_h, (std::max)(all.y, 140.f));
         const ImVec2 room((std::max)(all.x - side, 1.f), (std::max)(all.y - high, 1.f));
-        ImGui::SetNextWindowPos(ImVec2(at0.x + g.minimap_x * room.x, at0.y + g.minimap_y * room.y));
+        ImGui::SetNextWindowPos(ImVec2(story_shared.phone_x > 0.f ? (std::max)(at0.x, (std::min)(at0.x + g.minimap_x * room.x, story_shared.phone_x - side - 12.f)) : at0.x + g.minimap_x * room.x, at0.y + g.minimap_y * room.y));
         ImGui::SetNextWindowSize(ImVec2(side, high));
         // driving with the mouse, the cursor is the wheel and the pedals: the map lets it through
         const bool hands_off = mouse_drive.on && !autopilot.on && !sim_paused;
@@ -501,7 +532,7 @@
                 dl->AddCircleFilled(q, unit * 0.58f, IM_COL32(12, 14, 18, 225));
                 dl->AddText(plain, unit * 0.8f, ImVec2(q.x - ts.x * 0.5f, q.y - ts.y * 0.5f), IM_COL32(255, 255, 255, 230), "N");
             }
-            { // the speed, and the street's limit when it has one
+            if (!foot) { // the speed, and the street's limit when it has one
                 char t[16];
                 std::snprintf(t, sizeof(t), "%d", static_cast<int>(minimap.kmh * (minimap.mph ? 0.6213712f : 1.f) + 0.5f));
                 const bool fast = minimap.limit > 0.f && minimap.kmh > minimap.limit + 3.f;
@@ -568,7 +599,7 @@
                 else if (minimap.lost) {
                     if (!minimap.way.empty()) how_far(t, sizeof(t), std::hypot(minimap.way[minimap.at].x - x, minimap.way[minimap.at].y - y), true);
                     else if (next && next->has_pos) how_far(t, sizeof(t), std::hypot(next->x - x, next->y - y), true);
-                    what = omsi::ui::i18n::tr_lit("Volvé al recorrido");
+                    what = to_goal ? omsi::ui::i18n::tr_lit("Hacia el destino") : omsi::ui::i18n::tr_lit("Volvé al recorrido");
                 }
                 else if (turn && !stop_first) {
                     how_far(t, sizeof(t), turn_m, false);
@@ -595,7 +626,7 @@
                     dl->AddCircleFilled(ImVec2(a.x + pad + unit * 0.3f, ry + unit * 0.95f), unit * 0.27f, dot);
                     const float lx = a.x + pad + unit * 0.95f, lw = b.x - pad - lx - (far_t[0] ? fts.x + unit * 0.5f : 0.f);
                     put(plain, unit * 0.68f, ImVec2(lx, ry), lw, kSoft, tag);
-                    put(first_row ? strong : plain, fs, ImVec2(lx, ry + unit * 0.68f), lw, first_row ? kText : kSoft, s->name.c_str());
+                    put(first_row ? strong : plain, fs, ImVec2(lx, ry + unit * 0.68f), lw, first_row ? kText : kSoft, omsi::text::on_screen(s->name).c_str());
                     if (far_t[0]) dl->AddText(strong, fs, ImVec2(b.x - pad - fts.x, ry + unit * 0.68f), first_row ? kYellow : kSoft, far_t);
                 };
                 const float y0 = mb.y + unit * 0.2f;

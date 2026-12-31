@@ -367,6 +367,9 @@
                 p.parent_id = a.parent_id;
                 p.attach_kind = ui::EditorObjectProps::AttachKind::AttachObj;
                 p.attach_point = a.attach_point_index;
+                // (its own turn, over its parent's: what the .map holds and the panel changes)
+                p.rot = a.extra_rot_x, p.pitch = a.extra_rot_y2, p.bank = a.extra_rot_z;
+                p.spline_align_terrain = p.spline_align_terrain || a.align_terrain;
                 if (p.varparent_id == 0) p.varparent_id = a.varparent_id;
                 p.text_slot_count = a.object_text_line_count;
                 if (p.text_slot_count <= 0)
@@ -749,8 +752,10 @@
             sp.ty = child.position.y;
             sp.tz = child.position.z;
             XMMATRIX mesh_world = child_world;
-            if (child_sco && !child_sco->meshes.empty() && child_sco->meshes.front().is_o3d) {
-                if (auto mapped = o3d::load_mapped_shared(child_sco->meshes.front().mesh_file)) {
+            // (each mesh with its own root, as it was put there)
+            const std::size_t mi = sp.sco_mesh_index >= 0 ? static_cast<std::size_t>(sp.sco_mesh_index) : 0;
+            if (child_sco && mi < child_sco->meshes.size() && child_sco->meshes[mi].is_o3d) {
+                if (auto mapped = o3d::load_mapped_shared(child_sco->meshes[mi].mesh_file)) {
                     const auto root = o3d::o3d_unity_root_transform(mapped->mesh().object_rows());
                     mesh_world = ma4_to_xm(root) * child_world;
                 }
@@ -761,6 +766,16 @@
             sp.has_base_world = true;
             // [AMPEL] no set_chunk_visible(true) — script mesh_visible owns Red/Yellow/Green
         }
+    };
+    // What hangs on an object, and what hangs on that, goes with it.
+    auto sync_attach_tree = [&](std::int32_t root) {
+        std::vector<std::int32_t> at{root};
+        for (std::size_t k = 0; k < at.size(); ++k)
+            for (const auto& a : edit_attachments) {
+                if (a.parent_id != at[k] || std::find(at.begin(), at.end(), a.child_id) != at.end()) continue;
+                if (auto* ch = find_edit_obj_mut(a.child_id)) sync_attach_child_gpu(a, *ch);
+                at.push_back(a.child_id);
+            }
     };
     // [splineAttachement] spawns: root*R*T via append_sco_meshes_at — must not fall through to sco_world_matrix-only sync.
     // Match by sco_mesh_index: .x meshes create one ScenePlace per part (same mesh_index), so a
@@ -1134,6 +1149,7 @@
         // attachObj children store world Z — never add terrain (that was doubling height).
         if (const auto* att = find_attach_for_child(o.id)) {
             sync_attach_child_gpu(*att, o);
+            sync_attach_tree(o.id);
             return;
         }
         if (spline_attach_spawn_ids.count(o.id)) {
@@ -1389,10 +1405,21 @@
             }
         }
         // Keep attached children glued to parent after parent moves.
-        for (const auto& a : edit_attachments) {
-            if (a.parent_id != o.id) continue;
-            if (auto* ch = find_edit_obj_mut(a.child_id)) sync_attach_child_gpu(a, *ch);
+        sync_attach_tree(o.id);
+    };
+    auto find_attach_mut = [&](std::int32_t id) -> map::MapAttachObjectInst* {
+        for (auto& a : edit_attachments)
+            if (a.child_id == id) return &a;
+        return nullptr;
+    };
+    // The object an attached one hangs on in the end: its [attachObj] is written in that one's tile.
+    auto attach_root_id = [&](std::int32_t id) {
+        for (int guard = 0; guard < 64; ++guard) {
+            const auto* a = find_attach_for_child(id);
+            if (!a) break;
+            id = a->parent_id;
         }
+        return id;
     };
 
     auto highlight_chunks = [&](const std::vector<std::size_t>& chunks, float amount, float r, float g,
@@ -2898,6 +2925,32 @@
         if (auto* t = find_tile_mut_xy(ex, ey)) {
             mark_tile_dirty(t->grid_x, t->grid_y);
         }
+    };
+    // (an attached object may stand over the edge of the tile that holds it)
+    auto persist_attached = [&](std::int32_t id) {
+        const std::int32_t root = attach_root_id(id);
+        if (root == id) return;
+        if (const auto* r = find_edit_obj_mut(root)) persist_editor_xy(r->position.x, r->position.y);
+    };
+    // Turns an object to a heading of the map; sync_object_gpu goes after it. An attached one keeps its parent's pose, so
+    // the turn goes into its [attachObj]: that heading is the last rotation of the product, about the map's vertical, and
+    // a degree there is a degree here. together: the ids turned at once - one whose parent is among them goes with it.
+    auto turn_object_yaw = [&](map::MapObjectInst& o, float yaw, const std::vector<std::int32_t>* together = nullptr) {
+        if (auto* a = find_attach_mut(o.id)) {
+            if (together) {
+                std::int32_t up = a->parent_id;
+                for (int guard = 0; guard < 64; ++guard) {
+                    if (std::find(together->begin(), together->end(), up) != together->end()) return;
+                    const auto* b = find_attach_for_child(up);
+                    if (!b) break;
+                    up = b->parent_id;
+                }
+            }
+            float d = std::fmod(yaw - o.rotation_deg.x, 360.f);
+            d = d > 180.f ? d - 360.f : d < -180.f ? d + 360.f : d;
+            if (std::fabs(d) > 1e-4f) a->extra_rot_x = std::fmod(a->extra_rot_x + d, 360.f), persist_attached(o.id);
+        }
+        o.rotation_deg.x = yaw;
     };
     // Mark BOTH old and new tile when something moves across a boundary (avoids
     // "edit disappears when returning to previous tile").

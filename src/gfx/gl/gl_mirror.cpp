@@ -18,6 +18,9 @@ namespace {
 
 std::atomic<bool> g_enabled{false};
 std::mutex g_mu;
+// The dead lists have their own: the last reference to a texture often goes while g_mu is held (a descriptor slot written
+// over), and its destructor taking g_mu again closed the editor. Never take g_mu with this one held.
+std::mutex g_dead_mu;
 std::unordered_map<const void*, std::weak_ptr<Tex>> g_by_resource; // (alive while a descriptor or upload holds it)
 std::unordered_map<std::uint64_t, TexRef> g_by_cpu;
 struct Heap {
@@ -131,13 +134,13 @@ TexRef new_tex(const void* resource, std::uint32_t w, std::uint32_t h) {
 
 Tex::~Tex() {
     if (id) {
-        std::lock_guard<std::mutex> lk(g_mu);
+        std::lock_guard<std::mutex> lk(g_dead_mu);
         g_dead_tex.push_back(id);
     }
 }
 Mesh::~Mesh() {
     if (vao || vbo || ibo) {
-        std::lock_guard<std::mutex> lk(g_mu);
+        std::lock_guard<std::mutex> lk(g_dead_mu);
         if (vao) g_dead_vao.push_back(vao);
         if (vbo) g_dead_buf.push_back(vbo);
         if (ibo) g_dead_buf.push_back(ibo);
@@ -262,10 +265,13 @@ void pump(double budget_ms) {
     std::vector<unsigned> dt, db, dv;
     std::deque<std::weak_ptr<Mesh>> meshes;
     {
-        std::lock_guard<std::mutex> lk(g_mu);
+        std::lock_guard<std::mutex> lk(g_dead_mu);
         dt.swap(g_dead_tex);
         db.swap(g_dead_buf);
         dv.swap(g_dead_vao);
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
         meshes.swap(g_pending_mesh);
     }
     if (!dt.empty()) DeleteTextures(static_cast<GLsizei>(dt.size()), dt.data());

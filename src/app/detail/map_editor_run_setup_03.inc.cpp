@@ -2495,7 +2495,7 @@
         edit_splines = std::move(snap.splines);
         transient_objects = std::move(snap.transient_objects);
         transient_splines = std::move(snap.transient_splines);
-        edit_attachments = std::move(snap.attachments);
+        const auto attach_before = std::exchange(edit_attachments, std::move(snap.attachments));
         edit_spline_attachments = std::move(snap.spline_attachments);
         spline_attach_spawn_ids = std::move(snap.spline_attach_spawn_ids);
         const bool path_was_on = sco_path_edit.active;
@@ -2569,6 +2569,14 @@
             compare(edit_splines, before_s, keep_s, spline_geom_equal, [](const map::SplineInst& s) { return static_cast<int>(s.terrain_align); }, false);
             compare(edit_objects, before_o, keep_o, object_geom_equal,
                     [&](const map::MapObjectInst& o) { return o.align_terrain || ground_ids.count(o.id) ? 1 : 0; }, true);
+            // (the turn of an attached object is in the tile of the one it hangs on)
+            std::unordered_map<std::int32_t, const map::MapAttachObjectInst*> was;
+            for (const auto& a : attach_before) was.emplace(a.child_id, &a);
+            for (const auto& a : edit_attachments)
+                if (const auto it = was.find(a.child_id); it == was.end() || it->second->parent_id != a.parent_id ||
+                                                          it->second->extra_rot_x != a.extra_rot_x || it->second->extra_rot_y2 != a.extra_rot_y2 ||
+                                                          it->second->extra_rot_z != a.extra_rot_z)
+                    persist_attached(a.child_id);
             if (ground) {
                 terrain_align_gpu_dirty = true;
                 terrain_align_gpu_reload_only = false;

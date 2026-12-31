@@ -19,6 +19,7 @@ namespace {
 constexpr double kClear = 6.0;  // from the lower road's surface to the upper one's: 5 m free and the deck
 constexpr double kTrack = 2.7;  // half of a track's deck
 constexpr double kUnderRail = 5.0; // from the street's surface up to a track's: 3.9 m free and its deck
+constexpr double kRoofed = 6.3; // from a tunnel's surface up to the ground over it: 5.4 m free and its roof
 constexpr double kLeast = 4.7;  // and never less than that, however steep it gets: 3.8 m free
 constexpr double kSpare = 0.15; // (what a laid spline may stray from the heights worked out here)
 constexpr double kStep = 10.0;  // a height every so many metres
@@ -735,14 +736,14 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
     }
 
     // ---- the ground a bridge starts from: straight between its two ends, whatever is under it ----
+    // (and a tunnel, whatever hill is over it)
     std::vector<double> zb(static_cast<std::size_t>(C));
-    std::vector<char> hangs(static_cast<std::size_t>(C), 0); // only bridges meet there
+    std::vector<char> hangs(static_cast<std::size_t>(C), 0); // only bridges, or only tunnels, meet there
     for (int c = 0; c < C; ++c) {
         zb[static_cast<std::size_t>(c)] = ground(n.clusters[static_cast<std::size_t>(c)].c);
         const auto& es = n.clusters[static_cast<std::size_t>(c)].edges;
-        hangs[static_cast<std::size_t>(c)] = es.size() >= 2;
-        for (const int e : es)
-            if (!n.edges[static_cast<std::size_t>(e)].bridge) hangs[static_cast<std::size_t>(c)] = 0;
+        hangs[static_cast<std::size_t>(c)] = es.size() >= 2 && (std::all_of(es.begin(), es.end(), [&](int e) { return edge(e).bridge; }) ||
+                                                                std::all_of(es.begin(), es.end(), [&](int e) { return edge(e).tunnel; }));
     }
     for (int it = 0; it < 300; ++it)
         for (int c = 0; c < C; ++c) {
@@ -758,7 +759,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             if (w > 0) zb[static_cast<std::size_t>(c)] = s / w;
         }
     for (auto& e : n.edges)
-        if (e.bridge && !e.inner && e.a >= 0 && e.b >= 0) {
+        if ((e.bridge || e.tunnel) && !e.inner && e.a >= 0 && e.b >= 0) {
             e.span = true;
             e.base_a = zb[static_cast<std::size_t>(e.a)];
             e.base_b = zb[static_cast<std::size_t>(e.b)];
@@ -845,13 +846,51 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
                 dip[static_cast<std::size_t>(id_of(i, k))] = kUnderRail;
         }
     }
+    // a tunnel lies under the ground from mouth to mouth, whatever is generated over it: where no hill covers it, it
+    // goes down as far as a roof needs
+    {
+        std::vector<int> part(static_cast<std::size_t>(E));
+        for (int i = 0; i < E; ++i) part[static_cast<std::size_t>(i)] = i;
+        const auto top = [&](int i) {
+            while (part[static_cast<std::size_t>(i)] != i) i = part[static_cast<std::size_t>(i)];
+            return i;
+        };
+        const auto is = [&](int i) { return edge(i).tunnel && !edge(i).inner && edge(i).layer < 0; };
+        for (const auto& c : n.clusters) {
+            int one = -1;
+            for (const int e : c.edges)
+                if (is(e)) one < 0 ? void(one = e) : void(part[static_cast<std::size_t>(top(e))] = top(one));
+        }
+        std::map<int, std::pair<double, double>> whole; // its length, the most ground there is over it
+        const auto cover = [&](int i, int k) {
+            const double s = long_of(i) * k / (std::max)(1, cnt[static_cast<std::size_t>(i)]);
+            return ground(point_at(edge(i).pts, s)) - edge(i).base_at(s, ground);
+        };
+        for (int i = 0; i < E; ++i) {
+            if (!is(i)) continue;
+            auto& w = whole.try_emplace(top(i), 0.0, 0.0).first->second;
+            w.first += long_of(i);
+            for (int k = 0; k <= cnt[static_cast<std::size_t>(i)]; ++k) w.second = (std::max)(w.second, cover(i, k));
+        }
+        for (int i = 0; i < E; ++i) {
+            if (!is(i)) continue;
+            const auto [l, most] = whole[top(i)];
+            if (l < 12 || most > kRoofed) continue; // (through a hill: its mouths are where the hill begins)
+            const double want = l < 60 ? 5.6 : kRoofed;
+            for (int k = 0; k <= cnt[static_cast<std::size_t>(i)]; ++k) {
+                double& q = dip[static_cast<std::size_t>(id_of(i, k))];
+                q = (std::max)(q, want - cover(i, k));
+            }
+        }
+    }
     spread(dip, 1.4);
     for (int round = 0; round < 3; ++round) {
         for (const auto& o : overs) {
             if (o.low < 0) continue;
             const auto &u = edge(o.up), &l = edge(o.low);
             if (l.layer >= 0 || u.layer > 0) continue;
-            const double z = kClear + (u.layer < 0 ? down[static_cast<std::size_t>(id_of(o.up, index_at(o.up, o.su)))] : 0.0);
+            const double z = kClear + (u.layer < 0 ? down[static_cast<std::size_t>(id_of(o.up, index_at(o.up, o.su)))] : 0.0) -
+                             (l.span ? u.base_at(o.su, ground) - l.base_at(o.sl, ground) : 0.0);
             const int k = index_at(o.low, o.sl);
             for (int j = k - 1; j <= k + 1; ++j)
                 if (j > 0 && j < cnt[static_cast<std::size_t>(o.low)]) {
@@ -891,6 +930,22 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
     std::set<int> carries;
     for (const auto& o : overs)
         if (n.edges[static_cast<std::size_t>(o.up)].layer > 0) carries.insert(root(o.up));
+    // a viaduct is one with nothing generated under it too (streets out of the map's reach, a yard, a car park): a
+    // motorway's or its slip road's, or a long one. A street's bridge over a stream stays level with its banks.
+    std::set<int> alone;
+    {
+        std::map<int, std::pair<double, bool>> whole; // its length, whether it is a big road's
+        for (int i = 0; i < E; ++i) {
+            const auto& e = edge(i);
+            if (!e.bridge || e.inner || e.layer <= 0) continue;
+            auto& w = whole.try_emplace(root(i), 0.0, false).first->second;
+            const auto t = std::find_if(e.tags.begin(), e.tags.end(), [](const auto& q) { return q.first == "bridge"; });
+            w.first += long_of(i);
+            w.second |= e.cls.rank >= 3 || e.highway.ends_with("_link") || e.layer >= 2 || (t != e.tags.end() && t->second == "viaduct");
+        }
+        for (const auto& [i, w] : whole)
+            if (!carries.count(i) && w.first >= (w.second ? 40.0 : 150.0)) carries.insert(i), alone.insert(i);
+    }
     for (int round = 0; round < 3; ++round) {
         std::fill(up.begin(), up.end(), 0.0);
         std::map<int, std::vector<std::pair<int, double>>> marks;
@@ -912,6 +967,7 @@ void solve_levels(Network& n, const std::function<double(V2d)>& ground, const st
             auto& m = marks[i];
             const auto high = [&](double s) { return (std::max)(0.0, ground(point_at(e.pts, s)) + kClear - e.base_at(s, ground)); };
             const double L = line_len(e.pts);
+            if (m.empty() && alone.count(root(i)) && high(L * 0.5) > 0.3) m.push_back({cnt[static_cast<std::size_t>(i)] / 2, high(L * 0.5)});
             if (joined_a[static_cast<std::size_t>(i)] && (!m.empty() || joined_b[static_cast<std::size_t>(i)])) m.push_back({0, high(0)});
             if (joined_b[static_cast<std::size_t>(i)] && (!m.empty() || joined_a[static_cast<std::size_t>(i)])) m.push_back({cnt[static_cast<std::size_t>(i)], high(L)});
         }

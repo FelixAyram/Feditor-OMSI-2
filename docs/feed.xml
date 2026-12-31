@@ -5,13 +5,20 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2026-12-30T05:00:00Z</updated>
+  <updated>2027-01-01T00:00:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
   <entry>
-    <title>Feditor 1.46: mapas entre OMSI 2 y Proton Bus</title>
+    <title>Feditor 1.47: textos que se conservan, botón Conducir y trenes</title>
     <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/#new"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.47</id>
+    <updated>2027-01-01T00:00:00Z</updated>
+    <summary>Los objetos con muchos textos, los carteles adosados y los árboles ya no pierden sus datos al guardar. Botón Conducir, celular nuevo, trenes para manejar, mano izquierda corregida, lluvia en las calles y nombres con otros alfabetos.</summary>
+  </entry>
+  <entry>
+    <title>Feditor 1.46: mapas entre OMSI 2 y Proton Bus</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.46"/>
     <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.46</id>
     <updated>2026-12-30T05:00:00Z</updated>
     <summary>Conversión de mapas en los dos sentidos entre OMSI 2 y Proton Bus, alturas y edificios medidos por cada país, fachadas reales en Japón, líneas de otros años, más vida en la calle, tráfico que dobla mejor y sonido de gomas según el piso.</summary>

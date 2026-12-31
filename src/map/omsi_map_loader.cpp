@@ -51,9 +51,9 @@ void discover_tiles_from_disk(GlobalMap& map) {
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(map.root, ec)) {
         if (!entry.is_regular_file()) continue;
-        const auto name = entry.path().filename().string();
+        const auto name = omsi::path_text(entry.path().filename());
         if (name.rfind("tile_", 0) != 0) continue;
-        const auto stem = entry.path().stem().string();
+        const auto stem = omsi::path_text(entry.path().stem());
         const auto coords = stem.substr(5);
         const auto us = coords.find('_');
         if (us == std::string::npos) continue;
@@ -74,7 +74,7 @@ std::mutex g_tile_parse_mu;
 std::unordered_map<std::string, TileParseCacheEntry> g_tile_parse_cache;
 
 std::string tile_parse_key(const std::filesystem::path& tile_map, const std::filesystem::path& omsi_root) {
-    auto s = tile_map.lexically_normal().string() + "|" + omsi_root.lexically_normal().string();
+    auto s = omsi::path_text(tile_map.lexically_normal()) + "|" + omsi::path_text(omsi_root.lexically_normal());
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
@@ -87,7 +87,7 @@ void invalidate_map_tile_cache(const std::filesystem::path& tile_map) {
         g_tile_parse_cache.clear();
         return;
     }
-    auto needle = tile_map.lexically_normal().string();
+    auto needle = omsi::path_text(tile_map.lexically_normal());
     for (char& c : needle) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     needle += '|';
     for (auto it = g_tile_parse_cache.begin(); it != g_tile_parse_cache.end();) {
@@ -103,7 +103,7 @@ std::vector<std::filesystem::path> discover_maps(const std::filesystem::path& ma
     if (!std::filesystem::is_directory(maps_dir)) return maps;
     for (const auto& entry : std::filesystem::directory_iterator(maps_dir)) {
         if (!entry.is_directory()) continue;
-        const std::string name = entry.path().filename().string();
+        const std::string name = omsi::path_text(entry.path().filename());
         if (name.size() >= 9 && _stricmp(name.c_str() + name.size() - 9, "_original") == 0) continue;
         if (name.size() >= 7 && _stricmp(name.c_str() + name.size() - 7, "_actual") == 0) continue;
         const auto global_cfg = entry.path() / "global.cfg";
@@ -143,7 +143,7 @@ std::optional<GlobalMap> load_global_map(const std::filesystem::path& global_cfg
             map.ground_textures.push_back(std::move(tex));
         }
         if (!map.ground_textures.empty()) {
-            log::info("groundtex[0]=" + map.ground_textures.front().diffuse.string() +
+            log::info("groundtex[0]=" + omsi::path_text(map.ground_textures.front().diffuse) +
                       " scale=" + std::to_string(map.ground_textures.front().scale));
         }
     }
@@ -439,7 +439,7 @@ std::vector<ChronoScenario> list_chrono_scenarios(const std::filesystem::path& m
     std::error_code ec;
     if (!std::filesystem::is_directory(chrono_dir, ec)) {
         for (const auto& e : std::filesystem::directory_iterator(map_root, ec))
-            if (e.is_directory(ec) && chrono_ieq(e.path().filename().string(), "Chrono")) {
+            if (e.is_directory(ec) && chrono_ieq(omsi::path_text(e.path().filename()), "Chrono")) {
                 chrono_dir = e.path();
                 break;
             }
@@ -449,7 +449,7 @@ std::vector<ChronoScenario> list_chrono_scenarios(const std::filesystem::path& m
     for (const auto& c : cfgs) {
         ChronoScenario sc;
         sc.dir = c.parent_path();
-        sc.name = sc.dir.filename().string();
+        sc.name = omsi::path_text(sc.dir.filename());
         const auto lines = cfg::read_cfg_lines(c);
         for (std::size_t i = 0; i + 1 < lines.size(); ++i) {
             const auto t = chrono_trim(lines[i]);
@@ -591,7 +591,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
     MapTileData tile{};
     tile.path = tile_map;
 
-    const auto stem = tile_map.stem().string();
+    const auto stem = omsi::path_text(tile_map.stem());
     if (stem.rfind("tile_", 0) == 0) {
         const auto coords = stem.substr(5);
         const auto us = coords.find('_');
@@ -601,7 +601,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
         }
     }
 
-    tile.has_terrain = omsi::vfs::exists(tile_map.string() + ".terrain");
+    tile.has_terrain = omsi::vfs::exists(std::filesystem::path(tile_map).concat(L".terrain"));
 
     // Single file-order pass for entities (OMSI TMapKachel): never group-by-tag then concatenate.
     // [spline]/[spline_h] share one index space for splineAttachement.spline_index.
@@ -674,6 +674,9 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
         cache[key] = tree;
         return tree;
     };
+    // Only a guard against a broken count: a board with more than 32 labels had them all dropped on loading, and the
+    // next save wrote it with none (Kobe Leung). The lines there are is what really limits it.
+    constexpr int kMaxLabels = 4096;
     auto push_object = [&](const std::vector<std::string>& inst) {
         if (inst.size() < 9) return;
         MapObjectInst obj{};
@@ -696,7 +699,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
             std::size_t str_start = 10;
             if (v9 == 0 && inst.size() > 10) {
                 const int v10 = parse_value<std::int32_t>(inst[10]);
-                if (v10 > 0 && v10 <= 32 && inst.size() >= 11 + static_cast<std::size_t>(v10)) {
+                if (v10 > 0 && v10 <= kMaxLabels && inst.size() >= 11 + static_cast<std::size_t>(v10)) {
                     nstr = v10;
                     str_start = 11;
                     obj.obj_type = 0;
@@ -709,7 +712,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                 // Optional extras after the tree triple (count @ inst[13]).
                 if (inst.size() > 13) {
                     const int after = parse_value<std::int32_t>(inst[13]);
-                    if (after >= 0 && after <= 32 &&
+                    if (after > 0 && after <= kMaxLabels && // (a lone "0" is the 4th label, not a count: it was lost)
                         inst.size() >= 14 + static_cast<std::size_t>(after)) {
                         nstr = after;
                         str_start = 14;
@@ -719,11 +722,11 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                         obj.string_line_count = 1;
                     }
                 }
-            } else if (v9 > 0 && v9 <= 32) {
+            } else if (v9 > 0 && v9 <= kMaxLabels) {
                 nstr = v9;
                 str_start = 10;
             }
-            if (nstr > 0 && nstr <= 32 && inst.size() >= str_start + static_cast<std::size_t>(nstr)) {
+            if (nstr > 0 && nstr <= kMaxLabels && inst.size() >= str_start + static_cast<std::size_t>(nstr)) {
                 obj.string_line_count = nstr;
                 obj.strings.reserve(static_cast<std::size_t>(nstr));
                 for (int k = 0; k < nstr; ++k)
@@ -777,7 +780,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
             const std::size_t end_k = (std::min)(inst.size(), static_cast<std::size_t>(10 + a.options_flag));
             a.object_text_lines.reserve(end_k - 10);
             for (std::size_t k = 10; k < end_k; ++k)
-                a.object_text_lines.push_back(extract_object_text_value(inst[k]));
+                a.object_text_lines.push_back(inst[k]); // (as written: "A=5" was cut to "5", and saved so)
             a.object_text_line_count = static_cast<std::int32_t>(a.object_text_lines.size());
             if (!a.object_text_lines.empty()) a.label = a.object_text_lines.front();
         }
@@ -843,7 +846,7 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                 static int s_dup = 0;
                 if (s_dup < 20) {
                     log::warn("load_map_tile skip duplicate spline id=" + std::to_string(sp.id) +
-                              " in " + tile_map.filename().string());
+                              " in " + omsi::path_text(tile_map.filename()));
                     ++s_dup;
                 }
                 return;
@@ -912,6 +915,19 @@ std::optional<MapTileData> load_map_tile_base(const std::filesystem::path& tile_
                 continue;
             }
             if (cur == Ent::SplineAttach || cur == Ent::SplineAttachRep) continue;
+            // A label keeps the blanks around it: signs are centred with them, and saving the map dropped them. (Not the
+            // counts, the numbers of a tree and its texture, which stand before or among the first labels.)
+            if ((cur == Ent::Object || cur == Ent::Attach) && fields.size() >= 10) {
+                const bool number = line.find_first_not_of("0123456789.,-+") == std::string::npos;
+                const auto dot = line.rfind('.');
+                const bool file = dot != std::string::npos && dot > 0 && line.size() - dot >= 4 && line.size() - dot <= 5;
+                if (!(number && fields.size() <= 14) && !file) {
+                    std::string raw = lines[li];
+                    while (!raw.empty() && raw.back() == '\r') raw.pop_back();
+                    fields.push_back(std::move(raw));
+                    continue;
+                }
+            }
             if (cur != Ent::None) fields.push_back(line);
         }
         flush();

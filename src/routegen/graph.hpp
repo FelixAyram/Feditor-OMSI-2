@@ -1,5 +1,6 @@
 #pragma once
 // The street network round a bus route, ready to lay as splines (route_map_gen.hpp).
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -61,7 +62,7 @@ struct RoadClass {
     int side_l_dm = 30, side_r_dm = 30; // sidewalks (0 none), or the half of the median beside it
     int rank = 0;              // 0 residential / service, 1 collector, 2 main road, 3 motorway
     bool bus_lane = false;     // buses only: a Metrobus' / BRT's own carriageway
-    bool bus_f = false, bus_b = false; // a bus lane painted at the kerb, along / against
+    int bus_f = 0, bus_b = 0;  // a bus lane painted on it, along / against: 0 none, 1 the kerb's lane, 2 the one beside it...
     int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
     int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
     int tone = 0, walk = 0;    // which asphalt and which sidewalk, as the photo has them (art.hpp; 0 the plain ones)
@@ -82,7 +83,8 @@ struct Piece { // one spline of an edge
     double z = 0, z1 = 0, g0 = 0, g1 = 0;       // heights and slopes (fractions) at its ends
     std::int32_t id = 0;
     double s0 = 0; // along the edge
-    int kind = 0;  // 0 on the ground, 1 a deck in the air, 2 a ramp between walls, 10 + n: a cutting with walls n/2 m high
+    int kind = 0;  // 0 on the ground, 1 a deck in the air, 2 a ramp between walls, 10 + n: a cutting with walls n/2 m high,
+                   // 100 + n: a tunnel, the ground over it n/2 m above the road
     double lift = 0;
 };
 
@@ -132,6 +134,8 @@ struct Cluster { // a crossing: one or more OSM nodes close together
     int ring_lanes = 1;
     bool round = false;                 // a true circle round c, nothing but its own roads in it: built as a roundabout
     bool mini = false;                  // a painted dot in the middle of a crossing
+    int mid = 0;                        // a light in the middle of a block: 1 where people cross, 2 where a tramway does
+    double mid_cut = 0;                 // how far from its middle the vehicles stop
     double lift = 0;
     bool old = false;                   // it is in the map already (enlarging one)
 };
@@ -161,6 +165,23 @@ struct Network {
     std::map<EditSeg, std::pair<V2d, V2d>> outer;
 };
 
+// How far tracks are lifted for their bridges, one height for each of their points, `step` metres apart. Where the end of one
+// (`run`, its point `at`) lies on another (between its points i and i + 1), both get the higher lift, let go by 2.5 in a hundred.
+struct LiftJoin {
+    std::size_t run = 0, at = 0, other = 0, i = 0;
+    double f = 0;
+};
+// A tile's one sheet of water is bent between its four corners. The corners' heights that take the sheets along a river
+// that goes down its valley: near under the wet points' ground, not over the dry ones'.
+struct SheetPoint {
+    std::array<int, 4> c{}; // the corners of its tile: south-west, south-east, north-west, north-east
+    double u = 0, v = 0;    // where in it, 0..1
+    double z = 0;           // the height wanted there; on dry ground, the most there may be
+    bool wet = false;
+};
+void bend_sheets(std::vector<double>& corner, const std::vector<char>& fixed, const std::vector<SheetPoint>& pts);
+void share_lifts(std::vector<std::vector<double>>& lift, const std::vector<double>& step, const std::vector<LiftJoin>& joins);
+
 // The streets within `corridor` of the routes (their node sequences are always kept), as edges between crossings.
 // corridor < 0: the routes' own streets only, with the first metres of those that meet them.
 Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
@@ -168,6 +189,15 @@ Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::
                       const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}, // (short streets, by their end nodes, that keep their two crossings)
                       const std::function<bool(V2d)>& also = {},  // (streets wanted however far from the route: the map's tiles)
                       const RouteEdits* edits = nullptr);         // (add / drop: what the preview changed)
+// The directions that have their green together at the crossings with lights that are one in reality (an avenue's two
+// halves, a triangle), the same for each of them; and at a light in the middle of a block. Per crossing, empty: on its own.
+struct SignalAxis {
+    V2d d;             // along it
+    double share = 1;  // of the cycle
+    double least = 15; // seconds of green
+};
+int bay_of(const Tags& t, bool left_hand); // a bay for buses beside the lanes, as mapped (bus_bay): 1 on the left, 2 on the right
+std::vector<std::vector<SignalAxis>> signal_axes(const Network& n);
 // Turns forbidden or prescribed (OSM restriction relations).
 struct TurnRules {
     struct Rule {
@@ -204,7 +234,14 @@ double ring_clear(const Network& n, const Edge& e, bool b);
 void lay_pieces(Network& n, const std::function<double(V2d)>& height);
 std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& route);
 // The way nodes of a relation in driving order.
-std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r);
+std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r, bool rail = false);
+[[nodiscard]] bool rail_route(const ORelation& r); // a train's, a tram's
+// The track of a railway's relation as the variant wants it (from station to station, turned); empty: it has no such
+// station, and `stations` says which ones it has.
+std::vector<std::int64_t> rail_nodes(const OsmData& d, const LineVariant& v, std::vector<std::string>* stations = nullptr);
+// The pedestrian streets these lines are drawn along, made streets a bus drives: an old town's, closed since or open to
+// buses alone. Before match_shape. How many.
+int open_to_buses(OsmData& d, const Frame& fr, const std::vector<const std::vector<std::pair<double, double>>*>& shapes);
 // A GTFS shape laid over the streets: the OSM nodes it runs along.
 std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape,
                                       const std::string& ref = {}); // (the line's number: which of the lanes there are its own)
@@ -235,6 +272,8 @@ struct Island {
 std::vector<Island> traffic_islands(const OsmData& d, const Frame& fr);
 // The railways on the ground, as lines; the first `laid` of them are the ones rail_paths lays, the others are yards.
 std::vector<std::vector<V2d>> ground_rails(const OsmData& d, const Frame& fr, int& laid);
-std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::function<bool(V2d)>& wanted);
+// mine: a step of them laid already; keep: a way over a bridge is laid too; by_platform: a railway's yard track that is one of a station's.
+std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::function<bool(V2d)>& wanted, const std::set<std::pair<std::int64_t, std::int64_t>>& mine = {},
+                             const std::function<bool(const OWay&)>& keep = {}, const std::function<bool(const OWay&)>& by_platform = {});
 
 } // namespace omsi::routegen

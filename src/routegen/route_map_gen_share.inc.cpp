@@ -96,6 +96,7 @@ void Gen::share_crossings() {
     const auto ends_of = [&](int ci, std::vector<End>& v, std::vector<char>& turn) {
         const auto& c = net.clusters[static_cast<std::size_t>(ci)];
         if (!case_dir.empty()) return false; // (tests: each one on its own, to look at all of them)
+        if (c.mid || (static_cast<std::size_t>(ci) < axes.size() && !axes[static_cast<std::size_t>(ci)].empty())) return false; // (its lights are its own)
         if (c.joint || c.round || c.mini || c.nodes.size() != 1 || c.edges.size() < 2 || std::fabs(c.lift) > 0.05) return false;
         if (!mapped_islands(ci).empty()) return false; // (they are its own)
         for (const int ei : c.edges) {
@@ -240,6 +241,7 @@ editor::JunctionResult Gen::as_member(const Group& g, const Share& s) const {
     r.arms = g.r.arms;
     r.paths = g.r.paths;
     r.signals = g.r.signals;
+    r.looks = g.r.looks;
     const double co = std::cos(s.rot), si = std::sin(s.rot);
     const float turn = static_cast<float>(-s.rot * 180.0 / kPi); // (headings go clockwise)
     const auto put = [&](float& x, float& y, bool move) {
@@ -275,5 +277,6 @@ editor::JunctionResult Gen::as_member(const Group& g, const Share& s) const {
         p.z += static_cast<float>(s.dz);
         p.heading_deg += turn;
     }
+    for (auto& l : r.looks) put(l.x, l.y, true), l.z += static_cast<float>(s.dz), l.heading_deg += turn;
     return r;
 }

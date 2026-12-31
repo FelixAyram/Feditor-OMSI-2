@@ -12,7 +12,7 @@ struct HofCount {
     int termini = 0, stops = 0, routes = 0;
 };
 
-// Every text as in the file: Windows-1252 (hof_utf8 / hof_ansi for the screen).
+// Every text in UTF-8, whatever the file was written in.
 struct HofTerminus {
     int code = 0;
     bool all_exit = false;         // nobody gets on (a service trip)
@@ -39,8 +39,6 @@ struct Hof {
     std::vector<HofTrip> trips;
     [[nodiscard]] HofCount count() const { return {static_cast<int>(termini.size()), static_cast<int>(stops.size()), static_cast<int>(trips.size())}; }
 };
-[[nodiscard]] std::string hof_utf8(const std::string& ansi);
-[[nodiscard]] std::string hof_ansi(const std::string& utf8);
 
 bool read_hof(const std::filesystem::path& file, Hof& out);
 // What would not work in the game (translated texts, UTF-8); empty: all good

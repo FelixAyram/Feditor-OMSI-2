@@ -2795,6 +2795,7 @@
             mesh_mark_saved();
             o3d::invalidate_mapped_cache(path);
             o3d::prepared_vertex_cache().erase(path);
+            sco::forget_sco_faces();
             {
                 // the GPU copies other instances clone from: built again from the new file
                 const auto pk = o3d_path_key(path);

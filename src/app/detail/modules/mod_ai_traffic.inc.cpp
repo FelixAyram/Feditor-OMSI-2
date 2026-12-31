@@ -73,18 +73,54 @@
         };
         std::vector<FreeTex> free_tex;
         std::vector<std::string> parts; // the .bus / .ovh files of its sections, once each
-        // Seen from the player's bus it moves on between two ticks of the traffic (see ai_move_on): its meshes as the
-        // tick left them (_44 = 0: none), of which moment of the traffic's clock, its body's place and speed
-        std::vector<XMFLOAT4X4> base;
-        double base_at = 0.0, at = -1.0;
-        float px = 0.f, py = 0.f, pz = 0.f, vx = 0.f, vy = 0.f, vz = 0.f;
-        float ox = 0.f, oy = 0.f, oz = 0.f; // how far on it is drawn
-        bool base_new = false, has_v = false;
-        // where it was last drawn and when: a new place that is not quite there is slid to, not jumped to
-        float bx = 0.f, by = 0.f, bz = 0.f, sx = 0.f, sy = 0.f, sz = 0.f, ex = 0.f, ey = 0.f, ez = 0.f;
-        double st = -1.0;
+        // It is drawn between two steps of the traffic, not as the last one left it (traffic_smooth.rs keeps where its parts
+        // stood; see ai_move_on): its meshes in the frame of their part as they were worked out last (_44 = 0: none),
+        // those that move by themselves (`turns`: wheels, doors) on their way there from where they were drawn (`from`)
+        std::vector<XMFLOAT4X4> base, from;
+        std::vector<char> turns;
+        bool any_turn = false;
+        double from_t = 0.0, base_at = 0.0;
+        float blend = 1.f;
+        std::vector<XMFLOAT4X4> stood, drawn; // its body and coaches as the last step left them, and as they are drawn
+        double at = -1.0;                     // that step's moment on the traffic's clock
+        float px = 0.f, py = 0.f, pz = 0.f;   // where its body stood then
+        float ox = 0.f, oy = 0.f, oz = 0.f;   // how far from there it is drawn
+        bool base_new = false;
+        double shown_t = -1.0;                // the traffic's clock in the last picture it was put in its place for
+        // its coaches: x, y, z and the way each points (x, y), 5 a coach; and per mesh the part it is of (0 in front)
+        std::vector<float> tail;
+        std::vector<int> part_of;
     };
     std::unordered_map<std::uint64_t, AiTrafficCar> ai_traffic_cars;
+    // Where every vehicle stood after the last steps of the traffic, and where it is in this picture. Main thread only.
+    struct AiSmooth {
+        OoSmooth* s = nullptr;
+        AiSmooth() = default;
+        AiSmooth(const AiSmooth&) = delete;
+        AiSmooth& operator=(const AiSmooth&) = delete;
+        ~AiSmooth() { oo_smooth_destroy(s); }
+        OoSmooth* get() { return s ? s : (s = oo_smooth_create()); }
+    } ai_smooth;
+    double ai_play_t = 0.0; // the moment of the traffic's clock this picture shows
+    constexpr int kAiParts = 33;
+    // Something that is with car `c` as the last step left it (a rider, a lamp), taken along to where the car is drawn.
+    static const auto ai_car_carry = [](const AiTrafficCar& c, XMFLOAT4X4& m) {
+        if (c.drawn.empty() || c.drawn.size() != c.stood.size()) return;
+        std::size_t part = 0;
+        float best = 1e30f;
+        for (std::size_t k = 0; k < c.stood.size(); ++k) {
+            const float dx = m._41 - c.stood[k]._41, dy = m._42 - c.stood[k]._42, dz = m._43 - c.stood[k]._43;
+            if (const float d = dx * dx + dy * dy + dz * dz; d < best) best = d, part = k;
+        }
+        const XMMATRIX to = XMMatrixInverse(nullptr, XMLoadFloat4x4(&c.stood[part])) * XMLoadFloat4x4(&c.drawn[part]);
+        XMStoreFloat4x4(&m, XMLoadFloat4x4(&m) * to);
+    };
+    // A mesh of its own movement `k` (0..1) of the way from `a` to `b`: a wheel turns about its hub (traffic_smooth.rs).
+    static const auto ai_mesh_between = [](const XMFLOAT4X4& a, const XMFLOAT4X4& b, float k) -> XMMATRIX {
+        XMFLOAT4X4 m = b;
+        if (k < 1.f) oo_smooth_mesh(&a._11, &b._11, k, &m._11);
+        return XMLoadFloat4x4(&m);
+    };
     // What a step of the traffic leaves to be drawn, worked out on its thread as the last part of the step: here, mesh by
     // mesh, a handful of articulated buses took 7 to 17 ms of a picture. One is shown while the next one is filled.
     struct AiPose {
@@ -92,8 +128,10 @@
         std::int32_t meshes = 0;
         bool all = false; // every mesh is in (else only its body: out of the view cars take turns)
         float body[16]{};
-        std::vector<float> m;            // 16 a mesh
-        std::vector<std::uint8_t> shows; // what oo_traffic_car_mesh_world answers for it
+        std::vector<float> tail;         // of a train or an articulated bus: x, y, z, dx, dy of each section behind
+        std::vector<float> parts;        // its body and each section behind in the world, 16 each
+        std::vector<float> m;            // 16 a mesh, in the frame of its part
+        std::vector<std::uint8_t> shows; // what oo_traffic_car_mesh_local answers for it
     };
     struct AiPicture {
         std::vector<AiPose> cars;
@@ -107,15 +145,30 @@
         float x = 0.f, y = 0.f, z = 0.f, fx = 0.f, fy = 0.f, fz = 0.f;
         std::uint64_t follow = 0;
         std::uint32_t turn = 0;
-        // Cars further than `near_m` are worked out anew less and less often, down to every `every`th time (1: all of
-        // them always); in between they are carried on along their speed, see ai_move_on.
+        // The meshes (wheels, doors) of cars further than `near_m` are worked out anew less and less often, down to every
+        // `every`th time (1: all of them always); out of the view and further than `close` not at all. Where the cars are
+        // comes with every step all the same (traffic_smooth.rs, mesh_rate).
         float near_m = 100.f;
         std::uint32_t every = 1;
-        std::uint32_t rate(float away) const {
-            if (every <= 1u || away <= near_m) return 1u;
-            const float far_share = (std::min)((away - near_m) / (1.5f * near_m), 1.f);
-            return (std::min)(every, 2u + static_cast<std::uint32_t>(far_share * static_cast<float>(every - 1u)));
+        float close = 40.f;
+    };
+    // The nearest to (x, y, z) a vehicle comes with all its coaches, and whether any of it lies in the view: by the
+    // engine alone the rest of a train, seen from its middle, went on six times a second.
+    static const auto ai_near_of = [](const float* front, const std::vector<float>& tail, float x, float y, float z, float fx, float fy, float fz, bool& in_view) -> float {
+        float ax = front[0], ay = front[1], az = front[2], best = 1e9f;
+        in_view = false;
+        const auto look = [&](float px, float py, float pz) {
+            const float dx = px - x, dy = py - y, dz = pz - z, d = std::sqrt(dx * dx + dy * dy + dz * dz);
+            best = (std::min)(best, d);
+            in_view |= d <= 40.f || dx * fx + dy * fy + dz * fz >= 0.42f * d;
+        };
+        look(ax, ay, az);
+        for (std::size_t k = 0; k + 4 < tail.size(); k += 5) {
+            look(0.5f * (ax + tail[k]), 0.5f * (ay + tail[k + 1]), 0.5f * (az + tail[k + 2])); // (where two are coupled)
+            ax = tail[k], ay = tail[k + 1], az = tail[k + 2];
+            look(ax, ay, az);
         }
+        return best;
     };
     AiPicture ai_pictures[2];
     int ai_picture = 0;                      // the one shown
@@ -644,6 +697,7 @@
         ai_picture_due = false;
         for (auto& p : ai_pictures) p.n = p.lamps_n = 0;
         ai_pose_left.clear();
+        oo_smooth_clear(ai_smooth.get());
         ai_traffic_sent_fp.clear();
         ai_traffic_seen_fp.clear();
         ai_traffic_away.clear();
@@ -936,7 +990,7 @@
     // It goes over on the traffic's own thread, before its next step (18 ms of one picture here).
     // Lane ends that meet no other lane. A driver there runs out of road and is gone that moment, in plain view (Omsi.exe
     // does the same, but maps laid by hand leave gaps of a few metres everywhere: of 200 cars asked for 5 were on the
-    // road). A gap gets a short lane across it, a real dead end a turn into the lane that comes back.
+    // road). A gap gets a short lane across it; at a real dead end cars leave the map.
     struct AiTip {
         float x = 0.f, y = 0.f, z = 0.f, hx = 0.f, hy = 0.f; // the point and the way driven there
         std::int64_t ok = 0;
@@ -950,7 +1004,7 @@
     };
     std::vector<AiBridge> ai_bridges;
     std::int64_t ai_bridge_next = 3000000000ll;
-    int ai_bridge_gaps = 0, ai_bridge_turns = 0;
+    int ai_bridge_gaps = 0;
     double ai_bridge_t = 0.0;
     std::size_t ai_bridge_seen = 0;
     const auto ai_tips_add = [&](const OoLaneDesc& d, const float* p, std::int64_t ok) { // p: its points, in the way driven
@@ -977,7 +1031,7 @@
         ai_lane_ends.clear();
         ai_lane_starts.clear();
         ai_bridges.clear();
-        ai_bridge_gaps = ai_bridge_turns = 0;
+        ai_bridge_gaps = 0;
         ai_bridge_seen = 0;
     };
     // these roads / crossings were changed or deleted: their ends, and the bridges to and from them, go
@@ -1006,9 +1060,9 @@
         for (auto& e : ai_lane_ends) {
             if (e.looked == kDone || e.looked == have || std::hypot(e.x - x, e.y - y) > 520.f) continue;
             e.looked = have; // (what comes with the next tiles may be its way on)
-            const AiTip *gap = nullptr, *back = nullptr, *over = nullptr, *turn = nullptr;
-            float gap_s = 1e9f, back_s = 1e9f, over_s = 1e9f, turn_s = 1e9f;
-            bool joined = false, goes_on = false; // (goes_on: the road is there again further on)
+            const AiTip *gap = nullptr, *over = nullptr, *turn = nullptr;
+            float gap_s = 1e9f, over_s = 1e9f, turn_s = 1e9f;
+            bool joined = false;
             for (int gx = -2; gx <= 2 && !joined; ++gx)
                 for (int gy = -2; gy <= 2 && !joined; ++gy) {
                     const auto it = grid.find(key(e.x + gx * kC, e.y + gy * kC));
@@ -1026,14 +1080,11 @@
                             continue;
                         }
                         const float ahead = (dx * e.hx + dy * e.hy) / dist, into = (dx * s.hx + dy * s.hy) / dist;
-                        if (same > 0.3f && ahead > 0.5f && into > 0.5f) goes_on = true;
                         if (same > 0.4f && ahead > 0.35f && into > 0.35f && dist < 14.f) {
                             const float score = dist * (2.f - same) * (2.f - ahead);
                             if (score < gap_s) gap_s = score, gap = &s;
-                        } else if (same < -0.7f && dist > 2.f && dist < 14.f && std::fabs(ahead) * dist < 8.f && !s.d.no_cars && s.ok != e.ok) {
-                            // (never round into its own spline's other lane: where a street is cut off cars leave the map, as in Omsi.exe)
-                            if (dist < back_s) back_s = dist, back = &s;
                         }
+                        // (never round into the lane that comes back: where a street ends cars leave the map, as in Omsi.exe)
                         // A crossing whose streets are only laid up to it (hand-made maps: the asphalt runs through, the
                         // lanes stop at the lights): straight over it into the lane opposite, or round its near corner.
                         const float side = dx * e.hy - dy * e.hx; // m to the right
@@ -1051,9 +1102,8 @@
                 e.looked = kDone;
                 continue;
             }
-            if (goes_on) back = nullptr; // (no turning round in the middle of a road that goes on)
             const bool cross = !gap && (over || turn);
-            const AiTip* tos[2] = {gap ? gap : over ? over : turn ? turn : back, cross && over && turn ? turn : nullptr};
+            const AiTip* tos[2] = {gap ? gap : over ? over : turn, cross && over && turn ? turn : nullptr};
             for (const AiTip* to : tos) {
             if (!to) continue;
             e.looked = kDone;
@@ -1069,8 +1119,8 @@
             d.group_first = static_cast<std::int32_t>(ai_lanes_due.groups.size() / 2);
             d.width = (std::min)(d.width, e.d.width);
             d.n_points = 11;
-            if (!gap && to != over) d.speed_limit_kmh = to == turn ? 25.f : 15.f;
-            const float dist = std::hypot(to->x - e.x, to->y - e.y), pull = gap || cross ? dist * (to == turn ? 1.2f : 1.f) : dist * 2.2f;
+            if (!gap && to != over) d.speed_limit_kmh = 25.f;
+            const float dist = std::hypot(to->x - e.x, to->y - e.y), pull = dist * (to == turn ? 1.2f : 1.f);
             for (int k = 0; k <= 10; ++k) {
                 const float t = static_cast<float>(k) * 0.1f, t2 = t * t, t3 = t2 * t;
                 const float a = 2.f * t3 - 3.f * t2 + 1.f, b = t3 - 2.f * t2 + t, c = 3.f * t2 - 2.f * t3, g = t3 - t2;
@@ -1079,14 +1129,13 @@
             }
             ai_lanes_due.descs.push_back(d);
             ai_bridges.push_back({d.id, e.ok, to->ok, d.source});
-            ++(gap || cross ? ai_bridge_gaps : ai_bridge_turns);
+            ++ai_bridge_gaps;
             ++made;
             }
         }
         if (made == 0) return false;
         ai_lanes_due.owners += static_cast<std::size_t>(made);
-        log::info("ai traffic: " + std::to_string(made) + " open lane ends closed (" + std::to_string(ai_bridge_gaps) + " gaps and crossings, " +
-                  std::to_string(ai_bridge_turns) + " turns back in all)");
+        log::info("ai traffic: " + std::to_string(made) + " open lane ends closed (" + std::to_string(ai_bridge_gaps) + " gaps and crossings in all)");
         return true;
     };
     const auto ai_lanes_add = [](OoTraffic* const sim, const AiLanesDue& due, float x, float y) {
@@ -1121,6 +1170,7 @@
         ai_lanes_due = {};
     };
 #include "mod_two_wheels.inc.cpp"
+#include "mod_own_cars.inc.cpp"
     auto ai_traffic_feed = [&](float x, float y, std::size_t most = ~std::size_t{0}) -> bool {
         AiNet keep = std::move(ai_net);
         ai_build_quiet = true;
@@ -2418,8 +2468,13 @@
         }
     };
     auto ai_follow_frame = [&]() {
-        if (s_sign_shots > 0) ai_sign_shots();
-        if (!s_scene.empty()) return ai_scene_test();
+        // (with every picture; what only the traffic knows is asked while it is at rest, and kept in between)
+        const bool rest = ai_traffic != nullptr;
+        if (rest && s_sign_shots > 0) ai_sign_shots();
+        if (!s_scene.empty()) {
+            if (rest) ai_scene_test();
+            return;
+        }
         static const bool env_follow = std::getenv("OMSI_FOLLOW_SERVICE") != nullptr;
         auto& stv = panel.imgui_state();
         if (ai_follow_pick) {
@@ -2439,7 +2494,7 @@
             return;
         }
         const bool random_mode = (env_follow && !ai_follow_env_off) || stv.follow_ai_bus;
-        if (!ai_traffic || (!ai_follow_sticky && !random_mode)) {
+        if (!ai_sim || (!ai_follow_sticky && !random_mode)) {
             ai_follow_id = 0;
             ai_follow_sticky = false;
             ai_follow_release_cam();
@@ -2454,8 +2509,10 @@
             }
             return -1;
         };
-        int fi = ai_follow_id ? find_i(ai_follow_id) : -1;
-        if (fi < 0) {
+        static std::uint64_t s_of = 0; // the vehicle `doc` below is of
+        if (!rest && (ai_follow_id == 0 || s_of != ai_follow_id)) return;
+        int fi = rest && ai_follow_id ? find_i(ai_follow_id) : -1;
+        if (rest && fi < 0) {
             if (ai_follow_sticky && ai_resume.on && ai_resume.followed) return; // (back in a moment, where it was)
             if (ai_follow_sticky) {
                 log::info("ai traffic: followed vehicle " + std::to_string(ai_follow_id) + " gone");
@@ -2485,16 +2542,28 @@
                 }
         }
         float body16[16];
-        if (!oo_traffic_car_body(ai_traffic, fi, body16) && !oo_traffic_car_mesh_world(ai_traffic, fi, 0, body16)) return;
+        // (where it is drawn in this picture, not where the last step left it: the camera and the car as one)
+        if (const auto it = ai_traffic_cars.find(ai_follow_id); it != ai_traffic_cars.end() && !it->second.drawn.empty())
+            std::memcpy(body16, &it->second.drawn[0], sizeof(body16));
+        else if (!rest || (!oo_traffic_car_body(ai_traffic, fi, body16) && !oo_traffic_car_mesh_world(ai_traffic, fi, 0, body16)))
+            return;
         int mode = (omsi_bus && bus_drive_active) ? 0 : ai_follow_cam;
-        const omsi::bus::BusDocument* doc = nullptr;
+        static const omsi::bus::BusDocument* s_doc = nullptr; // (they are kept: ai_bus_docs)
+        if (rest) s_of = ai_follow_id;
+        static std::uint64_t s_doc_of = 0;                    // whose
+        if (!rest && mode != 0 && s_doc_of != ai_follow_id) return; // (its cameras: in a moment)
+        const omsi::bus::BusDocument* doc = rest ? nullptr : s_doc;
         if (mode != 0) {
             char part[1024]{};
             static bool s_doc_wait = false; // (seen from outside until its cameras are read, then from its own at once)
             bool reading = false;
-            if (oo_traffic_car_part_file(ai_traffic, fi, 0, part, sizeof(part))) doc = ai_bus_doc(part, reading);
-            if (reading || s_doc_wait) ai_follow_snap = true;
-            s_doc_wait = reading;
+            if (rest) {
+                if (oo_traffic_car_part_file(ai_traffic, fi, 0, part, sizeof(part))) doc = ai_bus_doc(part, reading);
+                s_doc = doc;
+                s_doc_of = ai_follow_id;
+                if (reading || s_doc_wait) ai_follow_snap = true;
+                s_doc_wait = reading;
+            }
             if (mode == 1 && (!doc || doc->driver_cameras.empty())) mode = 2;
             if (mode == 3 && (!doc || doc->passenger_cameras.empty())) mode = (doc && !doc->driver_cameras.empty()) ? 1 : 2;
         }
@@ -2929,7 +2998,7 @@
                     const bool waits = di == ai_pending_follow || di == ai_pending_drive;
                     ImGui::Text("%02d:%02d", dep_i / 60, dep_i % 60);
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(tr.terminus.empty() ? tr.name.c_str() : tr.terminus.c_str());
+                    ImGui::TextUnformatted(omsi::text::on_screen(tr.terminus.empty() ? tr.name : tr.terminus).c_str());
                     ImGui::TableNextColumn();
                     if (on_map) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("en el mapa"));
                     else if (waits) ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("cargando..."));
@@ -3297,7 +3366,7 @@
                            "trabajo para el procesador."));
         whole("##every", i18n::tr_lit("Actualización de los lejanos"), &l.every, 1, 12,
               l.every <= 1 ? i18n::tr_lit("siempre") : i18n::tr_lit("1 de cada %d veces"),
-              i18n::tr_lit("Cada cuánto se recalculan los autos más lejanos. En el medio siguen de largo con su velocidad, sin saltos."));
+              i18n::tr_lit("Cada cuánto se recalculan los autos más lejanos. Su lugar y su giro se siguen dibujando en cada cuadro; lo que se mira menos son las ruedas, las puertas y las luces."));
         if (l.sent) {
             ImGui::TextDisabled(i18n::tr_lit("Ahora: %d estacionados, %d en doble fila, %d estacionando, %d con sirena"), l.stat[0], l.stat[1],
                                 l.stat[2], l.stat[3]);
@@ -3308,6 +3377,7 @@
             if (l.calls >= 0.5f && l.stat[4] == 0)
                 ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s", i18n::tr_lit("No hay vehículos de emergencia instalados"));
         }
+        own_cars_options();
         ImGui::PopID();
         if (done) {
             std::ofstream f(ai_life_file(), std::ios::trunc);
@@ -3342,20 +3412,22 @@
             p.all = false;
             if (!oo_traffic_car(sim, i, &p.id, &p.meshes) || !oo_traffic_car_body(sim, i, p.body)) continue;
             ++out.n;
+            p.parts.resize(16 * kAiParts);
+            p.parts.resize(16 * static_cast<std::size_t>((std::max)(oo_traffic_car_parts(sim, i, p.parts.data(), kAiParts), 0)));
+            p.tail.clear();
+            for (std::size_t k = 16; k + 15 < p.parts.size(); k += 16)
+                p.tail.insert(p.tail.end(), {p.parts[k + 12], p.parts[k + 13], p.parts[k + 14], p.parts[k + 4], p.parts[k + 5]});
             if (p.meshes <= 0) continue;
             if (p.id != v.follow) {
-                // (out of the view - more than ~65 degrees off it and 40 m away: every 6th time, each car on its own beat)
-                const float dx = p.body[12] - v.x, dy = p.body[13] - v.y, dz = p.body[14] - v.z;
-                const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
-                const std::uint32_t turn = v.turn + static_cast<std::uint32_t>(p.id);
-                if (dl > 40.f && dx * v.fx + dy * v.fy + dz * v.fz < 0.42f * dl && turn % 6u != 0u) continue;
-                if (turn % v.rate(dl) != 0u) continue;
+                bool in_view = false;
+                const float dl = ai_near_of(p.body + 12, p.tail, v.x, v.y, v.z, v.fx, v.fy, v.fz, in_view);
+                if (!oo_traffic_meshes_due(sim, p.id, v.turn, dl, v.near_m, v.every, in_view ? 1 : 0, dl < v.close ? 1 : 0)) continue;
             }
             const auto count = static_cast<std::size_t>(p.meshes);
             p.m.resize(count * 16u);
             p.shows.resize(count);
             for (std::size_t k = 0; k < count; ++k)
-                p.shows[k] = static_cast<std::uint8_t>(oo_traffic_car_mesh_world(sim, i, static_cast<std::int32_t>(k), &p.m[k * 16u]));
+                p.shows[k] = static_cast<std::uint8_t>(oo_traffic_car_mesh_local(sim, i, static_cast<std::int32_t>(k), &p.m[k * 16u]));
             p.all = true;
         }
         // its lit lamps: the near ones each time; the far ones, a pixel or two of movement, every other time
@@ -3437,138 +3509,153 @@
             s_owed_dt = (std::min)(s_owed_dt + dt, 0.25f);
             s_clock += s_owed_dt - was;
         }
-        // At the wheel of the player's bus: the picture (and the bus) moves every frame, the traffic ticks 40 to 60 times
-        // a second and its result comes a frame later. Drawn as the tick left them, the cars around jerked back and
-        // forth by up to 20 cm against the bus; every car is drawn where it is by now, along its speed.
-        // (and seen from a free camera the same: cars far away are worked out only now and then)
-        const bool ai_carry = ai_follow_id == 0 && (omsi_bus != nullptr || ai_selected_id == 0);
+        // The pictures come faster than the steps, and what a step works out comes a picture or two later. Every vehicle is
+        // drawn where it was a moment ago (40 ms or so), between two steps: place and turn, each coach by itself. (It
+        // used to be drawn on along its speed instead: in a bend its turn stood still for up to six steps and then
+        // jumped, braking it slid on and back, and the vehicle followed by the camera, and all others with it, moved with
+        // the steps alone.)
+        const float mirrors = omsi_bus && bus_drive_active ? 150.f : 40.f; // (at the wheel one sees what is behind, too)
         const auto ai_move_on = [&]() {
-            if (!ai_carry) return;
+            static double s_last = 0.0;
+            const double play = ai_play_t = oo_smooth_step(ai_smooth.get(), s_clock, (std::max)(0.0, s_clock - s_last));
+            s_last = s_clock;
             float mx = 0.f, my = 0.f, mz = 0.f;
             camera.eye_position(mx, my, mz);
             float lx = camera.target_x - mx, ly = camera.target_y - my, lz = camera.target_z - mz;
             if (const float l = std::sqrt(lx * lx + ly * ly + lz * lz); l > 1e-5f) lx /= l, ly /= l, lz /= l;
+            XMFLOAT4X4 now[kAiParts];
             for (auto& [id, car] : ai_traffic_cars) {
                 if (car.base.empty()) continue;
-                float ox = 0.f, oy = 0.f, oz = 0.f;
-                const float dx = car.px - mx, dy = car.py - my, dz = car.pz - mz;
-                // (out of the view and 40 m away only as its pictures come: nobody sees it in between)
-                if (const float dl = std::sqrt(dx * dx + dy * dy + dz * dz);
-                    !car.base_new && dl > 40.f && dx * lx + dy * ly + dz * lz < 0.42f * dl) continue;
-                const float away2 = dx * dx + dy * dy;
-                if (car.has_v && away2 < 2000.f * 2000.f) {
-                    const float lag = static_cast<float>((std::clamp)(s_clock - car.base_at, 0.0, 0.3));
-                    ox = car.vx * lag;
-                    oy = car.vy * lag;
-                    oz = car.vz * lag;
-                }
-                // What the new place is off from where it would have been drawn on to goes away over a tenth of a second.
-                // Not when it has been put somewhere else, nor after a while nobody saw it.
-                const double drawn_dt = s_clock - car.st;
-                if (car.base_new) {
-                    car.ex = car.ey = car.ez = 0.f;
-                    if (car.st >= 0.0 && drawn_dt >= 0.0 && drawn_dt < 0.4) {
-                        const float d = static_cast<float>(drawn_dt);
-                        const float gx = car.sx + car.vx * d - car.bx - ox, gy = car.sy + car.vy * d - car.by - oy,
-                                    gz = car.sz + car.vz * d - car.bz - oz;
-                        if (gx * gx + gy * gy + gz * gz < 2.5f * 2.5f) car.ex = gx, car.ey = gy, car.ez = gz;
+                // (out of the view and well away only as its pictures come: nobody sees it in between, and coming back
+                //  into the view it is put where it is by then, its places are kept all along)
+                const float at[3] = {car.px, car.py, car.pz};
+                bool in_view = false;
+                const float dl = ai_near_of(at, car.tail, mx, my, mz, lx, ly, lz, in_view);
+                if (!car.base_new && !in_view && dl > mirrors && id != ai_follow_id) {
+                    // (its meshes still stand where it was last seen: turned that way, one would find it there)
+                    bool left_there = false;
+                    for (const XMFLOAT4X4& q : car.drawn) {
+                        const float dx = q._41 - mx, dy = q._42 - my, dz = q._43 - mz, d = std::sqrt(dx * dx + dy * dy + dz * dz);
+                        left_there |= d <= 40.f || dx * lx + dy * ly + dz * lz >= 0.42f * d;
                     }
+                    if (!left_there) continue;
                 }
-                if (car.ex != 0.f || car.ey != 0.f || car.ez != 0.f) {
-                    const float keep = std::exp(-static_cast<float>((std::clamp)(drawn_dt, 0.0, 1.0)) / 0.1f);
-                    car.ex *= keep, car.ey *= keep, car.ez *= keep;
-                    if (std::fabs(car.ex) + std::fabs(car.ey) + std::fabs(car.ez) < 0.002f) car.ex = car.ey = car.ez = 0.f;
-                    ox += car.ex, oy += car.ey, oz += car.ez;
-                }
-                car.sx = car.bx + ox, car.sy = car.by + oy, car.sz = car.bz + oz;
-                car.st = s_clock;
+                const int n = oo_smooth_pose(ai_smooth.get(), id, &now[0]._11, kAiParts);
+                if (n <= 0) continue;
+                car.shown_t = s_clock;
+                const float span = static_cast<float>(car.base_at - car.from_t);
+                const float blend = !car.any_turn || span <= 1e-4f ? 1.f : (std::clamp)(static_cast<float>(play - car.from_t) / span, 0.f, 1.f);
                 // (a third of a pixel nobody sees: far away it takes more of a step to be worth moving every mesh)
-                const float least = 0.002f + 0.00015f * std::sqrt(away2);
-                if (!car.base_new && std::fabs(ox - car.ox) + std::fabs(oy - car.oy) + std::fabs(oz - car.oz) < least) continue;
+                const float least = 0.002f + 0.00015f * dl;
+                bool moved = car.base_new || blend != car.blend || car.drawn.size() != static_cast<std::size_t>(n);
+                for (int k = 0; k < n && !moved; ++k) {
+                    const XMFLOAT4X4 &a = car.drawn[static_cast<std::size_t>(k)], &b = now[k];
+                    moved = std::fabs(a._41 - b._41) + std::fabs(a._42 - b._42) + std::fabs(a._43 - b._43) >= least ||
+                            // (its ends, 6 m from the middle)
+                            6.f * (std::fabs(a._21 - b._21) + std::fabs(a._22 - b._22) + std::fabs(a._23 - b._23) + std::fabs(a._13 - b._13)) >= least;
+                }
+                if (!moved) continue;
                 car.base_new = false;
-                car.ox = ox;
-                car.oy = oy;
-                car.oz = oz;
+                car.blend = blend;
+                car.drawn.assign(now, now + n);
+                car.ox = now[0]._41 - car.px, car.oy = now[0]._42 - car.py, car.oz = now[0]._43 - car.pz;
+                XMMATRIX parts[kAiParts];
+                for (int k = 0; k < n; ++k) parts[k] = XMLoadFloat4x4(&now[k]);
                 for (std::size_t k = 0; k < car.base.size() && k < car.chunks.size(); ++k) {
                     if (car.base[k]._44 == 0.f || car.chunks[k] == kNoChunk) continue;
-                    XMFLOAT4X4 m = car.base[k];
-                    m._14 += ox;
-                    m._24 += oy;
-                    m._34 += oz;
+                    const int part = k < car.part_of.size() && car.part_of[k] < n ? (std::max)(car.part_of[k], 0) : 0;
+                    const XMMATRIX own = car.turns[k] ? ai_mesh_between(car.from[k], car.base[k], blend) : XMLoadFloat4x4(&car.base[k]);
+                    XMFLOAT4X4 m;
+                    XMStoreFloat4x4(&m, XMMatrixTranspose(own * parts[part]));
                     renderer.set_chunk_world_matrix(car.chunks[k], &m._11);
                 }
             }
-            // (diagnostics, FEDITOR_AI_SMOOTH: how far each picture's step of a car near by is from an even one, drawn on
-            //  along its speed and as the ticks alone would leave it)
+            // (diagnostics, FEDITOR_AI_SMOOTH: how far each picture's step of a car near by is from the one before it, and
+            //  how much its turn is; as drawn, and as the steps alone would leave it)
             static const bool s_smooth_log = std::getenv("FEDITOR_AI_SMOOTH") != nullptr;
             if (s_smooth_log) {
                 static std::uint64_t s_id = 0;
-                static double s_last = 0.0, s_sum[2]{}, s_max[2]{};
-                static float s_was[2][2]{};
-                static int s_n = 0;
-                auto it = ai_traffic_cars.find(s_id);
+                static double s_was_t = 0.0, s_sum[2]{}, s_max[2]{}, s_turn[2]{};
+                static float s_was[2][3]{}, s_v[2][3]{};
+                static int s_n = 0, s_seen = 0;
                 const auto good = [&](const AiTrafficCar& c) {
-                    const float dx = c.px - mx, dy = c.py - my;
-                    return !c.base.empty() && c.base[0]._44 != 0.f && c.has_v && c.vx * c.vx + c.vy * c.vy > 9.f && dx * dx + dy * dy < 90.f * 90.f;
+                    // (out of the view it is not put in its place: coming back it goes there at once, which is no jerk)
+                    return !c.drawn.empty() && !c.stood.empty() && c.shown_t == s_clock && std::hypot(c.px - mx, c.py - my) < 90.f;
                 };
-                const bool same = it != ai_traffic_cars.end() && good(it->second);
-                if (!same) {
-                    s_id = 0;
-                    for (auto i = ai_traffic_cars.begin(); i != ai_traffic_cars.end(); ++i)
-                        if (good(i->second)) {
-                            s_id = i->first;
-                            it = i;
-                            break;
-                        }
-                }
-                if (s_id != 0) {
-                    const auto& c = it->second;
-                    const float at[2][2] = {{c.base[0]._14 + c.ox, c.base[0]._24 + c.oy}, {c.base[0]._14, c.base[0]._24}};
-                    const float step = static_cast<float>(s_clock - s_last);
-                    for (int k = 0; k < 2; ++k) {
-                        if (same) {
-                            const double e = std::hypot(at[k][0] - s_was[k][0] - c.vx * step, at[k][1] - s_was[k][1] - c.vy * step);
-                            s_sum[k] += e;
-                            s_max[k] = (std::max)(s_max[k], e);
-                        }
-                        s_was[k][0] = at[k][0];
-                        s_was[k][1] = at[k][1];
-                    }
-                    if (same && ++s_n >= 300) {
-                        char line[200];
-                        std::snprintf(line, sizeof(line), "AI_SMOOTH uneven cm per picture: shown avg %.2f max %.1f, ticks alone avg %.2f max %.1f",
-                                      100.0 * s_sum[0] / s_n, 100.0 * s_max[0], 100.0 * s_sum[1] / s_n, 100.0 * s_max[1]);
+                auto it = ai_traffic_cars.find(s_id);
+                if (it == ai_traffic_cars.end() || !good(it->second) || s_n >= 300) {
+                    if (s_n >= 300) {
+                        char line[240];
+                        std::snprintf(line, sizeof(line),
+                                      "AI_SMOOTH uneven per picture: drawn avg %.2f max %.1f cm, turn max %.2f deg; steps alone avg %.2f max %.1f cm, turn max %.2f deg",
+                                      100.0 * s_sum[0] / s_n, 100.0 * s_max[0], s_turn[0], 100.0 * s_sum[1] / s_n, 100.0 * s_max[1], s_turn[1]);
                         omsi::log::info(line);
                         s_n = 0;
-                        for (int k = 0; k < 2; ++k) s_sum[k] = s_max[k] = 0.0;
+                        for (int k = 0; k < 2; ++k) s_sum[k] = s_max[k] = s_turn[k] = 0.0;
                     }
+                    s_id = 0;
+                    s_seen = 0;
+                    for (auto i = ai_traffic_cars.begin(); i != ai_traffic_cars.end() && s_id == 0; ++i) // (one that is on the move)
+                        if (good(i->second) && std::hypot(i->second.ox, i->second.oy) > 0.1f) s_id = i->first, it = i;
                 }
-                s_last = s_clock;
+                const float step = static_cast<float>(s_clock - s_was_t);
+                s_was_t = s_clock;
+                if (s_id != 0 && step > 1e-4f) {
+                    const auto& c = it->second;
+                    const XMFLOAT4X4* const at[2] = {&c.drawn[0], &c.stood[0]};
+                    ++s_seen;
+                    for (int k = 0; k < 2; ++k) {
+                        const float p[3] = {at[k]->_41, at[k]->_42, std::atan2(at[k]->_21, at[k]->_22) * 57.29578f};
+                        float v[3];
+                        for (int a = 0; a < 3; ++a) v[a] = p[a] - s_was[k][a];
+                        v[2] = std::remainder(v[2], 360.f);
+                        for (int a = 0; a < 3; ++a) v[a] /= step;
+                        if (s_seen > 2) {
+                            const double e = std::hypot(v[0] - s_v[k][0], v[1] - s_v[k][1]) * step;
+                            s_sum[k] += e;
+                            s_max[k] = (std::max)(s_max[k], e);
+                            s_turn[k] = (std::max)(s_turn[k], static_cast<double>(std::fabs(v[2] - s_v[k][2]) * step));
+                        }
+                        for (int a = 0; a < 3; ++a) s_was[k][a] = p[a], s_v[k][a] = v[a];
+                    }
+                    if (s_seen > 2) ++s_n;
+                }
             }
             // The lamps go with their car as it is drawn - not along its speed on their own: slid into its place, or worked
             // out less often, it was somewhere else and its lights ran ahead of it in jumps.
             const std::size_t lamps = (std::min)({ai_lamps_n, ai_lamps_car.size(), ai_lamps_body.size() / 3, ai_lamps_base.size() / 10});
             for (std::size_t i = 0; i < lamps; ++i) {
                 const auto it = ai_traffic_cars.find(ai_lamps_car[i]);
-                if (it == ai_traffic_cars.end() || it->second.base.empty() || it->second.st < 0.0) continue;
+                if (it == ai_traffic_cars.end() || it->second.drawn.empty()) continue;
                 const auto& car = it->second;
-                const float at[3] = {car.bx + car.ox, car.by + car.oy, car.bz + car.oz};
-                float d[3], far2 = 0.f;
-                for (int a = 0; a < 3; ++a) d[a] = at[a] - ai_lamps_body[i * 3 + a], far2 += d[a] * d[a];
-                if (far2 > 30.f * 30.f) continue; // (put somewhere else: its next picture has both)
-                for (int a = 0; a < 3; ++a) ai_lamps[i * 10 + a] = ai_lamps_base[i * 10 + a] + d[a];
+                // (the far ones are of the step before: first to where the car stood after the last one)
+                float d[3] = {car.px - ai_lamps_body[i * 3], car.py - ai_lamps_body[i * 3 + 1], car.pz - ai_lamps_body[i * 3 + 2]};
+                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 30.f * 30.f) continue; // (put somewhere else: its next picture has both)
+                XMFLOAT4X4 m;
+                XMStoreFloat4x4(&m, XMMatrixTranslation(ai_lamps_base[i * 10] + d[0], ai_lamps_base[i * 10 + 1] + d[1], ai_lamps_base[i * 10 + 2] + d[2]));
+                ai_car_carry(car, m);
+                ai_lamps[i * 10] = m._41, ai_lamps[i * 10 + 1] = m._42, ai_lamps[i * 10 + 2] = m._43;
             }
         };
         // one car's meshes where its picture has them
         const auto pose_put = [&](AiTrafficCar& car, const AiPose& p) {
-            if (ai_carry) {
-                car.base.assign(car.chunks.size(), XMFLOAT4X4{});
-                car.base_at = s_shown;
-                car.base_new = true;
-                car.bx = p.body[12], car.by = p.body[13], car.bz = p.body[14];
-            } else if (!car.base.empty()) {
-                car.base.clear();
+            const std::size_t all = car.chunks.size();
+            // (what moves by itself goes on from where it is drawn; after a longer while it is just there)
+            const bool on = car.base.size() == all && s_shown - car.base_at < 0.06;
+            std::vector<XMFLOAT4X4> was;
+            if (on) {
+                was = car.base;
+                for (std::size_t k = 0; k < all; ++k)
+                    if (car.turns[k]) XMStoreFloat4x4(&was[k], ai_mesh_between(car.from[k], car.base[k], car.blend));
             }
+            car.base.assign(all, XMFLOAT4X4{});
+            car.turns.assign(all, 0);
+            car.from = std::move(was);
+            car.any_turn = false;
+            car.blend = 0.f;
+            car.from_t = ai_play_t;
+            car.base_at = (std::max)(s_shown, ai_play_t + 0.01);
+            car.base_new = true;
             // [viewpoint] by the view: the car followed from its cab or saloon (follow views driver / passenger)
             // is seen from inside (bit 2); every other AI car - and the followed one from behind or outside - as
             // OMSI shows AI vehicles (bit 4: simplified saloons, no cab gauges)
@@ -3583,12 +3670,14 @@
                     renderer.set_chunk_visible(ch, false);
                     continue;
                 }
-                XMFLOAT4X4 m{};
+                XMFLOAT4X4& m = car.base[k];
                 std::memcpy(&m, &p.m[k * 16u], sizeof(m));
-                if (ai_carry)
-                    XMStoreFloat4x4(&car.base[k], XMMatrixTranspose(XMLoadFloat4x4(&m)));
-                else
-                    renderer.set_chunk_world_matrix(ch, store_world_transposed(XMLoadFloat4x4(&m)).data());
+                if (on && car.from[k]._44 != 0.f) {
+                    const float *a = &m._11, *b = &car.from[k]._11;
+                    float off = 0.f;
+                    for (int q = 0; q < 16; ++q) off = (std::max)(off, std::fabs(a[q] - b[q]));
+                    if (off > 1e-4f) car.turns[k] = 1, car.any_turn = true;
+                }
                 renderer.set_chunk_visible(ch, true);
             }
         };
@@ -3610,13 +3699,13 @@
         if (s_owed_dt < 0.0155f) {
             pose_rest();
             ai_move_on();
+            ai_follow_frame();
             return;
         }
-        // (a car followed or selected moves in step with the picture as far as that goes: a tick is waited for, a
-        //  millisecond)
-        if (!ai_tick.settled(ai_follow_id != 0 || ai_selected_id != 0 ? 1.0 : 0.0)) {
+        if (!ai_tick.settled()) {
             pose_rest();
             ai_move_on();
+            ai_follow_frame();
             return;
         }
         if (ai_picture_due) { // (what the step has left to be drawn)
@@ -3642,6 +3731,7 @@
             }
         }
         s_shown = s_covers;
+        oo_smooth_arrived(ai_smooth.get(), s_clock, s_shown);
         s_covers = s_clock;
         dt = s_owed_dt;
         s_owed_dt = 0.f;
@@ -3819,6 +3909,7 @@
             glfwGetFramebufferSize(window, &fbw, &fbh);
             oo_traffic_set_view(ai_traffic, camera.target_x - ex, camera.target_y - ey, camera.target_z - ez, 45.f,
                                 fbh > 0 ? static_cast<float>(fbw) / static_cast<float>(fbh) : 1.78f);
+            oo_traffic_set_screen(ai_traffic, static_cast<float>(fbh));
         }
         // (on its own thread with a bus of yours too: it takes the bus's outline above and does not touch it again. Here
         //  it held the picture up for 2 ms, in the worst frames for 13)
@@ -3879,35 +3970,13 @@
             const std::size_t pose_i = pose_of(id, i);
             if (pose_i >= pic.n) continue; // (just put there: with the next step)
             const AiPose& pose = pic.cars[pose_i];
-            if (const float* const b16 = pose.body; ai_carry) {
-                const double since = s_shown - car.at;
-                if (car.at >= 0.0 && since > 0.004 && since < 0.3) {
-                    const float inv = static_cast<float>(1.0 / since);
-                    const float nx = (b16[12] - car.px) * inv, ny = (b16[13] - car.py) * inv, nz = (b16[14] - car.pz) * inv;
-                    if (nx * nx + ny * ny + nz * nz > 55.f * 55.f) {
-                        car.vx = car.vy = car.vz = 0.f; // (put somewhere else)
-                        car.has_v = false;
-                    } else if (!car.has_v) {
-                        car.vx = nx;
-                        car.vy = ny;
-                        car.vz = 0.f;
-                        car.has_v = true;
-                    } else {
-                        // (the springs' bobbing is not carried on: only the slope of the road)
-                        car.vx += (nx - car.vx) * 0.6f;
-                        car.vy += (ny - car.vy) * 0.6f;
-                        car.vz += (nz - car.vz) * 0.1f;
-                    }
-                } else if (since >= 0.3) {
-                    car.vx = car.vy = car.vz = 0.f;
-                    car.has_v = false;
-                }
-                if (since > 0.004) {
-                    car.at = s_shown;
-                    car.px = b16[12];
-                    car.py = b16[13];
-                    car.pz = b16[14];
-                }
+            if (const std::size_t parts = pose.parts.size() / 16; parts > 0 && s_shown > car.at) {
+                car.at = s_shown;
+                car.px = pose.body[12], car.py = pose.body[13], car.pz = pose.body[14];
+                car.tail = pose.tail;
+                car.stood.resize(parts);
+                std::memcpy(car.stood.data(), pose.parts.data(), parts * sizeof(XMFLOAT4X4));
+                oo_smooth_push(ai_smooth.get(), s_shown, id, pose.parts.data(), static_cast<std::int32_t>(parts));
             }
             if ((car.chunks.empty() || car.dress_k >= 0) && mc > 0) {
                 if (dressed_one && id != ai_picked_id) continue; // (the picked bus not behind every car of its new place)
@@ -3932,6 +4001,8 @@
                     car.chunks.assign(static_cast<std::size_t>(mc), kNoChunk);
                     car.changes.assign(static_cast<std::size_t>(mc), nullptr);
                     car.mc_state.assign(static_cast<std::size_t>(mc), {});
+                    car.part_of.assign(static_cast<std::size_t>(mc), 0);
+                    for (int k = 0; k < mc; ++k) car.part_of[static_cast<std::size_t>(k)] = (std::max)(0, oo_traffic_car_mesh_part(ai_traffic, i, k));
                     car.dress_k = 0;
                 }
                 auto& used = car.dress_used;
@@ -3987,7 +4058,10 @@
                                       std::to_string(pr.by_file.size()) + " files in its model)");
                         continue;
                     }
-                    std::size_t& taken = used[ai_traffic_lower(part)][file];
+                    // (by coach, not by its file alone: of a train's five equal coaches only the first had meshes, the
+                    //  others were gaps along the track)
+                    const int nth = static_cast<std::size_t>(k) < car.part_of.size() ? car.part_of[static_cast<std::size_t>(k)] : 0;
+                    std::size_t& taken = used[ai_traffic_lower(part) + '#' + std::to_string(nth)][file];
                     if (taken >= it->second.size()) continue;
                     const std::size_t src = it->second[taken++];
                     if (const auto cl = renderer.clone_chunk(src)) {
@@ -4121,6 +4195,10 @@
                 }
                 for (auto& e : car.texttex) {
                     if (!s_tt_up && e.job && e.job->done.load(std::memory_order_acquire)) {
+                        if (!e.job->img && !e.job->text.empty()) { // (its font was still being read: asked again)
+                            e.job.reset();
+                            continue;
+                        }
                         s_tt_up = true;
                         const auto& img = e.job->img;
                         const std::uint8_t clear[16]{};
@@ -4254,6 +4332,7 @@
             }
             for (const auto ch : it->second.chunks)
                 if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
+            oo_smooth_forget(ai_smooth.get(), it->first);
             it = ai_traffic_cars.erase(it);
         }
         if (now - ai_traffic_log_t > 10.0) {
@@ -4276,9 +4355,6 @@
                       std::to_string(cars_lit) + " cars with a lamp lit");
         }
         ai_lap(6);
-        // the camera on the followed vehicle after the tick and the pictures: run before them it stood on the last
-        // frame's pose while the car was drawn on this one's - a frame behind, by a different amount each frame
-        ai_follow_frame();
         // Test (OMSI_AI_TEST=1): the camera over the nearest junction with lights, day shots every 30 s with the
         // stuck cars in the log; then a car selected (shots before / after: nothing else may vanish), then a
         // timetable bus followed from its driver's seat; closes the editor at the end. Shots in shots/aitest_*.bmp
@@ -4422,6 +4498,8 @@
         ai_lamps_body.assign(pic.lamps_body.begin(), pic.lamps_body.begin() + static_cast<std::ptrdiff_t>(ai_lamps_n * 3));
         ai_lamps_base.assign(ai_lamps.begin(), ai_lamps.begin() + static_cast<std::ptrdiff_t>(ai_lamps_n * 10));
         ai_move_on();
+        // the camera on the followed vehicle after the cars are where this picture has them, with every picture
+        ai_follow_frame();
         if (OoTraffic* const sim = ai_traffic) {
             AiPutJob* const put = ai_put_job.on && !ai_put_job.done ? &ai_put_job : nullptr;
             std::atomic<double>* const worst = &ai_step_ms;
@@ -4430,7 +4508,7 @@
             AiPicture* const next = &ai_pictures[ai_picture ^ 1];
             const AiPicture* const last = &ai_pictures[ai_picture];
             const AiEye eye{ex, ey, ez, vfx, vfy, vfz, ai_follow_id, s_pose_frame,
-                            static_cast<float>(ai_life.near_m), ai_carry && !ai_old_way ? static_cast<std::uint32_t>(ai_life.every) : 1u};
+                            static_cast<float>(ai_life.near_m), ai_old_way ? 1u : static_cast<std::uint32_t>(ai_life.every), mirrors};
             ai_picture_due = true;
             const auto* const people = people_before && people_before() ? &people_step : nullptr;
             ai_tick.start([=] {

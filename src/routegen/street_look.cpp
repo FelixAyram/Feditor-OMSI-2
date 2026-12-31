@@ -60,6 +60,7 @@ constexpr Row kRows[] = {
     {"germany", {"placas_35", "kostka_mixta", "placas_35", "losas_hormigon", "ladrillo_vereda", "granito_paris"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_pl", "desague", "DE"},
     {"italy", {"asfalto_vereda", "porfido", "asfalto_vereda", "hormigon_vereda", "porfido", "piedra_it"}, {"sampietrini", "bloque_hormigon", "ladrillo_calle", "canto_rodado"}, "cordon_piedra", "tapa_it", "desague", "IT"},
     {"spain", {"nueve_panes", "nueve_panes", "panes_64", "hormigon_vereda", "ladrillo_vereda", "granito_paris"}, {"pave_paris", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_it", "desague", "ES"},
+    {"hongkong", {"kostka_behaton", "losas_hormigon", "panes_64", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_londres", "desague", "HK"},
     {"portugal", {"calcada", "calcada", "calcada", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"pave_paris", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_piedra", "tapa_it", "desague", "PT"},
 };
 const Row& row_of(const std::string& look) {
@@ -76,6 +77,9 @@ RoadPaint paint_of(const std::string& cc) {
         p.dash = 2, p.gap = 4, p.mid_dash = 4, p.mid_gap = 2, p.quiet_mid = 0, p.main_mid = 2, p.edge_rank = 3;
         p.kerb_yellow = one({"GB", "IE"}) ? 1 : 0;
         p.bus_near = "LANE", p.bus_far = "BUS", p.bus_yellow = false, p.bus_red = cc == "GB", p.bike_red = cc == "IE";
+    } else if (cc == "HK") { // (Britain's, as they were when it was theirs)
+        p.dash = 1, p.gap = 5, p.mid_dash = 4, p.mid_gap = 2, p.quiet_mid = 1, p.main_mid = 2, p.edge_rank = 3, p.kerb_yellow = 2;
+        p.bus_near = "LANE", p.bus_far = "BUS", p.bus_yellow = false, p.bus_red = false;
     } else if (one({"FR", "LU", "BE"})) {
         p.dash = 3, p.gap = 9, p.mid_dash = 3, p.mid_gap = 9, p.quiet_mid = 0, p.main_mid = 1, p.edge_rank = 3;
         p.bus_near = "BUS", p.bus_far = "", p.bus_yellow = false, p.bus_red = false, p.bike_red = cc == "BE";
@@ -166,7 +170,8 @@ std::shared_ptr<const TilePicture> StreetStyle::picture(const StreetTile& t, dou
 
 std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double lat, double lon, int source, const fs::path& omsi_root, const std::function<bool()>& stop) {
     const CityLook& l = look_of(cc, lat, lon);
-    const Row& r = row_of(l.id);
+    const bool hk = cc == "hk" || cc == "HK"; // (no look of its own: its buildings are another's)
+    const Row& r = row_of(hk ? "hongkong" : l.id);
     auto s = std::make_shared<StreetStyle>();
     s->look = l.id, s->cc = cc.size() == 2 ? cc : std::string(r.cc);
     for (char& c : s->cc) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
@@ -181,7 +186,7 @@ std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double la
         if (const StreetTile t = tile_of(l, "kostka_granitowa"); t.ok()) s->sett[0] = t;
     // what the look itself names goes before
     for (const auto& [name, t] : {std::pair{&l.road, &s->road[0]}, std::pair{&l.side, &s->side[0]}, std::pair{&l.cobble, &s->sett[0]}, std::pair{&l.kerb, &s->kerb}})
-        if (!name->empty())
+        if (!name->empty() && !hk)
             if (const StreetTile own = tile_of(l, *name); own.ok()) *t = own;
 
     int missing = 0, game = 0;

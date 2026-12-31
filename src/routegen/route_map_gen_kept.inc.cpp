@@ -232,7 +232,7 @@ void Gen::keep_fit(int ci, std::uint64_t key, const std::vector<map::SplineInst>
 // The streets as they are before any crossing is taken apart, and all that is asked of them.
 std::uint64_t Gen::net_key() const {
     Digest d;
-    d.num(kNetRules), d.num(left_hand), d.num(far_lights), d.num(british), d.num(net.edges.size()), d.num(net.clusters.size());
+    d.num(kNetRules), d.num(left_hand ? 2 : 0), /* (1 until 1.47: crossings of one-way streets as on the right) */ d.num(far_lights), d.num(british), d.num(net.edges.size()), d.num(net.clusters.size());
     for (const auto& e : net.edges) {
         d.num(e.a), d.num(e.b), d.num(e.oneway), d.num(e.inner), d.num(e.on_route), d.num(e.roundabout), d.num(e.way), d.num(e.layer);
         for (const auto n : e.osm) d.num(n);
@@ -245,7 +245,7 @@ std::uint64_t Gen::net_key() const {
     }
     for (const auto& c : net.clusters) {
         for (const auto n : c.nodes) d.num(n);
-        d.at(c.c), d.num(c.signals), d.num(c.joint), d.num(c.round), d.num(c.mini), d.num(std::llround(c.ring_r * 100));
+        d.at(c.c), d.num(c.signals), d.num(c.mid), d.num(c.joint), d.num(c.round), d.num(c.mini), d.num(std::llround(c.ring_r * 100));
     }
     for (const auto& r : routes) {
         d.num(r.nodes.size());

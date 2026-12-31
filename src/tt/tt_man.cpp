@@ -3,6 +3,8 @@
 #include "omsi/tt_loader.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/game_text.hpp"
+#include "omsi/utf8_win32.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -203,7 +205,7 @@ TimeTableMan::DiskResult TimeTableMan::read_disk(const std::filesystem::path& ma
         else {
             for (const auto& e : std::filesystem::directory_iterator(map_root, ec)) {
                 if (ec || !e.is_directory()) continue;
-                if (ieq(e.path().filename().string(), "TTData")) { r.data.root = e.path(); r.dir_found = true; break; }
+                if (ieq(omsi::path_text(e.path().filename()), "TTData")) { r.data.root = e.path(); r.dir_found = true; break; }
             }
         }
     }
@@ -251,7 +253,7 @@ bool TimeTableMan::adopt(DiskResult&& r) {
                     " busstops=" + std::to_string(data.busstops.size()) +
                     " stnlinks=" + std::to_string(data.stn_links.size()) +
                     " lines=" + std::to_string(data.lines.size()) +
-                    " root=" + data.root.string());
+                    " root=" + omsi::path_text(data.root));
     return r.ok;
 }
 
@@ -282,12 +284,13 @@ bool TimeTableMan::save() {
 
 // ── Tracks ──────────────────────────────────────────────────────────────────
 
-int TimeTableMan::add_track(const std::string& name_stem, int copy_from) {
+int TimeTableMan::add_track(const std::string& typed, int copy_from) {
+    const std::string name_stem = omsi::text::game_name(typed); // (with the letters the game can read)
     if (!valid_file_name(name_stem)) return -1;
     if (find_track_by_name(name_stem) >= 0) return -1;
     Track tr;
     tr.name = name_stem;
-    tr.path = data.root / (name_stem + ".ttr");
+    tr.path = data.root / ttdata_file(name_stem, ".ttr");
     if (copy_from >= 0 && copy_from < static_cast<int>(data.tracks.size())) {
         tr.entries = data.tracks[static_cast<std::size_t>(copy_from)].entries;
         tr.total_length = data.tracks[static_cast<std::size_t>(copy_from)].total_length;
@@ -629,12 +632,13 @@ int TimeTableMan::search_next_erroneous_stnlink(int start_after) const {
 
 // ── Lines / tours ───────────────────────────────────────────────────────────
 
-int TimeTableMan::add_line(const std::string& name_stem) {
+int TimeTableMan::add_line(const std::string& typed) {
+    const std::string name_stem = omsi::text::game_name(typed);
     if (!valid_file_name(name_stem)) return -1;
     for (const auto& l : data.lines) if (l.name == name_stem) return -1;
     Line ln;
     ln.name = name_stem;
-    ln.path = data.root / (name_stem + ".ttl");
+    ln.path = data.root / ttdata_file(name_stem, ".ttl");
     data.lines.push_back(std::move(ln));
     dirty = true;
     selected_line = static_cast<int>(data.lines.size()) - 1;
@@ -813,14 +817,14 @@ bool TimeTableMan::ensure_loaded(const std::filesystem::path& map_root) {
             return r;
         }
     });
-    omsi::log::info("TTMan background read started: " + map_root.string());
+    omsi::log::info("TTMan background read started: " + omsi::path_text(map_root));
     return false;
 }
 
 std::string TimeTableMan::status_text() const {
     if (!loaded) return omsi::ui::i18n::tr_lit("TTData: not loaded");
     if (!ttdata_dir_found)
-        return omsi::ui::i18n::tr_lit("TTData: folder not found (") + data.root.string() + omsi::ui::i18n::tr_lit(") — Create... makes one on Save");
+        return omsi::ui::i18n::tr_lit("TTData: folder not found (") + omsi::wide_to_utf8(data.root.wstring()) + omsi::ui::i18n::tr_lit(") — Create... makes one on Save");
     return "TTData: " + std::to_string(data.tracks.size()) + " tracks, " + std::to_string(data.trips.size()) +
            " trips, " + std::to_string(data.lines.size()) + " lines, " + std::to_string(data.busstops.size()) +
            " busstops, " + std::to_string(data.stn_links.size()) + " StnLinks";
@@ -834,13 +838,14 @@ bool TimeTableMan::valid_file_name(const std::string& name) {
     return true;
 }
 
-int TimeTableMan::add_trip(int track_idx, const std::string& name_stem, int copy_from) {
+int TimeTableMan::add_trip(int track_idx, const std::string& typed, int copy_from) {
+    const std::string name_stem = omsi::text::game_name(typed);
     if (!valid_file_name(name_stem)) return -1;
     if (find_trip_by_name(name_stem) >= 0) return -1; // AddTrip: same name => refused
     const bool type1 = track_idx >= 0 && track_idx < static_cast<int>(data.tracks.size());
     Trip tp;
     tp.name = name_stem;
-    tp.path = data.root / (name_stem + ".ttp");
+    tp.path = data.root / ttdata_file(name_stem, ".ttp");
     if (type1) tp.track_name = data.tracks[static_cast<std::size_t>(track_idx)].name;
     if (copy_from >= 0 && copy_from < static_cast<int>(data.trips.size())) {
         const auto& src = data.trips[static_cast<std::size_t>(copy_from)];
@@ -860,7 +865,8 @@ int TimeTableMan::add_trip(int track_idx, const std::string& name_stem, int copy
     return selected_trip;
 }
 
-bool TimeTableMan::copy_track_and_trip(const std::string& new_name) {
+bool TimeTableMan::copy_track_and_trip(const std::string& typed) {
+    const std::string new_name = omsi::text::game_name(typed);
     if (selected_track < 0 || selected_trip < 0) return false;
     if (!valid_file_name(new_name) || find_track_by_name(new_name) >= 0 || find_trip_by_name(new_name) >= 0)
         return false;

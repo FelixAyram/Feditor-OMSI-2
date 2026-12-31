@@ -1,3 +1,5 @@
+#include "omsi/game_text.hpp"
+#include "omsi/utf8_win32.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/fs_cow.hpp"
@@ -284,8 +286,7 @@ TimetableCatalog scan_timetable_catalog(const std::filesystem::path& map_root) {
     if (std::filesystem::exists(td)) {
         for (const auto& e : std::filesystem::directory_iterator(td)) {
             if (!e.is_regular_file()) continue;
-            const auto ext = e.path().extension().string();
-            auto low = ext;
+            auto low = omsi::path_text(e.path().extension());
             for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
             if (low == ".ttr") c.tracks.push_back(e.path());
             else if (low == ".ttp") c.trips.push_back(e.path());
@@ -305,7 +306,7 @@ bool create_empty_track_file(const std::filesystem::path& map_root, const std::s
     const auto dir = map_root / "TTData";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const auto path = dir / (name_stem + ".ttr");
+    const auto path = dir / omsi::utf8_to_wide(omsi::text::game_name(name_stem) + ".ttr");
     if (std::filesystem::exists(path)) return false;
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -323,7 +324,7 @@ bool create_empty_trip_file(const std::filesystem::path& map_root, const std::st
     const auto dir = map_root / "TTData";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const auto path = dir / (name_stem + ".ttp");
+    const auto path = dir / omsi::utf8_to_wide(omsi::text::game_name(name_stem) + ".ttp");
     if (std::filesystem::exists(path)) return false;
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -332,7 +333,7 @@ bool create_empty_trip_file(const std::filesystem::path& map_root, const std::st
     out << "Created with omsi-f4-engine\r\n\r\n";
     out << "[trip]\r\n";
     if (type == 1 && !from_track.empty())
-        out << from_track.stem().string() << "\r\n";
+        out << omsi::text::utf8_to_page(omsi::wide_to_utf8(from_track.stem().wstring()), omsi::text::game_page()) << "\r\n";
     else
         out << "\r\n"; // type 2: empty track name
     out << "\r\n"; // terminus

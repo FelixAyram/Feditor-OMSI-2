@@ -347,6 +347,55 @@ double Gen::shore_gap(V2d p, double most, const Shore** at) const {
     return best <= most ? best : 1e9;
 }
 
+// In a valley a river goes down more within a tile than its banks are high: a sheet as low as its lowest end would have the
+// bed dug tens of metres under the streets beside it. There the sheets go down with the river.
+bool Gen::bend_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs) {
+    std::map<std::pair<int, int>, int> no;
+    std::vector<double> z;
+    std::vector<char> fixed;
+    std::vector<SheetPoint> pts;
+    const auto corner = [](const TileKey& k, int i) { return std::pair<int, int>{k.first + (i & 1), k.second + (i >> 1)}; };
+    for (const auto& [k, c] : water)
+        for (int i = 0; i < 4; ++i)
+            if (const auto [it, fresh] = no.try_emplace(corner(k, i), static_cast<int>(z.size())); fresh) z.push_back(c[static_cast<std::size_t>(i)]), fixed.push_back(1);
+    bool any = false;
+    std::set<std::pair<int, int>> level; // the corners of a tile whose water is where it was: a lake, a harbour, a flat river
+    for (const auto& [k, w] : is) {
+        const auto& h = was.at(k);
+        std::vector<double> up;
+        SheetPoint p;
+        for (int i = 0; i < 4; ++i) p.c[static_cast<std::size_t>(i)] = no.at(corner(k, i));
+        for (int y = 0; y < 61; ++y)
+            for (int x = 0; x < 61; ++x) {
+                const auto at = static_cast<std::size_t>(y * 61 + x);
+                p.wet = w[at], p.u = x / 60.0, p.v = y / 60.0;
+                if (!p.wet && ((x | y) & 1)) continue;
+                double low = h[at];
+                if (p.wet) {
+                    for (int b = (std::max)(0, y - 1); b <= (std::min)(60, y + 1); ++b)
+                        for (int a = (std::max)(0, x - 1); a <= (std::min)(60, x + 1); ++a) low = (std::min)(low, static_cast<double>(h[static_cast<std::size_t>(b * 61 + a)]));
+                    up.push_back(low - on_plane(water.at(k), p.u, p.v));
+                }
+                p.z = low - (p.wet ? 0.25 : 0.4);
+                pts.push_back(p);
+            }
+        std::sort(up.begin(), up.end());
+        any = any || (up.size() >= 3 && (up[up.size() * 8 / 10] >= 3 || up[up.size() * 96 / 100] >= 6));
+        if (up.size() < 3 || up[up.size() * 8 / 10] < 3) {
+            for (int i = 0; i < 4; ++i) level.insert(corner(k, i));
+            continue;
+        }
+        for (int i = 0; i < 4; ++i)
+            if (!theirs.count(corner(k, i))) fixed[static_cast<std::size_t>(p.c[static_cast<std::size_t>(i)])] = 0;
+    }
+    if (!any) return false;
+    for (const auto& c : level) fixed[static_cast<std::size_t>(no.at(c))] = 1;
+    bend_sheets(z, fixed, pts);
+    for (auto& [k, c] : water)
+        for (int i = 0; i < 4; ++i) c[static_cast<std::size_t>(i)] = z[static_cast<std::size_t>(no.at(corner(k, i)))];
+    return true;
+}
+
 // OMSI has one sheet of water a tile, bent between its four corners, seen wherever the ground is lower. The ground goes down
 // where there is water, each of its points as deep as takes the waterline to the shore itself; the bank comes down to it
 // where no street holds it up. What else would lie under the sheet comes up to it.
@@ -428,6 +477,7 @@ void Gen::sink_water() {
         if (read_water_file(map_dir / ("tile_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".map.water"), h)) theirs[k] = h;
     }
     std::size_t n = 0;
+    std::set<std::pair<int, int>> theirs_at; // the corners the neighbours have
     for (const auto& [k, l] : level) {
         std::array<double, 4> c{};
         for (int i = 0; i < 4; ++i) {
@@ -437,12 +487,13 @@ void Gen::sink_water() {
             for (int a = cx - 1; a <= cx; ++a)
                 for (int b = cy - 1; b <= cy; ++b) {
                     const TileKey q{k.first + a, k.second + b};
-                    if (const auto t = theirs.find(q); t != theirs.end()) c[static_cast<std::size_t>(i)] = t->second[static_cast<std::size_t>((cx - a) + 2 * (cy - b))], fixed = true;
+                    if (const auto t = theirs.find(q); t != theirs.end()) c[static_cast<std::size_t>(i)] = t->second[static_cast<std::size_t>((cx - a) + 2 * (cy - b))], fixed = true, theirs_at.insert({k.first + cx, k.second + cy});
                     else if (const auto t2 = level.find(q); t2 != level.end() && !fixed) c[static_cast<std::size_t>(i)] = (std::min)(c[static_cast<std::size_t>(i)], t2->second);
                 }
         }
         water[k] = c;
     }
+    const bool steep = bend_water(is, was, theirs_at);
     const auto kept = [&](TileKey k, int x, int y) { // on the edge of a tile the map has already
         for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
             for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
@@ -473,6 +524,10 @@ void Gen::sink_water() {
                 if (!(q.there = at(k, x, y, z))) continue;
                 q.a = look(q.p);
                 q.z = z - on_plane(c, x / 60.0, y / 60.0);
+                if (steep && q.z > (q.a.wet ? 5.0 : 5.0 + kBank * (std::max)(q.a.off, 0.0))) { // (a pond up the hill, a gorge's side: no hole down to the sheet)
+                    q.a.wet = false, q.a.held = true, q.a.off = 16;
+                    continue;
+                }
                 if (q.a.wet) continue;
                 if (!q.a.held && q.a.off < st * 1.6) q.z = (std::min)(q.z, (std::max)(0.15, kBank * (std::max)(q.a.off, 0.0))); // the bank
                 double sunk = 1e9, zs = 0;

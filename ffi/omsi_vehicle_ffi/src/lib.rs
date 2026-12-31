@@ -86,6 +86,26 @@ struct Global {
 }
 static GLOBAL: OnceLock<Global> = OnceLock::new();
 
+/// Writes what the capture engine mixes as time goes by; the log says when its first sample was.
+fn sound_to_file(file: &str) {
+    use std::io::Write;
+    let (Some(g), Ok(f)) = (GLOBAL.get(), std::fs::File::create(file)) else { return };
+    let mut f = std::io::BufWriter::new(f);
+    let (t0, mut done) = (std::time::Instant::now(), 0usize);
+    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    say(0, &format!("sound file: begins at {unix:.3}"));
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let due = (t0.elapsed().as_secs_f64() * 48_000.0) as usize;
+        let n = due.saturating_sub(done).min(48_000);
+        done += n;
+        let bytes: Vec<u8> = g.audio.render_capture(n).iter().flat_map(|x| x.to_le_bytes()).collect();
+        if f.write_all(&bytes).is_err() || f.flush().is_err() {
+            return;
+        }
+    }
+}
+
 /// The matrix fonts of `Fonts/*.oft` for every vehicle's script: without them `GetFontIndex` answers -1 and the
 /// destination signs a script writes itself (`STTextOut`) stay empty.
 static FONTS: OnceLock<Arc<parking_lot::Mutex<omsi_sim::texttex::FontLibrary>>> = OnceLock::new();
@@ -146,7 +166,9 @@ pub extern "C" fn oo_init(omsi_root: *const c_char, log_fn: Option<OoLogFn>) -> 
         if archives.is_dir() {
             omsi_cfg::vfs::mount_dir_zips(&archives);
         }
-        let audio = omsi_audio::AudioEngine::new();
+        // (FEDITOR_SOUND_FILE=<file>: the sound goes there, 48 kHz stereo floats, not to the speakers - for the test films)
+        let to_file = std::env::var("FEDITOR_SOUND_FILE").ok().filter(|f| !f.is_empty());
+        let audio = if to_file.is_some() { omsi_audio::AudioEngine::capture(48_000) } else { omsi_audio::AudioEngine::new() };
         say(
             0,
             &format!(
@@ -171,6 +193,9 @@ pub extern "C" fn oo_init(omsi_root: *const c_char, log_fn: Option<OoLogFn>) -> 
             });
         say(0, &format!("keyboard.cfg: {} vehicle actions", bindings.len()));
         let _ = GLOBAL.set(Global { root, audio, bindings });
+        if let Some(f) = to_file {
+            std::thread::spawn(move || sound_to_file(&f));
+        }
         1
     })
 }
@@ -211,6 +236,12 @@ pub struct OoBus {
     fresh: Vec<(String, f32)>,
     /// what its tyres sound like on the ground they roll on
     tyres: traffic::tyre_sound::TyreSound,
+    /// how worn it is (`oo_set_wear`)
+    wear: traffic::wear::Wear,
+    /// a train or a tram: the track it is bound to
+    rail: Option<Box<rail_drive::RailDrive>>,
+    /// a car or a motorbike of the traffic, driven by the player
+    car: Option<Box<car_drive::CarDrive>>,
 }
 
 /// An engine "running" that is really turning by itself: some mods (the Iguazu) raise
@@ -276,10 +307,14 @@ fn begin_startup(b: &mut OoBus) {
     b.verify_t = None;
 }
 
+mod car_drive;
+mod rail_drive;
 mod traffic;
+mod traits;
 mod wheels;
 mod duty;
 mod controllers;
+mod street_water;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else
@@ -394,8 +429,18 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
         let Some(path) = (unsafe { cstr(bus_path) }) else { return std::ptr::null_mut() };
         let p = Path::new(path);
         let full = if p.is_absolute() { p.to_path_buf() } else { omsi_cfg::resolve_path(&g.root, path) };
-        let vt = match VehicleType::load(&g.root, &full) {
-            Ok(t) => Arc::new(t),
+        // a train by its .zug: the first car is the one driven, the others hang behind it
+        let zug = full.extension().is_some_and(|e| e.eq_ignore_ascii_case("zug"));
+        let consist = if zug { traffic::train_cars(&g.root, &full) } else { None };
+        let first = consist.as_ref().and_then(|c| c.first()).map(|c| c.0.def.path.clone()).unwrap_or_else(|| full.clone());
+        let own_car = full.extension().is_some_and(|e| e.eq_ignore_ascii_case("ovh"));
+        let vt = match VehicleType::load(&g.root, &first) {
+            Ok(mut t) => {
+                if own_car {
+                    car_drive::prepare(&mut t.def);
+                }
+                Arc::new(t)
+            }
             Err(e) => {
                 say(2, &format!("cannot load {path}: {e}"));
                 return std::ptr::null_mut();
@@ -412,8 +457,18 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
         let scheme = if vt.paint_schemes.is_empty() { None } else { Some(0) };
         v.host.paint_scheme = Some(scheme);
         v.apply_paint_vars(scheme);
-        v.enable_rigid_body();
-        attach_coupled_parts(&g.root, &mut v);
+        let on_rails = vt.def.is_rail();
+        if !on_rails {
+            v.enable_rigid_body();
+        }
+        match consist {
+            Some(cars) => {
+                for (car, turned) in cars.into_iter().skip(1) {
+                    v.attach_trailer_ex(car, turned);
+                }
+            }
+            None => attach_coupled_parts(&g.root, &mut v),
+        }
         let mut sounds = None;
         if let Some(rel) = &vt.def.sound {
             let path = omsi_cfg::resolve_path(vt.def.dir(), rel);
@@ -446,6 +501,9 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
             pad_clutch: None,
             fresh,
             tyres: Default::default(),
+            wear: Default::default(),
+            rail: on_rails.then(Default::default),
+            car: (own_car && !on_rails).then(|| Box::new(car_drive::CarDrive::new(&vt.def))),
         }))
     })
 }
@@ -554,6 +612,10 @@ pub extern "C" fn oo_despawn(bus: *mut OoBus) {
         let mut b = unsafe { Box::from_raw(bus) };
         if let Some(g) = global() {
             b.tyres.stop(&g.audio);
+            b.wear.stop(&g.audio);
+            if let Some(r) = b.rail.as_mut() {
+                r.sound.stop(&g.audio);
+            }
         }
         drop(b)
     });
@@ -695,6 +757,21 @@ pub extern "C" fn oo_key(bus: *mut OoBus, action: *const c_char, pressed: i32) {
             b.axes.set(a, pressed);
             return;
         }
+        if b.car.as_mut().is_some_and(|c| c.key(name, pressed)) {
+            return;
+        }
+        // (its horn is the traffic's)
+        let name = if b.car.is_some() && ["horn", "hupe"].iter().any(|w| name.to_ascii_lowercase().contains(w)) { "ev_AI_Horn" } else { name };
+        // (a train scripted for the timetable alone has no reverser: the gear keys are it, standing still)
+        if b.rail.is_some() && pressed && b.v.ty.program.trigger(name).is_none() && b.v.physics.speed.abs() < 0.3 {
+            let back = ["automatic_r", "getriebe_r", "gang_r"].iter().any(|k| name.to_ascii_lowercase().starts_with(k));
+            let on = ["automatic_d", "automatic_n"].iter().any(|k| name.to_ascii_lowercase().starts_with(k));
+            if back || on {
+                b.v.set_engine_var("rail_reverse", if back { 1.0 } else { 0.0 });
+                say(0, if back { "rail: reverse" } else { "rail: forward" });
+                return;
+            }
+        }
         // Inputs/keyboard.cfg names some actions as no script does (openOMSI player.rs ACTION_ALIASES): the
         // indicators are `kw_blinker_*` in every stock bus while the key file says `blinker_left_set`; the
         // original tries these triggers in turn. Without, the indicators, the hazards and the parking brake
@@ -742,6 +819,15 @@ pub extern "C" fn oo_autostart(bus: *mut OoBus) {
         // again meanwhile, a new StartUp saw the power on and the engine catching and switched the bus OFF -
         // "sometimes it does not start". Only one going on for long (20 s: a bus whose switches never get
         // there) is begun again, as openOMSI's player does.
+        if let Some(c) = b.car.as_mut() {
+            c.engine = true;
+            return;
+        }
+        // (a train whose scripts are for the timetable only: nothing to start, its pedals move it)
+        if b.rail.is_some() && !["starter", "cp_starter", "kw_starter", "engine_start", "cp_batterietrennschalter_toggle", "electric_toggle"].iter().any(|t| b.v.ty.program.trigger(t).is_some()) {
+            say(0, "auto-start: this train needs none");
+            return;
+        }
         let starting = b.startup.as_ref().is_some_and(|s| !s.shutting_down()) && b.startup_t < 20.0;
         if starting || b.crank_t.is_some() || b.verify_t.is_some() {
             say(0, "auto-start: already putting the vehicle into service");
@@ -785,7 +871,7 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
                     }
                 }
                 say(0, &format!("auto-start finished: {} (engine running: {running})", s.report.join(", ")));
-                if !s.shutting_down() {
+                if !s.shutting_down() && b.rail.is_none() {
                     b.verify_t = Some(0.0);
                     if let Some(st) = starter_from_report(&s.report) {
                         b.starter = Some(st);
@@ -846,8 +932,22 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
             Some((t, br, st)) => (t.max(b.axes.throttle), br.max(b.axes.brake), st),
             None => (b.axes.throttle, b.axes.brake, b.axes.steering),
         };
+        let (thr, brk) = b.wear.pedals(thr, brk, dt);
         b.v.set_controls(Controls { throttle: thr.max(assist_throttle), brake: brk, clutch: b.axes.clutch.max(b.pad_clutch.unwrap_or(0.0)), steering: steer });
-        b.v.update(dt);
+        if let Some(c) = b.car.as_mut() {
+            let eye = DVec3::new(lx as f64, ly as f64, lz as f64) - b.v.position;
+            c.seen_from(b.v.body_rotation().transpose().transform_vector3(eye.as_vec3()));
+            c.before(&mut b.v, thr, brk, dt);
+        }
+        match b.rail.take() {
+            Some(mut r) => {
+                r.before(&mut b.v);
+                b.v.update(dt);
+                r.after(&mut b.v, dt);
+                b.rail = Some(r);
+            }
+            None => b.v.update(dt),
+        }
         if let Some(g) = global() {
             g.audio.follow_device();
             let fwd = Vec3::new(fx, fy, fz).normalize_or(Vec3::Y);
@@ -865,6 +965,10 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
                 ss.update_fired(&g.audio, &|n| v.var(n), &xf, &fired, &at_fire);
             }
             b.tyres.update(&g.audio, &b.v, dt);
+            b.wear.sound(&g.audio, &b.v, thr, b.tyres.heard(), dt);
+            if let Some(r) = b.rail.as_mut() {
+                r.sound.update(&g.audio, b.v.physics.velocity_kmh(), Vec3::new(lx, ly, lz), b.tyres.heard(), dt);
+            }
         }
     })
 }
@@ -898,7 +1002,41 @@ pub extern "C" fn oo_teleport(bus: *mut OoBus, x: f64, y: f64, z: f64, heading_d
         for t in b.v.trailers.iter_mut() {
             t.realign();
         }
+        if let Some(r) = b.rail.as_mut() {
+            r.lift();
+        }
         1
+    })
+}
+
+/// Whether it runs on rails: 0 no, 1 yes, 2 yes and it stands on a track.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_is_rail(bus: *mut OoBus) -> i32 {
+    with_bus(bus, 0, |b| b.rail.as_ref().map_or(0, |r| 1 + r.on_track() as i32))
+}
+
+/// The tracks around it, in place of those from before: `n` of them, each its owner's id, path and number of points
+/// in `ids` (3 numbers), its points (x, y, z) one after the other in `pts`.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_rail_tracks(bus: *mut OoBus, ids: *const i64, n: usize, pts: *const f32) -> i32 {
+    if n > 0 && (ids.is_null() || pts.is_null()) {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        let Some(r) = b.rail.as_mut() else { return 0 };
+        let mut lanes = Vec::with_capacity(n * 2);
+        let mut at = 0usize;
+        for k in 0..n {
+            let [id, path, np] = [0, 1, 2].map(|j| unsafe { *ids.add(k * 3 + j) });
+            let np = np.max(0) as usize;
+            let p: Vec<DVec3> = (0..np).map(|i| { let q = unsafe { std::slice::from_raw_parts(pts.add((at + i) * 3), 3) }; DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64) }).collect();
+            at += np;
+            if p.len() > 1 {
+                lanes.extend(rail_drive::lanes_of(id, path.max(0) as u16, p));
+            }
+        }
+        r.set_net(lanes);
+        n as i32
     })
 }
 
@@ -937,7 +1075,35 @@ pub extern "C" fn oo_var(bus: *mut OoBus, name: *const c_char, fallback: f32) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_set_var(bus: *mut OoBus, name: *const c_char, value: f32) -> i32 {
     let Some(name) = (unsafe { cstr(name) }) else { return 0 };
-    with_bus(bus, 0, |b| b.v.set_var(name, value) as i32)
+    with_bus(bus, 0, |b| {
+        if name.eq_ignore_ascii_case("Dirt_Norm") {
+            b.v.dirt = value.clamp(0.0, 1.0); // (the body's own: written to the variable every frame)
+        }
+        b.v.set_var(name, value) as i32
+    })
+}
+
+/// How worn it is: shares of the pull and of the brakes (1 as new), the gearbox's howl 0..1, and `dry`: nothing left to
+/// drive on (the throttle does nothing).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_wear(bus: *mut OoBus, power: f32, brakes: f32, gears: f32, dry: i32) {
+    let ok = |v: f32, lo: f32| if v.is_finite() { v.clamp(lo, 1.0) } else { 1.0 };
+    with_bus(bus, (), |b| {
+        (b.wear.power, b.wear.brakes, b.wear.gears, b.wear.dry) = (ok(power, 0.1), ok(brakes, 0.2), if gears.is_finite() { gears.clamp(0.0, 1.0) } else { 0.0 }, dry != 0);
+    })
+}
+
+/// The map's time of day (s since midnight), what the bus's scripts read as `Time`: its displays' clocks. It runs on by
+/// itself; only a jump (more than two seconds off) is taken over.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_time(bus: *mut OoBus, seconds: f64) -> i32 {
+    with_bus(bus, 0, |b| {
+        let clock = &mut b.v.host.clock;
+        if seconds.is_finite() && (clock.time - seconds).abs() > 2.0 {
+            clock.time = seconds.rem_euclid(86400.0);
+        }
+        1
+    })
 }
 
 /// The weather the bus's scripts read: `PrecipType` (0 none, 1 rain, 2 snow), `PrecipRate` (0 … 1) and
@@ -950,6 +1116,19 @@ pub extern "C" fn oo_set_weather(bus: *mut OoBus, precip_type: f32, precip_rate:
         b.v.host.street_cond = street_cond.clamp(0.0, 2.0);
         1
     })
+}
+
+/// How deep the water is each wheel stands in (m, in the order of `oo_wheel_state`; none: dry): it holds that wheel back and
+/// takes some of its grip at speed.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_water(bus: *mut OoBus, depth: *const f32, count: i32) {
+    let depth: Vec<f32> = if depth.is_null() || count <= 0 {
+        Vec::new()
+    } else {
+        let given = unsafe { std::slice::from_raw_parts(depth, count.min(64) as usize) };
+        given.iter().map(|d| if d.is_finite() { d.clamp(0.0, 1.5) } else { 0.0 }).collect()
+    };
+    with_bus(bus, (), |b| b.v.host.water_depth = depth)
 }
 
 #[repr(C)]
@@ -985,6 +1164,10 @@ pub extern "C" fn oo_status(bus: *mut OoBus, out: *mut OoStatus) -> i32 {
             throttle: b.axes.throttle,
             brake: b.axes.brake,
             steering: b.axes.steering,
+        };
+        let s = match b.car.as_ref() {
+            Some(c) => OoStatus { engine_rpm: c.rpm, engine_running: c.engine as i32, power_on: 1, autostart_running: 0, ..s },
+            None => s,
         };
         unsafe { *out = s };
         1
@@ -1442,6 +1625,9 @@ pub extern "C" fn oo_bus_coronas(bus: *mut OoBus, out: *mut f32, cap: usize) -> 
     with_bus(bus, 0, |b| {
         let mut v = Vec::new();
         vehicle_lamps(&b.v, &mut v, cap);
+        if let Some(r) = &b.rail {
+            r.sound.glows(&mut v, cap); // (the sparks of its flanges)
+        }
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr() as *const f32, out, v.len() * 10) };
         v.len()
     })

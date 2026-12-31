@@ -132,6 +132,25 @@ bool cut_ring(const std::vector<V2d>& ring, std::vector<V2d>& there, std::vector
     return beside * 10 > there.size() * 7;
 }
 
+// The old timetables that come with the editor (assets/old_lines), as GTFS files.
+std::vector<fs::path> old_files_here() {
+    wchar_t b[MAX_PATH * 4];
+    const DWORD n = GetModuleFileNameW(nullptr, b, static_cast<DWORD>(std::size(b)));
+    std::vector<fs::path> v;
+    if (n == 0 || n >= std::size(b)) return v;
+    std::error_code ec;
+    for (fs::path d = fs::path(b).parent_path(); !d.empty(); d = d.parent_path()) { // (beside the program, or the source's own)
+        if (fs::is_directory(d / "assets" / "old_lines", ec)) {
+            for (const auto& e : fs::directory_iterator(d / "assets" / "old_lines", ec))
+                if (e.path().extension() == ".zip") v.push_back(e.path());
+            break;
+        }
+        if (d == d.parent_path()) break;
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
 } // namespace
 
 void search_old_lines(const std::string& where, const std::string& line, int year, const fs::path& cache, const std::shared_ptr<OldSweep>& s) {
@@ -178,6 +197,31 @@ void search_old_lines(const std::string& where, const std::string& line, int yea
         std::lock_guard<std::mutex> lk(s->mu);
         s->silent.push_back(who);
     };
+    const auto from_file = [&](const fs::path& zip, int a, int b) {
+        std::string e;
+        auto v = search_gtfs(zip, line, &city, e);
+        std::lock_guard<std::mutex> lk(s->mu);
+        for (auto& l : v) {
+            OldLine o;
+            l.gtfs_zip = zip;
+            if (l.place.empty()) l.place = city.name;
+            if (l.cc.empty()) l.cc = city.cc;
+            o.v = std::move(l), o.from = 2, o.year = year, o.since = std::to_string(a), o.until = std::to_string(b);
+            s->lines.push_back(std::move(o));
+            if (s->lines.size() > 900) break;
+        }
+        ++s->version;
+    };
+    // the ones that come with the editor, for the years around theirs too: nothing else is left of them
+    for (const auto& f : old_files_here()) {
+        const auto [a, b] = years_of(f);
+        if (!a || year < a - 3 || year > b + 3) continue;
+        std::error_code ec;
+        fs::create_directories(cache, ec);
+        const auto kept = cache / f.filename(); // (the map remembers where its line came from: not in the editor's own folder)
+        fs::copy_file(f, kept, fs::copy_options::overwrite_existing, ec);
+        from_file(ec ? f : kept, a, b);
+    }
     if (year >= kPastFrom) {
         say("OpenStreetMap, " + std::to_string(year));
         const auto t = ask_past("[out:json][timeout:90]" + in_year(year) + ";(" + rule("bus|trolleybus|minibus") + ");out body;", false, err, &s->stop);
@@ -204,18 +248,7 @@ void search_old_lines(const std::string& where, const std::string& line, int yea
         if (zip.empty()) continue; // (many are really gone)
         const auto [a, b] = years_of(zip);
         if (year < a || year > b) continue;
-        auto v = search_gtfs(zip, line, &city, e);
-        std::lock_guard<std::mutex> lk(s->mu);
-        for (auto& l : v) {
-            OldLine o;
-            l.gtfs_zip = zip;
-            if (l.place.empty()) l.place = city.name;
-            if (l.cc.empty()) l.cc = city.cc;
-            o.v = std::move(l), o.from = 2, o.year = year, o.since = std::to_string(a), o.until = std::to_string(b);
-            s->lines.push_back(std::move(o));
-            if (s->lines.size() > 900) break;
-        }
-        ++s->version;
+        from_file(zip, a, b);
     }
     say({});
 }

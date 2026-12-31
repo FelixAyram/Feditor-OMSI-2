@@ -60,7 +60,11 @@ void Gen::fetch_houses() {
             a.volumes.assign(std::make_move_iterator(parts), std::make_move_iterator(a.prints.end()));
             a.prints.erase(parts, a.prints.end());
             std::vector<Footprint> more;
+            std::vector<Footprint> atlas; // (at the same time, from another server)
+            std::string why_atlas;
+            auto far_away = std::async(std::launch::async, [&] { return load_atlas(boxes, cache, quit, atlas, why_atlas); });
             a.ok = load_footprints(boxes, cache, quit, more, a.why) || !a.prints.empty();
+            const bool world = far_away.get();
             // (of the world's, those where nobody has measured one)
             const auto square = [](double la, double lo) { return std::pair{static_cast<int>(std::floor(la * 2000)), static_cast<int>(std::floor(lo * 2000))}; };
             std::map<std::pair<int, int>, std::vector<int>> by;
@@ -91,6 +95,13 @@ void Gen::fetch_houses() {
                 if (it != by.end() && std::any_of(it->second.begin(), it->second.end(), [&](int i) { const auto& r = a.prints[static_cast<std::size_t>(i)].outer; return within(r, c) || within(f.outer, middle(r)); })) continue;
                 a.prints.push_back(std::move(f));
             }
+            if (world && !quit()) {
+                const auto had = a.prints.size();
+                const auto [high, only] = add_atlas(a.prints, std::move(atlas));
+                a.ok = a.ok || only > 0;
+                log::info("routegen: world atlas: heights for " + std::to_string(high) + " of " + std::to_string(had) + " buildings, " + std::to_string(only) + " that nobody else has");
+            }
+            if (!why_atlas.empty() && !quit()) log::info("routegen: world atlas: " + why_atlas);
             if (!a.volumes.empty()) log::info("routegen: " + std::to_string(a.volumes.size()) + " measured volumes for the heights");
             if (surveyed) log::info("routegen: " + std::to_string(surveyed) + " measured buildings, " + std::to_string(a.prints.size() - surveyed) + " more of the world's");
         }
@@ -707,7 +718,10 @@ void Gen::real_houses() {
         int all = 0;
         for (const V2d c : s)
             if (const int i = area_at(c, 1u); i >= 0) ++on[i], ++all;
-        if (f.height <= 0 && f.floors <= 0) q.estimate = a.roofs.of(inside(p, 50));
+        if (f.height <= 0 && f.floors <= 0) {
+            q.estimate = a.roofs.of(inside(p, 50));
+            if (q.estimate <= 0) q.estimate = f.guess;
+        }
         q.p = std::move(p);
         if (all * 10 <= static_cast<int>(s.size())) {
             q.on = -1;

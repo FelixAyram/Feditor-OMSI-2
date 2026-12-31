@@ -592,8 +592,7 @@
                                     const float dx = wx - o.position.x;
                                     const float dy = wy - o.position.y;
                                     if (dx * dx + dy * dy > 1.e-4f) {
-                                        o.rotation_deg.x =
-                                            snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f));
+                                        turn_object_yaw(o, snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f)));
                                         sync_object_gpu(o);
                                         persist_editor_xy(o.position.x, o.position.y);
                                         show_object_at(static_cast<std::size_t>(selected_object));
@@ -3758,6 +3757,7 @@
                         p.rot = o.rotation_deg.x;
                         p.pitch = o.rotation_deg.y;
                         p.bank = o.rotation_deg.z;
+                        if (const auto* a = find_attach_for_child(o.id)) p.rot = a->extra_rot_x, p.pitch = a->extra_rot_y2, p.bank = a->extra_rot_z;
                         panel.sync_imgui_live_object(p);
                     }
                 }
@@ -4300,6 +4300,11 @@
                     //  rings read edit_objects[-1] and crashed)
                     const bool ring_obj_ok = obj_ok && selected_object >= 0 &&
                                              static_cast<std::size_t>(selected_object) < edit_objects.size();
+                    const auto ring_obj = [&]() {
+                        map::MapObjectInst r = edit_objects[static_cast<std::size_t>(selected_object)];
+                        if (const auto* a = find_attach_for_child(r.id)) r.rotation_deg.x = a->extra_rot_x, r.rotation_deg.y = a->extra_rot_y2, r.rotation_deg.z = a->extra_rot_z;
+                        return r;
+                    };
                     const bool ring_spl_ok = spl_gz && gz_si >= 0 &&
                                              static_cast<std::size_t>(gz_si) < edit_splines.size();
                     if (!gz_ring_on || (!ring_obj_ok && !ring_spl_ok)) {
@@ -4347,8 +4352,8 @@
                             }
                         }
                     } else {
-                        // the object's own axes (always local for rotation)
-                        const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                        // the object's own axes (always local for rotation); of an attached one, those of its own turn
+                        const auto o = ring_obj();
                         const XMMATRIX R = sco_object_base_matrix(o, 0.f, 0.f, 0.f);
                         float ax[3][3];
                         for (int i = 0; i < 3; ++i) {
@@ -4437,7 +4442,7 @@
                             }
                             if (rg.prop <= 2) {
                                 // world degrees one prop degree turns around this ring (yaw/pitch/bank conventions)
-                                const auto& o = edit_objects[static_cast<std::size_t>(selected_object)];
+                                const auto o = ring_obj();
                                 map::MapObjectInst t = o;
                                 if (rg.prop == 0) t.rotation_deg.x += 1.f;
                                 else if (rg.prop == 1) t.rotation_deg.y += 1.f;
@@ -5005,6 +5010,7 @@
                             ui::set_ui_auto_hooks([&](const std::filesystem::path& p) { renderer.set_pending_screenshot(p); },
                                                   [&] { glfwSetWindowShouldClose(window, GLFW_TRUE); });
                             ui::set_ui_sound_hook([&](int ev) {
+                                if (play_shared.phone_over) return; // (the phone has its own)
                                 // a soft tick for controls, a lower one for menus / popups opening
                                 // (UI sounds have their own switch: the placement sounds' one does not mute them)
                                 const bool was = editor_sfx.enabled();
@@ -5114,8 +5120,20 @@
                     int ai_i = -1;
                     // (a tick of the traffic still under way - one that reads a vehicle from the disk takes up to
                     //  seconds - is not waited for: the card keeps its last lines meanwhile)
-                    static std::string s_card_type;
-                    static float s_card_kmh = 0.f;
+                    struct AiCard {
+                        std::uint64_t id = 0;
+                        char part[1024]{};
+                        float m16[16]{}, kmh = 0.f, rush = 0.f;
+                        int ride = 0;
+                        float who[6]{}; // oo_traffic_car_driver
+                        bool driven = false;
+                    };
+                    static AiCard s_card;
+                    static std::uint64_t s_card_remove = 0; // (taken off the road between two ticks)
+                    if (s_card_remove && ai_traffic && ai_tick.settled(1.0)) {
+                        oo_traffic_remove_car(ai_traffic, s_card_remove);
+                        s_card_remove = 0;
+                    }
                     const bool ai_resting = ai_selected_id == 0 || ai_tick.settled(1.0);
                     if (ai_resting && ai_selected_id != 0 && ai_traffic) {
                         const int n = oo_traffic_car_count(ai_traffic);
@@ -5126,20 +5144,19 @@
                         }
                     }
                     const auto car_it = ai_traffic_cars.find(ai_selected_id);
-                    if (!ai_resting) {
-                        ui::float_slot_begin("ai_car", 40);
-                        ImGui::SetNextWindowBgAlpha(0.92f);
-                        if (ImGui::Begin(omsi::ui::i18n::tr_lit("Auto IA###ai_car_win"), nullptr,
-                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
-                            ImGui::Text(omsi::ui::i18n::tr_lit("Tipo: %s"), s_card_type.c_str());
-                            ImGui::Text(omsi::ui::i18n::tr_lit("Velocidad: %.0f km/h"), s_card_kmh);
-                        }
-                        ui::float_slot_end();
-                        ImGui::End();
-                    } else if (ai_i < 0 || car_it == ai_traffic_cars.end()) {
+                    if (ai_resting && ai_i >= 0) {
+                        s_card.id = ai_selected_id;
+                        s_card.part[0] = 0;
+                        oo_traffic_car_part_file(ai_traffic, ai_i, 0, s_card.part, sizeof(s_card.part));
+                        oo_traffic_car_mesh_world(ai_traffic, ai_i, 0, s_card.m16);
+                        s_card.kmh = std::fabs(oo_traffic_car_var(ai_traffic, ai_i, "Velocity", 0.f));
+                        s_card.ride = oo_traffic_car_rider(ai_traffic, ai_selected_id, &s_card.rush);
+                        s_card.driven = oo_traffic_car_driver(ai_traffic, ai_selected_id, s_card.who) != 0;
+                    }
+                    if (ai_selected_id == 0 || (ai_resting && ai_i < 0) || car_it == ai_traffic_cars.end()) {
                         if (ai_selected_id != 0) ai_selected_id = 0; // (gone: off the road / out of range)
                         if (s_hl_id != 0) clear_hl();
-                    } else {
+                    } else if (s_card.id == ai_selected_id) { // (drawn in every picture: it blinked while a tick ran)
                         if (s_hl_id != ai_selected_id) {
                             clear_hl();
                             s_hl_id = ai_selected_id;
@@ -5149,11 +5166,9 @@
                         // (no tint while the camera follows it: the selection was only to pick it)
                         if (ai_follow_id != ai_selected_id)
                             for (const auto ch : s_hl_chunks) renderer.set_chunk_highlight(ch, 0.35f, 1.f, 0.85f, 0.2f);
-                        char part[1024]{};
-                        oo_traffic_car_part_file(ai_traffic, ai_i, 0, part, sizeof(part));
-                        float m16[16]{};
-                        oo_traffic_car_mesh_world(ai_traffic, ai_i, 0, m16);
-                        const float kmh = std::fabs(oo_traffic_car_var(ai_traffic, ai_i, "Velocity", 0.f));
+                        const auto& part = s_card.part;
+                        const auto& m16 = s_card.m16;
+                        const float kmh = s_card.kmh;
                         float cex = 0.f, cey = 0.f, cez = 0.f;
                         camera.eye_position(cex, cey, cez);
                         const float dist = std::sqrt((m16[12] - cex) * (m16[12] - cex) + (m16[13] - cey) * (m16[13] - cey));
@@ -5165,17 +5180,28 @@
                         ui::float_slot_end();
                         if (ai_win_drawn) {
                             const std::string pf = omsi::path_text(std::filesystem::u8path(part).filename());
-                            s_card_type = pf;
-                            s_card_kmh = kmh;
+
                             ImGui::Text(omsi::ui::i18n::tr_lit("Tipo: %s"), pf.c_str());
                             ImGui::Text(omsi::ui::i18n::tr_lit("Id: %llu   Mallas: %zu"), static_cast<unsigned long long>(ai_selected_id),
                                         car_it->second.chunks.size());
                             ImGui::Text(omsi::ui::i18n::tr_lit("Velocidad: %.0f km/h"), kmh);
                             ImGui::Text(omsi::ui::i18n::tr_lit("Posicion: %.1f, %.1f, %.1f  (a %.0f m)"), m16[12], m16[13], m16[14], dist);
-                            float rush = 0.f;
-                            if (const int ride = oo_traffic_car_rider(ai_traffic, ai_selected_id, &rush); ride > 0) {
+                            const float rush = s_card.rush;
+                            if (const int ride = s_card.ride; ride > 0) {
                                 const char* kRide[] = {"", omsi::ui::i18n::tr_lit("Moto"), omsi::ui::i18n::tr_lit("Scooter"), omsi::ui::i18n::tr_lit("Bicicleta")};
                                 ImGui::Text("%s, %s", kRide[ride < 4 ? ride : 0], rush > 0.66f ? omsi::ui::i18n::tr_lit("apurado") : rush > 0.33f ? omsi::ui::i18n::tr_lit("normal") : omsi::ui::i18n::tr_lit("tranquilo"));
+                            }
+                            if (s_card.driven) { // (what stands out of the five traits)
+                                const char* kLess[5] = {omsi::ui::i18n::tr_lit("impaciente"), omsi::ui::i18n::tr_lit("sin apuro"), omsi::ui::i18n::tr_lit("poco amable"),
+                                                        omsi::ui::i18n::tr_lit("distraído"), omsi::ui::i18n::tr_lit("prudente")};
+                                const char* kMore[5] = {omsi::ui::i18n::tr_lit("paciente"), omsi::ui::i18n::tr_lit("apurado"), omsi::ui::i18n::tr_lit("amable"),
+                                                        omsi::ui::i18n::tr_lit("atento"), omsi::ui::i18n::tr_lit("audaz")};
+                                std::string who;
+                                for (int k = 0; k < 5; ++k)
+                                    if (s_card.who[k] < 0.32f || s_card.who[k] > 0.68f) who += (who.empty() ? "" : ", ") + std::string(s_card.who[k] < 0.5f ? kLess[k] : kMore[k]);
+                                if (who.empty()) who = omsi::ui::i18n::tr_lit("como cualquiera");
+                                ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Conductor: %s"), who.c_str());
+                                if (s_card.who[5] > 0.6f) ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Harto de esperar"));
                             }
                             ImGui::TextDisabled("%s", part);
                             // what it does now (openOMSI AiState / BusService), asked every half second
@@ -5185,7 +5211,7 @@
                                 static double s_st_t = -1.0;
                                 static bool s_st_ok = false;
                                 const double tnow = glfwGetTime();
-                                if (s_st_id != ai_selected_id || tnow - s_st_t > 0.5) {
+                                if (ai_resting && (s_st_id != ai_selected_id || tnow - s_st_t > 0.5)) {
                                     // its decisions in the log: lane, exits, plan, route, holds - once on the click
                                     // and again whenever they change (one car, twice a second)
                                     static std::string s_expl_last;
@@ -5204,7 +5230,7 @@
                                     s_st_t = tnow;
                                     s_st_ok = oo_traffic_car_state(ai_traffic, ai_selected_id, &s_st) != 0;
                                 }
-                                if (s_st_ok) {
+                                if (s_st_ok && s_st_id == ai_selected_id) {
                                     const char* kAct[] = {"circulando", "acelerando", "frenando", omsi::ui::i18n::tr_lit("en cola"),
                                                                  omsi::ui::i18n::tr_lit("semaforo en rojo"), omsi::ui::i18n::tr_lit("cediendo el paso"), omsi::ui::i18n::tr_lit("en la parada"),
                                                                  "saliendo / estacionando", omsi::ui::i18n::tr_lit("fin del camino"),
@@ -5231,12 +5257,8 @@
                             }
                             // LOD -> model -> textures of each part of its type (only the first LOD is on the GPU)
                             if (ImGui::TreeNode(omsi::ui::i18n::tr_lit("Modelo (LOD / mallas / texturas)"))) {
-                                std::unordered_set<std::string> parts_shown;
-                                for (int k = 0; k < static_cast<int>(car_it->second.chunks.size()); ++k) {
-                                    char pf2[1024]{};
-                                    if (!oo_traffic_car_part_file(ai_traffic, ai_i, k, pf2, sizeof(pf2))) continue;
-                                    const std::string key = ai_traffic_lower(pf2);
-                                    if (!parts_shown.insert(key).second) continue;
+                                for (const std::string& of : car_it->second.parts) {
+                                    const std::string key = ai_traffic_lower(of);
                                     const auto pit = ai_traffic_protos.find(key);
                                     if (pit == ai_traffic_protos.end()) continue;
                                     const auto& pr = pit->second;
@@ -5276,7 +5298,7 @@
                                 ImGui::TreePop();
                             }
                             if (ImGui::Button(omsi::ui::i18n::tr_lit("Borrar auto"))) {
-                                oo_traffic_remove_car(ai_traffic, ai_selected_id);
+                                s_card_remove = ai_selected_id;
                                 if (ai_selected_id == ai_picked_id) ai_picked_id = 0; // (deleted by hand: not put again)
                                 panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                                 open = false;
@@ -5304,7 +5326,7 @@
                             ai_selected_id = 0;
                             clear_hl();
                         } else if (!ImGui::GetIO().WantCaptureKeyboard && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-                            oo_traffic_remove_car(ai_traffic, ai_selected_id);
+                            s_card_remove = ai_selected_id;
                             if (ai_selected_id == ai_picked_id) ai_picked_id = 0; // (deleted by hand: not put again)
                             panel.set_status(omsi::ui::i18n::tr_lit("Auto IA borrado"));
                             ai_selected_id = 0;
@@ -5392,7 +5414,7 @@
                     af.notice = notice_up;
                 }
                 // the drive pause: a banner while it lasts (in the cab and in the editor round the paused bus)
-                if (sim_paused && omsi_bus) {
+                if (sim_paused && omsi_bus && !play_shared.menu) {
                     ImDrawList* fg = ImGui::GetForegroundDrawList();
                     const ImGuiViewport* vp = ImGui::GetMainViewport();
                     const char* big = omsi::ui::i18n::tr_lit("PAUSA");
@@ -5435,7 +5457,7 @@
                 duty_signs();
                 // a reminder now and then: how to stop driving, and how to get back to it
                 if (const double t = glfwGetTime() - drive_hint.from; pad_prefs.hints && drive_hint.from >= 0.0 && t < 9.0 && drive_hint.drove && omsi_bus &&
-                    !coop_walk_active && !ui::ui_auto_active()) {
+                    !coop_walk_active && !play_shared.on && !ui::ui_auto_active()) {
                     const char* hint = drive_hint.was_driving
                                            ? omsi::ui::i18n::tr_lit("Escape: dejar de manejar   |   O: con el mouse   |   K: con volante o mando")
                                            : omsi::ui::i18n::tr_lit("Para volver a manejar: menú Buses, botón Manejar");
@@ -5448,7 +5470,7 @@
                     fg->AddText(tp, IM_COL32(255, 255, 255, static_cast<int>(240 * a)), hint);
                 }
                 // walk mode: the controls as text at the bottom, and the crosshair of walk-edit
-                if (coop_walk_active) {
+                if (coop_walk_active && !play_shared.on) {
                     ImDrawList* fg = ImGui::GetForegroundDrawList();
                     const ImGuiViewport* vp = ImGui::GetMainViewport();
                     const ImVec2 c(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f);
@@ -5961,8 +5983,11 @@
                         log::info("sky: sun / moon for lat " + std::to_string(s_lat == 0.f && s_lon == 0.f ? 52.505f : s_lat) +
                                   " lon " + std::to_string(s_lat == 0.f && s_lon == 0.f ? 13.2782f : s_lon));
                     }
-                    const auto sky =
-                        omsi::sky::evaluate(doy, st.sim_hour, s_lat, s_lon, st.timezone_h, st.weather_id);
+                    // (the hour set is the map's own: with Berlin's zone the sun rose over Buenos Aires at noon)
+                    float zone_h = st.timezone_h;
+                    if ((s_lat != 0.f || s_lon != 0.f) && std::fabs(zone_h - s_lon / 15.f) > 3.5f)
+                        zone_h = s_lat < -21.8f && s_lon > -73.6f && s_lon < -53.f ? -3.f : std::round(s_lon / 15.f); // (-3: Argentina, Uruguay)
+                    const auto sky = omsi::sky::evaluate(doy, st.sim_hour, s_lat, s_lon, zone_h, st.weather_id);
                     omsi::gfx::set_texture_season(sky.season_dir, sky.prefer_night, sky.night_blend);
                     static std::uint64_t s_season_gen = 0;
                     const std::uint64_t gen = [&]() {
@@ -6547,7 +6572,7 @@
                         };
                         const double days = static_cast<double>(days_from_civil(st.sim_year, st.sim_month, st.sim_day) -
                                                                 days_from_civil(2000, 1, 6)) +
-                                            (static_cast<double>(st.sim_hour) - static_cast<double>(st.timezone_h)) / 24.0 -
+                                            (static_cast<double>(st.sim_hour) - static_cast<double>(zone_h)) / 24.0 -
                                             18.23 / 24.0;
                         double age = std::fmod(days, 29.530589);
                         if (age < 0.0) age += 29.530589;
@@ -6556,7 +6581,7 @@
                         float mh = st.sim_hour - static_cast<float>(frac * 24.0);
                         while (mh < 0.f) mh += 24.f;
                         const int doy_m = omsi::sky::day_of_year(st.sim_month, st.sim_day);
-                        const auto msky = omsi::sky::evaluate(doy_m, mh, s_lat, s_lon, st.timezone_h, st.weather_id);
+                        const auto msky = omsi::sky::evaluate(doy_m, mh, s_lat, s_lon, zone_h, st.weather_id);
                         moon_x = msky.sun_x;
                         moon_y = msky.sun_y;
                         moon_z = msky.sun_z;
@@ -6754,7 +6779,7 @@
                             const float goal = (st.wet_roads && env.precip_type == 1) ? (std::clamp)(env.precip_intensity * 1.4f, 0.f, 1.f) : 0.f;
                             s_wet = goal > s_wet ? (std::min)(goal, s_wet + dtw / 20.f) : (std::max)(goal, s_wet - dtw / 90.f);
                             if (!st.wet_roads) s_wet = 0.f;
-                            renderer.set_rain_wetness(s_wet);
+                            renderer.set_rain_wetness(street_water_frame(env.precip_type == 1 ? env.precip_intensity : 0.f, s_wet)); // (mod_street_water)
                         }
                     }
                 }
@@ -6804,7 +6829,18 @@
                     }
                 }
             } catch (const std::exception& ex) {
-                log::error(std::string("renderer.render: ") + ex.what());
+                const double t_now = glfwGetTime();
+                render_lost_n = t_now - render_lost_last > 2.0 ? 1 : render_lost_n + 1;
+                if (render_lost_n == 1) render_lost_from = t_now;
+                render_lost_last = t_now;
+                if (render_lost_n <= 5 || render_lost_n % 200 == 0) log::error(std::string("renderer.render: ") + ex.what());
+                // The card's driver started again (or the card ran out of time): no frame will work any more. The edits are in
+                // their copy by now (pump_keep_edits goes on without the picture); the editor starts again and offers them.
+                if (std::string_view(ex.what()).starts_with("Present") && render_lost_n >= 30 && t_now - render_lost_from > 6.0 &&
+                    (!keep_round || t_now - render_lost_from > 25.0)) {
+                    log::error("renderer.render: the graphics device is gone, the editor starts again");
+                    if (gfx::backend::relaunch_same()) TerminateProcess(GetCurrentProcess(), 0);
+                }
                 static int s_failed = 0;
                 if (gfx::gpu::starting() && ++s_failed == 5 && gfx::gpu::start_failed(ex.what())) TerminateProcess(GetCurrentProcess(), 0);
             } catch (...) {
@@ -7014,6 +7050,7 @@
                     const std::size_t mb = o3d::prepared_vertex_cache().bytes() >> 20;
                     s_o3d_assets.ready.clear();
                     o3d::prepared_vertex_cache().clear();
+                    sco::forget_sco_faces();
                     o3d::invalidate_mapped_cache();
                     xfile::invalidate_x_mesh_cache();
                     log::info("map left: " + std::to_string(mb) + " MB of meshes freed");
@@ -7030,6 +7067,7 @@
         spike_prof->stop = true;
         Sleep(10);
     }
+    if (!switch_map) omsi::bus_catalog::closing = true;
     // the pool's jobs read tables that go when the program ends (what kinds of object a tile needs, their meshes)
     if (!switch_map && !omsi::JobSystem::global().abandon(std::chrono::seconds(8)))
         log::warn("editor exit: a job is still running after 8 s: " + omsi::JobSystem::global().busy_report());

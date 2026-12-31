@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -22,6 +23,9 @@ struct BusEntry {
 };
 
 // Only Vehicles/<folder>/*.bus (not nested under Model/, Generated/, etc.).
+// The program is closing: a scan under way ends with what it has (on a slow disk it takes minutes).
+inline std::atomic<bool> closing{false};
+
 [[nodiscard]] std::vector<BusEntry> scan_vehicles(const std::filesystem::path& omsi_root);
 
 [[nodiscard]] FriendlyName parse_friendlyname(const std::filesystem::path& bus_path);

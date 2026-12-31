@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "omsi/game_text.hpp"
 #include "omsi/logger.hpp"
 
 namespace omsi::routegen {
@@ -37,8 +38,8 @@ std::vector<std::string> lines_of(const fs::path& f) { // (ANSI, or UTF-16 as so
     if (t.size() > 1 && static_cast<unsigned char>(t[0]) == 0xFF && static_cast<unsigned char>(t[1]) == 0xFE) {
         std::wstring w((t.size() - 2) / 2, L'\0');
         std::copy_n(t.data() + 2, w.size() * 2, reinterpret_cast<char*>(w.data()));
-        t = narrow(w, 1252);
-    } else if (t.rfind("\xEF\xBB\xBF", 0) == 0) t.erase(0, 3);
+        t = text::utf8_to_page(narrow(w, CP_UTF8), text::game_page());
+    } else if (t.rfind("\xEF\xBB\xBF", 0) == 0) t = text::utf8_to_page(t.substr(3), text::game_page());
     std::vector<std::string> v(1);
     for (const char c : t)
         if (c == '\n') v.emplace_back();
@@ -51,7 +52,7 @@ bool road_file(const std::string& f) {
 }
 bool there(const fs::path& root, const std::string& f) {
     std::error_code ec;
-    const fs::path p(wide(f, 1252));
+    const fs::path p(wide(f, CP_ACP));
     return !p.is_absolute() && f.find("..") == std::string::npos && fs::is_regular_file(root / p, ec);
 }
 std::string file_of(const std::string& line) { return trim(line.substr(0, line.find('\t'))); }
@@ -63,7 +64,7 @@ std::vector<TrainFile> installed_trains(const fs::path& root) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(root / "Trains", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
-        if (!it->is_regular_file(e2) || low(narrow(it->path().extension().wstring(), 1252)) != ".zug") continue;
+        if (!it->is_regular_file(e2) || low(narrow(it->path().extension().wstring(), CP_UTF8)) != ".zug") continue;
         TrainFile t;
         bool all = true;
         int k = 0;
@@ -80,7 +81,7 @@ std::vector<TrainFile> installed_trains(const fs::path& root) {
     return v;
 }
 
-std::string ansi_text(const std::string& a) { return narrow(wide(a, 1252), CP_UTF8); }
+std::string ansi_text(const std::string& a) { return narrow(wide(a, CP_ACP), CP_UTF8); }
 
 std::vector<std::string> ai_source_maps(const fs::path& root) {
     std::vector<std::string> v;

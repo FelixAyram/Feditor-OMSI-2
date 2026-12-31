@@ -242,6 +242,7 @@
                     if (cfg.switch_omsi_out) *cfg.switch_omsi_out = hub.omsi_root.empty() ? cfg.omsi_root : hub.omsi_root;
                     if (cfg.switch_entry_out) *cfg.switch_entry_out = 0;
                     if (cfg.switch_view_only_out) *cfg.switch_view_only_out = hub.view_only;
+                    if (hub.play) play_open_next();
                     log::info("editor open map (Mapas) -> " + hub.global_cfg.string() + (hub.view_only ? " [VIEW-ONLY]" : ""));
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
@@ -1594,7 +1595,7 @@
                             o.position.x = group_pivot_x + group_off_x[i];
                             o.position.y = group_pivot_y + group_off_y[i];
                             if (i < group_grab_start_z.size()) o.position.z = group_grab_start_z[i];
-                            if (i < group_start_yaw.size()) o.rotation_deg.x = group_start_yaw[i];
+                            if (i < group_start_yaw.size()) turn_object_yaw(o, group_start_yaw[i], &group_grab_ids);
                             sync_object_gpu(o);
                         } else {
                             if (static_cast<std::size_t>(gi) >= edit_splines.size()) continue;

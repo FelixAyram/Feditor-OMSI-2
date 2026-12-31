@@ -26,6 +26,7 @@
 #include "omsi/options.hpp"
 #include "omsi/spline_types.hpp"
 #include "ui/asset_search.hpp"
+#include "ui/own_object_window.hpp"
 #include "ui/map_objects.hpp"
 #include "ui/editor_shortcuts.hpp"
 #include "ui/i18n.hpp"
@@ -38,6 +39,7 @@
 #include "ui/display_mode.hpp"
 #include "gfx/upscale.hpp"
 #include "gfx/streamline.hpp"
+#include "gfx/gfx_backend.hpp"
 #include "gfx/gpu_choice.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/main_thread_watchdog.hpp"
@@ -550,6 +552,7 @@ static void insp_compute_rect() {
     g_insp_pos = ImVec2(vp->WorkPos.x + vp->WorkSize.x - kLayRightW, vp->WorkPos.y + kLayToolbarH);
     g_insp_size = ImVec2(kLayRightW, (std::max)(120.f, vp->WorkSize.y - kLayToolbarH - kLayStatusH));
 }
+static bool g_play_ui = false, g_play_request = false; // playing: mod_play_mode
 static bool g_hide_editor_ui = false; // menu bar "Hide UI editor": only the menu bar stays (to bring it back)
 // true on the first Begin of the frame (that one places the window; later ones append)
 static bool insp_window_begin() {
@@ -567,7 +570,7 @@ static bool insp_window_begin() {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.f, 7.f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
     // (the app adds its sections with the panels hidden too: a window with alpha 0 is not drawn and takes no clicks)
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, g_hide_editor_ui ? 0.f : ImGui::GetStyle().Alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, g_hide_editor_ui || g_play_ui ? 0.f : ImGui::GetStyle().Alpha);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoBringToFrontOnFocus;
@@ -1788,6 +1791,11 @@ void draw_object_props_single(EditorSidePanel& panel) {
         ImGui::TableNextColumn();
         dirty |= spin_float(st, "Z", "object.bank", &obj.bank, 0.2f);
         ImGui::EndTable();
+    }
+    if (obj.attach_kind == EditorObjectProps::AttachKind::AttachObj) {
+        ImGui::PushTextWrapPos(0.f);
+        ImGui::TextDisabled(i18n::tr_lit("Enganchado al objeto %d: la posición sale de ese objeto y este giro se suma al suyo."), static_cast<int>(obj.parent_id));
+        ImGui::PopTextWrapPos();
     }
 
     if (ImGui::Button(i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-1.f, 0.f))) st.relief_win_open = true;
@@ -4859,7 +4867,7 @@ void draw_bus_picker(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
             for (auto& x : L.fams)
                 if (x.key == e.folder_name) f = &x;
             if (!f) {
-                const bool named = !e.friendly.model.empty() && e.friendly.model != e.file_name;
+                const bool named = !e.friendly.model.empty() && e.friendly.model != e.file_name && e.folder_name != "Trains";
                 std::string fname = e.folder_name;
                 for (char& ch : fname)
                     if (ch == '_') ch = ' ';
@@ -6349,10 +6357,26 @@ bool show_editor_ui() {
     g_hide_editor_ui = false;
     return was;
 }
+void set_play_ui(bool on) { g_play_ui = on; }
+void request_play() { g_play_request = true; }
+bool take_play_request() { return std::exchange(g_play_request, false); }
+// The button that leaves the editor for the game
+static void play_button(float w, float h) {
+    ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(38, 166, 91, 255));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(52, 190, 108, 255));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, IM_COL32(30, 140, 76, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+    if (ImFont* f = ui_font_strong()) ImGui::PushFont(f);
+    if (ImGui::Button((std::string(i18n::tr_lit("Conducir")) + "##play").c_str(), ImVec2(w, h))) g_play_request = true;
+    if (ui_font_strong()) ImGui::PopFont();
+    ImGui::PopStyleColor(4);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::tr_lit("Jugar en este mapa: a pie, con tu coche, trabajando o con una línea de colectivo.\nEscape abre el menú para volver al editor. Tus cambios quedan como están."));
+}
 void free_picture(float out[4]) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     out[0] = vp->Pos.x, out[1] = vp->Pos.y, out[2] = vp->Size.x, out[3] = vp->Size.y;
-    if (g_hide_editor_ui || g_hide_all_ui) return;
+    if (g_hide_editor_ui || g_hide_all_ui || g_play_ui) return;
     const float l = lay_left_w(), r = lay_right_w(), below = kLayStatusH + (ImGui::GetFrameCount() - g_library_frame <= 2 ? g_library_h : 0.f);
     if (vp->WorkSize.x - l - r < 200.f || vp->WorkSize.y - kLayToolbarH - below < 200.f) return;
     out[0] = vp->WorkPos.x + l, out[1] = vp->WorkPos.y + kLayToolbarH;
@@ -6373,6 +6397,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
     if (!args.panel || g_hide_all_ui) return;
     ImGui::GetStyle().FontScaleMain = args.panel->imgui_state().gfx.text_scale;
     auto _w_ui = omsi::MainThreadWatchdog::active_scope("imgui.build_editor_panel_ui");
+    if (g_play_ui) { // (the game draws its own: mod_play_mode)
+        draw_options_editor(args);
+        map_hub::draw();
+        return;
+    }
     draw_map_text_editor(); // (Open .map: the .map editor window)
     EditorSidePanel& panel = *args.panel;
     float_layout_frame(); // floating window slots: close animations
@@ -6459,6 +6488,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::PopStyleColor();
                 };
                 menu_section(i18n::tr_lit("Editor"));
+                if (ImGui::MenuItem(i18n::tr_lit("Crear un objeto con tus fotos…"), nullptr, own_object::window_open())) own_object::window_open() = !own_object::window_open();
                 if (ImGui::MenuItem(i18n::tr_lit("Atajos…"))) {
                     EditorSidePanelState ev{};
                     ev.show_shortcuts_dialog = true;
@@ -6755,13 +6785,19 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
             // Feditor 1.38: línea, recorrido y viaje del horario del mapa (mod_duty; sin TTData la ventana lo dice)
             if (ImGui::MenuItem(i18n::tr_lit("Elegir línea…"), nullptr, omsi::duty::panel_open()))
                 omsi::duty::panel_open() = !omsi::duty::panel_open();
+            if (ImGui::MenuItem(i18n::tr_lit("Historia"), nullptr, omsi::duty::story_open()))
+                omsi::duty::story_open() = !omsi::duty::story_open();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Trabajar llevando gente, comida o paquetes, cobrar por los viajes de línea y comprar vehículos."));
             if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;
+            static bool s_credits_open = false;
             if (guided_menu(i18n::tr_lit("Ayuda"), "menu_help")) {
                 if (ImGui::MenuItem(i18n::tr_lit("Tutorial guiado"))) news::open_tour();
                 if (ImGui::MenuItem(i18n::tr_lit("Novedades"))) news::open_by_hand();
                 if (ImGui::MenuItem(i18n::tr_lit("Sugerencias y contacto..."))) s_contact_open = true;
+                if (ImGui::MenuItem(i18n::tr_lit("Créditos..."))) s_credits_open = true;
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Página oficial")))
                     ShellExecuteW(nullptr, L"open", L"https://felixayram.github.io/Feditor-OMSI-2/", nullptr, nullptr, SW_SHOWNORMAL);
@@ -6771,6 +6807,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::MenuItem(i18n::tr_lit("Reportar un error (GitHub)")))
                     ShellExecuteW(nullptr, L"open", L"https://github.com/FelixAyram/Feditor-OMSI-2/issues", nullptr, nullptr, SW_SHOWNORMAL);
                 ImGui::EndMenu();
+            }
+            if (std::filesystem::path made; own_object::draw(map_hub::omsi_root_for_merge(), made)) {
+                EditorSidePanelState ev{};
+                ev.fav_place_path = made;
+                fire(panel, ev);
             }
             if (s_traffic_open) {
                 auto& tst = panel.imgui_state();
@@ -6790,6 +6831,37 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     }
                     ImGui::Separator();
                     if (g_options_traffic) g_options_traffic();
+                }
+                ImGui::End();
+            }
+            if (s_credits_open) { // (the licence of the cars asks for the author, itself and the changes to be named)
+                const ImGuiViewport* cvp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(ImVec2(cvp->WorkPos.x + cvp->WorkSize.x * 0.5f, cvp->WorkPos.y + cvp->WorkSize.y * 0.5f),
+                                        ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+                if (ImGui::Begin((std::string(i18n::tr_lit("Créditos")) + "###feditor_credits").c_str(), &s_credits_open,
+                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::PushTextWrapPos(480.f);
+                    ImGui::TextUnformatted(i18n::tr_lit("Los coches de Feditor parten de modelos de Daniel Zhabotinsky, publicados en Sketchfab con licencia Creative Commons Atribución 4.0 (CC BY 4.0). Fueron modificados para Feditor."));
+                    ImGui::Spacing();
+                    ImGui::TextUnformatted(i18n::tr_lit("Cada coche y su modelo original están en assets/own_cars_credits.txt."));
+                    ImGui::PopTextWrapPos();
+                    ImGui::Separator();
+                    if (ImGui::Button(i18n::tr_lit("Página del autor")))
+                        ShellExecuteW(nullptr, L"open", L"https://sketchfab.com/DanielZhabotinsky", nullptr, nullptr, SW_SHOWNORMAL);
+                    ImGui::SameLine();
+                    if (ImGui::Button(i18n::tr_lit("Licencia")))
+                        ShellExecuteW(nullptr, L"open", L"https://creativecommons.org/licenses/by/4.0/", nullptr, nullptr, SW_SHOWNORMAL);
+                    ImGui::SameLine();
+                    if (ImGui::Button(i18n::tr_lit("Abrir la lista"))) {
+                        wchar_t exe[MAX_PATH]{};
+                        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+                        std::error_code ec;
+                        auto list = std::filesystem::path(exe).parent_path() / L"assets" / L"own_cars_credits.txt";
+                        if (!std::filesystem::exists(list, ec)) list = (std::filesystem::path(exe).parent_path() / L"../../assets/own_cars/creditos.txt").lexically_normal(); // (run from the build)
+                        ShellExecuteW(nullptr, L"open", list.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(i18n::tr_lit("Cerrar"))) s_credits_open = false;
                 }
                 ImGui::End();
             }
@@ -6853,6 +6925,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::SetTooltip("%s", hid ? omsi::ui::i18n::tr_lit("Vuelve a mostrar los paneles del editor")
                                                 : omsi::ui::i18n::tr_lit("Oculta los paneles del editor (queda solo la vista 3D y esta barra)"));
             }
+            if (g_hide_editor_ui && !args.beamng_mode) play_button(0.f, 0.f); // (the tool bar, where it stands, is hidden)
             {
                 // the performance panel: off, small, whole
                 auto& pp = panel.imgui_state().gfx.perf_panel;
@@ -7184,6 +7257,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                             if (ImGui::Button("?##tab_lesson", ImVec2(bh, bh))) news::start_lesson(args, it->second);
                             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Cómo se usa esta pestaña (tutorial guiado)"));
                         }
+                    }
+                    if (!args.beamng_mode) {
+                        const float pw = ImGui::GetFontSize() * 9.f;
+                        ImGui::SameLine((std::max)(ImGui::GetItemRectMax().x - wp.x + 10.f, ws.x - pw - 12.f));
+                        play_button(pw, bh);
                     }
                     ImGui::PopStyleVar(3);
                 }

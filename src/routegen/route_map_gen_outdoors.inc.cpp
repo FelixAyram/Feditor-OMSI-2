@@ -187,7 +187,7 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
     const auto take = [&](V2d p, double r) { full[cell(p, 8)].push_back({p, r}), put_here.push_back({p, r}); };
     for (const auto& o : t.objects) {
         const auto name = path_utf8(o.sco_path.filename());
-        if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("muelle_", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
+        if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("via_", 0) == 0 || name.rfind("muelle_", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
         full[cell(fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), 8)].push_back({fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), name.rfind("juegos", 0) == 0 ? 5.5 : 1.0});
     }
     for (const auto& s : stops)

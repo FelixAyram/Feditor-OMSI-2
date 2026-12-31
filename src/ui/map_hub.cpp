@@ -1,5 +1,6 @@
 #include "ui/map_hub.hpp"
 
+#include "omsi/game_text.hpp"
 #include "omsi/map_create.hpp"
 #include "omsi/map_update.hpp"
 #include <optional>
@@ -325,6 +326,7 @@ void draw_browser() {
             place();
             ImGui::PushID(m.folder.c_str());
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImGui::SetNextItemAllowOverlap(); // (its button «Conducir»)
             ImGui::InvisibleButton("##card", ImVec2(card_w, card_h));
             const bool hov = ImGui::IsItemHovered();
             std::error_code eq_ec;
@@ -375,7 +377,7 @@ void draw_browser() {
             }
             if (hov || current) dl->AddRect(p0, p1, col(current ? theme::selection : theme::accent), 12.f, 0, 2.f);
             ImGui::PushClipRect(p0, ImVec2(p1.x - 10.f, p1.y), true);
-            dl->AddText(ImVec2(p0.x + 12.f, p0.y + img_h + 10.f), col(theme::text), m.friendly.c_str());
+            dl->AddText(ImVec2(p0.x + 12.f, p0.y + img_h + 10.f), col(theme::text), omsi::text::on_screen(m.friendly).c_str());
             char info[160];
             std::snprintf(info, sizeof(info), "%s · %d %s", m.folder.c_str(), m.tiles, m.tiles == 1 ? "tile" : "tiles");
             dl->AddText(ImVec2(p0.x + 12.f, p0.y + img_h + 32.f), col(theme::muted), info);
@@ -390,6 +392,29 @@ void draw_browser() {
             };
             if (current) badge(tr_lit("ABIERTO"), theme::selection);
             if (m.world_coordinates) badge("WorldCoordinates", theme::info);
+            { // to play there, nothing else: no edit copy, and the map stays as it is
+                const char* t = tr_lit("Conducir");
+                const ImVec2 b(ImGui::CalcTextSize(t).x + 22.f, ImGui::GetFrameHeight());
+                ImGui::SetCursorScreenPos(ImVec2(p1.x - b.x - 10.f, p0.y + img_h - b.y - 10.f));
+                ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(34, 128, 72, 235));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(42, 150, 86, 255));
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 255, 255, 255));
+                if (ImGui::Button((std::string(t) + "##play").c_str(), b)) {
+                    s.browser = false;
+                    if (current && s.other_root.empty()) request_play();
+                    else {
+                        s.request = {};
+                        s.request.kind = Request::Kind::OpenMap;
+                        s.request.global_cfg = m.dir / "global.cfg";
+                        s.request.omsi_root = s.other_root;
+                        s.request.view_only = s.request.play = true;
+                    }
+                }
+                ImGui::PopStyleColor(3);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Abre el mapa sólo para jugar, sin copiarlo ni cambiarlo. Sirve para cualquier mapa instalado, también los de otros."));
+                ImGui::SetCursorScreenPos(p0); // (the next card goes beside this one, not beside its button)
+                ImGui::Dummy(ImVec2(card_w, card_h));
+            }
             ImGui::PopID();
         }
         ImGui::EndDisabled();
@@ -689,6 +714,7 @@ void open_browser() {
     st().browser_focus = true;
     refresh_maps();
 }
+bool browser_is_open() { return st().browser; }
 void open_new_map() {
     st().new_map = true;
     st().new_map_focus = true;

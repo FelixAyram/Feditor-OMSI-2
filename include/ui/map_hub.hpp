@@ -19,6 +19,7 @@ namespace omsi::ui::map_hub {
 void set_context(const std::filesystem::path& omsi_root, const std::filesystem::path& live_map_dir);
 
 void open_browser();
+[[nodiscard]] bool browser_is_open();
 void open_new_map();
 void open_coords();
 void open_restore_points();
@@ -70,6 +71,7 @@ struct Request {
     std::filesystem::path global_cfg; // OpenMap
     std::filesystem::path omsi_root;  // OpenMap: another OMSI folder than the open one (empty = the same)
     bool view_only = false;           // OpenMap: only to look at
+    bool play = false;                // OpenMap: and the ways of playing, once it is there
     std::string ai_map, ai_depot;     // SetTraffic
     std::string point_id;             // RestorePoint
     std::string bus;                  // SetBus: the .bus of the open map's timetable

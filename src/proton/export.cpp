@@ -1,3 +1,4 @@
+#include "omsi/game_text.hpp"
 #include "omsi/proton_map.hpp"
 
 #include "editor/editor_ground.hpp"
@@ -60,7 +61,7 @@ std::string utf8(const std::wstring& w) {
 }
 std::string to_utf8(const std::string& game) { // the timetables' text is in the game's code page
     if (game.empty() || !wide(game, CP_UTF8).empty()) return game;
-    return utf8(wide(game, 1252));
+    return utf8(wide(game, CP_ACP));
 }
 
 bool ours(const fs::path& p) { // written by Feditor
@@ -1761,7 +1762,8 @@ struct Out {
 
 std::string clean_name(const std::string& s) {
     std::wstring w = wide(s, CP_UTF8);
-    if (w.empty()) w = wide(s, 1252);
+    if (w.empty()) w = wide(s, CP_ACP);
+    if (std::any_of(w.begin(), w.end(), [](wchar_t c) { return (c >= 0x370 && c < 0x2000) || c >= 0x2E80; })) w = wide(text::to_latin(utf8(w)), CP_UTF8); // (another alphabet: nothing was left of it)
     std::wstring d(w.size() * 4 + 8, L'\0');
     const int n = NormalizeString(NormalizationKD, w.data(), static_cast<int>(w.size()), d.data(), static_cast<int>(d.size()));
     d.resize(static_cast<std::size_t>((std::max)(n, 0)));

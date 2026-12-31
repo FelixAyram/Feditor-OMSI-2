@@ -1,4 +1,5 @@
 #include "omsi/tt_editor_ui.hpp"
+#include "omsi/game_text.hpp"
 #include "ui/i18n.hpp"
 
 #include <imgui.h>
@@ -366,7 +367,7 @@ void TtEditorUi::draw_add_from_list(TimeTableMan& man, const Host& host) {
             ImGui::BeginChild("##al_list", ImVec2(0.f, -34.f), true);
             for (int i = 0; i < static_cast<int>(man.data.busstops.size()); ++i) {
                 const auto& b = man.data.busstops[static_cast<std::size_t>(i)];
-                std::string label = b.tail + " " + b.name;
+                std::string label = b.tail + " " + omsi::text::on_screen(b.name);
                 const auto used = man.trips_using_busstop(b.object_id);
                 if (used.empty()) label += omsi::ui::i18n::tr_lit("\t(not used)");
                 else {
@@ -1058,7 +1059,7 @@ void TtEditorUi::draw_timetable(TimeTableMan& man, const Host& host) {
                         if (tix2 >= 0) {
                             const auto times = man.station_times(tix2, te.profile_index);
                             const auto& tpx = man.data.trips[static_cast<std::size_t>(tix2)];
-                            ImGui::Text(omsi::ui::i18n::tr_lit("%s -> %s (line %s)"), tpx.name.c_str(), tpx.terminus.c_str(), tpx.line.c_str());
+                            ImGui::Text(omsi::ui::i18n::tr_lit("%s -> %s (line %s)"), omsi::text::on_screen(tpx.name).c_str(), omsi::text::on_screen(tpx.terminus).c_str(), tpx.line.c_str());
                             if (ImGui::BeginTable("##tripno_tbl", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0.f, 0.f))) {
                                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 28.f);
                                 ImGui::TableSetupColumn(omsi::ui::i18n::tr_lit("Busstop"));
@@ -1070,7 +1071,7 @@ void TtEditorUi::draw_timetable(TimeTableMan& man, const Host& host) {
                                     ImGui::TableSetColumnIndex(1);
                                     std::string nm = tpx.stations[k].name;
                                     if (nm.empty()) nm = man.busstop_name(tpx.stations[k].object_id);
-                                    ImGui::TextUnformatted(nm.empty() ? std::to_string(tpx.stations[k].object_id).c_str() : nm.c_str());
+                                    ImGui::TextUnformatted(nm.empty() ? std::to_string(tpx.stations[k].object_id).c_str() : omsi::text::on_screen(nm).c_str());
                                     ImGui::TableSetColumnIndex(2);
                                     ImGui::TextUnformatted(fmt_hms(te.departure_minutes + (k < times.size() ? times[k] : 0.f)).c_str());
                                 }
@@ -1192,7 +1193,7 @@ void TtEditorUi::draw_profiles_omsi(TimeTableMan& man, const Host& host, int ti,
             std::string nm = tp.stations[static_cast<std::size_t>(s)].name;
             if (nm.empty()) nm = man.busstop_name(tp.stations[static_cast<std::size_t>(s)].object_id);
             if (nm.empty()) nm = std::to_string(tp.stations[static_cast<std::size_t>(s)].object_id);
-            ImGui::TextUnformatted(nm.c_str());
+            ImGui::TextUnformatted(omsi::text::on_screen(nm).c_str());
             ImGui::TableSetColumnIndex(1);
             {
                 bool autom = !slot.arr_flag;
@@ -1369,7 +1370,7 @@ void TtEditorUi::draw_profiles_modern(TimeTableMan& man, const Host& host, int t
             ImGui::TableSetColumnIndex(1);
             std::string nm = tp.stations[static_cast<std::size_t>(s)].name;
             if (nm.empty()) nm = man.busstop_name(tp.stations[static_cast<std::size_t>(s)].object_id);
-            ImGui::TextUnformatted(nm.empty() ? std::to_string(tp.stations[static_cast<std::size_t>(s)].object_id).c_str() : nm.c_str());
+            ImGui::TextUnformatted(nm.empty() ? std::to_string(tp.stations[static_cast<std::size_t>(s)].object_id).c_str() : omsi::text::on_screen(nm).c_str());
             ImGui::TableSetColumnIndex(2);
             {
                 float v = a;

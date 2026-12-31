@@ -495,6 +495,7 @@ void HelloO3dRenderer::wait_for_previous_frame() {
             impl_->perf_last_gpu_ms = ms_between(t0, t2);
             impl_->perf_last_gpu_csm_ms = impl_->stamps_csm[frame_index_] ? ms_between(ts[10], ts[11]) : 0.0;
             impl_->fps.measured(frame_index_, impl_->perf_last_gpu_ms + impl_->perf_last_gpu_csm_ms, full);
+            street_water_measured(*impl_, frame_index_, ts, freq);
             if (impl_->stamps_full[frame_index_]) {
                 // GPU_PASS: where the picture's time goes, averaged
                 constexpr int kP = 11; // (the intervals between the stamps; the shadow maps after them)

@@ -742,6 +742,7 @@
 #include "modules/mod_people.inc.cpp" // (Feditor 1.38: la gente de las paradas y de los buses)
 #include "modules/mod_parked_cars.inc.cpp"
 #include "modules/mod_traffic_sound.inc.cpp"
+#include "modules/mod_street_water.inc.cpp" // (the rain's water on the streets)
     auto teleport_camera_to_entrypoint = [&](const map::EntryPoint& ep, const char* via = nullptr) {
         const float ex = ep.position.x - tile_ox;
         const float ey = ep.position.y - tile_oy;

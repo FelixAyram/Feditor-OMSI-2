@@ -17,6 +17,7 @@ add_library(omsi_core
     src/core/http_client.cpp
     src/core/options_loader.cpp
     src/cfg/cfg_parser.cpp
+    src/cfg/game_text.cpp
     src/o3d/o3d_loader.cpp
     src/o3d/o3d_writer.cpp
     src/map/omsi_map_loader.cpp
@@ -60,18 +61,23 @@ add_library(omsi_core
     src/routegen/city_models.cpp
     src/routegen/webp_lossless.cpp
     src/routegen/spline_pack.cpp
+    src/routegen/hong_kong.cpp
+    src/routegen/stop_bays.cpp
     src/routegen/house_shapes.cpp
     src/routegen/city_look.cpp
     src/routegen/decor_shapes.cpp
+    src/routegen/places.cpp
     src/routegen/street_look.cpp
     src/routegen/ai_source.cpp
     src/routegen/object_lists.cpp
     src/routegen/omsi_textures.cpp
     src/routegen/route_edits.cpp
+    src/routegen/gen_speed.cpp
     src/routegen/route_preview.cpp
     src/routegen/route_map_gen.cpp
     src/material/pbr_maps.cpp
     src/ui/pbr_window.cpp
+    src/ui/own_object_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
     src/tt/duty_view.cpp
@@ -170,6 +176,7 @@ add_library(omsi_core
     src/gfx/dx12/o3d/surface_maps.cpp
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
+    src/gfx/dx12/o3d/street_water.cpp
     src/gfx/dx12/o3d/tree_crown.cpp
     src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
@@ -260,7 +267,10 @@ target_include_directories(omsi_core PUBLIC
 add_library(omsi_miniz STATIC ../third_party/miniz/miniz.c)
 target_include_directories(omsi_miniz PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/miniz)
 
-target_link_libraries(omsi_core PUBLIC glfw imgui::imgui omsi_miniz)
+# zstd's own single-file decoder (third_party/zstd): the parquet files of the world's building atlas.
+add_library(omsi_zstd STATIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/zstd/zstddeclib.c)
+
+target_link_libraries(omsi_core PUBLIC glfw imgui::imgui omsi_miniz omsi_zstd)
 # miniaudio (vendored, third_party/miniaudio): world 3D sound. Used by src/sound/world_sound*.cpp.
 target_include_directories(omsi_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
@@ -298,6 +308,7 @@ add_executable(omsi_f4_viewer
     src/app/spline_creator_app.cpp
     src/app/seh_invoke.cpp
     src/app/updater.cpp
+    src/app/vehicle_pack.cpp
     src/app/streetview.cpp
     src/app/earth3d.cpp
     src/app/earth3d_export.cpp
@@ -395,6 +406,8 @@ target_compile_options(omsi_f4_viewer PRIVATE $<$<CONFIG:Release>:/cgthreads8>)
     if(OMSI_QUICK_BUILD)
         set_source_files_properties(src/app/map_editor_app.cpp PROPERTIES COMPILE_OPTIONS "/Od;/Ob0")
     endif()
+    # One function of seven thousand lines took the optimizer five and a half minutes; this way half a minute.
+    set_source_files_properties(src/editor/junction_gen.cpp PROPERTIES COMPILE_OPTIONS "/d2ReducedOptimizeHugeFunctions")
     # Release had no debug info, so omsi_f4_viewer.pdb was stale and crash_report.txt / minidumps named the
     # wrong functions and lines. /Z7 embeds symbols in the objects (safe with /MP) and does not change codegen.
     # REF+ICF are the same link options Release used without /DEBUG, so the code layout is unchanged.
@@ -477,6 +490,8 @@ target_link_libraries(proton_test PRIVATE omsi_core)
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)
+add_executable(game_text_test src/test/game_text_test.cpp)
+target_link_libraries(game_text_test PRIVATE omsi_core)
 
 add_executable(spline_conform_test src/test/spline_conform_test.cpp)
 target_link_libraries(spline_conform_test PRIVATE omsi_core)
@@ -492,12 +507,18 @@ else()
     target_compile_options(spline_attach_parse_test PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+add_executable(tile_labels_test src/test/tile_labels_test.cpp)
+target_link_libraries(tile_labels_test PRIVATE omsi_core)
+
 add_executable(tile_stream_load_test src/test/tile_stream_load_test.cpp)
 target_link_libraries(tile_stream_load_test PRIVATE omsi_core)
 
 # [worldcoordinates] tile grid against Spandau's crossing joints (and classic 300 m maps unchanged).
 add_executable(occlusion_test src/test/occlusion_test.cpp)
 target_include_directories(occlusion_test PRIVATE src)
+add_executable(window_interior_test src/test/window_interior_test.cpp)
+target_include_directories(window_interior_test PRIVATE src)
+target_link_libraries(window_interior_test PRIVATE d3d11 d3dcompiler)
 add_executable(keep_fps_test src/test/keep_fps_test.cpp)
 target_include_directories(keep_fps_test PRIVATE include)
 add_executable(wc_tile_grid_test src/test/wc_tile_grid_test.cpp)

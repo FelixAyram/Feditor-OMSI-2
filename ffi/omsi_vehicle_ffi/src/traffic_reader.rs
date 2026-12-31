@@ -129,7 +129,8 @@ impl Shelf {
 
     /// A train: the cars its `.zug` lists (file, turned round or not), each with the others of its unit.
     fn train(&self, root: &Path, file: &str) -> Option<Bus> {
-        let text = std::fs::read(omsi_cfg::resolve_path(root, file)).ok()?;
+        let p = Path::new(file); // (the player's comes with its whole path)
+        let text = std::fs::read(if p.is_absolute() { p.to_path_buf() } else { omsi_cfg::resolve_path(root, file) }).ok()?;
         let text: String = text.iter().map(|b| *b as char).collect();
         let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let mut cars = Parts::new();
@@ -167,6 +168,26 @@ impl Shelf {
         lock(&self.hofs).insert(dir, hof.clone());
         hof
     }
+}
+
+/// The cars of a `.zug`, the first one first, each with whether it is turned round.
+pub fn train_cars(root: &Path, file: &Path) -> Option<Parts> {
+    let bus = Shelf::default().train(root, &file.to_string_lossy())?;
+    // (each file once, read as the player's vehicle is, not as the traffic's)
+    let mut known: HashMap<PathBuf, Arc<VehicleType>> = HashMap::new();
+    let mut cars = Parts::new();
+    for (t, turned) in std::iter::once((&bus.ty, false)).chain(bus.parts.iter().map(|p| (&p.0, p.1))) {
+        let whole = match known.get(&t.def.path) {
+            Some(w) => w.clone(),
+            None => {
+                let w = VehicleType::load(root, &t.def.path).map(Arc::new).unwrap_or_else(|_| t.clone());
+                known.insert(t.def.path.clone(), w.clone());
+                w
+            }
+        };
+        cars.push((whole, turned));
+    }
+    Some(cars)
 }
 
 pub struct Reader {

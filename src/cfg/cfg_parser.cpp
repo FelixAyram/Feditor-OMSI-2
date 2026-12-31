@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #endif
+#include "omsi/game_text.hpp"
 #include "omsi/utf8_win32.hpp"
 
 #include <algorithm>
@@ -198,12 +199,12 @@ std::vector<std::string> split_text_lines(std::string_view text) {
     return lines;
 }
 
-std::vector<std::string> decode_cfg_text_bytes(std::string bytes) {
+std::vector<std::string> decode_cfg_text_bytes(std::string bytes, unsigned ansi_page) {
     if (bytes.size() >= 3 && static_cast<unsigned char>(bytes[0]) == 0xEF &&
         static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF) {
         bytes.erase(0, 3);
     }
-    if (!omsi::is_valid_utf8(bytes)) bytes = omsi::acp_to_utf8(bytes);
+    if (!omsi::is_valid_utf8(bytes)) bytes = ansi_page ? omsi::text::page_to_utf8(bytes, ansi_page) : omsi::acp_to_utf8(bytes);
     return split_text_lines(bytes);
 }
 
@@ -248,7 +249,7 @@ CfgFileBuffer read_cfg_file_buffer(const std::filesystem::path& path) {
     return out;
 }
 
-std::vector<std::string> read_cfg_lines(const std::filesystem::path& path) {
+std::vector<std::string> read_cfg_lines(const std::filesystem::path& path, unsigned ansi_page) {
     std::string bytes = read_cfg_bytes(path);
     if (bytes.empty()) return {};
     if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
@@ -257,7 +258,7 @@ std::vector<std::string> read_cfg_lines(const std::filesystem::path& path) {
     }
     if (looks_utf16le_raw(bytes)) return read_utf16le_lines(bytes, 0);
 
-    return decode_cfg_text_bytes(std::move(bytes));
+    return decode_cfg_text_bytes(std::move(bytes), ansi_page);
 }
 
 std::optional<CfgDocument> load_cfg_file(const std::filesystem::path& path) {

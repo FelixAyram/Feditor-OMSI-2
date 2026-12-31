@@ -121,6 +121,7 @@ struct GtfsStop {
     std::string name;
     double lat = 0, lon = 0;
     int at = -1; // seconds since the first one (-1 not known)
+    std::string bay; // the platform_code of its place in a station ("" none)
 };
 struct GtfsTrip {
     std::vector<std::pair<double, double>> shape; // lat, lon

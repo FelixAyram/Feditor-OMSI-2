@@ -19,6 +19,20 @@
         char q_trip[64] = {};        // buscador de recorridos y destinos (paso 2)
     } duty_ui;
 
+    // What the story (mod_story) shares with the modules before it: where it wants the player, for the navigator; how
+    // fast they run; the trip that has just been driven to its end
+    struct StoryShared {
+        bool goal = false;
+        std::string name;
+        double wx = 0.0, wy = 0.0; // the map's, whatever the editor's origin is now
+        float z = 0.f;
+        std::uint64_t gen = 0;
+        float run = 6.5f, walk = 2.2f; // m/s on foot
+        bool running = false;
+        float phone_x = 0.f; // the left edge of the phone while it is open (0: put away)
+        int trips = 0, trip_stops = 0; // trips driven to the end so far; of the last one
+        float trip_late = 0.f;
+    } story_shared;
     struct DutyEnd {
         double since = -1.0, shown = -1.0; // when somebody last got off at the last stop; when the trip was closed
         std::uint64_t run = 0;
@@ -111,25 +125,41 @@
         }
         AiNet keep = std::move(ai_net);
         ai_net = AiNet{};
+        const bool train = oo_is_rail(omsi_bus->oo) != 0;
         ai_build_quiet = true;
+        ai_build_walks = train;
         ai_build(p[0], p[1]);
-        ai_build_quiet = false;
+        ai_build_quiet = ai_build_walks = false;
+        const auto way = trip_lanes(v.trip);
         std::set<std::pair<std::int32_t, std::int32_t>> own; // (the track's lanes)
-        for (const auto& e : trip_lanes(v.trip)) {
-            if (own.size() >= 12 || e.second < 0) break;
+        for (const auto& e : way) {
+            if (own.size() >= (train ? 40u : 12u) || e.second < 0) break;
             own.insert(e);
         }
         float best = 1e9f, bx = 0.f, by = 0.f, bz = 0.f, bh = 0.f;
         for (const auto& ap : ai_net.paths) {
+            if (train != ap.rail) continue;
             const bool mine = own.count({ap.owner, ap.path_index}) != 0;
+            // (a track runs both ways: the way of the trip is towards the piece after it)
+            bool back = ap.dir == 1;
+            if (train && mine)
+                if (auto it = std::find(way.begin(), way.end(), std::pair<std::int32_t, std::int32_t>(ap.owner, ap.path_index)); it != way.end() && ++it != way.end())
+                    for (const auto& q : ai_net.paths)
+                        if (q.owner == it->first && q.path_index == it->second && !q.pts.empty()) {
+                            const auto to = [&](const std::array<float, 3>& e) {
+                                return (std::min)(std::hypot(q.pts.front()[0] - e[0], q.pts.front()[1] - e[1]), std::hypot(q.pts.back()[0] - e[0], q.pts.back()[1] - e[1]));
+                            };
+                            back = to(ap.pts.front()) < to(ap.pts.back());
+                            break;
+                        }
             if (!own.empty() && !mine && best < 20.f) continue;
             for (std::size_t k = 0; k + 1 < ap.pts.size(); ++k) {
                 const float d = std::hypot(ap.pts[k][0] - p[0], ap.pts[k][1] - p[1]) + (mine || own.empty() ? 0.f : 30.f);
                 if (d >= best) continue;
                 best = d;
                 bx = ap.pts[k][0], by = ap.pts[k][1], bz = ap.pts[k][2];
-                const float way = ap.dir == 1 ? -1.f : 1.f;
-                bh = std::atan2((ap.pts[k + 1][0] - ap.pts[k][0]) * way, (ap.pts[k + 1][1] - ap.pts[k][1]) * way) * 57.29578f;
+                const float s = back ? -1.f : 1.f;
+                bh = std::atan2((ap.pts[k + 1][0] - ap.pts[k][0]) * s, (ap.pts[k + 1][1] - ap.pts[k][1]) * s) * 57.29578f;
             }
         }
         ai_net = std::move(keep);
@@ -138,8 +168,14 @@
         // Se corre el bus hacia la parada hasta 1,6 m de costado (sólo si el carril queda entre 1,6 y 6 m).
         {
             const float hr = bh * 0.0174533f, rx = std::cos(hr), ry = -std::sin(hr);
+            // (level with the sign first: a lane's points are up to ten metres apart and the bus stood past it)
+            const float on = (p[0] - bx) * std::sin(hr) + (p[1] - by) * std::cos(hr);
+            // (and its middle 4 m short of it: the front door at the sign, still inside the stop's box)
+            // (a train: its front there)
+            const float short_ = train ? omsi_bus->doc.bbox_half_y + omsi_bus->doc.bbox_offset_y : 4.f;
+            if (std::fabs(on) < 12.f) bx += std::sin(hr) * (on - short_), by += std::cos(hr) * (on - short_);
             const float lat = (p[0] - bx) * rx + (p[1] - by) * ry;
-            if (std::fabs(lat) > 1.6f && std::fabs(lat) < 6.f) {
+            if (!train && std::fabs(lat) > 1.6f && std::fabs(lat) < 6.f) {
                 const float s = lat - std::copysign(1.6f, lat);
                 bx += rx * s;
                 by += ry * s;
@@ -177,7 +213,7 @@
         // Se ofrece una vez: al empezar a manejar en un mapa con horarios, se abre «Elegir línea…» (no se vuelve a abrir
         // si el jugador la cierra).
         static bool offered = false;
-        if (!offered && bus_drive_active && omsi::tt::global_tt_man().ensure_loaded(cfg.global.root) && !omsi::tt::global_tt_man().data.trips.empty()) {
+        if (!offered && bus_drive_active && !play_shared.on && omsi::tt::global_tt_man().ensure_loaded(cfg.global.root) && !omsi::tt::global_tt_man().data.trips.empty()) {
             offered = true;
             omsi::duty::panel_open() = true;
         }
@@ -243,6 +279,9 @@
         duty_end.where = v.destination.empty() && !v.stops.empty() ? v.stops.back().name : v.destination;
         duty_end.shown = now;
         duty_end.since = -1.0;
+        ++story_shared.trips;
+        story_shared.trip_stops = static_cast<int>(v.stops.size());
+        story_shared.trip_late = v.delay_s;
         omsi::duty::stop();
     };
 
@@ -251,7 +290,8 @@
         if (!omsi_bus || !bus_drive_active) return;
         ImDrawList* fg = ImGui::GetForegroundDrawList();
         const ImGuiViewport* vp = ImGui::GetMainViewport();
-        const auto sign = [&](const std::string& s, float y, ImU32 back, ImU32 ink) {
+        const auto sign = [&](const std::string& said, float y, ImU32 back, ImU32 ink) {
+            const std::string s = omsi::text::on_screen(said);
             const float size = ImGui::GetFontSize() * 1.2f;
             const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.f, s.c_str());
             const ImVec2 p(vp->Pos.x + (vp->Size.x - ts.x) * 0.5f, vp->Pos.y + y);
@@ -369,14 +409,14 @@
         // (each step's list: what it shows, its entries, and what a click on one does)
         const auto step = [&](const char* name, const std::string& shown, int n, const auto& text, const auto& is_on, const auto& take) {
             ImGui::SetNextItemWidth(420.f);
-            if (!ImGui::BeginCombo(name, shown.c_str(), ImGuiComboFlags_HeightLarge)) return;
+            if (!ImGui::BeginCombo(name, omsi::text::on_screen(shown).c_str(), ImGuiComboFlags_HeightLarge)) return;
             int taken = -1;
             for (int i = 0; i < n; ++i) {
                 const std::string s = text(i);
                 if (s.empty()) continue;
                 ImGui::PushID(i);
                 const bool on = is_on(i);
-                if (ImGui::Selectable(s.c_str(), on)) taken = i;
+                if (ImGui::Selectable(omsi::text::on_screen(s).c_str(), on)) taken = i;
                 if (on && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(0.5f);
                 ImGui::PopID();
             }
@@ -426,10 +466,10 @@
         const auto v = omsi::duty::current();
         if (v.active) {
             ImGui::Separator();
-            ImGui::Text("%s · %s → %s", v.line.c_str(), v.trip.c_str(), v.destination.c_str());
+            ImGui::Text("%s · %s → %s", v.line.c_str(), omsi::text::on_screen(v.trip).c_str(), omsi::text::on_screen(v.destination).c_str());
             ImGui::Text(omsi::ui::i18n::tr_lit("Paradas: %d · próxima: %s"), static_cast<int>(v.stops.size()),
                         (v.next_stop >= 0 && v.next_stop < static_cast<int>(v.stops.size()))
-                            ? v.stops[static_cast<std::size_t>(v.next_stop)].name.c_str()
+                            ? omsi::text::on_screen(v.stops[static_cast<std::size_t>(v.next_stop)].name).c_str()
                             : "-");
             if (!v.hof_note.empty()) ImGui::TextColored(ImVec4(1.f, .8f, .3f, 1.f), "%s", v.hof_note.c_str());
         }

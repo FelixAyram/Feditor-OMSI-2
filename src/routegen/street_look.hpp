@@ -32,7 +32,7 @@ struct RoadPaint {
     signed char quiet_mid = -1;      // the middle of a small street: 0 no line, 1 broken, -1 broken, or none where it would be yellow
     signed char main_mid = 0;        // of a bigger one: 0 a double line, 1 a single one, 2 broken (with more than two lanes: double)
     signed char edge_rank = 2;       // white lines along the kerbs from this kind of street on (RoadClass::rank)
-    signed char kerb_yellow = 0;     // Britain, Ireland: yellow lines at the kerb of the busier streets
+    signed char kerb_yellow = 0;     // Britain, Ireland: yellow lines at the kerb of the busier streets; 2: Hong Kong, of all of them
     const char *bus_near = "SOLO", *bus_far = "BUS"; // on a bus lane, as the driver comes to them ("" none)
     bool bus_yellow = true;          // its line (else white)
     bool bus_red = true;             // reddish asphalt

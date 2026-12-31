@@ -10,6 +10,7 @@
 
 #include <d3d12.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +23,8 @@ struct SurfaceMaps {
     struct Bind {
         D3D12_GPU_DESCRIPTOR_HANDLE table{}; // ptr 0: no maps
         float flags = 0.f;                   // the draw's gPointSample (below zero, see surface_hlsl.inc)
+        bool rooms = false;                  // t5 = the windows of its night texture (window_hlsl.inc)
+        bool shape = false;                  // t6 = the shape read out of its picture (relief_hlsl.inc)
     };
     // The table to draw a material with instead of its own (null: its own). Read by the recording threads: it only
     // changes at the start of a frame.
@@ -30,6 +33,12 @@ struct SurfaceMaps {
         if (!on || own.ptr < heap.ptr || stride == 0) return nullptr;
         const auto i = static_cast<std::size_t>((own.ptr - heap.ptr) / stride);
         return i < bind.size() && bind[i].table.ptr != 0 ? &bind[i] : nullptr;
+    }
+    // This material is drawn near by: its shape is worth working out (any recording thread).
+    void wants(D3D12_GPU_DESCRIPTOR_HANDLE own, D3D12_GPU_DESCRIPTOR_HANDLE heap, std::uint32_t stride) {
+        if (own.ptr < heap.ptr || stride == 0) return;
+        const auto i = static_cast<std::size_t>((own.ptr - heap.ptr) / stride);
+        if (i < near_by.size()) std::atomic_ref<std::uint8_t>(near_by[i]).store(1, std::memory_order_relaxed);
     }
     // A table no cache knows (a material with a texture slot of its own: [matl_change], [matl_freetex]).
     void note(std::uint32_t slot, std::uint32_t count, const std::filesystem::path& texture) {
@@ -42,6 +51,7 @@ struct SurfaceMaps {
     };
     std::vector<Bind> bind; // by the material's first SRV slot
     std::vector<Note> notes;
+    std::vector<std::uint8_t> near_by; // by the material's first SRV slot, see wants
     bool on = false;
     bool levels_changed = false; // relief per texture (set_relief_textures)
     struct State;

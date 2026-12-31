@@ -51,6 +51,8 @@ struct GraphicsSettings {
     float brightness = 0.f;     // -1..1 on top of the style
     float relief = 0.3f;        // relief read out of every texture (normal map on the fly), 0 = off
     bool material_maps = true;  // the _nn / _height / _orm ... files of the textures that have them are drawn
+    bool window_rooms = false;   // rooms behind the windows of the houses, found in their night textures, each with its own lamp
+    bool wall_shapes = false;    // windows set back, joints, cobbles and ledges in relief near by, read out of the textures
     bool simple_shading = false; // short pixel shaders: no relief, no material maps, plain light in the trees
     bool fixed_reflections = true; // the picture OMSI's glass and paint mirror ([matl_envmap])
     bool edge_fog = true;       // the loaded edge dissolves in the horizon
@@ -72,6 +74,9 @@ struct GraphicsSettings {
     float reflect_distance = 120.f;  // m: how far off things are mirrored
     int tree_density = 1;            // 0 the flat boards of OMSI, 1 a crown with depth near by, 2 further off too
     // (no part of the picture: left out of the comparison)
+    int street_water = 1;         // the rain's water on the streets: 0 painted puddles, 1 it gathers in puddles, 2 it floods them
+    int street_water_quality = 1; // its cells: 0 192 of 50 cm, 1 256 of 40 cm, 2 384 of 30 cm a side
+    bool street_water_drive = true; // deep water slows the driven bus and takes some of its grip
     int fps_limit = 0;        // pictures a second at most: 0 = no limit, -1 = as the monitor, else 20..500
     bool vrr = false;         // the monitor has a variable refresh rate: paced by the limit, a little under its rate
     bool keep_fps = true;     // "Mantener FPS": far and unseen things done less often when the PC falls behind
@@ -102,7 +107,7 @@ struct GraphicsSettings {
                upscale == o.upscale && upscale_sharpen == o.upscale_sharpen && dynamic_scale == o.dynamic_scale &&
                dynamic_scale_min == o.dynamic_scale_min && aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
-               relief == o.relief && material_maps == o.material_maps && simple_shading == o.simple_shading && fixed_reflections == o.fixed_reflections && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
+               relief == o.relief && material_maps == o.material_maps && window_rooms == o.window_rooms && wall_shapes == o.wall_shapes && simple_shading == o.simple_shading && fixed_reflections == o.fixed_reflections && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
                mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
                mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px &&
                live_reflections == o.live_reflections && reflect_px == o.reflect_px && reflect_every == o.reflect_every &&
@@ -140,6 +145,7 @@ struct QualityPreset {
     int mirror_px, mirror_hz, mirror_min_px;
     bool live_reflections;
     int reflect_px, reflect_every, tree_density;
+    int street_water = -1; // the quality of the rain's water on the streets, -1 = off
 };
 
 inline constexpr int kQualityPresetCount = 6;
@@ -153,11 +159,11 @@ inline QualityPreset quality_preset(int q) {
     case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 200.f, 2.0f, false, false, 8, 30.f, 256, 5, 16, false, 64, 8, 0};
     case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10, false, 64, 8, 0};
     case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8, false, 64, 8, 0};
-    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5, false, 256, 4, 1};
-    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5, true, 512, 4, 1};
+    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5, false, 256, 4, 1, 0};
+    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5, true, 512, 4, 1, 1};
     // (4 samples with SMAA after them, not 8: side by side the same picture, standing and driving, for a fifth less of
     //  the card's time and 60 MB less of its memory. 8 stays to be chosen by hand.)
-    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3, true, 512, 4, 1};
+    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3, true, 512, 4, 1, 2};
     }
 }
 

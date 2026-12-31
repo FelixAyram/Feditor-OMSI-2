@@ -649,6 +649,8 @@ impl Horns {
 /// The traffic's sounds between two steps (`OoTraffic::audio`).
 #[derive(Default)]
 pub struct TrafficAudio {
+    /// The AI's trains over the joints of their track.
+    pub(super) rails: super::rail_sound::AiRails,
     cars: HashMap<u64, Car>,
     /// Those fading out, with the seconds they have left.
     leaving: Vec<(f32, Car)>,
@@ -688,12 +690,16 @@ impl TrafficAudio {
         for (_, mut c) in self.leaving.drain(..) {
             c.stop(&g.audio);
         }
+        self.rails.stop(&g.audio);
     }
 }
 
 /// The sounds after a step of `dt` seconds, heard from `listener` (the camera).
 pub fn update(t: &mut OoTraffic, listener: DVec3, dt: f32) {
-    let Some(g) = global() else { return };
+    let g = global();
+    // (the trains' wheels on the rails: also what their bodies feel and the sparks they strike, heard or not)
+    t.audio.rails.ride(&mut t.sim.cars, &t.sim.net, listener, dt, g.map(|g| &g.audio));
+    let Some(g) = g else { return };
     if !g.audio.enabled {
         return;
     }
@@ -1037,6 +1043,9 @@ impl TrafficAudio {
             t.sim.set_sound_triggers(id, tr);
         }
 
+        let inside = cabin * (1.0 - open);
+        let through = Heard { gain: 1.0 - 0.6 * inside, pitch: 1.0, lowpass_hz: if inside > 0.02 { cab_lowpass_hz(0.38 + 0.57 * (1.0 - inside)) } else { 0.0 }, ..Default::default() };
+        self.rails.sound(&t.sim.cars, audio, listener, &through, dt);
         // the horns of the cars that honked: a car whose own set answers ev_AI_Horn was heard by it already
         for (heavy, position, ty) in &frame.honks {
             let dist = (*position - listener).length() as f32;

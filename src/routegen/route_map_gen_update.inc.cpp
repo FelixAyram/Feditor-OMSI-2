@@ -726,7 +726,7 @@ static bool run_update(Job& job) {
     for (const auto& [dir, lib] : unfinished_updates(u.root)) remove_update({u.root, {}, dir, {}, lib, {}});
     std::error_code ec;
     // a library's name that nothing has
-    const std::string base = "feditor_" + file_stem(opt->folder, 32);
+    const std::string base = "feditor_" + folder_stem(opt->folder, opt->omsi_root);
     for (int n = 1;; ++n) {
         u.lib = n == 1 ? base : base + "_" + std::to_string(n);
         if (!fs::exists(u.root / "Splines" / u.lib, ec) && !fs::exists(u.root / "Sceneryobjects" / u.lib, ec)) break;

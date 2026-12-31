@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "omsi/o3d_faces.hpp"
 #include "omsi/o3d_format.hpp"
 
 namespace omsi::o3d {

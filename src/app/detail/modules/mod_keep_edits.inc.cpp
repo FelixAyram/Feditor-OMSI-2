@@ -15,6 +15,8 @@
     std::vector<std::int64_t> keep_queue;
     std::vector<std::shared_ptr<map::MapTileData>> keep_away;
     bool keep_round = false;
+    int render_lost_n = 0; // frames that failed one after another, since when and the last (map_editor_run_loop_04)
+    double render_lost_from = 0.0, render_lost_last = -10.0;
     double keep_ms_max = 0.0;
     int keep_n = 0;
     const auto keep_sig = [&]() {

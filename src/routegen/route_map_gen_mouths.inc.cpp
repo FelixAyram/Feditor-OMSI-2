@@ -256,6 +256,7 @@ void Gen::mouth_case(int ci, MouthCase& m) {
     }
     p.tex_road = lib_dir / "texture" / "f4_asfalto.bmp", p.tex_side = lib_dir / "texture" / "f4_vereda.bmp", p.tex_kerb = lib_dir / "texture" / "f4_cordon.bmp";
     p.corner_radius = rank >= 2 ? 7.f : 5.f;
+    p.drive_side = left_hand ? 1 : 0;
     if (const auto it = corner_r.find(m.key); it != corner_r.end()) p.corner_radius = it->second;
     p.pedestrians = true;
     if (rank < 2 && arms.size() <= 4) p.refuges = p.turn_islands = false;

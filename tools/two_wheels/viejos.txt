@@ -12,6 +12,7 @@ model/bici_frente.o3d
 model/bici_lejos.o3d
 model/bici_medio_cuerpo.o3d
 model/bici_medio_frente.o3d
+model/bici_minimo.o3d
 model/bici_monopatin.cfg
 model/bici_monopatin_casco.cfg
 model/bici_monopatin_casco_cuerpo.o3d
@@ -19,6 +20,7 @@ model/bici_monopatin_casco_frente.o3d
 model/bici_monopatin_casco_lejos.o3d
 model/bici_monopatin_casco_medio_cuerpo.o3d
 model/bici_monopatin_casco_medio_frente.o3d
+model/bici_monopatin_casco_minimo.o3d
 model/bici_monopatin_casco_pierna_marcha.o3d
 model/bici_monopatin_casco_pierna_parado.o3d
 model/bici_monopatin_casco_rueda_d.o3d
@@ -29,6 +31,7 @@ model/bici_monopatin_frente.o3d
 model/bici_monopatin_lejos.o3d
 model/bici_monopatin_medio_cuerpo.o3d
 model/bici_monopatin_medio_frente.o3d
+model/bici_monopatin_minimo.o3d
 model/bici_monopatin_pierna_marcha.o3d
 model/bici_monopatin_pierna_parado.o3d
 model/bici_monopatin_rueda_d.o3d
@@ -44,6 +47,7 @@ model/bici_paseo_frente.o3d
 model/bici_paseo_lejos.o3d
 model/bici_paseo_medio_cuerpo.o3d
 model/bici_paseo_medio_frente.o3d
+model/bici_paseo_minimo.o3d
 model/bici_paseo_muslo_d.o3d
 model/bici_paseo_muslo_i.o3d
 model/bici_paseo_plato.o3d
@@ -62,6 +66,7 @@ model/bici_reparto_frente.o3d
 model/bici_reparto_lejos.o3d
 model/bici_reparto_medio_cuerpo.o3d
 model/bici_reparto_medio_frente.o3d
+model/bici_reparto_minimo.o3d
 model/bici_reparto_muslo_d.o3d
 model/bici_reparto_muslo_i.o3d
 model/bici_reparto_plato.o3d
@@ -82,12 +87,14 @@ model/moto_frente.o3d
 model/moto_lejos.o3d
 model/moto_medio_cuerpo.o3d
 model/moto_medio_frente.o3d
+model/moto_minimo.o3d
 model/moto_mochila.cfg
 model/moto_mochila_cuerpo.o3d
 model/moto_mochila_frente.o3d
 model/moto_mochila_lejos.o3d
 model/moto_mochila_medio_cuerpo.o3d
 model/moto_mochila_medio_frente.o3d
+model/moto_mochila_minimo.o3d
 model/moto_mochila_pierna_marcha.o3d
 model/moto_mochila_pierna_parado.o3d
 model/moto_mochila_rueda_d.o3d
@@ -107,6 +114,7 @@ model/scooter_frente.o3d
 model/scooter_lejos.o3d
 model/scooter_medio_cuerpo.o3d
 model/scooter_medio_frente.o3d
+model/scooter_minimo.o3d
 model/scooter_pierna_marcha.o3d
 model/scooter_pierna_parado.o3d
 model/scooter_reparto.cfg
@@ -115,6 +123,7 @@ model/scooter_reparto_frente.o3d
 model/scooter_reparto_lejos.o3d
 model/scooter_reparto_medio_cuerpo.o3d
 model/scooter_reparto_medio_frente.o3d
+model/scooter_reparto_minimo.o3d
 model/scooter_reparto_pierna_marcha.o3d
 model/scooter_reparto_pierna_parado.o3d
 model/scooter_reparto_rueda_d.o3d

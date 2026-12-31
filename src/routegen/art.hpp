@@ -40,6 +40,7 @@ struct Image {
     }
 };
 [[nodiscard]] Image load_image(const std::filesystem::path& p);
+[[nodiscard]] Image load_image(const std::vector<std::uint8_t>& bytes); // a file's, as it was downloaded
 [[nodiscard]] Image half_image(Image im, int most = 1024); // half as wide and high, until no wider than that
 bool save_jpeg(const std::filesystem::path& p, const Image& im);
 // Text on an image, in Segoe UI: from x (its width comes back), centred up and down on y, cut with "..." at x1.
@@ -116,6 +117,7 @@ std::vector<Stroke> letter_strokes(const std::string& text, double wide, double 
 bool write_limit_sco(const std::filesystem::path& dir, const std::string& stem, int limit, bool plate);
 bool write_blisters(const std::filesystem::path& texture_dir, int tone); // f4_tactil_<tone>.bmp, 0.4 m of it
 bool write_drop_sco(const std::filesystem::path& dir, const std::string& stem, int tone, bool level);
+bool write_concrete(const std::filesystem::path& texture_dir); // f4_hormigon.bmp
 bool write_ground_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh); // wheels stand on it
 bool write_place_scos(const std::filesystem::path& dir);
 // The textures every street shares: f4_asfalto.bmp, f4_vereda.bmp, f4_cordon.bmp, f4_hormigon.bmp
@@ -141,6 +143,7 @@ struct House {
     unsigned seed = 0;
     std::vector<float> hidden; // per wall: nobody sees it up to this far above base (past the eaves: it is left out)
     bool roofed = true;        // false: its walls only
+    bool street = true;        // false: up in the air, no doors in its lowest storey
     // with photographed fronts (fronts.hpp), kind -1: with the drawn ones
     Built kind = static_cast<Built>(-1);
     std::vector<Wall> sides;   // per wall, what it looks onto

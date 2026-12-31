@@ -329,7 +329,7 @@
         std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
         return s_o3d_assets.ready.count(p.lexically_normal().string()) != 0;
     };
-    auto submit_o3d_assets = [o3d_assets_root](const std::filesystem::path& p) {
+    auto submit_o3d_assets = [o3d_assets_root](const std::filesystem::path& p, const std::filesystem::path& sco_path) {
         if (p.empty()) return;
         const auto key = p.lexically_normal().string();
         {
@@ -337,7 +337,7 @@
             if (s_o3d_assets.ready.count(key) || !s_o3d_assets.inflight.insert(key).second) return;
         }
         omsi::JobSystem::global().submit(
-            [p, key, root = o3d_assets_root]() {
+            [p, sco_path, key, root = o3d_assets_root]() {
                 bool ok = false;
                 try {
                     o3d::prepared_vertex_cache().ensure_path(p);
@@ -351,6 +351,8 @@
                         }
                     }
                     if (!tex.empty()) gfx::dx12::prefetch_textures_cpu(tex);
+                    if (!sco_path.empty())
+                        if (const auto* sco = sco::load_sco(sco_path)) (void)sco::sco_faces_turned(*sco, sco_path);
                 } catch (...) {
                     ok = false;
                 }
@@ -420,6 +422,7 @@
                                     if (!want(mr.mesh_file, part.texture_filename)) want(sco_path, part.texture_filename);
                             }
                         }
+                        (void)sco::sco_faces_turned(*sco, sco_path); // (asked for when it is created)
                         if (!base.empty())
                             for (const auto& m : sco->materials) {
                                 want(base, m.diffuse_texture);
@@ -547,16 +550,16 @@
         if (stream_tex_prefetch_started) return;
         stream_tex_prefetch_started = true;
         if (stream_add_meshes.empty()) return;
-        std::vector<std::filesystem::path> files;
+        std::vector<std::pair<std::filesystem::path, std::filesystem::path>> files; // the mesh, its .sco
         std::unordered_set<std::wstring> seen;
         for (const auto& pm : stream_add_meshes) {
             if (!pm.o3d || !pm.o3d->valid()) continue;
             const auto& p = pm.source_path.empty() ? pm.o3d->path() : pm.source_path;
-            if (seen.insert(p.native()).second) files.push_back(p);
+            if (seen.insert(p.native()).second) files.emplace_back(p, pm.sco_path);
         }
         log::info("stream CPU prefetch o3d=" + std::to_string(files.size()));
         omsi::JobSystem::global().submit([files = std::move(files), ask = submit_o3d_assets]() {
-            for (const auto& p : files) ask(p);
+            for (const auto& [p, sco_path] : files) ask(p, sco_path);
         });
     };
     auto stream_kick_spline_cpu = [&]() {
@@ -2085,6 +2088,8 @@
                                              const model_cfg::ModelCfgMeshEntry* matl) -> omsi::FrameBudget::WorkCost {
             auto c = estimate_o3d_cost(pm.o3d.get());
             std::string key = o3d_gpu_key(pm.source_path.empty() && pm.o3d ? pm.o3d->path() : pm.source_path, matl);
+            if (sco::sco_faces_known(pm.sco_path))
+                if (const auto* of = cached_sco(pm.sco_path); of && sco::sco_faces_turned(*of, pm.sco_path)) key += "|2s";
             const bool unique_tex =
                 matl && (matl->on_surface ||
                          std::any_of(matl->materials.begin(), matl->materials.end(),
@@ -2579,7 +2584,7 @@
                 }
                 // (read by a worker first, with its textures; the ones that are not go to the back meanwhile)
                 if (const auto& src = pm.source_path.empty() ? pm.o3d->path() : pm.source_path; !o3d_assets_ready(src)) {
-                    submit_o3d_assets(src);
+                    submit_o3d_assets(src, pm.sco_path);
                     if (++rotated >= stream_add_meshes.size() - stream_i || !budget_ok()) break;
                     std::rotate(stream_add_meshes.begin() + static_cast<std::ptrdiff_t>(stream_i),
                                 stream_add_meshes.begin() + static_cast<std::ptrdiff_t>(stream_i + 1), stream_add_meshes.end());

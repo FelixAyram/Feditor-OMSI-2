@@ -7,6 +7,7 @@
     struct PadPrefs {
         bool on = true, ff = true, edit = true;
         bool wheel = false;                             // driving with them (K): never together with the mouse (O)
+        bool wheel_told = false;                        // somebody has said so, or it was switched on by itself once
         bool hold_mouse = true, hints = true;           // driving: the pointer stays in the window; the reminders
         bool rest_away = true;                          // another program in front: paused, nothing drawn
         float gain = 60.f, road = 100.f, engine = 60.f; // %
@@ -33,7 +34,8 @@
             };
             if (key == "usar") p.on = val != "0";
             else if (key == "editar") p.edit = val != "0";
-            else if (key == "volante") p.wheel = val != "0";
+            else if (key == "volante") p.wheel = val != "0", p.wheel_told |= p.wheel;
+            else if (key == "volante_elegido") p.wheel_told |= val != "0";
             else if (key == "mouse_adentro") p.hold_mouse = val != "0";
             else if (key == "recordatorios") p.hints = val != "0";
             else if (key == "pausa_afuera") p.rest_away = val != "0";
@@ -57,7 +59,7 @@
         std::ofstream f(pad_file("feditor_controles.txt"), std::ios::trunc);
         const auto& p = pad_prefs;
         const auto pc = [](float v) { return std::lround(v); };
-        f << "usar=" << p.on << "\neditar=" << p.edit << "\nvolante=" << p.wheel << "\nmouse_adentro=" << p.hold_mouse
+        f << "usar=" << p.on << "\neditar=" << p.edit << "\nvolante=" << p.wheel << "\nvolante_elegido=" << p.wheel_told << "\nmouse_adentro=" << p.hold_mouse
           << "\nrecordatorios=" << p.hints << "\npausa_afuera=" << p.rest_away << "\nfuerza=" << p.ff << "\nintensidad=" << pc(p.gain) << "\ncalle=" << pc(p.road)
           << "\nmotor=" << pc(p.engine) << "\nzona_muerta=" << pc(p.dz) << "\nzona_muerta_mando=" << pc(p.pad_dz) << "\ngiro=" << pc(p.lock)
           << "\nacelerador=" << pc(p.thr * 100.f) << "\nfreno=" << pc(p.brk * 100.f) << "\ncamara=" << pc(p.cam)
@@ -165,6 +167,7 @@
             return;
         }
         pad_prefs.wheel = on;
+        pad_prefs.wheel_told = true;
         if (on) pad_prefs.on = true, mouse_drive.on = false;
         if (omsi_bus && omsi_bus->oo && !autopilot.on && (on || !mouse_drive.on)) oo_set_analog(omsi_bus->oo, 0, 0.f, 0.f, 0.f);
         if (pad_link.state == 2) pad_send_settings();
@@ -307,6 +310,8 @@
     const auto pad_bus_action = [&](const std::string& name, bool down, bool repeat) {
         std::string n = name;
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        // (the pad is the phone's or the menu's: mod_play_mode. What was held is let go all the same, and the menu opens)
+        if (down && (play_shared.phone_keys || play_shared.menu) && n != "open_menu" && n != "open_mainmenue") return;
         static const char* kLook[4] = {"view_look_left", "view_look_right", "view_look_up", "view_look_down"};
         for (int i = 0; i < 4; ++i)
             if (n == kLook[i]) {
@@ -487,6 +492,7 @@
                     apply_bus_camera(*omsi_bus);
                 }
             } else if (word == "leave") exit_bus_drive();
+            else if (word == "view") bus_cam_mode = 2, bus_cam_need_snap = true; // (from outside)
             else if (word == "pause") set_sim_paused(!sim_paused);
             else if (word == "log") {
                 std::string t;
@@ -524,6 +530,26 @@
         if (!pad.sent) pad_send_settings();
         const bool focused = pad_sim || glfwGetWindowAttrib(window, GLFW_FOCUSED) != 0;
         const bool driving = bus_drive_active && omsi_bus && omsi_bus->oo;
+        // Who has a wheel ready on the desk drives with it, the first time too: the keys and the mouse are for who has none.
+        // (the list of what is connected is only made once somebody has asked for it: a few seconds of asking)
+        static bool s_drove = false;
+        static double s_look_until = -1.0;
+        if (driving && !s_drove) s_look_until = glfwGetTime() + 6.0;
+        if (driving && glfwGetTime() < s_look_until && !pad_prefs.wheel && !pad_prefs.wheel_told && !mouse_drive.on && pad.out.devices > 0) {
+            std::string all(16384, '\0');
+            all.resize((std::min)(all.size(), static_cast<std::size_t>(oo_ctl_devices(all.data(), all.size()))));
+            std::istringstream in(all);
+            for (std::string l; std::getline(in, l);) { // D name gamepad ff buttons set_up off
+                std::vector<std::string> w;
+                std::istringstream row(l);
+                for (std::string c; std::getline(row, c, '\t');) w.push_back(c);
+                if (w.size() < 7 || w[0] != "D" || w[2] != "0" || w[3] == "0" || w[4].starts_with('-') || w[5] == "0" || w[6][0] != '0') continue;
+                wheel_drive_set(true);
+                s_look_until = -1.0;
+                break;
+            }
+        }
+        s_drove = driving;
         OoCtlFrame f{};
         f.dt = std::clamp(dt, 0.f, 0.1f);
         f.focused = focused;

@@ -17,6 +17,11 @@ enum class SfxCue : std::uint8_t {
     UndoWhoosh,      // undo (redo via pitch_mul)
     Error,           // bind fail / no parent SA
     StreamTick,      // tile stream ready
+    PhoneTap,        // the game's phone (tools/phone_sounds): a finger on the glass
+    PhoneKey,        // a key of its keyboard
+    PhoneSlide,      // one screen gives way to another
+    PhoneNotice,     // a notice
+    PhoneLock,       // taken out, put away
     Count
 };
 
@@ -42,9 +47,12 @@ public:
 
     // pan: -0.4..0.4 from screen X. pitch_mul: e.g. redo ≈ 1.04 (+1 semitone-ish).
     void play(SfxCue cue, float pan = 0.f, float pitch_mul = 1.f, float vol_mul = 1.f);
+    // At a volume of its own (0..1), whatever the editor's sounds are set to
+    void play_own(SfxCue cue, float vol01, float pitch_mul = 1.f);
 
 private:
     void resolve_paths_();
+    void start_(SfxCue cue, float pan, float pitch_mul, float vol, double cool);
 
     bool ready_ = false;
     bool enabled_ = true;

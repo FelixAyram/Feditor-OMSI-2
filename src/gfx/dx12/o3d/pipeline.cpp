@@ -23,6 +23,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <atomic>
 #include <chrono>
@@ -204,7 +205,7 @@ bool HelloO3dRenderer::create_pipeline() {
     shadow_srv_ranges[0].BaseShaderRegister = 3;
     shadow_srv_ranges[0].OffsetInDescriptorsFromTableStart = 0;
     shadow_srv_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    shadow_srv_ranges[1].NumDescriptors = 3; // (and t10: the live reflections)
+    shadow_srv_ranges[1].NumDescriptors = 4; // (and t10: the live reflections, t11: the streets' water)
     shadow_srv_ranges[1].BaseShaderRegister = 8;
     shadow_srv_ranges[1].OffsetInDescriptorsFromTableStart = 1;
 
@@ -309,6 +310,17 @@ bool HelloO3dRenderer::create_pipeline() {
              "CreateRootSignature");
 
     // (diagnostics: FEDITOR_HLSL_DIR = a folder with kShaderSource.hlsl / kShaderSourceAlpha.hlsl to try without a build)
+    // (the rooms behind the windows go in at their mark: together the literals are over the compiler's limit)
+    const auto with_windows = [](std::string s) {
+        static const char* const kWindowHlsl =
+#include "gfx/dx12/o3d/window_hlsl.inc"
+#include "gfx/dx12/o3d/relief_hlsl.inc"
+            ;
+        constexpr std::string_view mark = "//@windows";
+        if (const auto at = s.find(mark); at != std::string::npos) s.replace(at, mark.size(), kWindowHlsl);
+        return s;
+    };
+    const std::string scene_src = with_windows(kShaderSource);
     const auto src_of = [](const char* name, const char* own) {
         if (const char* dir = std::getenv("FEDITOR_HLSL_DIR")) {
             std::ifstream f(std::filesystem::path(dir) / (std::string(name) + ".hlsl"), std::ios::binary);
@@ -317,23 +329,23 @@ bool HelloO3dRenderer::create_pipeline() {
         }
         return std::string(own);
     };
-    auto vs = compile_shader(kShaderSource, "vs_main", "vs_5_1");
+    auto vs = compile_shader(scene_src.c_str(), "vs_main", "vs_5_1");
     // (OMSI_PCF_GATHER=0: the shadow filter with its 9 separate taps, for A/B)
     static const char* const kPcfPrefix = [] {
         const char* e = std::getenv("OMSI_PCF_GATHER");
         return e && e[0] == '0' ? "#define PCF_TAPS9 1\n" : "";
     }();
     const std::string prefix = kPcfPrefix;
-    const std::string ps_src = prefix + src_of("kShaderSource", kShaderSource);
-    const std::string ps_alpha_src = prefix + src_of("kShaderSourceAlpha", kShaderSourceAlpha);
+    const std::string ps_src = prefix + src_of("kShaderSource", scene_src.c_str());
+    const std::string ps_alpha_src = prefix + src_of("kShaderSourceAlpha", with_windows(kShaderSourceAlpha).c_str());
     auto ps = compile_shader(ps_src.c_str(), "ps_main", "ps_5_1");
-    auto vs_surface = compile_shader(kShaderSource, "vs_surface", "vs_5_1");
-    auto vs_text = compile_shader(kShaderSource, "vs_text", "vs_5_1");
-    auto vs_spline = compile_shader(kShaderSource, "vs_spline", "vs_5_1");
-    auto vs_rail = compile_shader(kShaderSource, "vs_rail", "vs_5_1");
-    auto vs_vehshadow = compile_shader(kShaderSource, "vs_vehshadow", "vs_5_1");
-    auto vs_terrain_under = compile_shader(kShaderSource, "vs_terrain_under", "vs_5_1");
-    auto vs_terrain = compile_shader(kShaderSource, "vs_terrain", "vs_5_1");
+    auto vs_surface = compile_shader(scene_src.c_str(), "vs_surface", "vs_5_1");
+    auto vs_text = compile_shader(scene_src.c_str(), "vs_text", "vs_5_1");
+    auto vs_spline = compile_shader(scene_src.c_str(), "vs_spline", "vs_5_1");
+    auto vs_rail = compile_shader(scene_src.c_str(), "vs_rail", "vs_5_1");
+    auto vs_vehshadow = compile_shader(scene_src.c_str(), "vs_vehshadow", "vs_5_1");
+    auto vs_terrain_under = compile_shader(scene_src.c_str(), "vs_terrain_under", "vs_5_1");
+    auto vs_terrain = compile_shader(scene_src.c_str(), "vs_terrain", "vs_5_1");
 
     // (static: the thread that makes the lite twins still reads it when this function is long done)
     static const D3D12_INPUT_ELEMENT_DESC layout[] = {

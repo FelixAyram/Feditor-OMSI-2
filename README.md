@@ -37,11 +37,55 @@ move a road and drive over it a second later.
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.46](#new-in-146) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.47](#new-in-147) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.47
+
+- **Drive:** a button at the top to play instead of edit. Choose on foot, by car, with a job or on a line, and Escape opens the pause menu.
+- **New phone:** a home screen, apps, light and dark modes and its own soft sounds (Ctrl+T).
+- **Vehicle pack (optional):** a separate download from the Traffic button. 30 unbranded cars with an interior, a driver and doors that open when they park, and you can drive them too. They replace the map's traffic cars, or mix with them.
+- **People:** when hit they fall with a loose body and get up afterwards. People, cars and trains move more smoothly.
+- **Rain on the streets:** water runs to the kerb, forms puddles and, if you turn it on, floods the street. Wheels push it aside and deep water slows the bus.
+- **Left-hand traffic:** on maps of the UK, Hong Kong and others, people wait and board on their own side. Existing maps are fixed when you update them.
+- **Stations and terminals:** new maps have railway platforms, the inner roads of bus terminals and tram stops, and tracks cross on their bridges.
+- **Junctions and lanes:** avenues with side streets keep their curve, bus lanes also appear in the middle of the road, and traffic lights with no room on the corner are placed nearby.
+- **Places of their own:** large railway terminals have a front, towers and a glass hall; small stations, bus stations and the red stops of Asturias have their own model, and Blackpool its tower, its arch and its lights.
+- **Buildings with missing walls:** models with their faces inside out, like some of Hong Kong, are whole in the editor. In OMSI the walls will still be missing: the log says which ones they are.
+- **Editor:** turning an object attached to another from the panel now works, there are buttons to tick all lines or none, and "Drive" on every map in the list, other people's too.
+- **Buildings:** houses are no longer made up over stations, building sites and tracks, and a building with a car park ramp no longer disappears.
+- **Tunnels and heights:** tunnels under a hill have their roof, and heights are used even when Windows does not let them be saved to disk.
+- **Letters of other countries:** street and stop names no longer come out as "???". Maps that already have them have to be generated again. Emoji are not shown yet, Hindi comes out as separate letters, and Arabic and Hebrew read backwards in some windows.
+- **OpenGL:** it no longer closes when you open a map.
+- **Drive trains:** paste the link of an OpenStreetMap rail route in the line step, with the station it leaves from and the one it goes to, and Feditor makes the map with its tracks, stations, timetable and way back. The installed `.zug` files are in the bus list under "Trains": they follow the rails and stop at the stations. The signals are only scenery for now, and stretches in tunnels are laid at ground level.
+- **Railways that look like railways:** generated maps with tracks now have real switches (long sleepers, blades, frog, motor and lantern), overhead wires on their masts where OpenStreetMap says the line has them, telegraph poles where it does not, signals, and crosses with barriers where a street crosses.
+- **Trains on their rails:** the wheels knock over every joint, louder and faster with weight and speed, each coach sways on its own springs, and tight bends taken fast squeal and spark. The minimap shows the train's way.
+- **Traffic with character:** some drivers are patient, others hurry and use the horn more. They see a vehicle in their way sooner, steer round it, and back up if there is no other way out or you toot twice. Some motorbikes and bicycles run red lights.
+- **People on foot:** they step back or hurry at a horn, run instead of walking fast, sometimes wave you on at the kerb, and thank the driver who lets them cross.
+- **Story mode (menu Historia, off until you switch it on):** work as a driver with a car, a motorbike, a bicycle, a van or a bus. Everything is done on a phone (**Ctrl+T**):
+  - **Orders:** see the rides, food and parcels wanted nearby, accept one and follow the navigator. Each kind of work has its own stars, experience and steps, up to Black, which pay more and go further.
+  - **Bus lines:** see the lines that want a driver, with the route's length, the pay and the condition of the bus. Get to the first stop on your own or by ordering a ride; the bus waits for you there. Work for the company for a daily wage that goes up when you drive well, or use your own bus.
+  - **Vehicles:** start with a worn-out rented one and buy your own from those installed in OMSI. They use fuel or battery and wear out: weak engine, slow brakes, noisy gearbox, a soft tyre, dirt. Service stations fill, inflate, wash and repair.
+  - **Homes:** pick a first home and buy better ones around the map. Sleep, eat, charge and keep two vehicles in the garage. Hunger, energy and sleep matter.
+  - **Kindness:** let people cross and help them, and you get more tips and more bus jobs.
+  - **Saving:** the game saves itself with backup copies, and you can keep several games by name
+- **Passengers who talk to you:** they ask whether you go to their stop, which line it is, whether they may get off at the front, or for the ramp. Answer with the buttons or Ctrl+1 to Ctrl+4. There are wheelchairs, prams, babies in arms, blind and heavier people, and the seats go first to those who need them.
+- **They feel your driving:** they hold on, sway, complain and may fall when you brake or turn hard. Riders and pedestrians who are hit fall and get up again, and the driver who hit them gets out to look.
+- **Long-distance coaches:** in "Draw your own line", two points in a row may be hundreds of kilometres apart. The road between them comes from the public OSRM servers, with OpenStreetMap data. Such a trip does not fit in one map: it is made in stages.
+- **Bridges and tunnels:** in new maps, motorways and raised streets climb their ramps on pillars, and tunnels and underpasses run below ground with their mouth and roof. Streets of different levels no longer cross each other.
+- **Buildings all over the world:** where neither OpenStreetMap nor the other sources have houses, or their height is missing, the GlobalBuildingAtlas of the Technical University of Munich is used (CC BY-NC 4.0: non-commercial use).
+- **Objects from your photos:** in Tools, "Create an object from your photos" makes a building or a sign with the measurements and photos you choose, ready to place. Use your own or freely usable photos.
+- **Crossings:** dirt streets and alleys no longer get made-up zebras, stop lines or yellow ramps, and two crossings close together no longer melt into one patch of asphalt.
+- **Trees:** gardens and tree-lined streets have their trees even where the map does not mark them one by one. The aerial photo reader now recognises dark crowns, and gardens and fields get grass and earth instead of concrete.
+- **Steering wheel:** once it is set up, you drive with it from the start. A separate shifter, pedals or handbrake no longer moves the mouse.
+- **Where the bus starts:** in new maps it starts at the stop, not a few metres past it.
+- **Loading:** the object search waits until the map has loaded, so they do not fight over the disk.
+- **If the graphics card resets:** Feditor keeps what you were doing and opens again by itself instead of freezing.
+
+Maps made with earlier versions have to be updated or generated again to show the changes to streets and buildings.
 
 ## New in 1.46
 
@@ -49,7 +93,7 @@ is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 - **Real building textures:** Japan's PLATEAU publishes many of its buildings photographed from the air. Feditor tells you when the area has them, downloads them and places those buildings with their own shape and fronts. For other cities that publish them, leave the CityGML file with its images in the same folder. It can be turned off.
 - **Merging maps:** the message that the maps are too far apart to join the ground no longer appears: maps at any distance can be joined, and an object lost kilometres away no longer gets in the way.
 - **When it opens:** a short message reminds you that Feditor is free, that recommending it helps, and how to donate if you can. One click and you carry on.
-- **Lines of other years:** look for a line as it was in another year, even if it no longer runs. From 2012 on it comes from OpenStreetMap's history; before that, as in 2007, only what somebody kept in OpenHistoricalMap or an old timetable file. The streets are today's and the timetable is made up.
+- **Lines of other years:** look for a line as it was in another year, even if it no longer runs. From 2012 on it comes from OpenStreetMap's history; before that, as in 2007, only what somebody kept in OpenHistoricalMap or an old timetable file. The streets are today's and the timetable is made up. Lucca and Viareggio in 2005 are included, with their real stops and timetables (thanks, Luciano).
 - **Generated maps:** steadier heights on hills, terraces and flyovers, driving side to choose, and the streets of an installed spline pack instead of Feditor's drawing.
 - **Object list:** "Save and use" also works when the name is left blank.
 - **Proton Bus:** the window no longer freezes when you pick a folder, and you can paste a path to search. It has its own card next to new map, merge and bus line, and finds the map mods Proton already has. Ground paint (cobbles, asphalt) goes along too. Objects whose files are protected by their author are not copied: plain ones of the same size made by Feditor (houses, lamps, signs, shelters) stand in for them, and Feditor's crossing generator makes the crossings. Each line can have AI buses as often as its timetable says, and the departures go into the route's picture and `horarios.txt`. The maps built into Proton itself cannot be converted, and Proton has no way to set one AI bus model per line.
@@ -261,7 +305,7 @@ Results depend on the PC, the map and the settings.
 | ![A second 3D view from above, over the main one](docs/assets/screens/segunda-vista.jpg) | ![A route arrow past a crossing in La Spezia, with the line and its destination](docs/assets/screens/flecha-de-ruta.jpg) |
 
 - **Crossings after their photo:** each one is read from the aerial photo and OpenStreetMap, and gets the kerbs, zebras and islands that match best. Sidewalks slope into the ground instead of ending in a wall. Before this version's last corrections, our automatic check found serious flaws in 1 of 550 crossings in Buenos Aires (line 34), 1 of 1071 in Viareggio and 0 of 919 in La Spezia.
-- **Houses where they really stand:** outlines and heights come from OpenStreetMap, Overture and Google Open Buildings, with fences, garages and driveways. Fronts, roofs and streets follow the city: Buenos Aires (with Palermo, Colegiales, Flores, the 9 de Julio area and San Francisco Solano), London, Paris, Ireland, Poland, Germany, the Netherlands, Italy, Spain and the United States, from freely licensed photos. Streets can also use the textures you already have in OMSI.
+- **Houses where they really stand:** outlines and heights come from OpenStreetMap, Overture and Google Open Buildings, and all over the world from the GlobalBuildingAtlas (TU Munich, CC BY-NC 4.0), with fences, garages and driveways. Fronts, roofs and streets follow the city: Buenos Aires (with Palermo, Colegiales, Flores, the 9 de Julio area and San Francisco Solano), London, Paris, Ireland, Poland, Germany, the Netherlands, Italy, Spain and the United States, from freely licensed photos. Streets can also use the textures you already have in OMSI.
 - **Real area:** under Terrain > Real area, mark a place and Feditor fills it with what is there: water with the ground sunk under it, piers, trees, squares, railway lines, arrows and zebras.
 - **Bus lines from GTFS only:** routes, stops and timetables come from the operators' own data.
 - **Route arrows as in Grundorf:** the game's own arrow objects hang past each turn of a line, with its destination, and also where it goes straight on or must not enter. OMSI 2 shows them when route arrows are on.
@@ -601,7 +645,7 @@ original maps are not touched.
 
 ### And more
 
-- **Walk mode** (**F7**): walk the map, and edit on foot with a crosshair.
+- **Walk mode** (**F7**): walk the map. **Ctrl+F7** edits on foot with a crosshair.
 - **Snap with Ctrl+Alt** while moving (G): the object or spline snaps to the nearest 3D vertex, edge or face.
 - **Align to the spline below** and **Fit to the surface below** for splines laid over bridges or other roads.
 - **Aerial** photo and Google 3D for classic maps too: the editor asks where the map is the first time.
@@ -691,7 +735,9 @@ Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
 | Undo / save | **Ctrl+Z** / **Ctrl+S** |
 | Bus views | **F1** driver · **F2** passenger · **F3** outside · **F4** map · **Space** standard camera |
 | Hide the paths while driving | **Shift+F3** |
-| Walk mode (cycle) | **F7** |
+| Walk mode | **F7** |
+| Edit on foot | **Ctrl+F7** |
+| Story mode's phone | **Ctrl+T** |
 | All shortcuts | **Tools → Shortcuts…** |
 
 ## Performance: reaching 60 fps
@@ -817,6 +863,12 @@ Feditor is free and will stay free. If it saves you hours of work and you want t
 
 Donating is optional and unlocks nothing: everyone gets the same editor. Thank you!
 
+### Top Supporters
+
+Thank you for keeping Feditor going:
+
+- **Hristofor**
+
 ## Contact and suggestions
 
 Ideas, suggestions, a feature you are missing, or just to say hi — I read everything:
@@ -829,6 +881,8 @@ Ideas, suggestions, a feature you are missing, or just to say hi — I read ever
 - **Bugs:** open an [issue](https://github.com/FelixAyram/Feditor-OMSI-2/issues) with `logfile.log` attached.
 
 If Feditor is useful to you, a star on GitHub helps more of the OMSI community find it.
+
+The traffic's cars are based on models by [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), modified for Feditor; the full list is in `assets/own_cars/creditos.txt`.
 
 ## License
 

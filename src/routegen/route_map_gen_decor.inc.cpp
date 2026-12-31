@@ -40,7 +40,7 @@ void Gen::fetch_decor() {
             };
             const std::string x = text(wider(b0, ring)), y = text(wider(b0, 3000));
             std::string ask = "nw[man_made~\"^(bridge|lighthouse|chimney|water_tower|silo|storage_tank|crane|obelisk|gasometer)$\"]" + x + ";way[\"bridge:structure\"]" + x + ";node[\"bridge:support\"]" + x +
-                              ";nw[power=generator][\"generator:source\"=wind]" + y + ";node[power=tower]" + x + ";way[power=line]" + x + ";way[railway=platform]" + x + ";way[public_transport=platform][train=yes]" + x +
+                              ";nw[power=generator][\"generator:source\"=wind]" + y + ";node[power=tower]" + x + ";way[power=line]" + x + ";way[railway=platform]" + x + ";way[public_transport=platform][train=yes]" + x + ";rel[type=multipolygon][railway=platform]" + x +
                               ";nw[attraction=big_wheel]" + y + ";nw[historic~\"^(monument|memorial|castle|triumphal_arch)$\"][height]" + x + ";node[amenity~\"^(post_box|telephone)$\"]" + x + ";way[building=roof]" + x +
                               ";nw[man_made~\"^(lighthouse|chimney|water_tower|obelisk)$\"][height]" + y + ";node[highway=street_lamp][lamp_type=floodlight]" + x + ";";
             if (whole)
@@ -77,7 +77,11 @@ void Gen::fetch_decor() {
             std::vector<Box> all;
             for (const auto& b : boxes) all.push_back(wider(b, ring));
             std::string why;
-            (void)load_footprints(all, cache, [&job, stop] { return job.cancelled() || *stop; }, f->prints, why);
+            const auto quit = [&job, stop] { return job.cancelled() || *stop; };
+            std::vector<Footprint> atlas;
+            auto far_away = std::async(std::launch::async, [&] { std::string e; return load_atlas(all, cache, quit, atlas, e); });
+            (void)load_footprints(all, cache, quit, f->prints, why);
+            if (far_away.get() && !quit()) (void)add_atlas(f->prints, std::move(atlas));
         }
         log::info("routegen: decoration: data in " + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
         return f;
@@ -408,7 +412,7 @@ void Gen::plan_decor() {
         mark(o->tags, b.c, (b.l + b.w) * 0.5 * k, o->id);
         if (marks.size() > before && marks.back().m.kind == "arch") marks.back().d = right_of(b.d), marks.back().m.size = std::round(b.l * k * 2) / 2;
         // roofs with nothing under them: a filling station's, a station's
-        if (tag(o->tags, "building") == "roof" && b.w * k > 4 && b.l * k < 60) {
+        if (tag(o->tags, "building") == "roof" && !(tag(o->tags, "amenity") == "bus_station" && places::ready()) && b.w * k > 4 && b.l * k < 60) {
             const double h = number_in(tag(o->tags, "height")) > 3 ? number_in(tag(o->tags, "height")) : 5.2;
             bool free = true;
             for (const int x : {-1, 1})
@@ -494,10 +498,138 @@ void Gen::plan_decor() {
 
     // ---- platforms ----
     int n_plat = 0;
+    const auto deep = [](const Tags& t) {
+        return number_in(tag(t, "layer")) != 0 || tag(t, "tunnel") == "yes" || tag(t, "location") == "underground" || tag(t, "bridge") == "yes" || tag(t, "level").rfind('-', 0) == 0;
+    };
+    // How far a platform is from the streets alone: the tracks are in road_gap too, 4 m wide, and every platform is beside
+    // one. A tram's may well stand on what is made as the street's sidewalk.
+    const auto street_gap = [&](V2d p, bool low) {
+        double best = 1e9;
+        const auto c = cell(p);
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                if (const auto it = rs_grid.find({c.first + x, c.second + y}); it != rs_grid.end())
+                    for (const int i : it->second)
+                        if (const auto& q = rs[static_cast<std::size_t>(i)]; static_cast<std::size_t>(i) < rs_streets && q.lv == 0) best = (std::min)(best, len(p - q.p) - (low ? q.road : q.half));
+        return best;
+    };
+    // One that bends or is wider at one end - a station's long ones all do -: cut across every 10 m, each cut as wide as
+    // it is there, and never nearer to a track than a train is wide.
+    const auto bent = [&](const std::vector<V2d>& p, const Tags& t, bool low) {
+        const Turned b = box_of(p);
+        const double k = scale_at(tile_at(b.c)), off = (low ? 1.35 : 1.6) / k;
+        const V2d r = right_of(b.d);
+        if (b.l * k < 12 || b.l < b.w * 2.5) return false;
+        std::vector<V2d> rails; // along it, to its right
+        for (const auto& tr : tracks) {
+            if (tag(tr.e.tags, "tunnel") == "yes" || tr.e.pieces.empty()) continue;
+            for (double q = 0; q <= tr.e.length; q += 4) {
+                const V2d v = spot(tr.e, q).p - b.c;
+                if (const V2d m{dot(v, b.d), dot(v, r)}; std::fabs(m.x) < b.l / 2 + 5 && std::fabs(m.y) < b.w / 2 + 3) rails.push_back(m);
+            }
+        }
+        struct Cut {
+            double s, lo = 1e9, hi = -1e9, z = 0;
+        };
+        const int n = (std::max)(2, static_cast<int>(b.l * k / 10));
+        std::vector<Cut> cuts;
+        for (int i = 0; i <= n; ++i) {
+            Cut c{(static_cast<double>(i) / n - 0.5) * (b.l - 0.6)};
+            for (std::size_t j = 0, q = p.size() - 1; j < p.size(); q = j++) {
+                const double s0 = dot(p[q] - b.c, b.d) - c.s, s1 = dot(p[j] - b.c, b.d) - c.s;
+                if ((s0 > 0) == (s1 > 0)) continue;
+                const double v0 = dot(p[q] - b.c, r), v = v0 + (dot(p[j] - b.c, r) - v0) * s0 / (s0 - s1);
+                c.lo = (std::min)(c.lo, v), c.hi = (std::max)(c.hi, v);
+            }
+            const double mid = (c.lo + c.hi) / 2;
+            for (const V2d m : rails)
+                if (std::fabs(m.x - c.s) < 6) (m.y < mid ? c.lo : c.hi) = m.y < mid ? (std::max)(c.lo, m.y + off) : (std::min)(c.hi, m.y - off);
+            if (low && c.hi > c.lo) { // (streets are drawn a little wider or narrower than they are: a narrower platform, not none)
+                const double at = (c.lo + c.hi) / 2, half = (std::min)((c.hi - c.lo) / 2, street_gap(b.c + b.d * c.s + r * at, true));
+                c.lo = at - half, c.hi = at + half;
+            }
+            c.z = terrain(b.c + b.d * c.s + r * mid) + (low ? 0.3 : 0.92);
+            cuts.push_back(c);
+        }
+        const auto fits = [&](const Cut& a, const Cut& c) {
+            if ((a.hi - a.lo) * k < 1.2 || (c.hi - c.lo) * k < 1.2) return false;
+            for (const double f : {0.0, 0.5, 1.0}) // (not over a street, but over one in a tunnel it is right)
+                if (const V2d x = b.c + b.d * (a.s + (c.s - a.s) * f) + r * ((a.lo + a.hi + c.lo + c.hi) / 4);
+                    street_gap(x, low) < (a.hi - a.lo + c.hi - c.lo) / 4 - 0.4) return false;
+            return true;
+        };
+        bool any = false;
+        for (int i = 0; i < n; ++i) {
+            const Cut &a = cuts[static_cast<std::size_t>(i)], &c = cuts[static_cast<std::size_t>(i) + 1];
+            V2d m;
+            const V2d mid = b.c + b.d * ((a.s + c.s) / 2) + r * ((a.lo + a.hi + c.lo + c.hi) / 4);
+            if (!fits(a, c) || !tile_order.count(tile_at(mid))) continue;
+            auto* mesh = mesh_for(mid, m);
+            if (!mesh) continue;
+            const auto at = [&](const Cut& q, double v, double up) {
+                const V2d w = (b.c + b.d * q.s + r * v - m) * k;
+                return decor::V3{w.x, w.y, q.z + up};
+            };
+            decor::quad(*mesh, at(a, a.hi, 0), at(c, c.hi, 0), at(c, c.lo, 0), at(a, a.lo, 0), decor::kConcrete);
+            decor::quad(*mesh, at(a, a.hi, -2.4), at(c, c.hi, -2.4), at(c, c.hi, 0), at(a, a.hi, 0), decor::kConcrete);
+            decor::quad(*mesh, at(c, c.lo, -2.4), at(a, a.lo, -2.4), at(a, a.lo, 0), at(c, c.lo, 0), decor::kConcrete);
+            if (i == 0 || !fits(cuts[static_cast<std::size_t>(i) - 1], a)) decor::quad(*mesh, at(a, a.lo, -2.4), at(a, a.hi, -2.4), at(a, a.hi, 0), at(a, a.lo, 0), decor::kConcrete);
+            if (i + 1 == n || !fits(c, cuts[static_cast<std::size_t>(i) + 2])) decor::quad(*mesh, at(c, c.hi, -2.4), at(c, c.lo, -2.4), at(c, c.lo, 0), at(c, c.hi, 0), decor::kConcrete);
+            const double e0 = 0.38 / k, e1 = 0.52 / k;
+            const auto line = low ? decor::kWhite : decor::kYellow;
+            decor::quad(*mesh, at(a, a.hi - e0, 0.012), at(c, c.hi - e0, 0.012), at(c, c.hi - e1, 0.012), at(a, a.hi - e1, 0.012), line);
+            decor::quad(*mesh, at(a, a.lo + e1, 0.012), at(c, c.lo + e1, 0.012), at(c, c.lo + e0, 0.012), at(a, a.lo + e0, 0.012), line);
+            any = true;
+            // its roof, over the middle of it
+            const double wide = (std::min)(a.hi - a.lo, c.hi - c.lo) * k;
+            const bool roofed = tag(t, "covered") == "yes" || tag(t, "shelter") == "yes" || (!low && b.l * k > 70);
+            if (!roofed || wide < 3.2 || (n > 4 && std::abs(i * 2 - n + 1) > n * 0.55)) continue;
+            const V2d w = (mid - m) * k, dir = norm(b.d * (c.s - a.s) + r * ((c.lo + c.hi - a.lo - a.hi) / 2));
+            const double z = (a.z + c.z) / 2, hl = (c.s - a.s) * k / 2 + 0.02, hr = (std::min)(wide / 2 - 0.3, 3.2);
+            decor::block(*mesh, {w.x, w.y, z + 3.3}, dir, hl, hr, z + 3.5, decor::kGreen);
+            decor::block(*mesh, {w.x, w.y, z - 0.1}, dir, 0.11, 0.11, z + 3.35, decor::kDark);
+        }
+        return any;
+    };
+    std::set<std::int64_t> of_rel; // (the outlines of those drawn as a relation)
+    std::vector<std::int64_t> rel_ids;
+    for (const auto& [id, q] : w.rels)
+        if (tag(q.tags, "railway") == "platform") rel_ids.push_back(id);
+    std::sort(rel_ids.begin(), rel_ids.end());
+    for (const auto id : rel_ids) {
+        const auto& q = w.rels.at(id);
+        std::vector<std::vector<std::int64_t>> open;
+        for (const auto& m : q.members)
+            if (const auto it = w.ways.find(m.ref); m.type == 'w' && m.role != "inner" && it != w.ways.end() && it->second.nodes.size() > 1) open.push_back(it->second.nodes), of_rel.insert(m.ref);
+        if (deep(q.tags)) continue;
+        while (!open.empty()) { // (a ring in pieces, each on from the end of another)
+            auto ring = std::move(open.back());
+            open.pop_back();
+            for (bool more = true; more && ring.front() != ring.back();) {
+                more = false;
+                for (auto it = open.begin(); it != open.end(); ++it) {
+                    if (it->back() == ring.back()) std::reverse(it->begin(), it->end());
+                    if (it->front() != ring.back()) continue;
+                    ring.insert(ring.end(), it->begin() + 1, it->end());
+                    open.erase(it);
+                    more = true;
+                    break;
+                }
+            }
+            if (ring.size() < 4 || ring.front() != ring.back()) continue;
+            OWay o;
+            o.nodes = ring;
+            auto p = points(o);
+            if (p.size() < 4) continue;
+            p.pop_back();
+            n_plat += bent(p, q.tags, tag(q.tags, "tram") == "yes" || tag(q.tags, "light_rail") == "yes" || tag(q.tags, "bus") == "yes");
+        }
+    }
     for (const OWay* o : ways) {
+        if (of_rel.count(o->id)) continue;
         const auto& t = o->tags;
         if (tag(t, "railway") != "platform" && !(tag(t, "public_transport") == "platform" && tag(t, "train") == "yes")) continue;
-        if (number_in(tag(t, "layer")) != 0 || tag(t, "tunnel") == "yes" || tag(t, "location") == "underground" || tag(t, "bridge") == "yes") continue;
+        if (deep(t)) continue;
         auto p = points(*o);
         if (p.size() < 2) continue;
         const bool low = tag(t, "tram") == "yes" || tag(t, "light_rail") == "yes" || tag(t, "bus") == "yes";
@@ -507,15 +639,18 @@ void Gen::plan_decor() {
             slabs.push_back({box_of(p), true});
             double full = 0;
             for (std::size_t i = 0; i < p.size(); ++i) full += cross(p[i], p[(i + 1) % p.size()]);
-            if (std::fabs(full) * 0.5 < slabs[0].first.l * slabs[0].first.w * 0.72) slabs.clear(); // (bent: its box would lie on the tracks)
+            if (bent(p, t, low)) ++n_plat, slabs.clear();
+            else if (std::fabs(full) * 0.5 < slabs[0].first.l * slabs[0].first.w * 0.72) slabs.clear(); // (its box would lie on the tracks)
         } else
             for (std::size_t i = 0; i + 1 < p.size(); ++i)
                 if (const double l = len(p[i + 1] - p[i]); l > 2) slabs.push_back({Turned{(p[i] + p[i + 1]) * 0.5, (p[i + 1] - p[i]) * (1 / l), l + 0.3, 2.6}, true});
-        for (const auto& [b, any] : slabs) {
+        for (auto [b, any] : slabs) {
             const double k = scale_at(tile_at(b.c));
+            if (low)
+                for (double s = -b.l / 2; s <= b.l / 2; s += 6) b.w = (std::min)(b.w, 2 * (std::max)(0.0, street_gap(b.c + b.d * s, true)));
             if (b.w * k < 1.2 || b.l * k < 3 || !tile_order.count(tile_at(b.c))) continue;
             bool on = false;
-            for (double s = -b.l / 2; s <= b.l / 2 && !on; s += 6) on = road_gap(b.c + b.d * s) < b.w / 2;
+            for (double s = -b.l / 2; s <= b.l / 2 && !on; s += 6) on = low ? street_gap(b.c + b.d * s, true) < b.w / 2 - 0.3 : road_gap(b.c + b.d * s) < b.w / 2;
             if (on) continue;
             V2d m;
             auto* mesh = mesh_for(b.c, m);
@@ -767,7 +902,7 @@ void Gen::plan_decor() {
                         const double l = b.l * sc, wd = b.w * sc;
                         if (l * wd < 45 || l > 260) continue;
                         const unsigned q = static_cast<unsigned>(f.key ^ (f.key >> 32));
-                        const double h = (std::clamp)(f.height > 2 ? f.height : f.floors > 0 ? f.floors * 3.1 : l * wd > 900 ? 9.0 : 5.6 + (q % 3), 3.0, 330.0);
+                        const double h = (std::clamp)(f.height > 2 ? f.height : f.floors > 0 ? f.floors * 3.1 : f.guess > 2 ? f.guess : l * wd > 900 ? 9.0 : 5.6 + (q % 3), 3.0, 330.0);
                         v2.push_back({h * h * (l + wd), b, h, h < 13 && l * wd < 500 && f.group != "industrial", q});
                     }
                     std::sort(v2.begin(), v2.end(), [](const Big& a, const Big& b) { return a.worth > b.worth; });

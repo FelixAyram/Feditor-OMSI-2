@@ -132,6 +132,8 @@
 #include "modules/mod_map_pack.inc.cpp"
 #include "modules/mod_coop.inc.cpp"
 #include "modules/mod_controllers.inc.cpp" // (Feditor 1.38: volantes, mandos y joysticks)
+#include "modules/mod_story.inc.cpp"       // (the story: questions of the passengers, jobs, money, vehicles)
+#include "modules/mod_play_mode.inc.cpp"   // (Conducir: the game's interface, Escape's menu)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
@@ -241,6 +243,8 @@
         rar_draw(); // (mod_route_arrows; after the street tools: they hand the click on)
         duty_tick(); // (Feditor 1.38, mod_duty: el viaje del bus avanza con la hora del mapa)
         duty_draw(); // (Feditor 1.38, mod_duty: viaje del bus)
+        story_frame(); // (mod_story)
+        play_frame();  // (mod_play_mode)
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may
@@ -495,6 +499,7 @@
                                 r.v[0] = o.position.x; r.v[1] = o.position.y; r.v[2] = o.position.z;
                                 r.v[3] = o.rotation_deg.y; r.v[4] = o.rotation_deg.x; r.v[5] = o.rotation_deg.z;
                                 r.v[6] = o.align_terrain ? 1.f : 0.f;
+                                if (const auto* a = find_attach_for_child(o.id)) r.v[3] = a->extra_rot_y2, r.v[4] = a->extra_rot_x, r.v[5] = a->extra_rot_z;
                             }
                             ui_args.group_rows_live.push_back(std::move(r));
                         }

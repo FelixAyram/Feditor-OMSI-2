@@ -657,6 +657,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         }
     }
     else if (key == "ui_animations") s.ui_animations = parse_cfg_bool(val, s.ui_animations);
+    else if (key == "invert_zoom") s.invert_zoom = parse_cfg_bool(val, s.invert_zoom);
     else if (key == "ui_sounds") s.ui_sounds = parse_cfg_bool(val, s.ui_sounds);
     else if (key == "union_ball_pct") {
         try {
@@ -786,6 +787,8 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
             // (settings kept by a version without these two: on where the PC draws the high qualities. Their own lines come later)
             g.live_reflections = i >= 16;
             g.tree_density = i >= 8 ? 1 : 0;
+            g.street_water = i >= 8 ? 1 : 0;
+            g.street_water_quality = i >= 16 ? 1 : 0;
             g.simple_shading = i <= 1; // (the lowest quality)
             g.fixed_reflections = i > 1;
         }
@@ -796,7 +799,10 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_simple_shading") g.simple_shading = i != 0;
         else if (key == "gfx_fixed_reflections") g.fixed_reflections = i != 0;
         else if (key == "gfx_pbr") g.material_maps = i != 0;
-        else if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
+        else if (key == "gfx_window_rooms") g.window_rooms = i != 0;
+        else if (key == "gfx_wall_shapes") g.wall_shapes = i != 0;
+        // (a second chain: the compiler takes no more than 128 of them in one)
+        if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
         else if (key == "gfx_brightness") g.brightness = in(-1.f, 1.f);
         else if (key == "gfx_edge_fog") g.edge_fog = i != 0;
@@ -825,7 +831,11 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "bus_damage") g.bus_damage = i != 0;
         else if (key == "gfx_bus_full_tex") g.bus_full_tex = i != 0;
         else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
-        else if (key == "minimap") g.minimap = i != 0;
+        else if (key == "gfx_street_water") g.street_water = (std::clamp)(i, 0, 2);
+        else if (key == "gfx_street_water_quality") g.street_water_quality = (std::clamp)(i, 0, 2);
+        else if (key == "gfx_street_water_drive") g.street_water_drive = i != 0;
+        // (a chain of its own: the compiler takes no more than 128 one inside another)
+        if (key == "minimap") g.minimap = i != 0;
         else if (key == "minimap_x") g.minimap_x = in(0.f, 1.f);
         else if (key == "minimap_y") g.minimap_y = in(0.f, 1.f);
         else if (key == "minimap_px") g.minimap_px = in(140.f, 1200.f);
@@ -941,6 +951,8 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_simple_shading=" << (ui.gfx.simple_shading ? 1 : 0) << "\r\n";
     out << "gfx_fixed_reflections=" << (ui.gfx.fixed_reflections ? 1 : 0) << "\r\n";
     out << "gfx_pbr=" << (ui.gfx.material_maps ? 1 : 0) << "\r\n";
+    out << "gfx_window_rooms=" << (ui.gfx.window_rooms ? 1 : 0) << "\r\n";
+    out << "gfx_wall_shapes=" << (ui.gfx.wall_shapes ? 1 : 0) << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";
@@ -968,6 +980,9 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "bus_damage=" << (ui.gfx.bus_damage ? 1 : 0) << "\r\n";
     out << "gfx_bus_full_tex=" << (ui.gfx.bus_full_tex ? 1 : 0) << "\r\n";
     out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";
+    out << "gfx_street_water=" << ui.gfx.street_water << "\r\n";
+    out << "gfx_street_water_quality=" << ui.gfx.street_water_quality << "\r\n";
+    out << "gfx_street_water_drive=" << (ui.gfx.street_water_drive ? 1 : 0) << "\r\n";
     out << "minimap=" << (ui.gfx.minimap ? 1 : 0) << "\r\n";
     out << "minimap_x=" << ui.gfx.minimap_x << "\r\n";
     out << "minimap_y=" << ui.gfx.minimap_y << "\r\n";
@@ -998,6 +1013,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "spline_set_mode=" << (ui.spline_set_mode ? "1" : "0") << "\r\n";
     out << "conform_clearance_cm=" << ui.conform_clearance_cm << "\r\n";
     out << "ui_animations=" << (ui.ui_animations ? "1" : "0") << "\r\n";
+    out << "invert_zoom=" << (ui.invert_zoom ? "1" : "0") << "\r\n";
     out << "ui_sounds=" << (ui.ui_sounds ? "1" : "0") << "\r\n";
     out << "union_ball_pct=" << ui.union_ball_screen_pct << "\r\n";
     out << "grad_circle_pct=" << ui.grad_circle_screen_pct << "\r\n";

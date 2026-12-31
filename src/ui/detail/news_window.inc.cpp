@@ -33,6 +33,26 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"drive_line", tr_lit("Botón Conducir"),
+         tr_lit("Dejá de editar y jugá: a pie, en coche, con un trabajo o en una línea. Escape abre la pausa."), Try::None},
+        {"navigator", tr_lit("Celular nuevo"),
+         tr_lit("Con pantalla de inicio, aplicaciones, modo claro y oscuro, y sonidos propios. Se abre con Ctrl+T."), Try::None},
+        {"merge", tr_lit("Tus textos se conservan al guardar"),
+         tr_lit("Los objetos con muchos textos, los carteles adosados y los árboles ya no pierden sus datos al guardar el mapa."), Try::None},
+        {"tram", tr_lit("Manejá un tren por su vía"),
+         tr_lit("Pegá el link de un ramal de OpenStreetMap y Feditor hace el mapa con sus vías, estaciones y horarios. Los trenes que tengas instalados se eligen como un bus y siguen los rieles."), Try::None},
+        {"own_line", tr_lit("Micros de larga distancia"),
+         tr_lit("En Armá tu línea, dos puntos pueden estar a cientos de kilómetros: Feditor busca la ruta entre ellos. El mapa se genera por etapas."), Try::Line},
+        {"bridge", tr_lit("Puentes y túneles de verdad"),
+         tr_lit("En los mapas nuevos, las autopistas y los puentes suben con sus rampas y los túneles pasan por debajo del suelo, sin cruzarse con las calles de otro nivel."), Try::None},
+        {"levels", tr_lit("Edificios de todo el mundo"),
+         tr_lit("Donde faltaban casas o alturas, los mapas nuevos las toman del atlas mundial de edificios de la Universidad Técnica de Múnich."), Try::None},
+        {"tower", tr_lit("Objetos con tus fotos"),
+         tr_lit("Hacé un edificio o un cartel con tus propias fotos y sus medidas. Está en Herramientas, en Crear un objeto con tus fotos."), Try::None},
+        {"italy", tr_lit("Cruces más limpios y más árboles"),
+         tr_lit("Las calles de tierra ya no llevan sendas ni veredas inventadas, los cruces chicos no se funden en una mancha de asfalto y los jardines tienen sus árboles."), Try::None},
+        {"drive_line", tr_lit("Volante listo desde el principio"),
+         tr_lit("Si tenés un volante configurado, manejás con él sin activarlo, y la palanca de cambios ya no mueve el mouse. El bus sale justo en la parada."), Try::None},
         {"proton", tr_lit("Mapas para Proton Bus"),
          tr_lit("Exportá un mapa a Proton Bus con sus líneas, paradas, gente y minimapa, o traé un mapa de Proton a OMSI. Está en el menú, en Exportar a Proton Bus."), Try::None},
         {"levels", tr_lit("Alturas y edificios medidos"),
@@ -629,6 +649,10 @@ inline void draw(const MapEditorImGuiArgs& args) {
         gfx.tutorial_seen = true;
         settings_changed(*args.panel);
         g.tour_open = true;
+    }
+    if (g_support_again && !g.open && !g.tour_open && g.guide == Try::None && !update_up && !testing && !asks::something_open()) {
+        g_support_again = false;
+        s_support_shown = s_support_open = true;
     }
     if (!s_support_shown && (s_support_test || !s_automated) && !pending && !g.open && !g.tour_open &&
         g.guide == Try::None && !update_up && !testing && ImGui::GetTime() - s_since > 3.0 && !asks::something_open()) {

@@ -146,6 +146,7 @@ struct EditorUiSettings {
     float conform_clearance_cm = 1.f;
     bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;        // window fade/slide, shadows, click ripples
+    bool invert_zoom = false;         // right-drag zoom the other way round
     bool ui_sounds = true;            // soft click on controls / menus   // "End in mesh": a placed / edited spline's end node goes to the ground (delta H)     // XYZ arrows follow the object's / spline's rotation (F8) instead of the world
     int sim_month = 6;
     int sim_day = 21;

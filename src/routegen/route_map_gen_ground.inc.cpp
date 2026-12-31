@@ -99,6 +99,30 @@ bool Gen::wants_layer(std::size_t l) const {
            std::any_of(osm.rels.begin(), osm.rels.end(), [&](const auto& r) { return has(r.second.tags); });
 }
 
+// "[LHT]" in a global.cfg: they drive on the left there. Without it people wait for the bus, and look for its doors, on the
+// other side. It goes where OMSI's own editor has it, before [backgroundimage]. false: it was there, or has no place.
+static bool mark_left_hand(std::string& raw) {
+    const bool u16 = raw.size() > 1 && raw[0] == '\xFF' && raw[1] == '\xFE';
+    const auto wide = [&](std::string_view s) {
+        std::string w;
+        for (const char c : s) {
+            w += c;
+            if (u16) w += '\0';
+        }
+        return w;
+    };
+    const auto tag_at = [&](std::string_view tag) { // (a line of its own)
+        const std::string t = wide(tag), nl = wide("\n");
+        for (auto at = raw.find(t); at != std::string::npos; at = raw.find(t, at + 1))
+            if (at >= nl.size() && raw.compare(at - nl.size(), nl.size(), nl) == 0) return at;
+        return std::string::npos;
+    };
+    if (tag_at("[LHT]") != std::string::npos) return false;
+    for (const char* before : {"[backgroundimage]", "[mapcam]", "[map]"})
+        if (const auto at = tag_at(before); at != std::string::npos) return raw.insert(at, wide("[LHT]\r\n\r\n")), true;
+    return false;
+}
+
 void Gen::ground_layers(std::string& raw) {
     const Layers had = layers; // (of the stage: a zone brings its own along)
     layers.fill(-1);
@@ -276,6 +300,24 @@ void Gen::paint_ground(map::MapTileData& t) {
                     if (const auto it = street_m.find({c.first + i, c.second + j}); it != street_m.end()) m += it->second;
             b = m > 1000.f; // (in 350 x 350 m; blocks of 100 m have some 2400, a road through the fields 350)
         }
+    // where the houses stand loose, each in its garden: what is neither green nor a roof there is dry grass and earth
+    std::vector<char> loose(B * B, 0);
+    {
+        std::vector<double> roofs(B * B, 0.0);
+        for (const auto& a : areas) {
+            const V2d c = (a.lo + a.hi) * 0.5 - o;
+            if (a.kind == 0 && c.x >= 0 && c.y >= 0 && c.x < span && c.y < span) roofs[static_cast<std::size_t>(static_cast<int>(c.y / span * B) * B + static_cast<int>(c.x / span * B))] += area_size(a.p);
+        }
+        for (int y = 0; y < B; ++y)
+            for (int x = 0; x < B; ++x) {
+                double sum = 0;
+                int in = 0;
+                for (int j = (std::max)(0, y - 5); j <= (std::min)(B - 1, y + 5); ++j)
+                    for (int i = (std::max)(0, x - 5); i <= (std::min)(B - 1, x + 5); ++i) sum += roofs[static_cast<std::size_t>(j * B + i)], ++in;
+                const double share = sum / (in * (span / B) * (span / B));
+                loose[static_cast<std::size_t>(y * B + x)] = share > 0.008 && share < 0.13;
+            }
+    }
     const auto cells = static_cast<std::size_t>(N) * N;
     std::vector<std::uint8_t> k(cells, kUnknown);
     // open: a park, a field, a wood, the country; leaves: 1 under a tree; set: a house or water, whatever the photo has there
@@ -387,6 +429,8 @@ void Gen::paint_ground(map::MapTileData& t) {
             if (sea && kind < 0 && !plant && l > 105.f && uneven < 0.10f && c.r > c.b * 1.16f && c.r < c.g * 1.2f)
                 if (const Shore* s = nullptr; shore_gap(p, 40, &s) < 1e8 && s && s->wide >= 15 && !s->paved) q = kSand;
             else q = brown && !brick && c.r < c.g * 1.25f && uneven < 0.12f ? kEarthy : kPaving;
+            if (q == kPaving && town && l < 165.f && c.r >= c.b * 0.99f && loose[static_cast<std::size_t>(((N - 1 - j) * B / N) * B + i * B / N)]) q = l < 75.f ? kGrass : kDry;
+            if (q == kPaving && kind < 0 && !town && c.r > c.b * 1.06f) q = l < 75.f ? kGrass : l < 150.f ? kDry : kEarthy; // (a field nobody has mapped, ploughed or mown)
         }
     }
     if (photo) { // under the trees and in the shade: as the nearest place that is seen

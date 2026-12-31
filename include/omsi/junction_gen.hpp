@@ -84,6 +84,12 @@ struct JunctionSignalManual {
 };
 // Traffic lights of a crossing: stages run one after another (one road each, or two opposite roads together),
 // each: red-yellow, green, yellow, all red. A turn arrow is its own (protected) stage after its road's stage.
+// A direction whose streets have their green together (axes of JunctionSignalParams).
+struct JunctionAxis {
+    float x = 0.f, y = 1.f;     // along it, either way
+    float share = 1.f;          // of the cycle, next to the others'
+    float min_green = 15.f;
+};
 struct JunctionSignalParams {
     bool enabled = false;
     bool far_side = false;      // as in the Americas: another head past the crossing, over the road on a street of 3+ lanes
@@ -104,6 +110,10 @@ struct JunctionSignalParams {
     float min_turn = 10.f;      // a turn arrow stage
     float ped_speed = 1.2f;     // m/s: a pedestrian green ends this long before the road gets green again
     std::vector<float> shares;  // green share of each stage (plan order), empty / wrong size: equal
+    // the stages as told, one per direction in this order, instead of worked out from the roads here: several crossings that
+    // are one, each a piece of it, change together. One no road here goes along is a stage all the same: only walkers go
+    // (a light in the middle of a block has its two roads and such a one).
+    std::vector<JunctionAxis> axes;
     std::vector<std::int32_t> no_arrow; // roads (spline ids) whose turn arrow is off
     std::vector<JunctionSignalManual> manual; // lights whose times are the user's (the others stay automatic)
 };
@@ -167,10 +177,12 @@ struct JunctionParams {
         int style = 0;                   // 0 small mast, 1 whip beam, 2 gibbet beam (L), 3 head only
     };
     std::vector<PoleOpt> pole_opts;
+    int drive_side = 0;        // where they drive, if no road here tells (all of them one-way): 1 on the left, else on the right
     bool dome = false;          // roundabout: a mini roundabout - the island a low dome (kerb high) cars may cross
     // Britain's marks (TSRGD 2016; the 1997 crossing regulations): where there are no lights the lesser streets give way at two
     // broken lines, with a triangle before them, and the main one has no line; at lights the walkers' way is two rows of studs
     bool british = false;
+    bool hong_kong = false;     // (with british) at lights the walkers' way is yellow bars, with room for LOOK RIGHT / LEFT at each kerb
     std::vector<std::int32_t> through; // (with it) the streets that do not give way; empty: the two that go on best into each other
     bool stop_lines = true;     // a white line across the lanes coming in, where vehicles stop (before a zebra)
     bool refuges = true;        // crossing: a raised island (sidewalk + kerb) where the plate has room no car uses
@@ -312,6 +324,7 @@ struct JunctionSignalPlan {
     std::vector<JunctionSignalLight> lights;
     std::vector<JunctionPole> poles;
     float cycle = 0.f;
+    int dark = 0;            // streets whose light found no place for a pole: nobody sees it
     bool cycle_grew = false; // the minimum greens did not fit in cycle_max
     // two lights green at once whose movements cross, and for how long (the user's own times)
     struct Clash {
@@ -369,6 +382,8 @@ struct JunctionMaterial {
 
 struct JunctionResult {
     std::vector<JunctionLawn> lawns; // (JunctionParams::lawns, of this one)
+    struct Look { float x = 0.f, y = 0.f, z = 0.f, heading_deg = 0.f, slope = 0.f; bool right = true; }; // where a walker steps off (world; faces the road; slope: up to their left), and where the cars come from
+    std::vector<Look> looks; // (JunctionParams::hong_kong)
     std::string error;
     std::vector<std::string> warnings;
     o3d::WritableMesh mesh; // centred on (cx, cy, cz); materials' textures filled by write_junction_sco

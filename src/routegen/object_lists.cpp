@@ -6,6 +6,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -22,7 +23,12 @@ std::string utf8(const fs::path& p) {
     return {u.begin(), u.end()};
 }
 
+// Beside OMSI; and the user's own folder, for when Windows does not let the first one be written to.
 fs::path folder(const fs::path& root) { return root / ".feditor" / "objetos"; }
+fs::path spare_folder() {
+    const wchar_t* home = _wgetenv(L"LOCALAPPDATA");
+    return home && *home ? fs::path(home) / L"Feditor" / L"objetos" : fs::path{};
+}
 
 std::string low(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -73,9 +79,13 @@ int usual_face(ObjectKind k) {
 std::vector<std::string> object_lists(const fs::path& root) {
     std::vector<std::string> v;
     std::error_code ec;
-    for (fs::directory_iterator it(folder(root), ec), end; !ec && it != end; it.increment(ec))
-        if (it->path().extension() == ".txt") v.push_back(utf8(it->path().stem()));
+    for (const fs::path& dir : {folder(root), spare_folder()}) {
+        if (dir.empty()) continue;
+        for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".txt") v.push_back(utf8(it->path().stem()));
+    }
     std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return low(a) < low(b); });
+    v.erase(std::unique(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return low(a) == low(b); }), v.end());
     return v;
 }
 
@@ -114,7 +124,10 @@ bool read_object_line(const std::string& line, ObjectList& l) {
 
 ObjectList load_object_list(const fs::path& root, const std::string& name) {
     ObjectList l;
-    std::ifstream f(folder(root) / fs::u8path(file_name(name) + ".txt"), std::ios::binary);
+    const fs::path file = fs::u8path(file_name(name) + ".txt"), spare = spare_folder();
+    std::error_code ec;
+    // (in both: the spare one is newer, it is only written to when the other cannot be)
+    std::ifstream f(!spare.empty() && fs::exists(spare / file, ec) ? spare / file : folder(root) / file, std::ios::binary);
     for (std::string line; std::getline(f, line);) (void)read_object_line(line, l);
     l.name = name;
     return l;
@@ -123,18 +136,38 @@ ObjectList load_object_list(const fs::path& root, const std::string& name) {
 bool save_object_list(const fs::path& root, const ObjectList& l) {
     const std::string n = file_name(l.name);
     if (n.empty()) return false;
-    std::error_code ec;
-    fs::create_directories(folder(root), ec);
-    std::ofstream f(folder(root) / fs::u8path(n + ".txt"), std::ios::binary | std::ios::trunc);
-    write_object_list(f, l);
-    f.flush();
-    return static_cast<bool>(f);
+    const auto write = [&](const fs::path& dir) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        std::ofstream f(dir / fs::u8path(n + ".txt"), std::ios::binary | std::ios::trunc);
+        write_object_list(f, l);
+        f.flush();
+        return static_cast<bool>(f);
+    };
+    const fs::path spare = spare_folder();
+    if (write(folder(root))) {
+        std::error_code ec;
+        if (!spare.empty()) fs::remove(spare / fs::u8path(n + ".txt"), ec);
+        return true;
+    }
+    return !spare.empty() && write(spare);
 }
 
 bool delete_object_list(const fs::path& root, const std::string& name) {
     std::error_code ec;
     const std::string n = file_name(name);
-    return !n.empty() && fs::remove(folder(root) / fs::u8path(n + ".txt"), ec);
+    if (n.empty()) return false;
+    const fs::path spare = spare_folder();
+    const bool there = !spare.empty() && fs::remove(spare / fs::u8path(n + ".txt"), ec);
+    return fs::remove(folder(root) / fs::u8path(n + ".txt"), ec) || there;
+}
+
+std::string object_path(const fs::path& root, const fs::path& sco) {
+    std::string p = utf8(sco.lexically_normal()), r = utf8(root.lexically_normal());
+    while (!r.empty() && (r.back() == '\\' || r.back() == '/')) r.pop_back();
+    if (p.size() > r.size() + 1 && (p[r.size()] == '\\' || p[r.size()] == '/') && low(p.substr(0, r.size())) == low(r)) return p.substr(r.size() + 1);
+    const auto at = low(p).rfind("\\sceneryobjects\\"); // (the same folder by another name: a link, a mapped drive)
+    return at == std::string::npos ? std::string() : p.substr(at + 1);
 }
 
 ObjectList objects_of_map(const fs::path& root, const std::string& map, int most) {

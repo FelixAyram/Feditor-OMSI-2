@@ -1,4 +1,5 @@
 #include "routegen/route_edits.hpp"
+#include "routegen/osm_data.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -6,6 +7,7 @@
 #include <locale>
 #include <map>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <tuple>
 
@@ -67,8 +69,23 @@ void write_edits(std::ostream& f, const RouteEdits& e) {
         for (const auto n : e.depot) o << ' ' << n;
         o << '\n';
     }
+    for (const auto& [r, d] : e.line_depot) {
+        if (d.size() < 2) continue;
+        o << "ed linedepot " << flat(r) << '\t';
+        for (std::size_t i = 0; i < d.size(); ++i) o << (i ? " " : "") << d[i];
+        o << '\n';
+    }
+    for (const auto& d : e.more_depots) {
+        if (d.size() < 2) continue;
+        o << "ed depot2";
+        for (const auto n : d) o << ' ' << n;
+        o << '\n';
+    }
+    if (e.near_depots != RouteEdits{}.near_depots) o << "ed neardepots " << e.near_depots << '\n';
     for (const auto& r : e.ai_skip) o << "ed noai " << flat(r) << '\n';
     for (const auto& [r, b] : e.line_bus) o << "ed bus " << flat(r) << '\t' << flat(b) << '\n';
+    for (const auto& [k, b] : e.bays)
+        if (!b.empty()) o << "ed bay " << flat(k) << '\t' << flat(b) << '\n';
     f << o.str();
 }
 
@@ -97,14 +114,44 @@ void read_edits(std::istream& f, RouteEdits& e) {
         else if (kind == "depot") {
             e.depot.clear();
             for (std::int64_t n; s >> n;) e.depot.push_back(n);
+        } else if (kind == "depot2") {
+            std::vector<std::int64_t> d;
+            for (std::int64_t n; s >> n;) d.push_back(n);
+            if (d.size() >= 2) e.more_depots.push_back(std::move(d));
+        } else if (kind == "neardepots") s >> e.near_depots;
+        else if (kind == "linedepot") {
+            const auto t = rest.find('\t');
+            if (t == std::string::npos) continue;
+            std::istringstream n(rest.substr(t + 1));
+            n.imbue(std::locale::classic());
+            std::vector<std::int64_t> d;
+            for (std::int64_t q; n >> q;) d.push_back(q);
+            if (d.size() >= 2) e.line_depot[rest.substr(0, t)] = std::move(d);
         } else if (kind == "noai") e.ai_skip.insert(rest);
         else if (kind == "lanes") {
             std::int64_t id = 0;
             for (LaneEdit l; s >> id >> l.fwd >> l.back >> l.cycle;) e.lanes[id] = l;
+        } else if (kind == "bay") {
+            if (const auto t = rest.find('\t'); t != std::string::npos && t + 1 < rest.size()) e.bays[rest.substr(0, t)] = rest.substr(t + 1);
         } else if (kind == "bus") {
             if (const auto t = rest.find('\t'); t != std::string::npos) e.line_bus[rest.substr(0, t)] = rest.substr(t + 1);
         }
     }
+}
+
+bool depot_stop(const std::string& name) {
+    static const std::set<std::string> kDepot{"deposito", "depot", "depo", "rimessa", "autorimessa", "autoparco", "cochera", "cocheras", "betriebshof", "busbetriebshof", "busdepot",
+                                              "remise", "garage", "garaz", "busgarage", "zajezdnia", "vozovna", "vozoven", "remiza", "kocsiszin", "autobusgarazs", "garazs", "garagem"};
+    static const std::set<std::string> kStreet{"via", "viale", "vicolo", "strada", "calle", "avenida", "av", "camino", "rue", "avenue", "chemin", "impasse", "street", "road", "rd", "lane",
+                                               "strasse", "str", "weg", "ulica", "ul", "ulice", "utca", "rua", "travessa", "straat", "laan"};
+    bool is = false;
+    std::istringstream words(plain_text(name));
+    for (std::string w; words >> w;) {
+        std::erase_if(w, [](char c) { return static_cast<unsigned char>(c) < 128 && !std::isalpha(static_cast<unsigned char>(c)); });
+        if (kStreet.count(w)) return false;
+        is = is || kDepot.count(w) > 0;
+    }
+    return is;
 }
 
 int cycle_sides(const Tags& t, bool left_hand) {
