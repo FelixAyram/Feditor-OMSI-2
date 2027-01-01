@@ -359,7 +359,8 @@ bool Vfs::mount_folder(const std::filesystem::path& folder, int priority, std::s
         e.size = it->file_size(ec);
         e.real_name = (prefix == "/" ? std::string("/") : prefix + "/") + rel_s;
         e.loose_rel = rel_s;
-        add_entry(normalize(e.real_name), std::move(e), priority);
+        std::string key = normalize(e.real_name); // (before e is moved: the order of arguments is the compiler's)
+        add_entry(std::move(key), std::move(e), priority);
         ++added;
     }
     mounts_.push_back({folder, false, priority, added});
