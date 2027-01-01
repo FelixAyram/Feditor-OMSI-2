@@ -101,7 +101,7 @@ struct In {
         rep.stage(tr_lit("Leyendo el nivel..."), 0.01f);
         if (inside_game(opt.source)) throw std::runtime_error(tr_lit("Ese nivel es del juego base de BeamNG: su contenido no se puede copiar a otro mapa."));
         if (!mount_source(vfs, opt.source)) throw std::runtime_error(tr_lit("No se pudo abrir el nivel de BeamNG."));
-        const auto levels = bng::discover_levels(vfs);
+        const auto levels = bng::discover_levels(vfs, true);
         const auto at = std::find_if(levels.begin(), levels.end(), [&](const auto& l) { return opt.level.empty() || lower(l.name) == lower(opt.level); });
         if (at == levels.end()) throw std::runtime_error(tr_lit("Ahí no hay ningún nivel de BeamNG."));
         if (games_own_level(at->name)) throw std::runtime_error(tr_lit("Ese nivel es del juego base de BeamNG: su contenido no se puede copiar a otro mapa."));
@@ -1264,7 +1264,7 @@ std::vector<LevelChoice> list_levels(const fs::path& source) {
     std::vector<LevelChoice> r;
     bng::Vfs v;
     if (!mount_source(v, source)) return r;
-    for (const auto& l : bng::discover_levels(v)) r.push_back({l.name, l.title, l.size[0]});
+    for (const auto& l : bng::discover_levels(v, true)) r.push_back({l.name, l.title, l.size[0]});
     return r;
 }
 

@@ -8,6 +8,7 @@
 #include "beamng_convert/lanes.hpp"
 
 #include "beamng/bng_assets.hpp"
+#include "beamng/bng_torque.hpp"
 #include "beamng/bng_vfs.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
@@ -140,6 +141,43 @@ void make_level(const fs::path& root) {
     write(l / "art" / "terrains" / "main.materials.json", R"({"Pasto":{"internalName":"Pasto","class":"TerrainMaterial","baseColorBaseTex":"/levels/prueba/art/pasto.png","baseColorBaseTexSize":10},"Tierra":{"internalName":"Tierra","class":"TerrainMaterial","baseColorBaseTex":"/levels/prueba/art/tierra.png","baseColorBaseTexSize":10}})");
     put_picture(l / "art" / "calle.png", 70, 70, 74), put_picture(l / "art" / "pared.png", 190, 120, 90), put_picture(l / "art" / "poste.png", 40, 90, 160);
     put_picture(l / "art" / "pasto.png", 80, 120, 50), put_picture(l / "art" / "tierra.png", 130, 100, 70);
+}
+// the same level as the game wrote them until about 2018
+void make_old_level(const fs::path& root, const fs::path& from) {
+    const fs::path l = root / "levels" / "prueba", f = from / "levels" / "prueba";
+    fs::create_directories(l);
+    fs::copy(f / "art", l / "art", fs::copy_options::recursive);
+    fs::remove(l / "art" / "main.materials.json"), fs::remove_all(l / "art" / "terrains"), fs::remove(l / "art" / "forest" / "managedItemData.json");
+    fs::copy_file(f / "prueba.ter", l / "prueba.ter"), fs::copy_file(f / "info.json", l / "info.json");
+    const auto p3 = [](const V3& p) { return text(p.x) + " " + text(p.y) + " " + text(p.z); };
+    std::string s = "//--- OBJECT WRITE BEGIN ---\nnew SimGroup(MissionGroup) {\n   enabled = \"1\";\n   new SimGroup() {\n";
+    s += "new TerrainBlock(Terrain) { terrainFile = \"levels/prueba/prueba.ter\"; squareSize = \"2\"; MaxHeight = \"200\"; position = \"-400 -350 10\"; rotation = \"1 0 0 0\"; };\n";
+    s += "new TSStatic() { shapeName = \"levels/prueba/art/shapes/ele.dae\"; note = \"a ; and a } in it\"; position = \"" + p3(kThing) + "\"; rotation = \"0 0 1 " + text(kTurn) + "\"; scale = \"1 1 1\"; };\n";
+    s += "new TSStatic() { position = \"150 20 70.5\"; scale = \"1 1 2\"; shapeName = \"assets/shapes/caja_del_juego.dae\"; };\n";
+    s += "new SpawnSphere(spawn_a) { position = \"" + p3(kStart + V3{0, 0, 0.5}) + "\"; rotation = \"0 0 -1 " + text(360 - kLook - 180) + "\"; };\n";
+    s += "new DecalRoad() { Material = \"calle\"; textureLength = \"8\"; renderPriority = \"10\"; drivability = \"1\"; lanesLeft = \"0\"; lanesRight = \"1\"; oneWay = \"1\";\n";
+    for (const auto& n : kRoad) s += "   Node = \"" + p3({n[0], n[1], hill(n[0], n[1])}) + " 6\";\n";
+    s += "};\nnew WaterBlock() { position = \"-250 -150 46\"; scale = \"100 100 20\"; };\nnew PointLight() { position = \"50 200 75\"; radius = \"12\"; color = \"1 0.8 0.4 1\"; };\n";
+    s += "new Forest(theForest) { dataFile = \"levels/prueba/prueba.forest\"; };\n   };\n};\n//--- OBJECT WRITE END ---\n";
+    write(l / "prueba.mis", s);
+    write(l / "prueba.forest", "{\"format\":\"Json Forest Data v1\",\"pine_a\":[[-200,100,50.5,0,0,0,1,1.5]]}");
+    write(l / "art" / "forest" / "managedItemData.cs", "datablock TSForestItemData(pine_a)\n{\n    internalName = \"pine_a\";\n    shapeFile = \"levels/prueba/art/shapes/pine_a.dae\";\n};\n");
+    const auto mat = [](const std::string& n) { return "singleton Material(" + n + ")\n{\n    mapTo = \"" + n + "\";\n    diffuseMap[0] = \"levels/prueba/art/" + n + ".png\";\n    translucentBlendOp = \"None\";\n};\n"; };
+    write(l / "art" / "materials.cs", "// comment\n" + mat("calle") + mat("pared") + mat("poste"));
+    write(l / "art" / "terrain" / "materials.cs", "new TerrainMaterial()\n{\n    internalName = \"Pasto\";\n    diffuseMap = \"levels/prueba/art/pasto\";\n    diffuseSize = \"10\";\n};\nnew TerrainMaterial() { internalName = \"Tierra\"; diffuseMap = \"levels/prueba/art/tierra\"; diffuseSize = \"10\"; };\n");
+}
+void check_old(const fs::path& root) {
+    bng::Vfs v;
+    v.mount_folder(root, 45);
+    check(bng::discover_levels(v).empty() && bng::discover_levels(v, true).size() == 1, "old format: found only by who asks for it");
+    const auto l = bng::load_level(v, bng::discover_levels(v, true)[0]);
+    const auto* m = l->material_for("pared");
+    check(m && m->stage0.color_map == "/levels/prueba/art/pared.png" && !m->translucent, "old format: a material of a .cs");
+    check(l->terrain_materials.size() == 2 && l->terrain_materials[0].base_color == "/levels/prueba/art/pasto.png", "old format: what the ground is painted with");
+    check(l->forest.size() == 1 && l->forest_types[static_cast<std::size_t>(l->forest[0].type)].shape_file == "/levels/prueba/art/shapes/pine_a.dae" && l->forest[0].scale == 1.5f, "old format: a tree");
+    // the numbers of a slab of a real ramp, that rises 18.86 m in 25.5 m to the east: it lies along it
+    const auto r = bng::mat3_from_torque_rotation(-0.298101f, 0.298101f, 0.906792f, 95.597f);
+    near_to((r[2] * 25.5 + r[8] * 18.86) / std::hypot(25.5, 18.86), 0, 0.01, "old format: a thing that leans, leans to its side");
 }
 void make_game(const fs::path& g) { // a game folder with one thing in it, ours as well
     fs::create_directories(g / "content" / "assets");
@@ -449,6 +487,17 @@ int self_test() {
     report(c);
     check(c.ok, "what was exported can be imported");
     if (c.ok) check_omsi(i.omsi_root, c.out, "again");
+
+    std::printf("An old BeamNG level -> OMSI\n");
+    make_old_level(dir / "old", dir / "mod");
+    check_old(dir / "old");
+    Progress old;
+    i.source = dir / "old", i.folder = "Prueba vieja", i.beamng_dir = dir / "game";
+    run_import(i, old);
+    report(old);
+    check(old.ok, "it was imported");
+    if (old.ok) check_omsi(i.omsi_root, old.out, "old");
+    i.beamng_dir.clear();
 
     std::printf("What has to fail\n");
     Progress d;

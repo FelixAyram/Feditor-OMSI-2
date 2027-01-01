@@ -28,6 +28,7 @@ add_library(omsi_core
     src/beamng/bng_assets.cpp
     src/beamng/bng_session.cpp
     src/beamng/bng_prefab.cpp
+    src/beamng/bng_torque.cpp
     src/beamng/bng_roads.cpp
     src/map/map_attachment.cpp
     src/map/map_tile_layout.cpp
