@@ -326,6 +326,22 @@ void test_both_ways(const fs::path& dir) {
     const auto maps = list_maps({ex.zip}, {});
     check(maps.size() == 1 && maps[0].name == eo.name && !maps[0].game, "the mod's map", static_cast<double>(maps.size()));
 
+    // a mod that adds to the game's map has its sectors and no .mbd
+    const fs::path adds = dir / "adds";
+    fs::create_directories(adds / "map");
+    fs::copy(ex.out / "map" / eo.name, adds / "map" / "usa", fs::copy_options::recursive);
+    const auto more = list_maps({adds}, {});
+    check(more.size() == 1 && more[0].name == "usa" && more[0].addon && !more[0].game && more[0].sectors == maps[0].sectors, "a mod without a map of its own", static_cast<double>(more.size()));
+    if (!more.empty()) check(more[0].start_x > more[0].x0 && more[0].start_x < more[0].x1 && more[0].start_z > more[0].z0 && more[0].start_z < more[0].z1, "and where it has streets", more[0].start_x);
+    ImportOptions ao;
+    ao.omsi_root = root;
+    ao.mods = {adds};
+    ao.map = "usa";
+    ao.folder = "Agregado";
+    Progress ap;
+    run_import(ao, ap);
+    check(ap.ok && fs::exists(ap.out), "it is imported");
+
     // each thing where it was: every street's node on OMSI's street
     Files f;
     check(f.add(ex.out, false, why), "open the mod");
@@ -856,7 +872,7 @@ int main(int argc, char** argv) {
     if (v.size() > 1 && v[0] == "maps") {
         std::vector<std::string> notes;
         for (const auto& m : list_maps({v.begin() + 1, v.end()}, {}, &notes))
-            std::printf("%s: %d sectors, version %u, x %.0f..%.0f z %.0f..%.0f, start %.0f %.0f\n", m.name.c_str(), m.sectors, m.version, m.x0, m.x1, m.z0, m.z1, m.start_x, m.start_z);
+            std::printf("%s%s: %d sectors, version %u, x %.0f..%.0f z %.0f..%.0f, start %.0f %.0f\n", m.name.c_str(), m.addon ? " (adds to it)" : "", m.sectors, m.version, m.x0, m.x1, m.z0, m.z1, m.start_x, m.start_z);
         for (const auto& n : notes) std::printf("! %s\n", n.c_str());
         return 0;
     }

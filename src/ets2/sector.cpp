@@ -225,12 +225,12 @@ void read_body(Item& it, Reader& r, u32 v) {
     case kMover:
         skip_list(r, 8);
         it.name = r.get<u64>();
-        r.skip(32);
+        r.skip(v >= 895 ? 32 : 24);
         skip_list(r, 4);
         it.nodes = u64s(r);
         break;
     case kNoWeather:
-        r.skip(v > 900 ? 28 : 12);
+        r.skip(v > 900 ? 28 : v >= 895 ? 12 : 8);
         one();
         break;
     case kCity:
@@ -329,7 +329,7 @@ void read_body(Item& it, Reader& r, u32 v) {
     case kFarModel:
         r.skip(8);
         skip_list(r, 20);
-        skip_list(r, 8);
+        if (v >= 895) skip_list(r, 8);
         it.nodes = u64s(r);
         break;
     case kCurve: {

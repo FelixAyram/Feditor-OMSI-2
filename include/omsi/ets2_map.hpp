@@ -35,8 +35,9 @@ struct Progress {
 };
 
 struct MapInfo {
-    std::string name;      // map/<name>.mbd
+    std::string name;      // map/<name>
     bool game = false;     // the game's own
+    bool addon = false;    // a mod that adds to a map that is not its own (usa, europe): sectors and the square are the mod's alone
     int sectors = 0;       // pieces of 4 x 4 km
     std::uint32_t version = 0;
     double x0 = 0, z0 = 0, x1 = 0, z1 = 0; // the square the sectors take, in metres of the game (x to the east, z to the south)
@@ -57,6 +58,7 @@ struct ImportOptions {
     double center_x = 0, center_z = 0;
     bool terrain = true;
     bool objects = true;                     // crossings, models, trees and signs
+    bool whole_map = false;                  // of a mod that adds to the game's map (MapInfo::addon): the game's part too
 };
 void run_import(const ImportOptions& opt, Progress& pr);
 

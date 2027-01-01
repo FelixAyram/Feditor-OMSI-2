@@ -54,17 +54,17 @@ struct In {
         std::vector<std::string> notes;
         open_all(files, opt.mods, opt.game_dir, &notes);
         for (auto& n : notes) job.note(n);
-        const auto mbd = files.read("map/" + opt.map + ".mbd");
-        if (!mbd) throw std::runtime_error("Ese mapa no está en los archivos elegidos, o no se puede leer.");
-        const MapHeader h = read_mbd(*mbd);
-        if (h.version > kVersion) job.note(tr_lit("El mapa es de una versión del juego más nueva que la que Feditor conoce: puede faltar algo."));
-        const auto list = files.list("map/" + opt.map);
+        const auto list = map_sectors(files, opt.map, opt.whole_map).names;
+        if (list.empty()) throw std::runtime_error("Ese mapa no está en los archivos elegidos, o no se puede leer.");
+        u32 version = 0;
+        if (const auto mbd = files.read("map/" + opt.map + ".mbd")) version = read_mbd(*mbd).version; // (a mod that adds to the game's map has none)
+        if (version > kVersion) job.note(tr_lit("El mapa es de una versión del juego más nueva que la que Feditor conoce: puede faltar algo."));
         std::size_t done = 0;
         std::unordered_set<u64> seen; // (a mod's sector and the game's are one or the other, but an item can be in two pieces)
         for (const auto& e : list) {
             job.stage("Leyendo el mapa de Euro Truck Simulator 2", 0.02f + 0.28f * static_cast<float>(done++) / static_cast<float>(list.size()));
             int x = 0, z = 0;
-            if (e.dir || e.name.size() < 5 || e.name.substr(e.name.size() - 5) != ".base" || !sector_of_name(e.name, x, z)) continue;
+            if (!sector_of_name(e, x, z)) continue;
             if (opt.radius_m > 0) { // the nearest point of the sector
                 const double dx = std::clamp(opt.center_x, x * kSectorM, (x + 1) * kSectorM) - opt.center_x, dz = std::clamp(opt.center_z, z * kSectorM, (z + 1) * kSectorM) - opt.center_z;
                 if (std::hypot(dx, dz) > opt.radius_m + 1000) continue;
@@ -72,12 +72,12 @@ struct In {
             Sector s;
             s.x = x;
             s.z = z;
-            const std::string stem = "map/" + opt.map + "/" + e.name.substr(0, e.name.size() - 5);
+            const std::string stem = "map/" + opt.map + "/" + e.substr(0, e.size() - 5);
             for (const char* ext : {".base", ".aux", ".data"}) {
                 const auto b = files.read(stem + ext);
                 if (!b) continue;
                 if (std::string(ext) == ".data") read_data(s, *b);
-                else read_items(s, *b, e.name.substr(0, e.name.size() - 5) + ext);
+                else read_items(s, *b, e.substr(0, e.size() - 5) + ext);
             }
             for (const auto& p : s.problems) job.note(tr_lit("Una parte del mapa no se entendió y queda afuera:") + std::string(" ") + p);
             for (const auto& [u, n] : s.nodes) nodes[u] = n;
@@ -87,6 +87,7 @@ struct In {
         }
         if (files.locked()) job.skip("Archivos cifrados", "Están protegidos por su autor: no se abren.", files.locked());
         if (sectors.empty()) throw std::runtime_error("No hay ninguna parte del mapa en esa zona.");
+        if (nodes.empty() && files.locked()) throw std::runtime_error("El mapa está protegido por su autor: no se abre.");
         int locked = 0;
         for (auto& u : load_defs(files, "def/world", "road_look", &locked))
             if (u.kind == "road_look" && u.name.rfind("road.", 0) == 0) looks_def[u.name.substr(5)] = std::move(u);
@@ -136,6 +137,9 @@ struct In {
         l.sli = sli_rel + "\\" + name + ".sli";
         return l;
     }
+
+    static constexpr std::size_t kMostTiles = 1500;
+    [[noreturn]] static void too_big() { throw std::runtime_error("La zona es demasiado grande para un mapa de OMSI. Elegí un radio más chico."); }
 
     // ---- streets
 
@@ -207,6 +211,10 @@ struct In {
             all[static_cast<std::size_t>(a->second.last - all[0].id)].next = b->second.first;
             all[static_cast<std::size_t>(b->second.first - all[0].id)].prev = a->second.last;
         }
+        std::map<Key, bool> on; // the streets alone may be too many: said before the long work on the ground
+        for (const Strip& s : strips)
+            for (const V3& p : s.mid) on[m.key_at(p.x, p.y)] = true;
+        if (on.size() > kMostTiles) too_big();
         n_splines = static_cast<int>(all.size());
         for (auto& s : all) m.tiles[m.key_at(s.x, s.y)].splines.push_back(std::move(s));
     }
@@ -454,7 +462,7 @@ struct In {
         for (const auto& [k, n] : covered)
             if (n > 1100) need[k] = true; // (a third of a tile with ground of its own)
         if (need.empty()) throw std::runtime_error("En esa zona no hay calles ni terreno.");
-        if (need.size() > 1500) throw std::runtime_error("La zona es demasiado grande para un mapa de OMSI. Elegí un radio más chico.");
+        if (need.size() > kMostTiles) too_big();
         for (const auto& k : need) (void)m.tiles[k.first];
         if (!opt.terrain) return;
         // what no piece of ground covers takes the height of what is nearest, and then is evened out
