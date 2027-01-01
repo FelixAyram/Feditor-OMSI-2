@@ -479,4 +479,66 @@ void write_street(const fs::path& sli, const Profile& p) {
     if (!write_disk(sli, o)) fail();
 }
 
+Spline Sco::Path::line() const {
+    Spline s;
+    s.x = x, s.y = y, s.z = z;
+    s.heading = heading, s.length = length, s.radius = radius;
+    s.grad0 = grad0, s.grad1 = grad1;
+    return s;
+}
+
+bool read_sco(const fs::path& p, Sco& o) {
+    bool ok = false;
+    const auto l = lines_of(p, ok);
+    if (p.empty() || !ok) return false;
+    int lod = 0;
+    bool first = true; // (no mesh yet: the first [LOD] only opens the nearest look)
+    for (std::size_t i = 0; i < l.size(); ++i) {
+        if (l[i].empty() || l[i][0] != '[') continue;
+        const std::string t = lower(l[i]);
+        std::vector<std::string> v; // what follows it, up to the next tag
+        for (std::size_t q = i + 1; q < l.size() && v.size() < 16; ++q) {
+            if (!l[q].empty() && l[q][0] == '[') break;
+            v.push_back(l[q]);
+        }
+        const auto at = [&](std::size_t q) { return q < v.size() ? v[q] : std::string(); };
+        if (t == "[lod]") lod = first ? 0 : lod + 1;
+        else if (t == "[mesh]") {
+            first = false;
+            if (lod || at(0).empty()) continue;
+            for (const char* d : {"model/", ""})
+                if (const auto f = find_file(p.parent_path(), d + at(0)); !f.empty() && lower(at(0)).ends_with(".o3d")) {
+                    o.meshes.push_back(f);
+                    break;
+                }
+        } else if (t == "[matl]") {
+            for (std::size_t q = i + 1; q < l.size(); ++q) {
+                const std::string n = lower(l[q]);
+                if (n == "[matl]" || n == "[mesh]") break;
+                if (n != "[matl_alpha]") continue;
+                if (q + 1 < l.size() && whole(l[q + 1]) > 0) o.clear.push_back(lower(at(0)));
+                break;
+            }
+        } else if (t == "[path]" || t == "[path_2]") {
+            std::erase_if(v, [](const std::string& s) { return s.empty(); });
+            if (v.size() < 11) continue;
+            Sco::Path k;
+            double* d[8] = {&k.x, &k.y, &k.z, &k.heading, &k.radius, &k.length, &k.grad0, &k.grad1};
+            for (std::size_t q = 0; q < 8; ++q) *d[q] = num(v[q]);
+            k.type = whole(v[8]), k.width = num(v[9]), k.dir = whole(v[10]), k.blinker = whole(at(11));
+            o.paths.push_back(k);
+        } else if (t == "[use_traffic_light]") {
+            if (!o.paths.empty()) o.paths.back().light = whole(at(0));
+        } else if (t == "[traffic_lights_group]") o.cycle = num(at(0));
+        else if (t == "[traffic_light]") o.lights.emplace_back();
+        else if (t == "[phase]") {
+            if (!o.lights.empty()) o.lights.back().phases.emplace_back(whole(at(0)), num(at(1)));
+        } else if (t == "[tree]") o.tree = at(0);
+        else if (t == "[absheight]") o.absheight = true;
+        else if (t == "[surface]") o.surface = true;
+        else if (t == "[onlyeditor]" || t == "[only_editor]" || t == "[busstop]" || t == "[entrypoint]" || t == "[carpark_p]" || t == "[helparrow]") o.editor_only = true;
+    }
+    return true;
+}
+
 } // namespace omsi::ets2::om

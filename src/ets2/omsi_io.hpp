@@ -32,6 +32,7 @@ struct Object {
     int id = 0;
     double x = 0, y = 0, z = 0, rot = 0, pitch = 0, bank = 0; // z over the ground, or of the map where the .sco says [absheight]
     std::vector<std::string> labels;
+    bool absolute = true; // (while a map is made: z is of the map)
 };
 
 struct Tile {
@@ -79,5 +80,25 @@ struct Profile { // a .sli
 // An asphalt street that wide with its lines, and the picture for it.
 void write_street(const fs::path& sli, const Profile& p);
 [[nodiscard]] bool write_bmp(const fs::path& p, int w, int h, const std::vector<u8>& rgb);
+
+
+struct Sco { // an object's .sco, as far as its shape and its ways go
+    struct Path {
+        double x = 0, y = 0, z = 0, heading = 0, radius = 0, length = 0, grad0 = 0, grad1 = 0, width = 3;
+        int type = 0, dir = 0, blinker = 0, light = -1;
+        [[nodiscard]] Spline line() const;
+    };
+    struct Light {
+        std::vector<std::pair<int, double>> phases; // 0 red, 3 red and amber, 6 green, 9 amber; seconds
+    };
+    std::vector<fs::path> meshes; // the .o3d files of its nearest look
+    std::vector<std::string> clear; // pictures whose alpha is used, lower case
+    std::vector<Path> paths;
+    std::vector<Light> lights;
+    double cycle = 0;
+    std::string tree; // its picture: a tree OMSI draws by itself
+    bool absheight = false, surface = false, editor_only = false;
+};
+[[nodiscard]] bool read_sco(const fs::path& p, Sco& out);
 
 } // namespace omsi::ets2::om

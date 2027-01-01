@@ -19,6 +19,7 @@ using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 using i16 = std::int16_t;
 using i32 = std::int32_t;
+using i64 = std::int64_t;
 
 struct V3 {
     double x = 0, y = 0, z = 0;
@@ -36,6 +37,10 @@ inline V3 unit(const V3& a) {
 
 struct Quat {
     double w = 1, x = 0, y = 0, z = 0;
+    Quat operator*(const Quat& o) const { // o first
+        return {w * o.w - x * o.x - y * o.y - z * o.z, w * o.x + x * o.w + y * o.z - z * o.y, w * o.y - x * o.z + y * o.w + z * o.x, w * o.z + x * o.y - y * o.x + z * o.w};
+    }
+    [[nodiscard]] Quat back() const { return {w, -x, -y, -z}; }
     [[nodiscard]] V3 rotate(const V3& v) const {
         const V3 q{x, y, z};
         const V3 t = cross(q, v) * 2.0;
