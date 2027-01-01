@@ -111,6 +111,7 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 | Dear ImGui | MIT |
 | miniaudio | Public domain / MIT-0 |
 | miniz | MIT |
+| bcdec (Sergii Kudlai) | MIT |
 | SMAA | MIT |
 | AMD FidelityFX Super Resolution 1.0 (`third_party/fsr1`, unmodified; Copyright (c) 2021 Advanced Micro Devices, Inc.) | MIT |
 | ECC (`third_party/ECC`) | MIT |
