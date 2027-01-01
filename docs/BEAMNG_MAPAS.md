@@ -2,9 +2,17 @@
 
 Código: `src/beamng_convert/`, cabecera `include/omsi/beamng_map.hpp`, prueba `src/test/beamng_test.cpp`.
 
-**Estado:** probado sólo con archivos (ida y vuelta con un nivel chico hecho para la prueba). **Nadie lo abrió todavía en
-BeamNG ni en OMSI, y no se probó con ningún mapa real.** El lector de `.cdae` sólo se probó con un archivo sin comprimir armado por
-la misma prueba: no con uno del juego ni con uno comprimido. Abajo está la lista de lo que hay que mirar en cada juego.
+**Estado:** probado con archivos, no en los juegos: **nadie abrió todavía un mapa convertido en BeamNG ni en OMSI.** El lector de
+`.cdae` versión 31 sólo se probó con un archivo armado por la misma prueba.
+
+Niveles reales de la comunidad que pasaron de BeamNG a OMSI y volvieron a BeamNG. De cada uno se compararon los vértices de los
+objetos sueltos: ninguno se corrió más de 2 cm. No están en el repositorio.
+
+| Nivel | De dónde salió | Qué dio en OMSI |
+|---|---|---|
+| Learn To Fly (formato viejo, 2016) | Lo pasó FelixAyram; recurso 1211 de beamng.com | 16 tiles, 215 objetos, 364 árboles |
+| German Autobahn (sin terreno) | <https://www.beamng.com/resources/german-autobahn.23023/> | 267 tiles, 3930 splines, 219760 árboles |
+| River Highway (8 x 8 km) | <https://www.beamng.com/resources/river-highway.18662/> | 784 tiles, 35645 splines, 8958 objetos, 230049 árboles, en unos 50 s |
 
 ## De BeamNG a OMSI
 
@@ -19,6 +27,9 @@ la misma prueba: no con uno del juego ni con uno comprimido. Abajo está la list
 | WaterPlane, WaterBlock, River | El agua del tile. En OMSI ocupa el tile entero: avisa si puede inundar terreno bajo |
 | PointLight, SpotLight | Luces que se prenden de noche con los faroles |
 | SpawnSphere | Puntos de entrada |
+
+Se leen los dos formatos de nivel: el nuevo (`items.level.json`) y el viejo, hasta 2018 más o menos (`.mis`, `.cs` y `.forest`, en
+`src/beamng/bng_torque.cpp`). Los `.cdae` viejos (versión 26) no se leen: se usa el `.dae` que traen al lado.
 
 No pasan: agujeros del terreno, calcomanías sueltas, pasto suelto, sonidos, humo, zonas con programa, vehículos puestos.
 El tránsito de OMSI sigue cada calle pero no dobla en las esquinas: los cruces se ponen a mano en el editor.
