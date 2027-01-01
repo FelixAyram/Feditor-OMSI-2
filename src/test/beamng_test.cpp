@@ -3,6 +3,7 @@
 //   beamng_test levels <mod.zip or folder>                 its levels
 //   beamng_test in <OMSI> <mod.zip or folder> <new map's folder> [level] [BeamNG's folder]
 //   beamng_test out <OMSI> <map> <folder for the .zip> <name> [others]
+#include "beamng_convert/cdae.hpp"
 #include "beamng_convert/common.hpp"
 #include "beamng_convert/lanes.hpp"
 
@@ -126,7 +127,9 @@ void make_level(const fs::path& root) {
     for (const auto& n : kRoad) s += std::string(n == kRoad[0] ? "" : ",") + "[" + text(n[0]) + "," + text(n[1]) + "," + text(hill(n[0], n[1])) + ",6]";
     s += "]}\n{\"class\":\"MeshRoad\",\"__parent\":\"Cosas\",\"topMaterial\":\"calle\",\"sideMaterial\":\"pared\",\"bottomMaterial\":\"pared\",\"textureLength\":5,\"nodes\":[";
     for (const auto& n : kBridge) s += std::string(n == kBridge[0] ? "" : ",") + "[" + text(n[0]) + "," + text(n[1]) + "," + text(n[2]) + ",7,1,0,0,1]";
-    s += "]}\n{\"class\":\"Forest\",\"name\":\"theForest\",\"__parent\":\"Cosas\"}\n";
+    s += "]}\n{\"class\":\"WaterBlock\",\"__parent\":\"Cosas\",\"position\":[-250,-150,46],\"scale\":[100,100,20]}\n";
+    s += "{\"class\":\"PointLight\",\"__parent\":\"Cosas\",\"position\":[50,200,75],\"radius\":12,\"color\":[1,0.8,0.4,1]}\n";
+    s += "{\"class\":\"Forest\",\"name\":\"theForest\",\"__parent\":\"Cosas\"}\n";
     write(l / "main" / "MissionGroup" / "Cosas" / "items.level.json", s);
     write(l / "forest" / "pine_a.forest4.json", "{\"ctxid\":0,\"pos\":[-200,100,50.5],\"rotationMatrix\":[1,0,0,0,1,0,0,0,1],\"scale\":1.5,\"type\":\"pine_a\"}\n");
     write(l / "art" / "forest" / "managedItemData.json", R"({"pine_a":{"name":"pine_a","internalName":"pine_a","class":"TSForestItemData","shapeFile":"/levels/prueba/art/shapes/pine_a.dae"}})");
@@ -212,6 +215,24 @@ void check_omsi(const fs::path& omsi, const fs::path& cfg, const std::string& wh
     near_to(inside / (std::max)(faces, 1.0), 0, 0.001, who + ": faces that look inwards");
     check(stand_in, who + ": the game's own thing is a plain box of its size");
     check(missing, who + ": what nobody can measure is left out");
+
+    int wet = 0;
+    bool light = false;
+    for (const auto& t : s.tiles) {
+        std::ifstream f(fs::path(t.file).concat(".water"), std::ios::binary);
+        std::int32_t v = 0;
+        float h[4]{};
+        f.read(reinterpret_cast<char*>(&v), 4), f.read(reinterpret_cast<char*>(h), 16);
+        std::ifstream m(t.file, std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(m)), std::istreambuf_iterator<char>());
+        std::erase(raw, '\0');
+        if (f && v == 1 && raw.find("[water]") != std::string::npos && std::fabs(h[0] - 46) < 0.01 && std::fabs(h[3] - 46) < 0.01 && t.ox == -300 && t.oy == -300) wet += 1;
+        else if (f) wet += 100;
+        for (const auto& o : t.d.objects)
+            if (const auto* sc = omsi::sco::load_sco(o.sco_path); sc && !sc->maplights.empty() && length(t.place(o) - V3{50, 200, 75}) < 0.05) light = true;
+    }
+    near_to(wet, 1, 0, who + ": water where it was, at its height, and nowhere else");
+    check(light, who + ": the light");
 
     // the road's lane: where, how high and which way
     const auto lanes = join_lanes(car_lanes(s.tiles, false));
@@ -302,6 +323,10 @@ void check_beamng(const fs::path& zip, const std::string& who) {
             for (const auto& q : bend(n, false, 0.1)) p.push_back(q.p);
             lane_off = farthest(road_line(3), p);
             check(n.front().p.x < n.back().p.x && o.raw.get("lanesRight").as_int() == 1 && o.raw.get("lanesLeft").as_int() == 0, who + ": its traffic goes the same way");
+        } else if (o.cls == "WaterBlock") {
+            check(flat(at, {-150, -150, 0}) < 0.1 && std::fabs(at.z - 46) < 0.05 && std::fabs(o.scale[0] - 300) < 0.1, who + ": water over its tile, at its height");
+        } else if (o.cls == "PointLight") {
+            near_to(length(at - V3{50, 200, 75}), 0, 0.05, who + ": the light");
         } else if (o.cls == "SpawnSphere") {
             place = length(at - kStart);
             looks = std::fabs(wrap(180 - bng::mat3_heading(o.rot) * 180 / kPi - kLook)) < 0.1;
@@ -328,7 +353,68 @@ void check_beamng(const fs::path& zip, const std::string& who) {
     if (!l->forest.empty()) near_to(std::hypot(l->forest[0].pos[0] + 200.0, l->forest[0].pos[1] - 100.0), 0, 0.05, who + ": where it was");
 }
 
+// ---- a compiled model made here: a plate of 3 x 1 m, its node a quarter turn to the left and 10 m to the east ----
+void check_compiled() {
+    std::vector<std::uint8_t> b;
+    const auto put = [&](const void* p, std::size_t n) { b.insert(b.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
+    const auto whole = [&](std::int32_t v) {
+        b.push_back(0xd2);
+        for (int i = 3; i >= 0; --i) b.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(v) >> (i * 8)));
+    };
+    const auto bytes = [&](const void* p, std::size_t n) { b.push_back(0xc5), b.push_back(static_cast<std::uint8_t>(n >> 8)), b.push_back(static_cast<std::uint8_t>(n)), put(p, n); };
+    const auto many = [&](const auto& v, int each) {
+        const auto size = v.size() * sizeof(v[0]);
+        whole(static_cast<std::int32_t>(size) / each), whole(each), bytes(v.data(), size);
+    };
+    const auto name = [&](const std::string& t) { b.push_back(static_cast<std::uint8_t>(0xa0 + t.size())), put(t.data(), t.size()); };
+    const std::vector<std::int32_t> none;
+    const auto empty = [&](int n) {
+        for (int i = 0; i < n; ++i) many(none, 4);
+    };
+    const float box[6]{};
+    for (int i = 0; i < 4; ++i) whole(0);
+    bytes(box, 12), bytes(box, 24);
+    many(std::vector<std::int32_t>{0, -1, -1, 1, -1, 1, 0, 0, -1, -1}, 20), many(std::vector<std::int32_t>{2, 1, 0, 1, -1, -1}, 24);
+    many(std::vector<std::int32_t>{0}, 4), many(std::vector<std::int32_t>{0}, 4), many(std::vector<std::int32_t>{2}, 4), many(std::vector<std::int32_t>{1}, 4);
+    many(std::vector<std::int16_t>{0, 0, 0, -32767, 0, 0, 23170, -23170}, 8), many(std::vector<float>{0, 0, 0, 10, 0, 0}, 12);
+    empty(10);
+    std::vector<std::int32_t> detail(13, 0);
+    detail[3] = 0x43480000; // 200 pixels
+    many(detail, 52);
+    whole(3), name("base00"), name("nodo"), name("placa");
+    whole(1), whole(0), whole(1), whole(1), whole(-1), bytes(box, 24), bytes(box, 12), whole(0);
+    many(std::vector<float>{0, 0, 0, 3, 0, 0, 0, 1, 0, 3, 1, 0}, 12), many(std::vector<float>{0, 0, 1, 0, 0, 1, 1, 1}, 8);
+    empty(1);
+    many(std::vector<std::uint8_t>{255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255}, 4), many(std::vector<float>{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}, 12);
+    empty(1);
+    many(std::vector<std::int32_t>{0, 6, 0x20000001}, 12), many(std::vector<std::int32_t>{0, 2, 1, 1, 2, 3}, 4);
+    empty(1);
+    whole(4), whole(0), whole(0), whole(2);
+    for (const char* m : {"uno", "dos"}) {
+        name(m);
+        for (int i = 0; i < 6; ++i) whole(0);
+    }
+    const std::vector<std::uint8_t> head{0x81, 0xab, 'c', 'o', 'm', 'p', 'r', 'e', 's', 's', 'i', 'o', 'n', 0xc2};
+    std::vector<std::uint8_t> f{31, 0, 0, 0, static_cast<std::uint8_t>(head.size()), 0, 0, 0};
+    f.insert(f.end(), head.begin(), head.end()), f.insert(f.end(), b.begin(), b.end());
+    const auto d = read_cdae(f);
+    check(d && d->lods.size() == 1 && d->lods[0].submeshes.size() == 1 && d->lods[0].detail_size == 200 && d->lods[0].submeshes[0].material == "dos", ".cdae: its detail and its material");
+    if (d && !d->lods.empty()) {
+        const auto& m = d->lods[0].submeshes[0];
+        std::vector<V3> v;
+        for (const auto& q : m.vertices) v.push_back({q.pos[0], q.pos[1], q.pos[2]});
+        near_to(farthest({{10, 0, 0}, {10, 3, 0}, {9, 0, 0}, {9, 3, 0}}, v), 0, 0.01, ".cdae: its node's turn and place");
+        bool up = m.indices.size() == 6;
+        for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) up = up && cross(v[m.indices[i + 1]] - v[m.indices[i]], v[m.indices[i + 2]] - v[m.indices[i]]).z > 0;
+        check(up, ".cdae: its faces look up");
+    }
+    bool whole_only = true;
+    for (std::size_t n = 0; n < f.size(); n += 7) whole_only = whole_only && !read_cdae({f.begin(), f.begin() + static_cast<std::ptrdiff_t>(n)});
+    check(whole_only, ".cdae: one cut short is refused");
+}
+
 int self_test() {
+    check_compiled();
     const fs::path dir = fs::temp_directory_path() / "feditor_beamng_test";
     std::error_code ec;
     fs::remove_all(dir, ec); // (its own, from the last time)

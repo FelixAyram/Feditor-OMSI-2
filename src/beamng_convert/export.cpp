@@ -62,7 +62,8 @@ struct Out {
     std::map<std::string, std::vector<JsonValue>> group; // of the scene: its things
     JsonValue materials = JsonValue::make_object();
     std::set<std::string> written;
-    int n_roads = 0, n_things = 0, n_trees = 0, n_lanes = 0;
+    int n_roads = 0, n_things = 0, n_trees = 0, n_lanes = 0, n_lights = 0;
+    static constexpr int kLights = 400;
 
     Out(const ExportOptions& o, Progress& p) : opt(o), rep{p, {}} {}
 
@@ -533,9 +534,18 @@ struct Out {
             return;
         }
         if (!opt.objects && sc->paths.empty() && !sc->surface) return;
+        const auto turn = bng::editor_euler_to_mat3(static_cast<float>(yaw), static_cast<float>(pitch), static_cast<float>(bank));
+        for (const auto& l : sc->maplights) { // (the game draws every one of them all the time: not too many)
+            if (n_lights >= kLights) {
+                rep.lost(tr_lit("Luces"), {}, tr_lit("BeamNG no aguanta tantas: quedan las primeras."));
+                break;
+            }
+            const auto& q = l.position;
+            const V3 p{at.x + turn[0] * q.x + turn[1] * q.y + turn[2] * q.z, at.y + turn[3] * q.x + turn[4] * q.y + turn[5] * q.z, at.z + turn[6] * q.x + turn[7] * q.y + turn[8] * q.z};
+            group["Luces"].push_back(object({{"class", str("PointLight")}, {"name", str("luz_" + std::to_string(++n_lights))}, {"position", list(p)}, {"radius", num((std::clamp)(l.radius * 3.0, 3.0, 30.0))}, {"color", list({l.color.x, l.color.y, l.color.z, 1})}, {"brightness", num(0.1)}, {"castShadows", yes(false)}, {"isEnabled", yes()}}));
+        }
         const Kind& k = kind_of(file, *sc);
         if (k.skip) return;
-        const auto turn = bng::editor_euler_to_mat3(static_cast<float>(yaw), static_cast<float>(pitch), static_cast<float>(bank));
         place(k.ground ? "Cruces" : "Objetos", k.dae, at, turn, k.solid);
         ++n_things;
         if (k.ground)
@@ -568,7 +578,18 @@ struct Out {
                     put_object(a.sco_path, {p.x + t.ox, p.y + t.oy, p.z}, p.yaw_deg, p.pitch_deg, p.bank_deg, 0, 0, {});
                 }
             }
-            if (!t.d.attachments.empty()) rep.lost(tr_lit("Objetos"), {}, tr_lit("Los que van enganchados a otro objeto quedan afuera."), static_cast<int>(t.d.attachments.size()));
+            std::unordered_map<std::int32_t, const map::MapObjectInst*> by;
+            for (const auto& o : t.d.objects) by[o.id] = &o;
+            for (const auto& a : t.d.attachments) { // what hangs on another thing
+                const auto it = by.find(a.parent_id);
+                const auto p = it == by.end() ? std::nullopt : map::compute_attach_obj_pose(a, *it->second);
+                if (!p) {
+                    rep.lost(tr_lit("Objetos"), path_utf8(a.sco_path.filename()), tr_lit("Va enganchado a algo que no está en su tile: queda afuera."));
+                    continue;
+                }
+                const double base = t.place(*it->second).z - it->second->position.z; // (its parent counts from the ground or from the sea)
+                put_object(a.sco_path, {t.ox + p->x, t.oy + p->y, base + p->z}, p->yaw_deg, p->pitch_deg, p->bank_deg, 0, 0, {});
+            }
         }
     }
 
@@ -623,6 +644,53 @@ struct Out {
         tree_lines[n] += bng::json_write_compact(object({{"ctxid", num(0)}, {"pos", list(at)}, {"rotationMatrix", bng::json_rotation_matrix(turn)}, {"scale", num(h / 10)}, {"type", str(n)}})) + "\n";
         ++n_trees;
     }
+
+    // ---- water: a tile's sheet each; those of one height side by side made one ----
+    void add_water() {
+        struct Sheet {
+            double x0, y0, x1, y1, z;
+        };
+        std::vector<Sheet> of;
+        for (const auto& t : tiles) {
+            std::ifstream f(fs::path(t.file).concat(".water"), std::ios::binary);
+            std::int32_t v = 0;
+            float h[4]{};
+            f.read(reinterpret_cast<char*>(&v), 4), f.read(reinterpret_cast<char*>(h), 16);
+            if (!f || v != 1 || !std::isfinite(h[0] + h[1] + h[2] + h[3])) continue;
+            const auto [lo, hi] = std::minmax_element(h, h + 4);
+            if (*hi - *lo > 0.3f) rep.lost(tr_lit("Agua"), path_utf8(t.file.filename()), tr_lit("Su agua está inclinada: en BeamNG queda plana, a media altura."));
+            const double z = (static_cast<double>(h[0]) + h[1] + h[2] + h[3]) / 4;
+            if (!t.h.empty() && *std::min_element(t.h.begin(), t.h.end()) >= z) continue; // (all of it under the ground)
+            of.push_back({t.ox, t.oy, t.ox + t.size, t.oy + t.size, z});
+        }
+        const auto same = [](double a, double b) { return std::fabs(a - b) < 0.05; };
+        for (const bool across : {true, false}) // rows first, then rows on each other
+            for (std::size_t i = 0; i < of.size(); ++i)
+                for (std::size_t j = 0; j < of.size();) {
+                    Sheet &a = of[i], &b = of[j];
+                    const bool joins = i != j && same(a.z, b.z) && (across ? same(a.x1, b.x0) && same(a.y0, b.y0) && same(a.y1, b.y1) : same(a.y1, b.y0) && same(a.x0, b.x0) && same(a.x1, b.x1));
+                    if (!joins) {
+                        ++j;
+                        continue;
+                    }
+                    (across ? a.x1 : a.y1) = across ? b.x1 : b.y1;
+                    of.erase(of.begin() + static_cast<std::ptrdiff_t>(j));
+                    if (j < i) --i;
+                    j = 0;
+                }
+        for (const auto& w : of) {
+            // (its pictures are named, not copied: the game has them)
+            JsonValue o = object({{"class", str("WaterBlock")}, {"name", str("agua_" + std::to_string(++n_water))}, {"position", list({(w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2, w.z})}, {"scale", list({w.x1 - w.x0, w.y1 - w.y0, 40})}, {"baseColor", list({44, 74, 60, 255})}, {"underwaterColor", list({52, 78, 58, 240})},
+                                  {"clarity", num(0.12)}, {"depthGradientMax", num(30)}, {"depthGradientTex", str("/assets/materials/tileable/water/depthcolor_ramp/depthcolor_ramp_b.png")}, {"foamTex", str("/assets/materials/tileable/water/water_effects/foam2_b.color.dds")},
+                                  {"rippleTex", str("/assets/materials/tileable/water/water_effects/ripple_nm.normal.dds")}, {"overallRippleMagnitude", num(0.6)}, {"overallWaveMagnitude", num(0)}, {"fullReflect", yes(false)}, {"gridSize", num(5)}, {"gridElementSize", num(5)}, {"reflectivity", num(0.8)}, {"waterFogDensity", num(1)}, {"waterFogDensityOffset", num(0.1)}});
+            JsonValue r = JsonValue::make_array();
+            r.push_back(object({{"rippleDir", list({0, 1})}, {"rippleMagnitude", num(0.8)}, {"rippleSpeed", num(0.03)}, {"rippleTexScale", list({12, 12})}}));
+            r.push_back(object({{"rippleDir", list({0.7, -0.7})}, {"rippleMagnitude", num(1)}, {"rippleSpeed", num(0.02)}, {"rippleTexScale", list({5, 5})}}));
+            o.set("Ripples (texture animation)", r);
+            group["Agua"].push_back(std::move(o));
+        }
+    }
+    int n_water = 0;
 
     // ---- the ways its traffic follows ----
     void add_lanes() {
@@ -732,6 +800,7 @@ struct Out {
         make_ground();
         add_splines();
         add_objects();
+        add_water();
         add_lanes();
         add_spawns();
         write_ground();

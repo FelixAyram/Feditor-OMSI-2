@@ -1,4 +1,5 @@
 // A level of BeamNG.drive as a map of OMSI 2.
+#include "beamng_convert/cdae.hpp"
 #include "beamng_convert/common.hpp"
 
 #include "beamng/bng_assets.hpp"
@@ -705,12 +706,56 @@ struct In {
         bool own = false, known = false;
     };
     std::map<std::string, Shape> shapes;
+    // a name's file; the game takes a .cdae where the .dae is not there
+    std::map<std::string, std::string> found;
+    std::string find_shape(const std::string& known, const std::string& name) {
+        if (!known.empty() || name.empty()) return known;
+        const auto [it, now] = found.try_emplace(name);
+        if (now)
+            for (const std::string& base : {std::string(), level->info.dir + "/"}) {
+                const std::string n = bng::Vfs::normalize(base + name);
+                if (const auto c = n.substr(0, n.find_last_of('.')) + ".cdae"; it->second.empty() && vfs.exists(c)) it->second = c;
+            }
+        return it->second;
+    }
+    std::shared_ptr<bng::ReadyMesh> compiled(const std::string& path) { // (as make_ready_mesh does with a .dae)
+        const auto b = vfs.read(path);
+        const auto d = b ? read_cdae(*b) : std::nullopt;
+        if (!d) return nullptr;
+        auto m = std::make_shared<bng::ReadyMesh>();
+        for (const auto& l : d->lods) {
+            bng::ReadyMesh::Lod o;
+            o.detail_size = l.detail_size;
+            for (const auto& s : l.submeshes) {
+                bng::ReadyMesh::Sub q;
+                q.material = s.material;
+                q.has_solid = true;
+                const bng::Material* mt = level->material_for(s.material);
+                if (!mt && has_game) mt = shared.find(s.material);
+                if (mt) {
+                    q.texture = mt->stage0.color_map, q.opacity = mt->stage0.opacity_map, q.alpha_mode = bng::alpha_mode_for(*mt), q.double_sided = mt->double_sided;
+                    std::memcpy(q.base_color, mt->stage0.base_color, sizeof(q.base_color)), std::memcpy(q.solid, mt->stage0.base_color, sizeof(q.solid));
+                }
+                const auto base = static_cast<std::uint32_t>(o.vertices.size());
+                for (const auto& v : s.vertices) {
+                    o3d::Vertex x{};
+                    std::memcpy(x.position, v.pos, sizeof(x.position)), std::memcpy(x.normal, v.normal, sizeof(x.normal)), std::memcpy(x.uv, v.uv0, sizeof(v.uv0));
+                    o.vertices.push_back(x);
+                }
+                q.index_start = static_cast<std::uint32_t>(o.indices.size()), q.index_count = static_cast<std::uint32_t>(s.indices.size());
+                for (const auto i : s.indices) o.indices.push_back(base + i);
+                o.subs.push_back(std::move(q));
+            }
+            m->lods.push_back(std::move(o));
+        }
+        return m;
+    }
     const Shape& shape_of(const std::string& path) {
         const auto [it, now] = shapes.try_emplace(path);
         Shape& s = it->second;
         if (!now) return s;
         s.own = own(path);
-        auto m = bng::make_ready_mesh(vfs, *level, has_game ? &shared : nullptr, path, 1.f);
+        auto m = path.ends_with(".cdae") ? compiled(path) : bng::make_ready_mesh(vfs, *level, has_game ? &shared : nullptr, path, 1.f);
         if (!m || m->lods.empty()) return s;
         s.lo = {1e9, 1e9, 1e9}, s.hi = {-1e9, -1e9, -1e9};
         for (const auto& v : m->lods[0].vertices) {
@@ -903,12 +948,13 @@ struct In {
             if (o.deleted) continue;
             const V3 p{o.pos[0], o.pos[1], o.pos[2]}, s{o.scale[0], o.scale[1], o.scale[2]};
             if (o.cls == "TSStatic") {
-                if (o.shape.empty()) {
-                    std::string n = o.raw.get("shapeName").as_string();
+                const std::string shape = find_shape(o.shape, o.raw.get("shapeName").as_string());
+                if (shape.empty()) {
+                    const std::string n = o.raw.get("shapeName").as_string();
                     rep.lost(tr_lit("Objetos"), n.substr(n.find_last_of('/') + 1), has_game ? tr_lit("Falta el archivo.") : tr_lit("Es del juego base: para poner algo de su tamaño, elegí la carpeta de BeamNG."));
                     continue;
                 }
-                put_shape(o.shape, p, o.rot, s, lower(o.raw.get("collisionType").as_string()) != "none");
+                put_shape(shape, p, o.rot, s, lower(o.raw.get("collisionType").as_string()) != "none");
             } else if (o.cls == "Prefab" || o.cls == "PrefabInstance") {
                 for (const auto& c : bng::load_prefab(vfs, o.raw.get("filename").as_string(), level->info.dir)) {
                     const V3 q{c.pos[0] * s.x, c.pos[1] * s.y, c.pos[2] * s.z};
@@ -917,11 +963,152 @@ struct In {
                         for (std::size_t j = 0; j < 3; ++j) m[i * 3 + j] = o.rot[i * 3] * c.rot[j] + o.rot[i * 3 + 1] * c.rot[3 + j] + o.rot[i * 3 + 2] * c.rot[6 + j];
                     put_shape(c.shape, p + V3{o.rot[0] * q.x + o.rot[1] * q.y + o.rot[2] * q.z, o.rot[3] * q.x + o.rot[4] * q.y + o.rot[5] * q.z, o.rot[6] * q.x + o.rot[7] * q.y + o.rot[8] * q.z}, m, {c.scale[0] * s.x, c.scale[1] * s.y, c.scale[2] * s.z}, true);
                 }
-            } else if (static const std::map<std::string, const char*> kNot{{"River", "Agua"}, {"WaterPlane", "Agua"}, {"WaterBlock", "Agua"}, {"PointLight", "Luces"}, {"SpotLight", "Luces"}, {"GroundCover", "Pasto suelto"}, {"ParticleEmitterNode", "Humo y partículas"}, {"SFXEmitter", "Sonidos"}, {"BeamNGTrigger", "Zonas con programa"}, {"BeamNGVehicle", "Vehículos puestos"}};
+            } else if (static const std::map<std::string, const char*> kNot{{"GroundCover", "Pasto suelto"}, {"ParticleEmitterNode", "Humo y partículas"}, {"SFXEmitter", "Sonidos"}, {"BeamNGTrigger", "Zonas con programa"}, {"BeamNGVehicle", "Vehículos puestos"}};
                        kNot.count(o.cls))
                 rep.lost(tr_lit(kNot.at(o.cls)), o.cls, tr_lit("Todavía no se convierte."));
         }
         if (!level->decals.empty()) rep.lost(tr_lit("Dibujos en el suelo"), {}, tr_lit("Las calcomanías sueltas no se convierten."), static_cast<int>(level->decals.size()));
+    }
+
+    // ---- water: OMSI has one sheet to a tile, its four corners each as high as they want ----
+    std::map<Key, std::array<float, 4>> water; // south-west, south-east, north-west, north-east
+    void add_water() {
+        struct Spot {
+            double z = 0, weight = 0;
+            V3 at;
+        };
+        std::map<Key, std::vector<Spot>> spots;
+        std::map<Key, double> sea;
+        const auto wet = [&](const V3& p, double area) { // counted where the ground is under it
+            const Key k = tile_at(p);
+            if (tiles.count(k) && wanted(p) && height(p) < p.z - 0.02) spots[k].push_back({p.z, area, p});
+        };
+        for (const auto& o : level->objects) {
+            if (o.deleted) continue;
+            const V3 p{o.pos[0], o.pos[1], o.pos[2]};
+            if (o.cls == "WaterPlane") {
+                for (const auto& [k, g] : ground)
+                    if (*std::min_element(g.begin(), g.end()) < p.z) sea[k] = sea.count(k) ? (std::max)(sea[k], p.z) : p.z;
+            } else if (o.cls == "WaterBlock") {
+                const int nx = (std::clamp)(static_cast<int>(std::fabs(o.scale[0]) / 10) + 1, 1, 1000), ny = (std::clamp)(static_cast<int>(std::fabs(o.scale[1]) / 10) + 1, 1, 1000);
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        const double x = ((i + 0.5) / nx - 0.5) * o.scale[0], y = ((j + 0.5) / ny - 0.5) * o.scale[1];
+                        wet({p.x + o.rot[0] * x + o.rot[1] * y, p.y + o.rot[3] * x + o.rot[4] * y, p.z}, 1);
+                    }
+            } else if (o.cls == "River") {
+                for (const auto& n : bend(read_nodes(o.raw.get("nodes"), true), false, 10)) wet(n.p, (std::max)(1.0, n.w / 10));
+            }
+        }
+        for (const auto& [k, z] : sea) water[k].fill(static_cast<float>(z));
+        int mixed = 0;
+        for (const auto& [k, of] : spots) {
+            if (sea.count(k)) continue;
+            // a plane through them; level when they are
+            double w = 0, mx = 0, my = 0, mz = 0, lo = 1e9, hi = -1e9;
+            for (const auto& s : of) w += s.weight, mx += s.at.x * s.weight, my += s.at.y * s.weight, mz += s.z * s.weight, lo = (std::min)(lo, s.z), hi = (std::max)(hi, s.z);
+            mx /= w, my /= w, mz /= w;
+            double a = 0, b = 0, xx = 1, yy = 1, xy = 0, xz = 0, yz = 0;
+            for (const auto& s : of) {
+                const double x = s.at.x - mx, y = s.at.y - my, z = s.z - mz;
+                xx += x * x * s.weight, yy += y * y * s.weight, xy += x * y * s.weight, xz += x * z * s.weight, yz += y * z * s.weight;
+            }
+            if (const double det = xx * yy - xy * xy; hi - lo > 0.02 && det > 0.01 * xx * yy) a = (xz * yy - yz * xy) / det, b = (yz * xx - xz * xy) / det;
+            else if (hi - lo > 0.02) a = xz / (xx + yy), b = yz / (xx + yy); // (along a straight river)
+            double off = 0;
+            for (const auto& s : of) off = (std::max)(off, std::fabs(mz + a * (s.at.x - mx) + b * (s.at.y - my) - s.z));
+            if (off > 0.5) ++mixed;
+            for (int c = 0; c < 4; ++c) water[k][static_cast<std::size_t>(c)] = static_cast<float>((std::clamp)(mz + a * ((k.first + c % 2) * kTile - mx) + b * ((k.second + c / 2) * kTile - my), lo - 5, hi + 5));
+        }
+        // land that lies lower than the water beside it
+        int flooded = 0;
+        for (const auto& [k, h] : water) {
+            if (sea.count(k)) continue;
+            std::size_t under = 0;
+            for (int i = 0; i < 3721; ++i) {
+                const double u = i % 61 / 60.0, v = i / 61 / 60.0;
+                under += ground[k][static_cast<std::size_t>(i)] < (h[0] * (1 - u) + h[1] * u) * (1 - v) + (h[2] * (1 - u) + h[3] * u) * v ? 1 : 0;
+            }
+            double have = 0;
+            for (const auto& s : spots[k]) have += s.weight;
+            if (static_cast<double>(under) * 25 > have * 100 * 2 + 2000) ++flooded;
+        }
+        if (mixed) rep.lost(tr_lit("Agua"), {}, tr_lit("En un tile hay aguas de distinta altura: en OMSI queda una sola."), mixed);
+        if (flooded) rep.lost(tr_lit("Agua"), {}, tr_lit("En OMSI el agua ocupa el tile entero: puede inundar terreno bajo que estaba seco. Miralo en el editor."), flooded);
+    }
+    void write_water(const fs::path& tile, const std::array<float, 4>& h) { // beside the tile, and said in it after [terrain]
+        {
+            std::ofstream o(fs::path(tile).concat(".water"), std::ios::binary | std::ios::trunc);
+            const std::int32_t v = 1;
+            o.write(reinterpret_cast<const char*>(&v), 4), o.write(reinterpret_cast<const char*>(h.data()), 16);
+            if (!o) throw std::runtime_error(cannot_write());
+        }
+        std::ifstream in(tile, std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const bool two = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
+        const auto wide = [&](const std::string& s) {
+            std::string w;
+            for (const char c : s) {
+                w += c;
+                if (two) w += '\0';
+            }
+            return w;
+        };
+        if (raw.find(wide("[water]")) != std::string::npos) return;
+        auto at = raw.find(wide("[terrain]"));
+        if (at == std::string::npos) at = raw.size();
+        else
+            for (int i = 0; i < 3; ++i) {
+                if (i && raw.compare(at, wide("[").size(), wide("[")) == 0) break;
+                const auto e = raw.find(wide("\n"), at);
+                if (e == std::string::npos) {
+                    at = raw.size();
+                    break;
+                }
+                at = e + wide("\n").size();
+            }
+        raw.insert(at, wide("[water]\r\n\r\n\r\n"));
+        std::ofstream o(tile, std::ios::binary | std::ios::trunc);
+        o.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+        if (!o) throw std::runtime_error(cannot_write());
+    }
+
+    // ---- lights: each a thing without a body ----
+    int n_lights = 0;
+    void add_lights() {
+        for (const auto& o : level->objects) {
+            if (o.deleted || (o.cls != "PointLight" && o.cls != "SpotLight")) continue;
+            const V3 p{o.pos[0], o.pos[1], o.pos[2]};
+            const Key k = tile_at(p);
+            if (!tiles.count(k) || !wanted(p)) continue;
+            const bool spot = o.cls == "SpotLight";
+            const double reach = (std::clamp)(o.raw.get(spot ? "range" : "radius").as_number_lenient(10), 1.0, 60.0);
+            int c[3]{255, 255, 255};
+            if (const auto& q = o.raw.get("color"); q.size() >= 3)
+                for (std::size_t i = 0; i < 3; ++i) c[i] = static_cast<int>(std::lround((std::clamp)(q[i].as_number(1), 0.0, 1.0) * 15) * 17);
+            const int inner = (std::clamp)(static_cast<int>(o.raw.get("innerAngle").as_number_lenient(40)), 1, 170), outer = (std::clamp)(static_cast<int>(o.raw.get("outerAngle").as_number_lenient(60)), inner, 178);
+            char n[90];
+            std::snprintf(n, sizeof(n), "luz_%s%02x%02x%02x_%d_%d_%d", spot ? "foco_" : "", c[0], c[1], c[2], static_cast<int>(reach), spot ? inner : 0, spot ? outer : 0);
+            const fs::path f = sco_dir / (std::string(n) + ".sco");
+            if (!fs::exists(f)) {
+                std::ofstream s(f, std::ios::trunc);
+                // (it looks along its own y; it comes on with the street lamps)
+                s << "[friendlyname]\n" << n << "\n\n[groups]\n2\nBeamNG\nFeditor\n\n[light_enh_2]\n0\n0\n0\n0\n" << (spot ? 1 : 0) << "\n" << (spot ? 0 : -1) << "\n0\n" << (spot ? 0 : 1) << "\n" << (spot ? 1 : 0) << "\n" << (spot ? 0 : 1) << "\n" << (spot ? 0 : 2) << "\n" << c[0] << "\n" << c[1] << "\n" << c[2]
+                  << "\n0.4\n" << (spot ? inner : 160) << "\n" << (spot ? outer : 200) << "\nNightlightA\n1.5\n0.3\n1\n1\n0.2\n\n\n[maplight]\n0\n" << (spot ? number(reach * 0.3, 2) : "0") << "\n0\n"
+                  << number(c[0] / 255.0, 3) << "\n" << number(c[1] / 255.0, 3) << "\n" << number(c[2] / 255.0, 3) << "\n" << number((std::clamp)(reach * 0.3, 1.0, 8.0), 2) << "\n\n[absheight]\n\n[nocollision]\n\n";
+                if (!s) throw std::runtime_error(cannot_write());
+            }
+            float yaw = 0, pitch = 0, bank = 0;
+            bng::mat3_to_editor_euler(o.rot, yaw, pitch, bank);
+            put(k, f, p, yaw, pitch, bank);
+            ++n_lights;
+        }
+        if (n_lights) {
+            char b[160];
+            std::snprintf(b, sizeof(b), tr_lit("%d luces: en OMSI se prenden de noche, con los faroles."), n_lights);
+            rep.note(b);
+        }
     }
 
     // ---- forest: trees as OMSI's own, the rest as things ----
@@ -942,6 +1129,7 @@ struct In {
             if (!fs::exists(f, ec)) continue;
             if (const auto* sc = sco::load_sco(f); sc && sc->tree.valid) (i > 10 ? fir : leaf).push_back({f, sc->tree.texture});
         }
+        for (auto& t : level->forest_types) t.shape_file = find_shape(t.shape_file, t.raw.get("shapeFile").as_string());
         struct Kind {
             bool tree = false, fir = false;
             double high = 8;
@@ -1034,6 +1222,7 @@ struct In {
         for (auto& [k, t] : tiles) {
             rep.part(0.94f, 0.99f, done++, tiles.size());
             if (!map::write_terrain_heights(t.path, ground[k]) || !map::write_tile_map_file(t.path, t, opt.omsi_root)) throw std::runtime_error(cannot_write());
+            if (const auto w = water.find(k); w != water.end()) write_water(t.path, w->second);
         }
         map::invalidate_map_tile_cache();
         spline::invalidate_sli_cache();
@@ -1049,6 +1238,8 @@ struct In {
         add_roads();
         add_objects();
         add_forest();
+        add_water();
+        add_lights();
         add_entries();
         save();
         char b[300];
