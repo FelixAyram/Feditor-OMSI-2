@@ -28,6 +28,17 @@
 
 Feditor ist kostenlos und Open Source – und das bleibt auch so. Wenn es Ihnen Stunden spart, können Sie sich mit einer Tasse Kaffee die Arbeit erleichtern. [Weitere Möglichkeiten zur Unterstützung](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Top-Unterstützer
+
+Vielen Dank, dass Sie Feditor am Laufen halten:
+
+| | Unterstützer | Betrag | Projekt / Web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felix' Mutter** ❤️<br><sub>für Claude Max haha, Weihnachten 2026</sub> | **100 USD** | Keine |
+| 🥈 | **Hristofor**<br><sub>über Ko-fi</sub> | **5 USD** | Keine |
+
 </div>
 
 > **Neu: Karten können jetzt in beide Richtungen zwischen OMSI 2 und Proton Bus konvertiert werden.** Importieren Sie Ihre OMSI-Karte mit Straßen, Buslinien, Haltestellen, Personen und Verkehr in den Proton Bus Simulator oder importieren Sie eine Proton-Karte nach OMSI und bearbeiten Sie das Terrain. [Entdecken Sie die Neuerungen.](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor ist und bleibt kostenlos. Wenn es Ihnen stundenlange Arbeit erspart und 
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-Code"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 Adress-QR-Code">
 
 Spenden sind freiwillig und schalten keine Vorteile frei: Jeder erhält denselben Editor. Vielen Dank!
-
-<a id="top-supporters"></a>
-
-### Top-Unterstützer
-
-Vielen Dank, dass Sie Feditor am Laufen halten:
-
-- **Hristofor**
-- **Felix' Mutter** ❤️ — 100 USD, Weihnachten 2026
 
 <a id="contact-and-suggestions"></a>
 

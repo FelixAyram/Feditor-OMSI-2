@@ -26,6 +26,17 @@
 
 Feditor es gratis y de código abierto, y va a seguir así. Si te ahorra horas de trabajo, un cafecito ayuda a seguir. [Otras formas de ayudar](#apoyar-feditor)
 
+<a id="top-supporters"></a>
+
+### Donadores destacados
+
+Gracias por ayudar a que Feditor siga adelante:
+
+| | Donador | Cantidad | Proyecto / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **La mamá de Felix** ❤️<br><sub>para Claude Max jaja, Navidad de 2026</sub> | **100 USD** | Ninguno |
+| 🥈 | **Hristofor**<br><sub>en Ko-fi</sub> | **5 USD** | Ninguno |
+
 </div>
 
 > **Novedad: convertí mapas entre OMSI 2 y Proton Bus, en los dos sentidos.** Llevá tu mapa de OMSI a Proton Bus Simulator con sus calles, líneas, paradas, gente y tráfico, o traé un mapa de Proton a OMSI y editá su terreno. [Ver las novedades](#novedades-de-la-146)
@@ -878,13 +889,6 @@ Feditor es gratis y va a seguir siendo gratis. Si te ahorra horas de trabajo y q
 <img src="docs/assets/donate-binance.png" width="160" alt="Código QR de Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Código QR de la dirección USDT BEP20">
 
 Donar es opcional y no desbloquea nada: el editor es el mismo para todos. ¡Gracias!
-
-### Donadores destacados
-
-Gracias por ayudar a que Feditor siga adelante:
-
-- **Hristofor**
-- **La mamá de Felix** ❤️ — 100 USD, Navidad de 2026
 
 ## Contacto y sugerencias
 

@@ -28,6 +28,17 @@
 
 Feditor este gratuit și open source și așa rămâne. Dacă te ajută să economisești ore întregi, o cafea te ajută să continui munca. [Alte modalități de a ajuta](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Susținători de top
+
+Vă mulțumim că mențineți Feditor în funcțiune:
+
+| | Susținător | Sumă | Proiect / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Mama lui Felix** ❤️<br><sub>pentru Claude Max haha, Crăciun 2026</sub> | **100 USD** | Niciunul |
+| 🥈 | **Hristofor**<br><sub>pe Ko-fi</sub> | **5 USD** | Niciunul |
+
 </div>
 
 > **Nou: convertiți hărți între OMSI 2 și Proton Bus, în ambele sensuri.** Luați harta OMSI în Proton Bus Simulator cu străzile, liniile de autobuz, stațiile de autobuz, oamenii și traficul acesteia sau aduceți o hartă Proton în OMSI și editați-i terenul. [Vedeți noutățile.](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor este gratuit și va rămâne gratuit. Dacă te scutește de ore întregi
 <img src="docs/assets/donate-binance.png" width="160" alt="Cod QR Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Codul QR al adresei USDT BEP20">
 
 Donarea este opțională și nu deblochează nimic: toată lumea primește același editor. Mulțumesc!
-
-<a id="top-supporters"></a>
-
-### Susținători de top
-
-Vă mulțumim că mențineți Feditor în funcțiune:
-
-- **Hristofor**
-- **Mama lui Felix** ❤️ — 100 USD, Crăciun 2026
 
 <a id="contact-and-suggestions"></a>
 

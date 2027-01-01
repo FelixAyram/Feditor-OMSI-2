@@ -28,6 +28,17 @@
 
 Feditor je zdarma s otevřeným zdrojovým kódem a tak to i zůstane. Pokud vám to ušetří hodiny, káva vám pomůže udržet práci v chodu. [Další způsoby, jak pomoci](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Největší podporovatelé
+
+Děkuji, že Feditor funguje:
+
+| | Podporovatel | Částka | Projekt / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felixova matka** ❤️<br><sub>na Claude Max haha, Vánoce 2026</sub> | **100 USD** | Žádný |
+| 🥈 | **Hristofor**<br><sub>přes Ko-fi</sub> | **5 USD** | Žádný |
+
 </div>
 
 > **Novinka: převod map mezi OMSI 2 a Proton Bus, oběma směry.** Vezměte si svou mapu z OMSI do Proton Bus Simulatoru s ulicemi, autobusovými linkami, zastávkami, lidmi a dopravou, nebo si přeneste mapu z Protonu do OMSI a upravte její terén. [Podívejte se, co je nového.](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor je zdarma a zdarma i zůstane. Pokud vám ušetří hodiny práce a chce
 <img src="docs/assets/donate-binance.png" width="160" alt="QR kód Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="QR kód adresy USDT BEP20">
 
 Darování je dobrovolné a nic neodemyká: všichni dostanou stejného editora. Děkujeme!
-
-<a id="top-supporters"></a>
-
-### Největší podporovatelé
-
-Děkuji, že Feditor funguje:
-
-- **Hristofor**
-- **Felixova matka** ❤️ — 100 USD, Vánoce 2026
 
 <a id="contact-and-suggestions"></a>
 

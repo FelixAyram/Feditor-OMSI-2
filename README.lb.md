@@ -28,6 +28,17 @@
 
 Feditor ass gratis an Open Source, an dat bleift och sou. Wann et Iech Stonnen spuert, hält e Kaffi d'Aarbecht weider. [Aner Weeër fir ze hëllefen](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Top Ënnerstëtzer
+
+Merci datt Dir Feditor weider um Lafen hält:
+
+| | Ënnerstëtzer | Betrag | Projet / Web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Dem Felix seng Mamm** ❤️<br><sub>fir Claude Max haha, Chrëschtdag 2026</sub> | **100 USD** | Keen |
+| 🥈 | **Hristofor**<br><sub>iwwer Ko-fi</sub> | **5 USD** | Keen |
+
 </div>
 
 > **Nei: Kaarte konvertéieren tëscht OMSI 2 a Proton Bus, a béid Richtungen.** Huelt Är OMSI-Kaart mat senge Stroossen, Buslinnen, Bushaltestellen, Leit a Verkéier an de Proton Bus Simulator, oder bréngt eng Proton-Kaart an den OMSI a bearbechtt säin Terrain. [Kuckt wat nei ass.](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor ass gratis a bleift gratis. Wann et Iech Stonnen Aarbecht spuert an Dir 
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-Code"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 Adress QR Code">
 
 Spenden ass fakultativ an et gëtt näischt fräigeschalt: jidderee kritt deeselwechten Editor. Merci!
-
-<a id="top-supporters"></a>
-
-### Top Ënnerstëtzer
-
-Merci datt Dir Feditor weider um Lafen hält:
-
-- **Hristofor**
-- **Dem Felix seng Mamm** ❤️ — 100 USD, Chrëschtdag 2026
 
 <a id="contact-and-suggestions"></a>
 

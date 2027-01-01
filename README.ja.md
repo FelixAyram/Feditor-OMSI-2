@@ -28,6 +28,17 @@
 
 Feditorは無料のオープンソースソフトウェアであり、今後もその状態を維持します。もしFeditorがあなたの作業時間を何時間も節約してくれるなら、コーヒー一杯のご支援が開発の励みになります。[その他の支援方法](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### トップサポーター
+
+Feditorの運営を継続していただき、ありがとうございます。
+
+| | サポーター | 金額 | プロジェクト / ウェブ |
+|:---:|:---|---:|:---:|
+| 🥇 | **フェリックスのお母さん** ❤️<br><sub>Claude Max 用（笑）、2026年クリスマス</sub> | **100 USD** | なし |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | なし |
+
 </div>
 
 > **新機能：OMSI 2とProton Bus間でマップを双方向に変換できます。OMSI**マップを道路、バス路線、バス停、人、交通状況を含めてProton Bus Simulatorに持ち込んだり、ProtonマップをOMSIに持ち込んで地形を編集したりできます。[新機能をご覧ください。](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditorは無料であり、今後も無料です。もしFeditorがあなたの
 <img src="docs/assets/donate-binance.png" width="160" alt="バイナンスQRコード"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20アドレスQRコード">
 
 寄付は任意であり、寄付によって何か特典が得られるわけではありません。どなたにも同じエディターが提供されます。ありがとうございます！
-
-<a id="top-supporters"></a>
-
-### トップサポーター
-
-Feditorの運営を継続していただき、ありがとうございます。
-
-- **Hristofor**
-- **フェリックスのお母さん**❤️ — 100米ドル、2026年のクリスマス
 
 <a id="contact-and-suggestions"></a>
 

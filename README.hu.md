@@ -28,6 +28,17 @@
 
 A Feditor ingyenes és nyílt forráskódú, és ez így is marad. Ha órákat takarít meg vele, egy kávé segít a munkában. [További lehetőségek a segítségnyújtásra](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Kiemelt támogatók
+
+Köszönöm, hogy működteted a Feditort:
+
+| | Támogató | Összeg | Projekt / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felix anyukája** ❤️<br><sub>Claude Maxra, haha, 2026 karácsonya</sub> | **100 USD** | Nincs |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | Nincs |
+
 </div>
 
 > **Újdonság: térképek konvertálása az OMSI 2 és a Proton Bus között, mindkét irányban.** Vidd magaddal az OMSI térképedet a Proton Bus Simulatorba az utcáival, buszjárataival, buszmegállóival, embereivel és forgalmával együtt, vagy hozz be egy Proton térképet az OMSI-ba, és szerkesztheted a tereptárgyait. [Nézd meg az újdonságokat!](README.md#new-in-146)
@@ -378,15 +389,6 @@ A Feditor ingyenes, és ingyenes is marad. Ha több órányi munkát takarít me
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-kód"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 cím QR-kód">
 
 Az adományozás nem kötelező, és semmit sem old fel: mindenki ugyanazt a szerkesztőt kapja. Köszönjük!
-
-<a id="top-supporters"></a>
-
-### Kiemelt támogatók
-
-Köszönöm, hogy működteted a Feditort:
-
-- **Hristofor**
-- **Felix anyukája** ❤️ — 100 USD, 2026 karácsonya
 
 <a id="contact-and-suggestions"></a>
 

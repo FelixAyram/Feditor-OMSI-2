@@ -28,6 +28,17 @@
 
 Feditor는 무료 오픈 소스 소프트웨어이며, 앞으로도 그럴 것입니다. Feditor 덕분에 시간을 많이 절약할 수 있다면, 커피 한 잔 값 정도만 지불해도 Feditor의 지속적인 발전에 도움이 됩니다. [그 외에도 도움을 줄 수 있는 방법들이 있습니다.](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### 최고 지지자
+
+Feditor를 계속 운영해 주셔서 감사합니다.
+
+| | 후원자 | 금액 | 프로젝트 / 웹 |
+|:---:|:---|---:|:---:|
+| 🥇 | **펠릭스의 어머니** ❤️<br><sub>Claude Max용 ㅎㅎ, 2026년 크리스마스</sub> | **100 USD** | 없음 |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | 없음 |
+
 </div>
 
 > **새로운 기능: OMSI 2와 Proton Bus 시뮬레이터 간의 맵 변환이 양방향으로 가능합니다.** OMSI 맵을 Proton Bus 시뮬레이터로 가져와 거리, 버스 노선, 버스 정류장, 사람, 교통 상황 등을 그대로 유지하거나, Proton 맵을 OMSI로 가져와 지형을 편집할 수 있습니다. [새로운 기능을 확인해 보세요.](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor는 무료이며 앞으로도 무료로 제공될 것입니다. Feditor�
 <img src="docs/assets/donate-binance.png" width="160" alt="바이낸스 QR 코드"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 주소 QR 코드">
 
 기부는 선택 사항이며, 기부한다고 해서 어떤 기능이 추가되는 것은 아닙니다. 모든 사용자에게 동일한 에디터가 제공됩니다. 감사합니다!
-
-<a id="top-supporters"></a>
-
-### 최고 지지자
-
-Feditor를 계속 운영해 주셔서 감사합니다.
-
-- **Hristofor**
-- **펠릭스의 어머니** ❤️ — 100달러, 2026년 크리스마스
 
 <a id="contact-and-suggestions"></a>
 

@@ -28,6 +28,17 @@
 
 Feditor 是免费开源的，而且会一直保持这种状态。如果它能帮你节省几个小时，一杯咖啡就能让你的工作更轻松。[还有其他方法可以提供帮助。](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### 顶级支持者
+
+感谢您一直以来对 Feditor 的支持：
+
+| | 支持者 | 金额 | 项目 / 网站 |
+|:---:|:---|---:|:---:|
+| 🥇 | **菲利克斯的妈妈** ❤️<br><sub>用于 Claude Max，哈哈，2026年圣诞节</sub> | **100 USD** | 无 |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | 无 |
+
 </div>
 
 > **新增功能：支持在 OMSI 2 和 Proton Bus 之间双向转换地图。**您可以将 OMSI 地图导入 Proton Bus Simulator，保留其中的街道、公交线路、站点、行人及交通状况；也可以将 Proton Bus 地图导入 OMSI 并编辑其地形。[了解更多新增功能](README.md#new-in-146)
@@ -378,15 +389,6 @@ Feditor 是免费的，而且会一直免费。如果它能帮你节省数小时
 <img src="docs/assets/donate-binance.png" width="160" alt="币安二维码"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 地址二维码">
 
 捐赠是自愿的，不会解锁任何功能：所有人都使用相同的编辑器。谢谢！
-
-<a id="top-supporters"></a>
-
-### 顶级支持者
-
-感谢您一直以来对 Feditor 的支持：
-
-- **Hristofor**
-- **菲利克斯的妈妈**❤️ — 100美元，2026年圣诞节
 
 <a id="contact-and-suggestions"></a>
 
