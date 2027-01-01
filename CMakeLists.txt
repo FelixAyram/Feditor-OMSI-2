@@ -38,6 +38,14 @@ add_library(omsi_core
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
     src/map/map_merge.cpp
+    src/ets2/archive.cpp
+    src/ets2/cityhash.cpp
+    src/ets2/export.cpp
+    src/ets2/import.cpp
+    src/ets2/omsi_io.cpp
+    src/ets2/open.cpp
+    src/ets2/sector.cpp
+    src/ets2/sii.cpp
     src/proton/files.cpp
     src/proton/export.cpp
     src/proton/import.cpp
@@ -539,6 +547,10 @@ target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 # Proton Bus maps: out of a map and into one, from the console
 add_executable(proton_test src/test/proton_test.cpp)
 target_link_libraries(proton_test PRIVATE omsi_core)
+
+# Euro Truck Simulator 2 maps: both ways, with small files it makes itself; or a real map from the console
+add_executable(ets2_test src/test/ets2_test.cpp)
+target_link_libraries(ets2_test PRIVATE omsi_core)
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)

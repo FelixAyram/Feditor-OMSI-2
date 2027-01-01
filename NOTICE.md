@@ -28,6 +28,13 @@ geometry, sound mixing, OMSI script semantics) are ported from or based on
 **openOMSI** — https://github.com/openOMSI-org/openOMSI — licensed under the GNU AGPL-3.0.
 Ported files say so in a header comment.
 
+The reader and writer of Euro Truck Simulator 2 maps (`src/ets2`) follow how these projects read the game's files:
+**scs-parser-rs** by Yugveer06 (https://github.com/Yugveer06/scs-parser-rs, GPL-3.0) and **maps** by truckermudgeon
+(https://github.com/truckermudgeon/maps, GPL-3.0) for the sectors and the archives, and **ts-map** by dariowouters
+(https://github.com/dariowouters/ts-map, MIT) for the older versions of the sectors. `src/ets2/cityhash.cpp` is the 64-bit part of
+Google's **CityHash** (MIT; its text is in the file). TruckLib by sk-zk (GPL-2.0 only) and the map-docs wiki were read to understand
+the format; no code of them is used. No file of SCS Software is part of this program.
+
 The editor's drivable bus runs **openOMSI's own vehicle simulation, unmodified**: the
 `third_party/openOMSI` git submodule is compiled into `omsi_vehicle_ffi.dll` by
 `ffi/omsi_vehicle_ffi` (a thin C ABI, `include/omsi/vehicle/oo_vehicle.h`). Its source is the
