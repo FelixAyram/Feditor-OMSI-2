@@ -6,6 +6,7 @@
 #include "beamng_convert/cdae.hpp"
 #include "beamng_convert/common.hpp"
 #include "beamng_convert/lanes.hpp"
+#include "beamng_convert/signals.hpp"
 
 #include "beamng/bng_assets.hpp"
 #include "beamng/bng_torque.hpp"
@@ -102,6 +103,27 @@ void put_picture(const fs::path& p, std::uint8_t r, std::uint8_t g, std::uint8_t
     const auto v = png_bytes(plain(64, 64, r, g, b, 255, 9));
     write(p, std::string(v.begin(), v.end()));
 }
+// The lights of the level: one on the road, for who drives along it, and one across it that no road goes with. The first is
+// green for 12 s, yellow for 4 and red for the rest of the 33; the other begins when the first is red for a second.
+const V3 kLightAt{kRoad[1][0], kRoad[1][1], 0};
+V3 light_way() {
+    const double h = heading({kRoad[0][0], kRoad[0][1], 0}, {kRoad[2][0], kRoad[2][1], 0}) * kPi / 180;
+    return {std::sin(h), std::cos(h), 0};
+}
+void make_signals(const fs::path& level) {
+    const V3 d = light_way();
+    const std::string z = text(hill(kLightAt.x, kLightAt.y));
+    const auto states = [](int green) { return "[{\"state\":\"greenTrafficLight\",\"duration\":" + std::to_string(green) + "},{\"state\":\"yellowTrafficLight\",\"duration\":4},{\"state\":\"redTrafficLight\",\"duration\":1}]"; };
+    write(level / "signals.json", "{\"controllers\":[{\"id\":1,\"name\":\"a\",\"type\":\"lightsBasic\",\"states\":" + states(12) + "},{\"id\":2,\"name\":\"b\",\"type\":\"lightsBasic\",\"states\":" + states(11) + "},"
+          "{\"id\":7,\"name\":\"pare\",\"type\":\"signStop\",\"isSimple\":true,\"states\":[{\"state\":\"basicStop\"}]}],"
+          "\"sequences\":[{\"id\":3,\"name\":\"s\",\"startTime\":0,\"phases\":[{\"controllerIds\":[1]},{\"controllerIds\":[2]}]}],"
+          "\"instances\":[{\"id\":4,\"name\":\"luz a\",\"controllerId\":1,\"sequenceId\":3,\"pos\":[" + text(kLightAt.x) + "," + text(kLightAt.y) + "," + z + "],\"dir\":[" + text(d.x) + "," + text(d.y) + ",0],\"group\":\"g\"},"
+          "{\"id\":5,\"name\":\"luz b\",\"controllerId\":2,\"sequenceId\":3,\"pos\":[" + text(kLightAt.x + 3) + "," + text(kLightAt.y) + "," + z + "],\"dir\":[" + text(-d.y) + "," + text(d.x) + ",0],\"group\":\"g\"},"
+          "{\"id\":6,\"name\":\"pare 1\",\"controllerId\":7,\"sequenceId\":0,\"pos\":[0,0,0],\"dir\":[1,0,0]}]}");
+}
+bool light_a(const Cycle& c) { return shown_at(c, 1) == Show::green && shown_at(c, 11.9) == Show::green && shown_at(c, 12.1) == Show::yellow && shown_at(c, 15.9) == Show::yellow && shown_at(c, 16.1) == Show::red && shown_at(c, 32.9) == Show::red; }
+bool light_b(const Cycle& c) { return shown_at(c, 1) == Show::red && shown_at(c, 16.9) == Show::red && shown_at(c, 17.1) == Show::green && shown_at(c, 27.9) == Show::green && shown_at(c, 28.1) == Show::yellow && shown_at(c, 32.1) == Show::red; }
+
 void make_level(const fs::path& root) {
     const fs::path l = root / "levels" / "prueba";
     bng::TerrainData t;
@@ -132,6 +154,7 @@ void make_level(const fs::path& root) {
     s += "{\"class\":\"PointLight\",\"__parent\":\"Cosas\",\"position\":[50,200,75],\"radius\":12,\"color\":[1,0.8,0.4,1]}\n";
     s += "{\"class\":\"Forest\",\"name\":\"theForest\",\"__parent\":\"Cosas\"}\n";
     write(l / "main" / "MissionGroup" / "Cosas" / "items.level.json", s);
+    make_signals(l);
     write(l / "forest" / "pine_a.forest4.json", "{\"ctxid\":0,\"pos\":[-200,100,50.5],\"rotationMatrix\":[1,0,0,0,1,0,0,0,1],\"scale\":1.5,\"type\":\"pine_a\"}\n");
     write(l / "art" / "forest" / "managedItemData.json", R"({"pine_a":{"name":"pine_a","internalName":"pine_a","class":"TSForestItemData","shapeFile":"/levels/prueba/art/shapes/pine_a.dae"}})");
     write(l / "art" / "shapes" / "ele.dae", dae_text("ele", ell()));
@@ -146,6 +169,7 @@ void make_level(const fs::path& root) {
 void make_old_level(const fs::path& root, const fs::path& from) {
     const fs::path l = root / "levels" / "prueba", f = from / "levels" / "prueba";
     fs::create_directories(l);
+    make_signals(l);
     fs::copy(f / "art", l / "art", fs::copy_options::recursive);
     fs::remove(l / "art" / "main.materials.json"), fs::remove_all(l / "art" / "terrains"), fs::remove(l / "art" / "forest" / "managedItemData.json");
     fs::copy_file(f / "prueba.ter", l / "prueba.ter"), fs::copy_file(f / "info.json", l / "info.json");
@@ -215,8 +239,38 @@ std::vector<V3> road_line(double step) {
     for (const auto& q : bend(n, false, step)) v.push_back(q.p);
     return v;
 }
+void check_signals_omsi(const Seen& s, const std::string& who) {
+    std::int32_t crossing = 0;
+    bool timed = false, one_way = false, joined = false;
+    int heads = 0;
+    bool looks = false;
+    for (const auto& t : s.tiles)
+        for (const auto& o : t.d.objects)
+            if (const auto* sc = omsi::sco::load_sco(o.sco_path); sc && sc->traffic_lights_group) {
+                crossing = o.id;
+                const auto g = group_of(*sc->traffic_lights_group);
+                timed = std::fabs(g.cycle - 33) < 0.01 && !g.lights.empty() && light_a(g.lights[0]) && (g.lights.size() < 2 || light_b(g.lights[1]));
+            }
+    const auto ways = lit_ways(s.tiles);
+    one_way = ways.size() == 1 && ways[0].light == 0;
+    if (one_way) {
+        near_to(flat(ways[0].line.front(), kLightAt), 0, 0.5, who + ": vehicles wait where they did");
+        near_to(wrap(heading(ways[0].line[0], ways[0].line.back()) - heading({0, 0, 0}, light_way())), 0, 12, who + ": those that come that way");
+        joined = join_lanes(car_lanes(s.tiles, false)).size() == 1; // (the lane before, the crossing's and the one after: one way)
+    }
+    for (const auto& t : s.tiles)
+        for (const auto& o : t.d.objects)
+            if (const auto* sc = omsi::sco::load_sco(o.sco_path); sc && sc->special == omsi::sco::ScoSpecial::TrafficLight && crossing && o.varparent_id == crossing && lamps_of(*sc).size() >= 3) {
+                ++heads;
+                if (!o.strings.empty() && o.strings[0] == "0") looks = std::fabs(wrap(o.rotation_deg.x + 180 - heading({0, 0, 0}, light_way()))) < 12 && flat(t.place(o), kLightAt) < 6;
+            }
+    check(timed, who + ": its lights change when they did");
+    check(one_way && joined, who + ": one lane waits, and nothing is cut");
+    check(heads >= 1 && looks, who + ": a light stands beside it and looks at who comes");
+}
 void check_omsi(const fs::path& omsi, const fs::path& cfg, const std::string& who) {
     const Seen s = look(omsi, cfg.parent_path());
+    check_signals_omsi(s, who);
     check(s.tiles.size() >= 9, who + ": tiles " + std::to_string(s.tiles.size()));
     double worst = 0;
     for (const auto& [x, y] : {std::pair{-280.0, 250.0}, {250.0, -240.0}, {250.0, 330.0}, {-310.0, -270.0}, {-3.0, 120.0}, {333.0, 7.0}})
@@ -370,6 +424,14 @@ void check_beamng(const fs::path& zip, const std::string& who) {
             looks = std::fabs(wrap(180 - bng::mat3_heading(o.rot) * 180 / kPi - kLook)) < 0.1;
         }
     }
+    bng::JsonValue sig, def;
+    check(bng::json_parse(v.read_text(all[0].dir + "/signals.json").value_or(""), sig).ok, who + ": signals.json");
+    const Signals q = read_signals(sig, def);
+    check(q.points.size() == 1 && q.points[0].seq == 0 && light_a(q.groups[0].lights[static_cast<std::size_t>(q.points[0].light)]), who + ": its light changes when it did");
+    if (q.points.size() == 1) near_to(flat(q.points[0].pos, kLightAt), 0, 0.5, who + ": and it is where it was"), check(dot(q.points[0].dir, light_way()) > 0.97, who + ": for who comes that way");
+    int linked = 0;
+    for (const auto& o : l->objects) linked += !q.points.empty() && o.raw.get("signalInstance").as_string() == q.points[0].name ? 1 : 0;
+    near_to(linked, 1, 0, who + ": lenses linked to it");
     near_to(farthest(want, have), 0, 0.03, who + ": the L stands where it did, not mirrored");
     near_to(farthest(have, want), 0, 0.03, who + ": and nothing of it is anywhere else");
     near_to(lanes, 1, 0, who + ": ways for the traffic");

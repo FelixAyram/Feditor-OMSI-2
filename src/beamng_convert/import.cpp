@@ -1,6 +1,7 @@
 // A level of BeamNG.drive as a map of OMSI 2.
 #include "beamng_convert/cdae.hpp"
 #include "beamng_convert/common.hpp"
+#include "beamng_convert/signals.hpp"
 
 #include "beamng/bng_assets.hpp"
 #include "beamng/bng_vfs.hpp"
@@ -15,6 +16,7 @@
 #include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
 #include "omsi/spline_types.hpp"
+#include "routegen/signal_models.hpp"
 #include "ui/i18n.hpp"
 
 #include <algorithm>
@@ -24,6 +26,7 @@
 #include <fstream>
 #include <numeric>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -470,6 +473,7 @@ struct In {
     struct Lanes {
         int left = 0, right = 0;
         bool both = false, back = false; // one lane both ways; driven against its nodes
+        int taken = 0; // by a traffic light's own way: 1 those along its nodes, 2 those against them
     };
     Lanes lanes_of(const bng::SceneObject& o, double w) const {
         Lanes l;
@@ -499,7 +503,8 @@ struct In {
         }
         return p;
     }
-    void add_lanes(spline::SplineDefinition& d, const Lanes& l, double w) const {
+    static bool held(const spline::SliPath& p, int taken) { return p.direction == 2 ? taken != 0 : (taken & (p.direction == 0 ? 1 : 2)) != 0; }
+    void add_lanes(spline::SplineDefinition& d, const Lanes& l, double w, bool taken = false) const { // taken: those a light took, and only them
         const int n = l.left + l.right;
         if (!n) return;
         const double each = w / n;
@@ -508,7 +513,7 @@ struct In {
             p.lateral = static_cast<float>(-w / 2 + each * (i + 0.5)), p.height = 0, p.width = static_cast<float>((std::min)(each, 4.0));
             const bool on = left_hand && l.left ? i < l.right : i >= l.left; // (driven the way its nodes run)
             p.typ = 0, p.direction = l.both ? 2 : on != l.back ? 0 : 1;
-            d.paths.push_back(p);
+            if (taken ? held(p, l.taken) : !held(p, l.taken)) d.paths.push_back(p);
         }
     }
     static spline::ProfilePoint pt(double x, double z, double u, double tile, int mat) { return {static_cast<float>(x), static_cast<float>(z), static_cast<float>(u), static_cast<float>(1 / tile), mat}; }
@@ -539,6 +544,7 @@ struct In {
         }
         // from the lowest to the one on top: the game draws the lower number over the higher
         std::stable_sort(roads.begin(), roads.end(), [](const Road& a, const Road& b) { return std::tuple(!a.mesh, a.paint, -a.priority) < std::tuple(!b.mesh, b.paint, -b.priority); });
+        read_lights(), find_cuts(roads);
         std::size_t done = 0;
         for (const auto& r : roads) {
             rep.part(0.23f, 0.45f, done++, roads.size());
@@ -546,6 +552,268 @@ struct In {
         }
         sink_ground();
     }
+
+    // ---- traffic lights: where vehicles wait, a road's lane becomes for 4 m a way of the crossing that has the lights ----
+    Signals signals;
+    struct Cut { // of a road, in metres along it
+        double a = 0, b = 0;
+        bool along = true; // who drives the way its nodes run
+        int point = 0;
+    };
+    std::map<const bng::SceneObject*, std::vector<Cut>> cuts;
+    struct Held { // one way of a crossing (in the map)
+        int point = 0;
+        V3 at;
+        double h = 0, l = 0, r = 0, grade = 0, w = 3;
+        bool lit = true;
+    };
+    std::vector<Held> helds;
+    std::map<int, std::pair<V3, double>> post_at; // of a point: where its post goes, the way vehicles come
+    void read_lights() {
+        const auto t = vfs.read_text(level->info.dir + "/signals.json");
+        if (!t) return;
+        bng::JsonValue j, d;
+        if (!bng::json_parse(*t, j).ok) return rep.lost(tr_lit("Semáforos"), "signals.json", tr_lit("No se pudo leer."));
+        if (const auto q = vfs.read_text(level->info.dir + "/signalControllerDefinitions.json")) (void)bng::json_parse(*q, d);
+        signals = read_signals(j, d);
+        if (signals.signs) rep.lost(tr_lit("Semáforos"), {}, tr_lit("Los carteles de pare y de ceda el paso no mandan en OMSI: la prioridad se pone a mano en el editor."), signals.signs);
+        if (signals.still) rep.lost(tr_lit("Semáforos"), {}, tr_lit("Están apagados o sin ciclo en el nivel: no se ponen."), signals.still);
+        if (signals.flashing) rep.lost(tr_lit("Semáforos"), {}, tr_lit("Las luces que titilan quedan fijas: la roja en rojo, la amarilla en verde."), signals.flashing);
+    }
+    void find_cuts(const std::vector<Road>& roads) {
+        if (!opt.traffic) return;
+        for (std::size_t i = 0; i < signals.points.size(); ++i) {
+            const auto& p = signals.points[i];
+            if (p.seq < 0 || !wanted(p.pos) || !tiles.count(tile_at(p.pos))) continue;
+            const Road* best = nullptr;
+            double off = 1e9, where = 0, whole = 0;
+            bool with = true;
+            for (const auto& r : roads) {
+                if (r.drive <= 0) continue;
+                const Lanes l = lanes_of(*r.o, r.line[r.line.size() / 2].w);
+                double s = 0, b_off = 1e9, b_s = 0;
+                bool b_with = true;
+                for (std::size_t k = 0; k + 1 < r.line.size(); ++k) {
+                    const V3 &a = r.line[k].p, &b = r.line[k + 1].p;
+                    const double n = flat(a, b);
+                    if (n < 1e-6) continue;
+                    const V3 u{(b.x - a.x) / n, (b.y - a.y) / n, 0};
+                    const double on = (std::clamp)((p.pos.x - a.x) * u.x + (p.pos.y - a.y) * u.y, 0.0, n), c = u.x * p.dir.x + u.y * p.dir.y;
+                    const V3 q{a.x + u.x * on, a.y + u.y * on, a.z + (b.z - a.z) * on / n};
+                    const double d = (std::max)(0.0, flat(q, p.pos) - r.line[k].w / 2) + flat(q, p.pos) * 0.05;
+                    const bool way = c > 0, can = l.both || (way != l.back ? l.right > 0 : l.left > 0) ;
+                    if (std::fabs(c) > 0.8 && can && std::fabs(q.z - p.pos.z) < 5 && d < b_off) b_off = d, b_s = s + on, b_with = way;
+                    s += n;
+                }
+                if (b_off < off && s > 3) off = b_off, best = &r, where = b_s, whole = s, with = b_with;
+            }
+            if (!best || off > 12) {
+                rep.lost(tr_lit("Semáforos"), p.name, tr_lit("No hay una calle con tránsito en ese lugar: el semáforo se ve, pero no para a nadie."));
+                post_at[static_cast<int>(i)] = {p.pos, heading({0, 0, 0}, p.dir)};
+                continue;
+            }
+            const double l = (std::min)(4.0, whole);
+            Cut c;
+            c.along = with, c.point = static_cast<int>(i);
+            c.a = (std::clamp)(with ? where : where - l, 0.0, whole - l), c.b = c.a + l;
+            auto& of = cuts[best->o];
+            if (const auto other = std::find_if(of.begin(), of.end(), [&](const Cut& q) { return q.along == with && q.a < c.b + 1 && q.b > c.a - 1; }); other != of.end()) { // (one for each lane)
+                const auto& o = signals.points[static_cast<std::size_t>(other->point)];
+                if (o.seq != p.seq || o.light != p.light) rep.lost(tr_lit("Semáforos"), p.name, tr_lit("Hay dos en el mismo lugar con luces distintas: queda el primero."));
+                continue;
+            }
+            of.push_back(c);
+        }
+    }
+    static std::pair<Arc, Arc> split(const Arc& a, double f) {
+        Arc x = a, y = a;
+        const double k = a.h * kPi / 180, l = a.l * f;
+        x.l = l, y.l = a.l - l, x.s1 = y.s0 = a.s0 + (a.s1 - a.s0) * f;
+        if (a.r == 0) y.a = {a.a.x + std::sin(k) * l, a.a.y + std::cos(k) * l, 0};
+        else {
+            const double t = l / a.r, on = a.r * std::sin(t), off = a.r * (1 - std::cos(t));
+            y.a = {a.a.x + std::sin(k) * on + std::cos(k) * off, a.a.y + std::cos(k) * on - std::sin(k) * off, 0};
+            y.h = a.h + t * 180 / kPi;
+        }
+        return {x, y};
+    }
+    // the lanes a light took from this piece (q: in the map)
+    void hold(const map::SplineInst& q, const Lanes& lanes, double w, const Arc& a, const std::vector<Cut>& of) {
+        spline::SplineDefinition d;
+        add_lanes(d, lanes, w, true);
+        for (const auto& c : of) {
+            const double mid = (a.s0 + a.s1) / 2;
+            if (mid < c.a || mid > c.b) continue;
+            for (const auto& p : d.paths) {
+                const auto way = [&](bool along, bool lit) {
+                    const auto s = spline::evaluate_spline(q, along ? 0.f : q.length, p.lateral), e = spline::evaluate_spline(q, along ? q.length : 0.f, p.lateral);
+                    const double r = q.radius == 0 ? 0 : q.radius - p.lateral;
+                    Held k;
+                    k.point = c.point, k.at = {s.x, s.y, s.z}, k.w = p.width;
+                    k.l = q.radius == 0 ? q.length : q.length * r / q.radius;
+                    k.r = along ? r : -r;
+                    k.h = along ? a.h : a.h + 180 + (a.r == 0 ? 0 : a.l / a.r * 180 / kPi);
+                    k.grade = (e.z - s.z) / (std::max)(k.l, 0.01); // (a fraction there)
+                    k.lit = lit && (along ? a.s0 < c.a + 0.35 : a.s1 > c.b - 0.35); // (they wait where it begins)
+                    helds.push_back(k);
+                };
+                if (p.direction == 2) way(c.along, true), way(!c.along, false);
+                else if ((p.direction == 0) == c.along) way(c.along, true);
+            }
+            if (c.along ? a.s0 < c.a + 0.35 : a.s1 > c.b - 0.35) {
+                const double h = c.along ? a.h : a.h + 180 + (a.r == 0 ? 0 : a.l / a.r * 180 / kPi), side = (w / 2 + 0.7) * (c.along != left_hand ? 1 : -1);
+                const auto s = spline::evaluate_spline(q, c.along ? 0.f : q.length, static_cast<float>(side));
+                post_at[c.point] = {{s.x, s.y, s.z}, h};
+            }
+        }
+    }
+    std::set<std::string> has_lenses; // the points whose lights came from Feditor: no post of our own
+    struct Lenses {
+        std::string point;
+        V3 at;
+        bng::Mat3 rot;
+        std::vector<Lamp> lamps;
+    };
+    std::vector<Lenses> lenses;
+    bool take_lenses(const bng::SceneObject& o) {
+        const std::string n = o.raw.get("signalInstance").as_string();
+        if (n.empty() || !opt.traffic) return false;
+        auto l = lamps_from(o.raw.get("feditorLamps").as_string());
+        if (l.empty()) return false;
+        const auto p = std::find_if(signals.points.begin(), signals.points.end(), [&](const auto& q) { return q.name == n; });
+        if (p == signals.points.end() || p->seq < 0) return false;
+        for (auto& q : l)
+            for (auto [c, s] : {std::pair{&q.at.x, 0}, {&q.at.y, 1}, {&q.at.z, 2}}) *c *= o.scale[s];
+        lenses.push_back({n, {o.pos[0], o.pos[1], o.pos[2]}, o.rot, std::move(l)});
+        has_lenses.insert(n);
+        return true;
+    }
+    fs::path lens_object(const std::vector<Lamp>& v) {
+        const std::string key = "lentes|" + lamps_text(v);
+        const auto [it, now] = scos.try_emplace(key);
+        if (!now) return it->second;
+        static constexpr const char* kVar[] = {"Red", "Yellow", "Green"};
+        static constexpr const char* kGlow[] = {"255\n0\n0", "240\n140\n0", "0\n200\n150"};
+        static constexpr float kTint[3][3] = {{1, 0.12f, 0.08f}, {1, 0.72f, 0.08f}, {0.1f, 1, 0.55f}};
+        const std::string stem = "luces_" + std::to_string(++n_shapes);
+        std::ostringstream s;
+        s.imbue(std::locale::classic());
+        s << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nBeamNG\nFeditor\n\n";
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const Part d = lamp_disc(v[i]);
+            o3d::WritableMesh m;
+            m.z_up = true;
+            o3d::Material q;
+            q.texture = skin(sco_dir, {}, {}, kTint[v[i].light], 0, d.material, "gris").file;
+            for (float& x : q.fixed.diffuse) x = 1.f;
+            for (float& x : q.fixed.emission) x = 0.8f;
+            q.fixed.power = 5.f;
+            m.materials.push_back(q);
+            for (std::size_t k = 0; k < d.v.size(); ++k) {
+                o3d::Vertex x{};
+                std::memcpy(x.position, d.v[k].data(), sizeof(x.position)), std::memcpy(x.normal, d.n[k].data(), sizeof(x.normal)), std::memcpy(x.uv, d.uv[k].data(), sizeof(x.uv));
+                m.vertices.push_back(x);
+            }
+            for (const auto& t : d.t) {
+                o3d::TriangleU32 x{};
+                x.i0 = t[0], x.i1 = t[1], x.i2 = t[2];
+                m.triangles.push_back(x);
+            }
+            const std::string f = stem + "_" + std::to_string(i) + ".o3d";
+            if (!o3d::write_o3d_file(sco_dir / "model" / f, m)) throw std::runtime_error(cannot_write());
+            const auto& l = v[i];
+            s << "[mesh]\n" << f << "\n\n[visible]\n" << kVar[l.light] << "\n1\n\n[light_enh_2]\n" << number(l.at.x) << "\n" << number(l.at.y) << "\n" << number(l.at.z) << "\n" << number(l.dir.x) << "\n" << number(l.dir.y) << "\n" << number(l.dir.z)
+              << "\n0\n0\n1\n0\n0\n" << kGlow[l.light] << "\n" << number(l.r * 2.4) << "\n20\n50\n" << kVar[l.light] << "\n1\n0.1\n1\n0\n0.1\n\n\n";
+        }
+        s << "[trafficlight]\n\n[script]\n1\nscript\\luces.osc\n\n[varnamelist]\n1\nscript\\luces_varlist.txt\n\n[fixed]\n\n[absheight]\n\n[nocollision]\n\n";
+        std::error_code ec;
+        fs::create_directories(sco_dir / "script", ec);
+        std::ofstream(sco_dir / "script" / "luces_varlist.txt", std::ios::trunc) << "Red\nYellow\nGreen\n";
+        std::ofstream(sco_dir / "script" / "luces.osc", std::ios::trunc) << routegen::signal_script({}, {});
+        std::ofstream f(sco_dir / (stem + ".sco"), std::ios::trunc);
+        f << s.str();
+        if (!f.flush()) throw std::runtime_error(cannot_write());
+        return it->second = sco_dir / (stem + ".sco");
+    }
+    void add_signals() {
+        if (!opt.traffic || signals.points.empty()) return;
+        // the points of one cycle that lie together: one crossing
+        struct Crossing {
+            int seq = 0;
+            V3 mid;
+            std::vector<int> points;
+            std::int32_t id = 0;
+        };
+        std::vector<Crossing> cs;
+        for (std::size_t i = 0; i < signals.points.size(); ++i) {
+            const auto& p = signals.points[i];
+            if (p.seq < 0 || !wanted(p.pos) || !tiles.count(tile_at(p.pos))) continue;
+            auto c = std::find_if(cs.begin(), cs.end(), [&](const Crossing& q) {
+                return q.seq == p.seq && std::any_of(q.points.begin(), q.points.end(), [&](int k) { return flat(signals.points[static_cast<std::size_t>(k)].pos, p.pos) < 80; });
+            });
+            if (c == cs.end()) cs.push_back({p.seq, {}, {}, 0}), c = cs.end() - 1;
+            c->points.push_back(static_cast<int>(i));
+        }
+        int held = 0, posts = 0;
+        const routegen::SignalLook look = routegen::signal_look("", 0, 0);
+        const routegen::SignalObject post;
+        const fs::path post_sco = sco_dir / (routegen::signal_stem(look, post) + ".sco");
+        for (std::size_t n = 0; n < cs.size(); ++n) {
+            auto& c = cs[n];
+            for (const int i : c.points) c.mid = c.mid + signals.points[static_cast<std::size_t>(i)].pos * (1.0 / static_cast<double>(c.points.size()));
+            if (!tiles.count(tile_at(c.mid))) c.mid = signals.points[static_cast<std::size_t>(c.points[0])].pos;
+            const auto& g = signals.groups[static_cast<std::size_t>(c.seq)];
+            const std::string stem = "semaforos_" + std::to_string(n + 1);
+            std::ostringstream s;
+            s.imbue(std::locale::classic());
+            s << "[friendlyname]\n" << stem << "\n\n[groups]\n2\nBeamNG\nFeditor\n\n[fixed]\n\n[absheight]\n\n[nocollision]\n\n[traffic_lights_group]\n" << number(g.cycle, 3) << "\n\n";
+            static constexpr int kPhase[] = {0, 3, 6, 9, 12};
+            for (std::size_t l = 0; l < g.lights.size(); ++l) {
+                s << "[traffic_light]\nLuz" << l + 1 << "\n\n";
+                for (const auto& q : g.lights[l]) s << "[phase]\n" << kPhase[static_cast<int>(q.what)] << "\n" << number(q.seconds, 3) << "\n\n";
+                s << "[approachdist]\n0\n\n";
+            }
+            for (const auto& h : helds) {
+                if (std::find(c.points.begin(), c.points.end(), h.point) == c.points.end()) continue;
+                s << "[path]\n" << number(h.at.x - c.mid.x) << "\n" << number(h.at.y - c.mid.y) << "\n" << number(h.at.z - c.mid.z) << "\n" << number(std::fmod(h.h + 720, 360.0)) << "\n" << number(h.r) << "\n" << number(h.l) << "\n" << number(h.grade) << "\n" << number(h.grade) << "\n0\n" << number(h.w, 2) << "\n0\n0\n\n";
+                if (h.lit) s << "[use_traffic_light]\n" << signals.points[static_cast<std::size_t>(h.point)].light << "\n\n", ++held;
+            }
+            std::ofstream f(sco_dir / (stem + ".sco"), std::ios::trunc);
+            f << s.str();
+            if (!f.flush()) throw std::runtime_error(cannot_write());
+            f.close();
+            c.id = put(tile_at(c.mid), sco_dir / (stem + ".sco"), c.mid, 0, 0, 0);
+        }
+        const auto head = [&](int point, const fs::path& sco, const V3& at, float yaw, float pitch, float bank) {
+            const Key k = tile_at(at);
+            const auto c = std::find_if(cs.begin(), cs.end(), [&](const Crossing& q) { return std::find(q.points.begin(), q.points.end(), point) != q.points.end(); });
+            if (c == cs.end() || !tiles.count(k)) return;
+            (void)put(k, sco, at, yaw, pitch, bank);
+            auto& o = tiles[k].objects.back();
+            o.varparent_id = c->id, o.string_line_count = 1, o.strings = {std::to_string(signals.points[static_cast<std::size_t>(point)].light)};
+            ++posts;
+        };
+        for (const auto& l : lenses) {
+            const auto p = std::find_if(signals.points.begin(), signals.points.end(), [&](const auto& q) { return q.name == l.point; });
+            float yaw = 0, pitch = 0, bank = 0;
+            bng::mat3_to_editor_euler(l.rot, yaw, pitch, bank);
+            head(static_cast<int>(p - signals.points.begin()), lens_object(l.lamps), l.at, yaw, pitch, bank);
+        }
+        bool ours = false;
+        for (const auto& [i, at] : post_at) {
+            if (has_lenses.count(signals.points[static_cast<std::size_t>(i)].name)) continue;
+            if (!ours && !routegen::write_signal_sco(sco_dir, look, post)) throw std::runtime_error(cannot_write());
+            ours = true;
+            V3 p = at.first; // (it looks at who comes)
+            if (const double g = height(p); std::fabs(g - p.z) < 1.5) p.z = g;
+            head(i, post_sco, p, static_cast<float>(std::fmod(at.second + 900, 360.0)), 0, 0);
+        }
+        char b[300];
+        std::snprintf(b, sizeof(b), tr_lit("Semáforos: %d cruces, %d carriles que esperan la luz, %d semáforos puestos."), static_cast<int>(cs.size()), held, posts);
+        rep.note(b);
+        if (ours) rep.note(tr_lit("Los semáforos del nivel quedan como adorno apagado: al lado van los de Feditor, que sí se prenden. Borrá los que sobren en el editor."));
+    }
+
     void lay(const Road& r) {
         const auto& ln = r.line;
         // its skin
@@ -640,22 +908,24 @@ struct In {
                     worst = (std::max)(worst, std::fabs(q - value(z, a.s0 + (a.s1 - a.s0) * t)));
                 }
                 if (a.l > 5 && (worst > 0.04 || std::fabs(value(widths, a.s1) - value(widths, a.s0)) > 0.6)) {
-                    Arc x = a, y = a;
-                    const double k = a.h * kPi / 180, half = a.l / 2;
-                    x.l = y.l = half, x.s1 = y.s0 = (a.s0 + a.s1) / 2;
-                    if (a.r == 0) y.a = {a.a.x + std::sin(k) * half, a.a.y + std::cos(k) * half, 0};
-                    else {
-                        const double t = half / a.r, on = a.r * std::sin(t), off = a.r * (1 - std::cos(t));
-                        y.a = {a.a.x + std::sin(k) * on + std::cos(k) * off, a.a.y + std::cos(k) * on - std::sin(k) * off, 0};
-                        y.h = a.h + t * 180 / kPi;
-                    }
+                    const auto [x, y] = split(a, 0.5);
                     todo.push_back(y), todo.push_back(x);
                     continue;
                 }
                 arcs.push_back(a);
             }
         }
-        const Lanes lanes = cars ? lanes_of(*r.o, value(widths, along.back() / 2)) : Lanes{};
+        static const std::vector<Cut> kNone;
+        const auto cut = cuts.find(r.o);
+        const auto& of_lights = cars && cut != cuts.end() ? cut->second : kNone;
+        for (const auto& c : of_lights)
+            for (const double s : {c.a, c.b}) {
+                const auto a = std::find_if(arcs.begin(), arcs.end(), [&](const Arc& q) { return s > q.s0 + 0.3 && s < q.s1 - 0.3; });
+                if (a == arcs.end()) continue;
+                const auto [x, y] = split(*a, (s - a->s0) / (a->s1 - a->s0));
+                *a = x, arcs.insert(a + 1, y);
+            }
+        const Lanes all_lanes = cars ? lanes_of(*r.o, value(widths, along.back() / 2)) : Lanes{};
         double tile = r.o->raw.get("textureLength").as_number_lenient(5);
         if (!(tile > 0.05)) tile = 5;
         std::int32_t was = 0;
@@ -667,8 +937,11 @@ struct In {
                 continue;
             }
             const double w = (std::max)(0.05, std::round(value(widths, (a.s0 + a.s1) / 2) * 10) / 10), deep = std::round(value(depths, (a.s0 + a.s1) / 2) * 10) / 10;
-            char key[120];
-            std::snprintf(key, sizeof(key), "|%.1f|%.1f|%.2f|%d|%d|%d|%d|%d|%d", w, deep, tile, lanes.left, lanes.right, lanes.both, lanes.back, unseen, r.mesh * 2 + r.paint);
+            Lanes lanes = all_lanes;
+            for (const auto& c : of_lights)
+                if (const double m = (a.s0 + a.s1) / 2; m > c.a && m < c.b) lanes.taken |= c.along ? 1 : 2;
+            char key[140];
+            std::snprintf(key, sizeof(key), "|%d|%.1f|%.1f|%.2f|%d|%d|%d|%d|%d|%d", lanes.taken, w, deep, tile, lanes.left, lanes.right, lanes.both, lanes.back, unseen, r.mesh * 2 + r.paint);
             spline::SplineDefinition d;
             const std::string id = lower(r.material) + "|" + s.file + key;
             fs::path sli;
@@ -718,6 +991,7 @@ struct In {
             const bool hard = !r.mesh && !r.paint && !unseen && std::fabs(over) < 3;
             q.terrain_align = hard && !s.clear ? 1 : 0;
             if (!unseen) remember({q, w / 2, hard});
+            if (lanes.taken) hold(q, lanes, w, a, of_lights);
             q.position.x -= static_cast<float>(k.first * kTile), q.position.y -= static_cast<float>(k.second * kTile);
             if (was) {
                 q.prev_id = was;
@@ -991,6 +1265,7 @@ struct In {
             if (o.deleted) continue;
             const V3 p{o.pos[0], o.pos[1], o.pos[2]}, s{o.scale[0], o.scale[1], o.scale[2]};
             if (o.cls == "TSStatic") {
+                if (take_lenses(o)) continue;
                 const std::string shape = find_shape(o.shape, o.raw.get("shapeName").as_string());
                 if (shape.empty()) {
                     const std::string n = o.raw.get("shapeName").as_string();
@@ -1278,6 +1553,7 @@ struct In {
         make_layers();
         add_roads();
         add_objects();
+        add_signals();
         add_forest();
         add_water();
         add_lights();

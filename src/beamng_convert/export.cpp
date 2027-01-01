@@ -2,6 +2,7 @@
 #include "beamng_convert/common.hpp"
 #include "beamng_convert/lanes.hpp"
 #include "beamng_convert/omsi_side.hpp"
+#include "beamng_convert/signals.hpp"
 
 #include "beamng/bng_assets.hpp"
 #include "editor/editor_ground.hpp"
@@ -523,7 +524,153 @@ struct Out {
         }
         return p;
     }
-    void put_object(const fs::path& file, const V3& at, double yaw, double pitch, double bank, double tree_h, double tree_a, const std::string& tree_tex) {
+    // ---- traffic lights ----
+    Signals signals;
+    std::unordered_map<std::int32_t, int> lit;          // a crossing's number -> its group
+    std::unordered_map<std::int32_t, const sco::SceneryObject*> lit_sco;
+    std::unordered_map<std::int32_t, std::int32_t> host; // what is linked to another thing -> that one
+    std::map<fs::path, std::string> lens;                // of a head's .sco: the model of its lenses; "" it has none
+    int n_heads = 0;
+    void find_signals() {
+        if (!opt.traffic) return;
+        for (const auto& t : tiles) {
+            for (const auto& o : t.d.objects)
+                if (o.varparent_id) host[o.id] = o.varparent_id;
+            for (const auto& o : t.d.attachments)
+                if (o.varparent_id) host[o.child_id] = o.varparent_id;
+            for (const auto& o : t.d.spline_attachments)
+                if (o.varparent_id) host[o.instance_id] = o.varparent_id;
+        }
+        struct Start { // where vehicles wait: from there one way or several go on
+            V3 at, dir;
+            std::vector<std::pair<double, const LitWay*>> ways; // how much each turns
+        };
+        const auto ways = lit_ways(tiles);
+        for (std::size_t i = 0; i < ways.size();) {
+            const auto* o = ways[i].crossing;
+            std::size_t e = i;
+            while (e < ways.size() && ways[e].crossing == o) ++e;
+            const auto* sc = sco::load_sco(o->sco_path);
+            const auto& g = *sc->traffic_lights_group;
+            if (waits_for_a_train(g)) {
+                rep.lost(tr_lit("Semáforos"), path_utf8(o->sco_path.filename()), tr_lit("Es un paso a nivel: se prende cuando viene un tren, y en BeamNG no hay. Queda abierto."));
+                i = e;
+                continue;
+            }
+            if (!g.stops.empty()) rep.lost(tr_lit("Semáforos"), path_utf8(o->sco_path.filename()), tr_lit("Espera pedidos (un botón, un bus): en BeamNG sigue siempre el mismo ciclo."));
+            const int no = static_cast<int>(signals.groups.size());
+            lit[o->id] = no, lit_sco[o->id] = sc;
+            signals.groups.push_back(group_of(g));
+            std::vector<Start> starts;
+            for (; i < e; ++i) {
+                const auto& l = ways[i].line;
+                const double in = heading(l[0], l[1]), turn = std::fabs(wrap(heading(l[l.size() - 2], l.back()) - in));
+                auto s = std::find_if(starts.begin(), starts.end(), [&](const Start& q) { return length(q.at - l[0]) < 0.7 && std::fabs(wrap(heading({0, 0, 0}, q.dir) - in)) < 30; });
+                if (s == starts.end()) starts.push_back({l[0], (l[1] - l[0]) * (1 / (std::max)(flat(l[0], l[1]), 1e-6)), {}}), s = starts.end() - 1;
+                s->ways.push_back({turn, &ways[i]});
+            }
+            int k = 0;
+            const auto point = [&](const V3& at, V3 dir, int light) {
+                dir.z = 0;
+                SignalPoint p;
+                p.group = "cruce_" + std::to_string(no + 1), p.name = "semaforo_" + std::to_string(no + 1) + "_" + std::to_string(++k);
+                p.pos = at, p.dir = dir, p.seq = no, p.light = light;
+                signals.points.push_back(std::move(p));
+            };
+            for (auto& s : starts) {
+                std::stable_sort(s.ways.begin(), s.ways.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                std::set<int> had{s.ways[0].second->light};
+                point(s.at, s.dir, s.ways[0].second->light);
+                for (const auto& [turn, w] : s.ways) { // those that turn with a light of their own: where they have parted
+                    if (!had.insert(w->light).second) continue;
+                    std::size_t q = 0;
+                    while (q + 2 < w->line.size() && flat(w->line[0], w->line[q]) < 3) ++q;
+                    point(w->line[q], (w->line[q + 1] - w->line[q]) * (1 / (std::max)(flat(w->line[q], w->line[q + 1]), 1e-6)), w->light);
+                }
+            }
+        }
+    }
+    void put_lenses(const fs::path& file, const sco::SceneryObject& sc, const V3& at, const bng::Mat3& turn, std::int32_t of, const std::vector<std::string>& text) {
+        if (!of || !opt.traffic || sc.special != sco::ScoSpecial::TrafficLight) return;
+        for (int i = 0; i < 64 && !lit.count(of); ++i) {
+            const auto h = host.find(of);
+            if (h == host.end()) return; // (linked to no street's lights)
+            of = h->second;
+        }
+        if (!lit.count(of)) return;
+        const auto& g = *lit_sco[of]->traffic_lights_group;
+        int light = text.empty() ? 0 : std::atoi(text[0].c_str());
+        for (std::size_t i = 0; i < g.lights.size() && !text.empty(); ++i) // (its name or its number)
+            if (!text[0].empty() && lower(g.lights[i].name) == lower(text[0])) light = static_cast<int>(i);
+        light = (std::clamp)(light, 0, static_cast<int>(g.lights.size()) - 1);
+        const SignalPoint* best = nullptr;
+        for (const auto& p : signals.points)
+            if (p.seq == lit[of] && p.light == light && (!best || flat(p.pos, at) < flat(best->pos, at))) best = &p;
+        const std::string leaf = path_utf8(file.filename());
+        if (!best) return rep.lost(tr_lit("Semáforos"), leaf, tr_lit("Es para peatones, tranvías o buses: queda apagado, BeamNG sólo maneja los de los autos."));
+        const auto lamps = lamps_of(sc);
+        const auto [it, now] = lens.try_emplace(file);
+        if (now && !lamps.empty()) {
+            std::vector<Part> parts;
+            for (const auto& l : lamps) {
+                Part d = lamp_disc(l);
+                const auto same = std::find_if(parts.begin(), parts.end(), [&](const Part& q) { return q.material == d.material; });
+                if (same == parts.end()) {
+                    parts.push_back(std::move(d));
+                    continue;
+                }
+                const auto base = static_cast<std::uint32_t>(same->v.size());
+                same->v.insert(same->v.end(), d.v.begin(), d.v.end()), same->n.insert(same->n.end(), d.n.begin(), d.n.end()), same->uv.insert(same->uv.end(), d.uv.begin(), d.uv.end());
+                for (const auto& t : d.t) same->t.push_back({t[0] + base, t[1] + base, t[2] + base});
+            }
+            const std::string n = own_name("luz_" + path_utf8(file.stem()));
+            it->second = "art/shapes/" + n + ".dae";
+            zip->add(root + it->second, dae_text(n, parts));
+            lens_materials();
+        }
+        if (it->second.empty()) return rep.lost(tr_lit("Semáforos"), leaf, tr_lit("No se encontró dónde están sus luces: queda apagado."));
+        place("Semaforos", it->second, at, turn, false);
+        auto& o = group["Semaforos"].back();
+        o.set("signalInstance", str(best->name)), o.set("feditorLamps", str(lamps_text(lamps)));
+        for (const char* c : {"instanceColor", "instanceColor1", "instanceColor2"}) o.set(c, list({0, 0, 0, 1}));
+        ++n_heads;
+    }
+    // The game hands a light's three colours to what is linked to it as its first, second and third paint: a picture of one
+    // colour says which of them each lens takes.
+    void lens_materials() {
+        if (!written.insert("lenses").second) return;
+        static constexpr struct {
+            const char* name;
+            int paint;
+            double r, g, b;
+        } k[] = {{"semaforo_rojo", 0, 1, 0.12, 0.08}, {"semaforo_amarillo", 1, 1, 0.72, 0.08}, {"semaforo_verde", 2, 0.1, 1, 0.55}};
+        const auto save = [&](const std::string& n, const Picture& p) {
+            const auto b = png_bytes(p);
+            zip->add(root + "art/textures/" + n, b.data(), b.size(), false);
+        };
+        save("semaforo_b.color.png", plain(16, 16, 255, 255, 255));
+        for (const auto& q : k) {
+            const std::string pic = std::string(q.name) + "_p.color.png";
+            save(pic, plain(16, 16, q.paint == 0 ? 255 : 0, q.paint == 1 ? 255 : 0, q.paint == 2 ? 255 : 0));
+            JsonValue st = JsonValue::make_array();
+            st.push_back(object({{"baseColorMap", str(path("art/textures/semaforo_b.color.png"))}, {"baseColorFactor", list({q.r, q.g, q.b, 1})}, {"colorPaletteMap", str(path("art/textures/" + pic))}, {"colorPaletteMapUseUV", num(0)}, {"instanceDiffuse", yes()}, {"roughnessFactor", num(0.4)}, {"metallicFactor", num(0)}}));
+            for (int i = 0; i < 3; ++i) st.push_back(JsonValue::make_object());
+            materials.set(q.name, object({{"name", str(q.name)}, {"mapTo", str(q.name)}, {"class", str("Material")}, {"persistentId", str(bng::make_persistent_id())}, {"Stages", st}, {"activeLayers", num(1)}, {"version", num(1.5)}, {"doubleSided", yes()}, {"materialTag0", str("feditor")}}));
+        }
+    }
+    void write_lights() {
+        if (signals.points.empty()) return;
+        const auto [s, own] = write_signals(signals);
+        zip->add(root + "signals.json", s);
+        if (!own.empty()) zip->add(root + "signalControllerDefinitions.json", own);
+        std::set<int> g;
+        for (const auto& p : signals.points) g.insert(p.seq);
+        char b[300];
+        std::snprintf(b, sizeof(b), tr_lit("Semáforos: %d cruces, %d puntos donde para el tránsito, %d semáforos que se ven encendidos."), static_cast<int>(g.size()), static_cast<int>(signals.points.size()), n_heads);
+        rep.note(b);
+    }
+
+    void put_object(const fs::path& file, const V3& at, double yaw, double pitch, double bank, double tree_h, double tree_a, const std::string& tree_tex, std::int32_t linked = 0, const std::vector<std::string>& text = {}) {
         const auto* sc = sco::load_sco(file);
         if (!sc) {
             rep.lost(tr_lit("Objetos"), path_utf8(file.filename()), tr_lit("Falta el archivo."));
@@ -544,6 +691,7 @@ struct Out {
             const V3 p{at.x + turn[0] * q.x + turn[1] * q.y + turn[2] * q.z, at.y + turn[3] * q.x + turn[4] * q.y + turn[5] * q.z, at.z + turn[6] * q.x + turn[7] * q.y + turn[8] * q.z};
             group["Luces"].push_back(object({{"class", str("PointLight")}, {"name", str("luz_" + std::to_string(++n_lights))}, {"position", list(p)}, {"radius", num((std::clamp)(l.radius * 3.0, 3.0, 30.0))}, {"color", list({l.color.x, l.color.y, l.color.z, 1})}, {"brightness", num(0.1)}, {"castShadows", yes(false)}, {"isEnabled", yes()}}));
         }
+        put_lenses(file, *sc, at, turn, linked, text);
         const Kind& k = kind_of(file, *sc);
         if (k.skip) return;
         place(k.ground ? "Cruces" : "Objetos", k.dae, at, turn, k.solid);
@@ -565,7 +713,7 @@ struct Out {
         for (const auto& t : tiles) {
             for (const auto& o : t.d.objects) {
                 rep.part(0.35f, 0.75f, done++, all);
-                put_object(o.sco_path, t.place(o), o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z, o.obj_type == 4 ? o.tree_height : 0, o.tree_aspect, o.tree_texture);
+                put_object(o.sco_path, t.place(o), o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z, o.obj_type == 4 ? o.tree_height : 0, o.tree_aspect, o.tree_texture, o.varparent_id, o.strings);
             }
             for (const auto& a : t.d.spline_attachments) { // lamps, posts and trees along a street
                 rep.part(0.35f, 0.75f, done++, all);
@@ -575,7 +723,7 @@ struct Out {
                     const auto s = std::find_if(t.d.splines.begin(), t.d.splines.end(), [&](const auto& q) { return q.id == hit.spline_id; });
                     if (s == t.d.splines.end()) continue;
                     const auto p = map::compute_spline_attachment_pose(*s, a, hit.along, std::nullopt, a.tangential);
-                    put_object(a.sco_path, {p.x + t.ox, p.y + t.oy, p.z}, p.yaw_deg, p.pitch_deg, p.bank_deg, 0, 0, {});
+                    put_object(a.sco_path, {p.x + t.ox, p.y + t.oy, p.z}, p.yaw_deg, p.pitch_deg, p.bank_deg, 0, 0, {}, a.varparent_id, a.object_text_lines);
                 }
             }
             std::unordered_map<std::int32_t, const map::MapObjectInst*> by;
@@ -588,7 +736,7 @@ struct Out {
                     continue;
                 }
                 const double base = t.place(*it->second).z - it->second->position.z; // (its parent counts from the ground or from the sea)
-                put_object(a.sco_path, {t.ox + p->x, t.oy + p->y, base + p->z}, p->yaw_deg, p->pitch_deg, p->bank_deg, 0, 0, {});
+                put_object(a.sco_path, {t.ox + p->x, t.oy + p->y, base + p->z}, p->yaw_deg, p->pitch_deg, p->bank_deg, 0, 0, {}, a.varparent_id, a.object_text_lines);
             }
         }
     }
@@ -798,10 +946,12 @@ struct Out {
         if (to.stem() != name) rep.note(tr_lit("Ya había un archivo con ese nombre: sacá el viejo de la carpeta de mods, el juego no puede tener los dos."));
         zip = std::make_unique<Zip>(to);
         make_ground();
+        find_signals();
         add_splines();
         add_objects();
         add_water();
         add_lanes();
+        write_lights();
         add_spawns();
         write_ground();
         write_scene();

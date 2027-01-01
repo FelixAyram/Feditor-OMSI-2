@@ -118,6 +118,7 @@ Model read_model(const sco::SceneryObject& sc, const fs::path& omsi_root) {
     for (std::size_t mi = 0; mi < sc.meshes.size(); ++mi) {
         const auto& ref = sc.meshes[mi];
         if (ref.lod_index != sc.meshes[0].lod_index) continue; // (the nearest one)
+        if (sc.special == sco::ScoSpecial::TrafficLight && std::any_of(sc.visible_links.begin(), sc.visible_links.end(), [&](const auto& q) { return q.mesh_index == static_cast<int>(mi) && q.value != 0; })) continue; // (what is there only when it is lit: lamps_of)
         const auto paint = [&](const std::string& texture, const fs::path& mesh) {
             ModelPart p;
             std::string tex = texture;
@@ -188,7 +189,37 @@ std::vector<V3> points(const map::SplineInst& s, double lateral, double up) {
     }
     return v;
 }
+bool closed(const std::vector<map::PathRuleEntry>& rules, std::size_t path) {
+    return std::any_of(rules.begin(), rules.end(), [&](const auto& q) { return q.path_index == static_cast<int>(path) && !q.kill && q.keyword == "no_cars"; });
+}
+std::vector<V3> path_line(const Tile& t, const map::MapObjectInst& o, const sco::ScoPath& p) {
+    const auto m = bng::editor_euler_to_mat3(o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z);
+    const V3 at = t.place(o);
+    auto v = points(sco::sco_path_to_spline_inst(p), 0, 0);
+    for (auto& q : v) q = V3{m[0] * q.x + m[1] * q.y + m[2] * q.z, m[3] * q.x + m[4] * q.y + m[5] * q.z, m[6] * q.x + m[7] * q.y + m[8] * q.z} + at;
+    return v;
+}
 } // namespace
+std::vector<LitWay> lit_ways(const std::vector<Tile>& tiles) {
+    std::vector<LitWay> r;
+    for (const auto& t : tiles)
+        for (const auto& o : t.d.objects) {
+            const auto* sc = sco::load_sco(o.sco_path);
+            if (!sc || !sc->traffic_lights_group) continue;
+            const int n = static_cast<int>(sc->traffic_lights_group->lights.size());
+            for (std::size_t i = 0; i < sc->paths.size(); ++i) {
+                const auto& p = sc->paths[i];
+                if (p.type != 0 || !p.has_use_traffic_light || p.use_traffic_light < 0 || p.use_traffic_light >= n || closed(o.path_rules, i)) continue;
+                auto v = path_line(t, o, p);
+                if (v.size() < 2 || flat(v.front(), v.back()) < 0.05) continue;
+                if (p.direction != 1) r.push_back({&o, p.use_traffic_light, v});
+                if (p.direction == 0) continue;
+                std::reverse(v.begin(), v.end());
+                r.push_back({&o, p.use_traffic_light, std::move(v)});
+            }
+        }
+    return r;
+}
 std::vector<Lane> car_lanes(const std::vector<Tile>& tiles, bool rails) {
     std::vector<Lane> r;
     const int kind = rails ? 2 : 0;
@@ -200,16 +231,13 @@ std::vector<Lane> car_lanes(const std::vector<Tile>& tiles, bool rails) {
         l.line = std::move(v);
         r.push_back(std::move(l));
     };
-    const auto off = [](const std::vector<map::PathRuleEntry>& rules, std::size_t path) {
-        return std::any_of(rules.begin(), rules.end(), [&](const auto& q) { return q.path_index == static_cast<int>(path) && !q.kill && q.keyword == "no_cars"; });
-    };
     for (const auto& t : tiles) {
         for (const auto& s : t.d.splines) {
             const auto def = spline::load_sli_shared(s.sli_path);
             if (!def) continue;
             for (std::size_t i = 0; i < def->paths.size(); ++i) {
                 const auto& p = def->paths[i];
-                if (p.typ != kind || off(s.path_rules, i)) continue;
+                if (p.typ != kind || closed(s.path_rules, i)) continue;
                 auto v = points(s, p.lateral, p.height);
                 for (auto& q : v) q = {q.x + t.ox, q.y + t.oy, q.z};
                 add(std::move(v), p.width, p.direction);
@@ -218,14 +246,10 @@ std::vector<Lane> car_lanes(const std::vector<Tile>& tiles, bool rails) {
         for (const auto& o : t.d.objects) {
             const auto* sc = sco::load_sco(o.sco_path);
             if (!sc || sc->paths.empty()) continue;
-            const auto m = bng::editor_euler_to_mat3(o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z);
-            const V3 at = t.place(o);
             for (std::size_t i = 0; i < sc->paths.size(); ++i) {
                 const auto& p = sc->paths[i];
-                if (p.type != kind || off(o.path_rules, i)) continue;
-                auto v = points(sco::sco_path_to_spline_inst(p), 0, 0);
-                for (auto& q : v) q = V3{m[0] * q.x + m[1] * q.y + m[2] * q.z, m[3] * q.x + m[4] * q.y + m[5] * q.z, m[6] * q.x + m[7] * q.y + m[8] * q.z} + at;
-                add(std::move(v), p.width, p.direction);
+                if (p.type != kind || closed(o.path_rules, i)) continue;
+                add(path_line(t, o, p), p.width, p.direction);
             }
         }
     }
