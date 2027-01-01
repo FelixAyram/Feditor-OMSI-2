@@ -245,20 +245,21 @@ Image picture_of(const Canvas& c) {
 } // namespace
 
 bool save_dds(const fs::path& p, const Image& im) {
-    if (!im.ok() || (im.w & (im.w - 1)) || (im.h & (im.h - 1)) || im.w < 4 || im.h < 4) return false;
+    if (!im.ok() || im.w < 1 || im.h < 1) return false;
     int levels = 1;
     while ((im.w | im.h) >> levels) ++levels;
     std::uint32_t h[32]{};
     h[0] = 0x20534444, h[1] = 124, h[2] = 0xA1007; // caps, height, width, pixel format, mipmaps, size
     h[3] = static_cast<std::uint32_t>(im.h), h[4] = static_cast<std::uint32_t>(im.w);
-    h[5] = static_cast<std::uint32_t>(im.w / 4 * (im.h / 4) * 8), h[7] = static_cast<std::uint32_t>(levels);
+    const auto blocks = [](int size) { return (std::max)(1, size / 4 + (size % 4 != 0)); };
+    h[5] = static_cast<std::uint32_t>(blocks(im.w) * blocks(im.h) * 8), h[7] = static_cast<std::uint32_t>(levels);
     h[19] = 32, h[20] = 4, h[21] = 0x31545844; // "DXT1"
     h[27] = 0x401008;
     std::vector<std::uint8_t> out;
     std::vector<std::uint8_t> f = im.bgr;
     for (int w = im.w, hh = im.h;;) {
         const auto at = out.size();
-        const int bw = (std::max)(1, w / 4), bh = (std::max)(1, hh / 4);
+        const int bw = blocks(w), bh = blocks(hh);
         out.resize(at + static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 8);
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < bw; ++x) {

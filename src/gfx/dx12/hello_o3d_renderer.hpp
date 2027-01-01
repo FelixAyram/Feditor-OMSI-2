@@ -549,6 +549,8 @@ private:
     void wait_for_previous_frame();
     void wait_pending_texture_uploads();
     bool try_reset_upload_allocator();
+    bool reset_upload_command_list(const char* reason);
+    void recover_upload_command_list(const char* reason) noexcept;
     bool begin_proc_upload();
     void flush_proc_uploads();
     void plant_tree_crowns();

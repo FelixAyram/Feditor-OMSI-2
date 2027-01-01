@@ -549,6 +549,7 @@ void HelloO3dRenderer::apply_chunk_uv_vars(std::size_t chunk_index,
 bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const std::uint8_t* rgba,
                                                  std::uint32_t width, std::uint32_t height,
                                                  int text_texture_index) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "replace_chunk_albedo_rgba");
     if (!impl_ || !rgba || width == 0 || height == 0) return false;
     if (chunk_index >= impl_->mesh_chunks.size()) return false;
@@ -572,8 +573,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const 
 
     // Same async path as append_textured_mesh: never wait_gpu_idle (that hitch'd stream + sco_visibility).
     wait_pending_texture_uploads();
-    if (!try_reset_upload_allocator()) return false;
-    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "texttex cmd reset");
+    if (!reset_upload_command_list("texttex cmd reset")) return false;
 
     const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
@@ -636,7 +636,11 @@ bool HelloO3dRenderer::replace_chunk_albedo_rgba(std::size_t chunk_index, const 
         }
         return false;
     }
-    throw_hr(d.upload_command_list->Close(), "texttex cmd close");
+    const HRESULT close_hr = d.upload_command_list->Close();
+    if (FAILED(close_hr)) {
+        recover_upload_command_list("texttex cmd close");
+        return false;
+    }
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
     const UINT64 upload_fence = d.fence_value++;
@@ -665,6 +669,7 @@ std::shared_ptr<const void> HelloO3dRenderer::make_script_picture(std::vector<st
 }
 
 bool HelloO3dRenderer::set_chunk_script_picture(std::size_t chunk_index, int n, const std::shared_ptr<const void>& picture) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || !picture || chunk_index >= impl_->mesh_chunks.size()) return true;
     auto& d = *impl_;
     if (!d.device || !d.upload_command_list || !d.upload_allocator || !d.queue || !d.srv_heap) return false;
@@ -680,8 +685,7 @@ bool HelloO3dRenderer::set_chunk_script_picture(std::size_t chunk_index, int n, 
     if (text && !replace_chunk_albedo_rgba(chunk_index, pic.rgba.data(), pic.width, pic.height, kScriptTextureBase + n)) return false;
     if (targets.empty()) return true;
     wait_pending_texture_uploads();
-    if (!try_reset_upload_allocator()) return false;
-    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "script picture cmd reset");
+    if (!reset_upload_command_list("script picture cmd reset")) return false;
     const auto cpu_of = [&](std::uint32_t slot) {
         return offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
     };
@@ -722,7 +726,11 @@ bool HelloO3dRenderer::set_chunk_script_picture(std::size_t chunk_index, int n, 
         } catch (...) {
         }
     }
-    throw_hr(d.upload_command_list->Close(), "script picture cmd close");
+    const HRESULT close_hr = d.upload_command_list->Close();
+    if (FAILED(close_hr)) {
+        recover_upload_command_list("script picture cmd close");
+        return false;
+    }
     if (!any) return false;
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
@@ -783,6 +791,7 @@ bool HelloO3dRenderer::chunk_freetex_variant_ready(std::size_t chunk_index, std:
 
 bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::string_view texture_key,
                                                  const std::filesystem::path& path, int target) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return false;
     auto& d = *impl_;
     if (!d.device || !d.srv_heap) return false;
@@ -879,11 +888,10 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
             if (d.variant_upload_frame == d.variant_frame) return std::nullopt;
             if (d.srv_next + 1u > kSrvDescriptorCount) return std::nullopt;
             if (!recording) {
-                if (!d.upload_command_list || !d.upload_allocator || !d.queue || !try_reset_upload_allocator()) {
+                if (!d.queue || !reset_upload_command_list("variant cmd reset")) {
                     failed = true;
                     return std::nullopt;
                 }
-                throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "variant cmd reset");
                 recording = true;
             }
             const std::uint32_t tslot = d.srv_next;
@@ -986,7 +994,11 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
     each(chunk.alpha_nozwrite_batches);
     each(chunk.shadow_batches);
     if (recording) {
-        throw_hr(d.upload_command_list->Close(), "variant cmd close");
+        const HRESULT close_hr = d.upload_command_list->Close();
+        if (FAILED(close_hr)) {
+            recover_upload_command_list("variant cmd close");
+            return false;
+        }
         ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
         d.queue->ExecuteCommandLists(1, lists);
         const UINT64 upload_fence = d.fence_value++;
@@ -999,6 +1011,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
 
 bool HelloO3dRenderer::replace_chunk_albedo_file(std::size_t chunk_index, const std::filesystem::path& path,
                                                  std::string_view texture_key) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || path.empty() || chunk_index >= impl_->mesh_chunks.size()) return false;
     // A named slot ([matl_freetex] / [matl_change] / CTC key) gets a table of its own for THIS chunk: written
     // into the slot in place, the texture changed every clone sharing it - the parked cars cloned from a
@@ -1028,8 +1041,7 @@ bool HelloO3dRenderer::replace_chunk_albedo_file(std::size_t chunk_index, const 
     collect(chunk.shadow_batches);
     if (targets.empty()) return false;
 
-    if (!try_reset_upload_allocator()) return false;
-    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "freetex cmd reset");
+    if (!reset_upload_command_list("freetex cmd reset")) return false;
 
     const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu =
         offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
@@ -1072,7 +1084,11 @@ bool HelloO3dRenderer::replace_chunk_albedo_file(std::size_t chunk_index, const 
         }
         return false;
     }
-    throw_hr(d.upload_command_list->Close(), "freetex cmd close");
+    const HRESULT close_hr = d.upload_command_list->Close();
+    if (FAILED(close_hr)) {
+        recover_upload_command_list("freetex cmd close");
+        return false;
+    }
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
     const UINT64 upload_fence = d.fence_value++;
@@ -1188,11 +1204,13 @@ bool steal_chunk_srv(const GpuMeshChunk& chunk, MaterialDrawBatch& batch) {
 } // namespace
 
 void HelloO3dRenderer::flush_deferred_upload_reset() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || !impl_->pending_upload_reset || !impl_->upload_allocator) return;
     (void)try_reset_upload_allocator();
 }
 
 bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, std::uint64_t dst_cpu_ptr) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (impl_) scene_dirty_look(*impl_, "copy_file_texture_srv");
     if (!impl_ || !impl_->device || path.empty() || dst_cpu_ptr == 0) return false;
     auto& d = *impl_;
@@ -1210,24 +1228,33 @@ bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, 
     }
     if (slot == ~0u) {
         if (d.srv_next + 2u > kSrvDescriptorCount) return false;
-        if (!try_reset_upload_allocator()) return false;
-        const HRESULT rst = d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr);
-        if (FAILED(rst)) {
-            omsi::log::error("copy_file_texture_srv cmd Reset hr=" +
-                             std::to_string(static_cast<unsigned>(rst)));
-            return false;
-        }
+        if (!reset_upload_command_list("copy_file_texture_srv cmd reset")) return false;
         slot = d.srv_next;
         d.srv_next += 2;
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
             d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
         const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
-        const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, path);
+        Dx12Texture tex{};
+        try {
+            tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, path);
+        } catch (const std::exception& ex) {
+            recover_upload_command_list("copy_file_texture_srv upload exception");
+            d.srv_next -= 2;
+            omsi::log::warn(std::string("copy_file_texture_srv upload failed: ") + ex.what() + " path=" + path.string());
+            return false;
+        } catch (...) {
+            recover_upload_command_list("copy_file_texture_srv upload exception");
+            d.srv_next -= 2;
+            omsi::log::warn("copy_file_texture_srv upload failed: " + path.string());
+            return false;
+        }
         if (!tex.valid) {
             const HRESULT cl = d.upload_command_list->Close();
-            if (FAILED(cl))
+            if (FAILED(cl)) {
                 omsi::log::error("copy_file_texture_srv close empty hr=" +
                                  std::to_string(static_cast<unsigned>(cl)));
+                recover_upload_command_list("copy_file_texture_srv close empty");
+            }
             d.srv_next -= 2;
             return false;
         }
@@ -1237,6 +1264,11 @@ bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, 
         const HRESULT cl = d.upload_command_list->Close();
         if (FAILED(cl)) {
             omsi::log::error("copy_file_texture_srv close hr=" + std::to_string(static_cast<unsigned>(cl)));
+            d.texture_by_slot.erase(slot);
+            d.texture_slot_files.erase(slot);
+            if (tex.upload_staging && !d.texture_upload_scratch.empty()) d.texture_upload_scratch.pop_back();
+            d.srv_next -= 2;
+            recover_upload_command_list("copy_file_texture_srv close");
             return false;
         }
         ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
@@ -1284,6 +1316,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
                                             std::uint32_t index_count, const std::filesystem::path& texture_path,
                                             std::uint8_t alpha_mode, bool wait_gpu, bool wireframe,
                                             bool force_tex) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (impl_) scene_dirty(*impl_, "replace_textured_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     if (chunk_index >= impl_->mesh_chunks.size()) return false;
@@ -1458,16 +1491,11 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
             }
         }
         if (!bound && d.srv_next + 2u <= kSrvDescriptorCount) {
-            const bool alloc_ok = try_reset_upload_allocator();
+            const bool alloc_ok = reset_upload_command_list("replace tex cmd reset");
             if (!alloc_ok) {
                 if (!steal_chunk_srv(chunk, batch))
                     omsi::log::warn("replace_textured_mesh: allocator busy, keeping prior SRV");
             } else {
-                const HRESULT rst = d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr);
-                if (FAILED(rst)) {
-                    omsi::log::error("replace tex cmd Reset hr=" + std::to_string(static_cast<unsigned>(rst)));
-                    if (!steal_chunk_srv(chunk, batch)) return false;
-                } else {
                     const std::uint32_t slot = d.srv_next;
                     d.srv_next += 2;
                     const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
@@ -1483,6 +1511,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
                         const HRESULT cl = d.upload_command_list->Close();
                         if (FAILED(cl)) {
                             omsi::log::error("replace tex close hr=" + std::to_string(static_cast<unsigned>(cl)));
+                            recover_upload_command_list("replace tex close");
                             d.srv_next -= 2;
                             if (!steal_chunk_srv(chunk, batch)) return false;
                         } else {
@@ -1511,11 +1540,11 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
                         if (FAILED(cl))
                             omsi::log::error("replace tex close empty hr=" +
                                              std::to_string(static_cast<unsigned>(cl)));
+                        if (FAILED(cl)) recover_upload_command_list("replace tex close empty");
                         d.srv_next -= 2;
                         omsi::log::error("replace_textured_mesh: load failed");
                         if (!steal_chunk_srv(chunk, batch)) return false;
                     }
-                }
             }
         }
         if (batch.has_texture && tex_id_ok) {
@@ -1685,6 +1714,7 @@ std::string HelloO3dRenderer::chunk_debug_line(std::size_t chunk_index) const {
 static constexpr std::size_t kRetiredTextureCap = 768;
 
 bool HelloO3dRenderer::reload_file_textures() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (impl_) scene_dirty(*impl_, "reload_file_textures");
     if (!impl_) return false;
     auto& d = *impl_;
@@ -1713,8 +1743,7 @@ bool HelloO3dRenderer::reload_file_textures() {
         }
     }
     wait_gpu_idle_for_upload("reload_file_textures_before");
-    throw_hr(d.upload_allocator->Reset(), "reload tex alloc reset");
-    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "reload tex cmd reset");
+    if (!reset_upload_command_list("reload tex cmd reset")) return false;
     int ok = 0;
     for (const auto& [slot, path] : jobs) {
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
@@ -1741,7 +1770,11 @@ bool HelloO3dRenderer::reload_file_textures() {
             continue;
         }
     }
-    throw_hr(d.upload_command_list->Close(), "reload tex cmd close");
+    const HRESULT close_hr = d.upload_command_list->Close();
+    if (FAILED(close_hr)) {
+        recover_upload_command_list("reload tex cmd close");
+        return false;
+    }
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
     // (waited for below: without its own signal the staging buffers went back to the pool while the card still copied
@@ -1794,13 +1827,13 @@ void HelloO3dRenderer::begin_season_texture_rebind() {
 }
 
 int HelloO3dRenderer::pump_season_texture_rebinds(int max_n) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || max_n <= 0) return 0;
     auto& d = *impl_;
     if (d.season_rebind_cursor >= d.season_rebind_queue.size()) return 0;
     if (d.season_prefetch_ready && !d.season_prefetch_ready->load(std::memory_order_acquire)) return 0;
     if (!d.device || !d.queue || !d.fence) return 0;
     // Never WaitForGpu on the frame thread — borrow a free tex-upload ring slot or defer.
-    if (!try_reset_upload_allocator()) return 0;
     if (!d.upload_command_list || !d.upload_allocator) return 0;
 
     struct Job {
@@ -1832,7 +1865,7 @@ int HelloO3dRenderer::pump_season_texture_rebinds(int max_n) {
     }
     if (jobs.empty()) return 0;
 
-    if (FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) return 0;
+    if (!reset_upload_command_list("season tex cmd reset")) return 0;
     int ok = 0;
     for (const auto& job : jobs) {
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
@@ -1862,7 +1895,10 @@ int HelloO3dRenderer::pump_season_texture_rebinds(int max_n) {
         (void)d.upload_command_list->Close();
         return 0;
     }
-    if (FAILED(d.upload_command_list->Close())) return 0;
+    if (FAILED(d.upload_command_list->Close())) {
+        recover_upload_command_list("season tex cmd close");
+        return 0;
+    }
     ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
     d.queue->ExecuteCommandLists(1, lists);
     const UINT64 upload_fence = d.fence_value++;

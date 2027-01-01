@@ -43,9 +43,13 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+
 #include <vector>
 
 namespace omsi::gfx::dx12 {
+
+// Shared by every path that records into the renderer's texture upload list.
+extern std::recursive_mutex g_o3d_upload_mutex;
 
 // ---- GPU buffer pool (draw.cpp) -------------------------------------------------------------------------------
 // Creating / destroying a committed buffer goes down to the kernel and the driver (1-5 ms on the slow frames while

@@ -15,6 +15,7 @@
 #include "routegen/line_index.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/osm_data.hpp"
+#include "routegen/place_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/news_window.hpp"
@@ -1411,16 +1412,18 @@ void step_what() {
         tip(tr_lit("Qué tan lejos del recorrido llegan las calles y casas. Más ancho se ve más completo, pero tarda más, pesa más y baja los fps."));
     }
     const bool hk = s.cc == "HK" || s.cc == "hk" ||
-                    std::any_of(s.chosen.begin(), s.chosen.end(), [](const rg::LineVariant& line) { return line.cc == "HK" || line.cc == "hk"; });
+                    std::any_of(s.chosen.begin(), s.chosen.end(), [](const rg::LineVariant& line) {
+                        return line.cc == "HK" || line.cc == "hk" || rg::in_hong_kong(line.lat, line.lon);
+                    });
     if (hk) {
-        ImGui::Checkbox(tr_lit("Edificios 3D de Hong Kong (caché local)"), &o.hk_3d_buildings);
+        ImGui::Checkbox(tr_lit("Hong Kong 3D buildings (local cache)"), &o.hk_3d_buildings);
         tip(tr_lit("Usa los modelos 3D de Lands Department ya preparados en esta computadora; las hojas sin modelos usan edificios procedurales."));
         if (o.hk_3d_buildings) {
-            ImGui::Checkbox(tr_lit("Preparar automáticamente las hojas 3D que falten"), &o.hk_3d_auto_prepare);
+            ImGui::Checkbox(tr_lit("Automatically prepare missing 3D tiles/sheets"), &o.hk_3d_auto_prepare);
             tip(tr_lit("Ejecuta el preparador Python durante la generación. Descarga el FBX texturado (puede ser grande) y requiere Python, pyproj, Assimp y el índice local. Podés ingresar una clave sólo para esta generación o usar HK_MAP_API_KEY; las hojas preparadas se reutilizan."));
             if (o.hk_3d_auto_prepare) {
                 ImGui::SetNextItemWidth(-1.f);
-                ImGui::InputTextWithHint("##hk_api_key", tr_lit("API key (opcional si HK_MAP_API_KEY ya está configurada)"), s.hk_api_key,
+                ImGui::InputTextWithHint("##hk_api_key", tr_lit("API key (optional if HK_MAP_API_KEY is already configured)"), s.hk_api_key,
                                          sizeof(s.hk_api_key), ImGuiInputTextFlags_Password);
                 tip(tr_lit("Se usa sólo para esta generación y no se guarda en el mapa ni se muestra en el comando de Python."));
             }

@@ -383,6 +383,7 @@ void HelloO3dRenderer::wait_pending_texture_uploads() {
 // last submit finished, instead of refusing while the single list was in flight. Mesh copies use
 // their own allocators, so a busy COPY queue no longer blocks texture uploads.
 bool HelloO3dRenderer::try_reset_upload_allocator() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || !impl_->upload_allocator || !impl_->fence || !impl_->device) return false;
     auto& d = *impl_;
     const UINT64 done = d.fence->GetCompletedValue();
@@ -430,6 +431,52 @@ bool HelloO3dRenderer::try_reset_upload_allocator() {
     d.pending_tex_upload_fence = d.tex_slots[d.tex_slot_cur].fence;
     d.pending_upload_reset = true;
     return false;
+}
+
+bool HelloO3dRenderer::reset_upload_command_list(const char* reason) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
+    if (!impl_ || !impl_->device || !impl_->upload_command_list || !impl_->upload_allocator ||
+        !try_reset_upload_allocator())
+        return false;
+    auto& d = *impl_;
+    const HRESULT hr = d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr);
+    if (SUCCEEDED(hr)) return true;
+    omsi::log::error(std::string("texture upload command-list reset failed: ") + (reason ? reason : "unknown") +
+                     " hr=" + std::to_string(static_cast<unsigned>(hr)));
+    recover_upload_command_list(reason);
+    return false;
+}
+
+void HelloO3dRenderer::recover_upload_command_list(const char* reason) noexcept {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
+    if (!impl_ || !impl_->device) return;
+    auto& d = *impl_;
+    const HRESULT old_close = d.upload_command_list ? d.upload_command_list->Close() : E_POINTER;
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
+    HRESULT hr = d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                  IID_PPV_ARGS(allocator.GetAddressOf()));
+    if (SUCCEEDED(hr))
+        hr = d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                         IID_PPV_ARGS(list.GetAddressOf()));
+    if (SUCCEEDED(hr)) hr = list->Close();
+    if (FAILED(hr)) {
+        omsi::log::error(std::string("texture upload list recovery failed: ") + (reason ? reason : "unknown") +
+                         " hr=" + std::to_string(static_cast<unsigned>(hr)) +
+                         " old_close_hr=" + std::to_string(static_cast<unsigned>(old_close)));
+        return;
+    }
+    auto& slot = d.tex_slots[d.tex_slot_cur];
+    slot.allocator = allocator;
+    slot.list = list;
+    slot.fence = 0;
+    slot.scratch.clear();
+    d.upload_allocator = std::move(allocator);
+    d.upload_command_list = std::move(list);
+    d.pending_tex_upload_fence = 0;
+    d.pending_upload_reset = false;
+    omsi::log::warn(std::string("recovered texture upload command list after ") + (reason ? reason : "failure") +
+                    " old_close_hr=" + std::to_string(static_cast<unsigned>(old_close)));
 }
 
 void HelloO3dRenderer::wait_frame_slot() {

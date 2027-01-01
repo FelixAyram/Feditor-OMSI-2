@@ -781,7 +781,7 @@ def convert_obj(
                     else:
                         if tokens and tokens[0] == "f":
                             faces += 1
-                            if detected_axes == "eun-neg-n" and len(tokens) >= 4:
+                            if detected_axes in ("enu", "eun-neg-n") and len(tokens) >= 4:
                                 comment = ""
                                 face = line
                                 if "#" in line:
@@ -824,9 +824,18 @@ def convert_obj_tree(
     origin: tuple[float, float, float],
     download_format: str | None = None,
 ) -> list[Path]:
-    obj_files = sorted(extracted.rglob("*.obj"))
-    if not obj_files:
+    all_obj_files = sorted(extracted.rglob("*.obj"))
+    if not all_obj_files:
         raise ImportFailure(f"no OBJ files found in extracted archive for {sheet_id}")
+    # Route generation only consumes BUILDING models. Open3Dhk vegetation and
+    # other feature layers can use a different or local coordinate system, so
+    # trying to transform them can abort preparation for every later sheet.
+    obj_files = [
+        path
+        for path in all_obj_files
+        if len(path.relative_to(extracted).parts) == 1
+        or path.relative_to(extracted).parts[0].upper() == "BUILDING"
+    ]
     if destination.exists():
         manifest_path = destination / "feditor_hk_metadata.json"
         if manifest_path.is_file():
@@ -1020,7 +1029,6 @@ def _converted_sheet_ready(
         or not isinstance(saved_origin, list)
         or len(saved_origin) != 3
         or not isinstance(objects, list)
-        or not objects
     ):
         return False
     try:

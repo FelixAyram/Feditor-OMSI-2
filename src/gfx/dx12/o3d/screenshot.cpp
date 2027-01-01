@@ -86,6 +86,7 @@ bool write_bmp_bgra8(const std::filesystem::path& path, const std::uint8_t* bgra
 } // namespace
 
 bool HelloO3dRenderer::save_screenshot_bmp(const std::filesystem::path& path) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || width_ == 0 || height_ == 0) return false;
     auto& d = *impl_;
     ID3D12Resource* const back = d.render_targets[last_drawn_frame_index_].Get();
@@ -110,8 +111,7 @@ bool HelloO3dRenderer::save_screenshot_bmp(const std::filesystem::path& path) {
     }
 
     wait_gpu_idle_for_upload("screenshot_capture"); // current ring slot may still be in flight
-    throw_hr(d.upload_allocator->Reset(), "screenshot alloc reset");
-    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "screenshot cmd reset");
+    if (!reset_upload_command_list("screenshot cmd reset")) return false;
 
     D3D12_RESOURCE_BARRIER to_copy = dx12_transition_barrier(back, D3D12_RESOURCE_STATE_PRESENT,
                                                              D3D12_RESOURCE_STATE_COPY_SOURCE);

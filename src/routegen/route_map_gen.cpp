@@ -529,9 +529,8 @@ struct Gen {
     Network net;
     Palette pal;
     bool left_hand = false;
-    bool hong_kong = false;
-    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool hong_kong = false;  // (british too, but for what route_map_gen_hongkong.inc.cpp has of its own)
+    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order

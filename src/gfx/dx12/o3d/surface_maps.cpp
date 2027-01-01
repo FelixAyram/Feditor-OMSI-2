@@ -782,6 +782,7 @@ static bool upload_one(HelloO3dRenderer::Impl& d, std::uint32_t home, ComPtr<ID3
 }
 
 void HelloO3dRenderer::pump_surface_maps() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || gl_ || omsi::gfx::gl::mirror::enabled()) return; // (the OpenGL picture has no material maps)
     auto& d = *impl_;
     if (!d.device || !d.queue || !d.fence || !d.srv_heap || d.srv_stride == 0) return;
@@ -918,8 +919,7 @@ void HelloO3dRenderer::pump_surface_maps() {
                 if (!take_slots(d, 1u, first)) continue;
                 home = first;
             }
-            if (!d.upload_command_list || !d.upload_allocator || !try_reset_upload_allocator() ||
-                FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) {
+            if (!reset_upload_command_list("surface map cmd reset")) {
                 std::lock_guard<std::mutex> lk(s.jobs->mu);
                 s.jobs->done.insert(s.jobs->done.begin(), std::move(r));
                 continue;
@@ -950,8 +950,7 @@ void HelloO3dRenderer::pump_surface_maps() {
             }
             e.home = first;
         }
-        if (!d.upload_command_list || !d.upload_allocator || !try_reset_upload_allocator() ||
-            FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) {
+        if (!reset_upload_command_list("surface map cmd reset")) {
             std::lock_guard<std::mutex> lk(s.jobs->mu); // (every upload list in flight: the next frame)
             s.jobs->done.insert(s.jobs->done.begin(), std::move(r));
             continue;
@@ -1022,6 +1021,7 @@ void HelloO3dRenderer::set_material_map_preview(const std::vector<std::pair<std:
 }
 
 void HelloO3dRenderer::reload_material_maps(const std::vector<std::filesystem::path>& textures) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_) return;
     if (textures.empty()) return surface_maps_reload(*impl_);
     auto& s = map_state(*impl_);
@@ -1037,6 +1037,7 @@ void HelloO3dRenderer::reload_material_maps(const std::vector<std::filesystem::p
 }
 
 void HelloO3dRenderer::set_material_map_folders(std::vector<std::filesystem::path> folders) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_) return;
     auto& s = map_state(*impl_);
     if (s.folders == folders) return;

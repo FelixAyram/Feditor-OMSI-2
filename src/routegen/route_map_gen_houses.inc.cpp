@@ -83,6 +83,99 @@ bool hk_obj_corner(std::string_view token, std::size_t positions, std::size_t uv
     return true;
 }
 
+bool hk_triangulate_face(const std::vector<HkObjCorner>& source, const std::vector<std::array<double, 3>>& positions,
+                         const std::string& material, std::vector<HkObjTriangle>& output) {
+    std::vector<HkObjCorner> face;
+    face.reserve(source.size());
+    const auto same_position = [&](const HkObjCorner& a, const HkObjCorner& b) {
+        if (a.position == b.position) return true;
+        const auto& p = positions[a.position];
+        const auto& q = positions[b.position];
+        const double x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2];
+        return x * x + y * y + z * z <= 1e-20;
+    };
+    for (const auto& corner : source)
+        if (face.empty() || !same_position(face.back(), corner)) face.push_back(corner);
+    if (face.size() > 2 && same_position(face.front(), face.back())) face.pop_back();
+    if (face.size() < 3) return false;
+
+    std::array<double, 3> newell{};
+    for (std::size_t i = 0; i < face.size(); ++i) {
+        const auto& a = positions[face[i].position];
+        const auto& b = positions[face[(i + 1) % face.size()].position];
+        newell[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        newell[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        newell[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    const int drop = std::fabs(newell[0]) > std::fabs(newell[1])
+                         ? (std::fabs(newell[0]) > std::fabs(newell[2]) ? 0 : 2)
+                         : (std::fabs(newell[1]) > std::fabs(newell[2]) ? 1 : 2);
+    const auto project = [&](const HkObjCorner& corner) {
+        const auto& p = positions[corner.position];
+        if (drop == 0) return V2d{p[1], p[2]};
+        if (drop == 1) return V2d{p[0], p[2]};
+        return V2d{p[0], p[1]};
+    };
+    const auto cross2 = [](V2d a, V2d b, V2d c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); };
+    double area = 0, lo_x = 1e300, lo_y = 1e300, hi_x = -1e300, hi_y = -1e300;
+    for (std::size_t i = 0; i < face.size(); ++i) {
+        const V2d a = project(face[i]), b = project(face[(i + 1) % face.size()]);
+        area += a.x * b.y - b.x * a.y;
+        lo_x = (std::min)(lo_x, a.x), hi_x = (std::max)(hi_x, a.x);
+        lo_y = (std::min)(lo_y, a.y), hi_y = (std::max)(hi_y, a.y);
+    }
+    const double span = (std::max)(hi_x - lo_x, hi_y - lo_y);
+    const double epsilon = (std::max)(1e-12, span * span * 1e-12);
+    if (!std::isfinite(area) || std::fabs(area) <= epsilon) return false;
+
+    std::vector<std::size_t> ring(face.size());
+    std::iota(ring.begin(), ring.end(), 0);
+    bool changed = true;
+    while (changed && ring.size() > 3) {
+        changed = false;
+        for (std::size_t i = 0; i < ring.size(); ++i) {
+            const auto prev = ring[(i + ring.size() - 1) % ring.size()], cur = ring[i], next = ring[(i + 1) % ring.size()];
+            if (std::fabs(cross2(project(face[prev]), project(face[cur]), project(face[next]))) <= epsilon) {
+                ring.erase(ring.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (ring.size() < 3) return false;
+    const double direction = area > 0 ? 1.0 : -1.0;
+    std::vector<HkObjTriangle> result;
+    result.reserve(ring.size() - 2);
+    while (ring.size() > 3) {
+        bool clipped = false;
+        for (std::size_t i = 0; i < ring.size(); ++i) {
+            const auto prev = ring[(i + ring.size() - 1) % ring.size()], cur = ring[i], next = ring[(i + 1) % ring.size()];
+            const V2d a = project(face[prev]), b = project(face[cur]), c = project(face[next]);
+            if (direction * cross2(a, b, c) <= epsilon) continue;
+            bool contains_vertex = false;
+            for (const auto candidate : ring) {
+                if (candidate == prev || candidate == cur || candidate == next) continue;
+                const V2d p = project(face[candidate]);
+                if (direction * cross2(a, b, p) >= -epsilon && direction * cross2(b, c, p) >= -epsilon &&
+                    direction * cross2(c, a, p) >= -epsilon) {
+                    contains_vertex = true;
+                    break;
+                }
+            }
+            if (contains_vertex) continue;
+            result.push_back({{face[prev], face[cur], face[next]}, material});
+            ring.erase(ring.begin() + static_cast<std::ptrdiff_t>(i));
+            clipped = true;
+            break;
+        }
+        if (!clipped) return false;
+    }
+    if (direction * cross2(project(face[ring[0]]), project(face[ring[1]]), project(face[ring[2]])) <= epsilon) return false;
+    result.push_back({{face[ring[0]], face[ring[1]], face[ring[2]]}, material});
+    output.insert(output.end(), result.begin(), result.end());
+    return true;
+}
+
 bool hk_within(const fs::path& root, const fs::path& path) {
     const fs::path relative = path.lexically_relative(root);
     return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
@@ -115,15 +208,19 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
         input >> kind;
         if (kind == "v") {
             Position point{};
-            if (!(input >> point[0] >> point[1] >> point[2])) return false;
+            if (!(input >> point[0] >> point[1] >> point[2]) ||
+                !std::all_of(point.begin(), point.end(), [](double value) { return std::isfinite(value); })) return false;
             positions.push_back(point);
         } else if (kind == "vt") {
             Uv uv{};
-            if (!(input >> uv[0] >> uv[1])) return false;
+            if (!(input >> uv[0] >> uv[1]) || !std::isfinite(uv[0]) || !std::isfinite(uv[1])) return false;
+            uv[0] = std::clamp(uv[0], 0.0001, 0.9999);
+            uv[1] = std::clamp(uv[1], 0.0001, 0.9999);
             uvs.push_back(uv);
         } else if (kind == "vn") {
             Position normal{};
-            if (!(input >> normal[0] >> normal[1] >> normal[2])) return false;
+            if (!(input >> normal[0] >> normal[1] >> normal[2]) ||
+                !std::all_of(normal.begin(), normal.end(), [](double value) { return std::isfinite(value); })) return false;
             normals.push_back(normal);
         } else if (kind == "mtllib") {
             std::string library;
@@ -138,8 +235,14 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
                 if (!hk_obj_corner(token, positions.size(), uvs.size(), normals.size(), corner)) return false;
                 face.push_back(corner);
             }
-            for (std::size_t i = 1; i + 1 < face.size(); ++i)
-                triangles.push_back({{face[0], face[i], face[i + 1]}, material_name});
+            // Ear clipping keeps concave footprints inside their outline; a fan can create long ribbons.
+            std::vector<HkObjTriangle> clipped;
+            if (hk_triangulate_face(face, positions, material_name, clipped))
+                for (auto& triangle : clipped) {
+                    // The OBJ-to-mesh axis swap reverses handedness, so reverse each face's winding.
+                    std::swap(triangle.corners[1], triangle.corners[2]);
+                    triangles.push_back(std::move(triangle));
+                }
         }
     }
     if (positions.empty() || triangles.empty()) return false;
@@ -173,11 +276,21 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
                 }
                 current = it->second;
             } else if (current < materials.size() && (kind == "Kd" || kind == "Ks" || kind == "Ke")) {
-                auto* values = kind == "Kd" ? materials[current].fixed.diffuse : kind == "Ks" ? materials[current].fixed.specular : materials[current].fixed.emission;
-                input >> values[0] >> values[1] >> values[2];
-                if (kind == "Kd") values[3] = 1.f;
+                float values[3]{};
+                if (!(input >> values[0] >> values[1] >> values[2])) continue;
+                if (kind == "Kd") {
+                    for (int i = 0; i < 3; ++i)
+                        materials[current].fixed.diffuse[i] = std::isfinite(values[i]) ? std::clamp(values[i], 0.25f, 1.f) : 1.f;
+                    materials[current].fixed.diffuse[3] = 1.f;
+                } else if (kind == "Ks") {
+                    for (int i = 0; i < 3; ++i)
+                        materials[current].fixed.specular[i] = std::isfinite(values[i]) ? std::clamp(values[i], 0.f, 0.12f) : 0.f;
+                } else {
+                    materials[current].fixed.emission[0] = materials[current].fixed.emission[1] = materials[current].fixed.emission[2] = 0.f;
+                }
             } else if (current < materials.size() && kind == "Ns") {
-                input >> materials[current].fixed.power;
+                float power = 5.f;
+                if (input >> power) materials[current].fixed.power = std::isfinite(power) ? std::clamp(power, 1.f, 24.f) : 5.f;
             } else if (current < materials.size() && kind == "map_Kd") {
                 std::string reference, token;
                 while (input >> token) reference = token;
@@ -214,10 +327,31 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
         materials[id].texture = texture_name;
     }
 
+    std::vector<HkObjTriangle> valid_triangles;
+    valid_triangles.reserve(triangles.size());
+    std::vector<bool> used_positions(positions.size());
+    for (const auto& source : triangles) {
+        const auto local_point = [&](const HkObjCorner& corner) {
+            const auto& v = positions[corner.position];
+            return Position{v[0], v[2], v[1]};
+        };
+        const Position p0 = local_point(source.corners[0]), p1 = local_point(source.corners[1]), p2 = local_point(source.corners[2]);
+        const Position a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+        const Position cross{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+        const double area2 = cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2];
+        if (!std::isfinite(area2) || area2 <= 1e-20) continue;
+        valid_triangles.push_back(source);
+        for (const auto& corner : source.corners) used_positions[corner.position] = true;
+    }
+    triangles = std::move(valid_triangles);
+    if (triangles.empty()) return false;
+
     double min_x = std::numeric_limits<double>::infinity(), max_x = -min_x;
     double min_n = min_x, max_n = -min_x;
     double min_height = std::numeric_limits<double>::infinity();
-    for (const auto& point : positions) {
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        if (!used_positions[i]) continue;
+        const auto& point = positions[i];
         min_x = (std::min)(min_x, point[0]);
         max_x = (std::max)(max_x, point[0]);
         min_n = (std::min)(min_n, point[2]);
@@ -228,6 +362,10 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
     o3d::WritableMesh mesh;
     mesh.z_up = true;
     mesh.materials = std::move(materials);
+    std::map<std::pair<std::size_t, std::size_t>, Position> normal_sums;
+    std::vector<std::pair<std::size_t, std::size_t>> normal_keys;
+    std::vector<Position> fallback_normals;
+    std::size_t flat_normal_group = 0;
     for (const auto& source : triangles) {
         const auto material = material_ids.find(source.material);
         const std::uint16_t material_id = static_cast<std::uint16_t>(material == material_ids.end() ? 0 : material->second);
@@ -238,7 +376,8 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
             const auto& v = positions[corner.position];
             return Position{v[0] - center_x, v[2] - center_n, v[1]};
         };
-        const Position p0 = point(source.corners[0]), p1 = point(source.corners[1]), p2 = point(source.corners[2]);
+        HkObjTriangle oriented = source;
+        Position p0 = point(oriented.corners[0]), p1 = point(oriented.corners[1]), p2 = point(oriented.corners[2]);
         // Keep imported geometry out of generated street and sidewalk surfaces.
         if (on_road) {
             const V2d samples[] = {
@@ -250,14 +389,36 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
             };
             if (std::all_of(std::begin(samples), std::end(samples), [&](V2d point) { return on_road(placement + point); })) continue;
         }
-        const Position a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-        face_normal = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-        const double normal_length = std::sqrt(face_normal[0] * face_normal[0] + face_normal[1] * face_normal[1] + face_normal[2] * face_normal[2]);
+        const auto recalculate_face_normal = [&] {
+            const Position a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            face_normal = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+            return std::sqrt(face_normal[0] * face_normal[0] + face_normal[1] * face_normal[1] + face_normal[2] * face_normal[2]);
+        };
+        double normal_length = recalculate_face_normal();
+        if (!std::isfinite(normal_length) || normal_length <= 1e-10) continue;
+        Position imported_normal{};
+        int imported_normal_count = 0;
+        for (const auto& corner : oriented.corners) {
+            if (!corner.has_normal) continue;
+            const auto& normal = normals[corner.normal];
+            imported_normal[0] += normal[0], imported_normal[1] += normal[2], imported_normal[2] += normal[1];
+            ++imported_normal_count;
+        }
+        const double imported_length = std::sqrt(imported_normal[0] * imported_normal[0] + imported_normal[1] * imported_normal[1] +
+                                                 imported_normal[2] * imported_normal[2]);
+        if (imported_normal_count && std::isfinite(imported_length) && imported_length > 1e-10 &&
+            imported_normal[0] * face_normal[0] + imported_normal[1] * face_normal[1] + imported_normal[2] * face_normal[2] < 0) {
+            std::swap(oriented.corners[1], oriented.corners[2]);
+            p1 = point(oriented.corners[1]), p2 = point(oriented.corners[2]);
+            normal_length = recalculate_face_normal();
+            if (!std::isfinite(normal_length) || normal_length <= 1e-10) continue;
+        }
         if (normal_length > 1e-12)
             for (double& value : face_normal) value /= normal_length;
         std::uint32_t* indices[] = {&triangle.i0, &triangle.i1, &triangle.i2};
+        const std::size_t flat_group = normals.size() + flat_normal_group++;
         for (int i = 0; i < 3; ++i) {
-            const auto& corner = source.corners[i];
+            const auto& corner = oriented.corners[i];
             const auto& v = positions[corner.position];
             o3d::Vertex vertex{};
             vertex.position[0] = static_cast<float>(v[0] - center_x);
@@ -266,20 +427,48 @@ bool write_hk_obj_sco(const fs::path& sheet_dir, const fs::path& obj_path, const
             vertex.position[2] = static_cast<float>(v[1] - min_height);
             if (corner.has_normal) {
                 const auto& normal = normals[corner.normal];
-                vertex.normal[0] = static_cast<float>(normal[0]);
-                vertex.normal[1] = static_cast<float>(normal[2]);
-                vertex.normal[2] = static_cast<float>(normal[1]);
+                Position local_normal{normal[0], normal[2], normal[1]};
+                double length = std::sqrt(local_normal[0] * local_normal[0] + local_normal[1] * local_normal[1] + local_normal[2] * local_normal[2]);
+                if (std::isfinite(length) && length > 1e-10) {
+                    for (double& value : local_normal) value /= length;
+                    const double alignment = local_normal[0] * face_normal[0] + local_normal[1] * face_normal[1] + local_normal[2] * face_normal[2];
+                    if (alignment < 0) for (double& value : local_normal) value = -value;
+                    if (std::fabs(alignment) > 0.05) {
+                        for (int k = 0; k < 3; ++k) vertex.normal[k] = static_cast<float>(local_normal[k]);
+                    } else {
+                        for (int k = 0; k < 3; ++k) vertex.normal[k] = static_cast<float>(face_normal[k]);
+                    }
+                } else {
+                    for (int k = 0; k < 3; ++k) vertex.normal[k] = static_cast<float>(face_normal[k]);
+                }
             } else {
                 for (int k = 0; k < 3; ++k) vertex.normal[k] = static_cast<float>(face_normal[k]);
             }
             if (corner.has_uv) {
                 vertex.uv[0] = static_cast<float>(uvs[corner.uv][0]);
-                vertex.uv[1] = static_cast<float>(uvs[corner.uv][1]);
+                // Open3Dhk OBJ UVs use a bottom-left image origin; WIC/DDS rows
+                // are top-down, so invert V before sampling the converted texture.
+                vertex.uv[1] = static_cast<float>(1.0 - uvs[corner.uv][1]);
             }
+            const auto normal_key = std::pair{corner.position, corner.has_normal ? corner.normal : flat_group};
+            auto& sum = normal_sums[normal_key];
+            for (int k = 0; k < 3; ++k) sum[k] += face_normal[k] * normal_length;
             *indices[i] = static_cast<std::uint32_t>(mesh.vertices.size());
             mesh.vertices.push_back(vertex);
+            normal_keys.push_back(normal_key);
+            fallback_normals.push_back(face_normal);
         }
         mesh.triangles.push_back(triangle);
+    }
+    for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+        Position normal = normal_sums[normal_keys[i]];
+        double length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        if (!std::isfinite(length) || length <= 1e-10) normal = fallback_normals[i];
+        else for (double& value : normal) value /= length;
+        const auto& fallback = fallback_normals[i];
+        if (normal[0] * fallback[0] + normal[1] * fallback[1] + normal[2] * fallback[2] < 0)
+            for (double& value : normal) value = -value;
+        for (int k = 0; k < 3; ++k) mesh.vertices[i].normal[k] = static_cast<float>(normal[k]);
     }
     return write_house_sco(sco_dir, stem, std::move(mesh), true, true);
 }

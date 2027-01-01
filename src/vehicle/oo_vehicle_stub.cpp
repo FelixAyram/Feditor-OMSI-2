@@ -7,6 +7,7 @@ int32_t oo_init(const char*, OoLogFn) { return 0; }
 OoBus* oo_spawn(const char*, double, double, double, double) { return nullptr; }
 void oo_despawn(OoBus*) {}
 void oo_set_ground(OoBus*, OoGroundFn, void*) {}
+void oo_set_wear(OoBus*, float, float, float, int32_t) {}
 void oo_set_obstacles(OoBus*, const OoBox*, size_t) {}
 void oo_set_wheel_walls(OoBus*, int32_t) {}
 int32_t oo_set_precise_collision(OoBus*, int32_t) { return 0; }
@@ -71,6 +72,12 @@ size_t oo_people_look_indices(OoPeople*, int32_t, uint32_t*, size_t) { return 0;
 int32_t oo_people_look_material(OoPeople*, int32_t, int32_t, uint32_t*, uint32_t*, int32_t*, char*, size_t) { return 0; }
 int32_t oo_people_stats(OoPeople*, OoPeopleStats*) { return 0; }
 void oo_people_leave_traffic(OoTraffic*) {}
+void oo_people_set_folk(OoPeople*, float, int32_t) {}
+void oo_people_fare(OoPeople*, int32_t, double, double, double, double) {}
+int32_t oo_people_fare_at(OoPeople*) { return 0; }
+void oo_people_answer(OoPeople*, uint32_t, int32_t) {}
+void oo_people_me(OoPeople*, int32_t, double, double, double, double) {}
+int32_t oo_people_event(OoPeople*, OoFolkEvent*) { return 0; }
 int32_t oo_body_matrix(OoBus*, float*) { return 0; }
 int32_t oo_pose(OoBus*, double*) { return 0; }
 int32_t oo_var_slot(OoBus*, const char*) { return -1; }
