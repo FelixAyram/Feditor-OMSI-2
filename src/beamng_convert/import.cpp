@@ -123,6 +123,26 @@ struct In {
         if (!level->terrain && level->objects.empty()) throw std::runtime_error(tr_lit("Ahí no hay ningún nivel de BeamNG."));
     }
 
+    struct Piece {
+        std::string shape;
+        V3 at, scale;
+        bng::Mat3 rot{};
+    };
+    [[nodiscard]] std::vector<Piece> prefab_of(const bng::SceneObject& o) const { // what is in it, where it stands in the level
+        std::vector<Piece> r;
+        const V3 p{o.pos[0], o.pos[1], o.pos[2]}, s{o.scale[0], o.scale[1], o.scale[2]};
+        for (const auto& c : bng::load_prefab(vfs, o.raw.get("filename").as_string(), level->info.dir)) {
+            const V3 q{c.pos[0] * s.x, c.pos[1] * s.y, c.pos[2] * s.z};
+            Piece k;
+            k.shape = c.shape, k.scale = {c.scale[0] * s.x, c.scale[1] * s.y, c.scale[2] * s.z};
+            k.at = p + V3{o.rot[0] * q.x + o.rot[1] * q.y + o.rot[2] * q.z, o.rot[3] * q.x + o.rot[4] * q.y + o.rot[5] * q.z, o.rot[6] * q.x + o.rot[7] * q.y + o.rot[8] * q.z};
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j) k.rot[i * 3 + j] = o.rot[i * 3] * c.rot[j] + o.rot[i * 3 + 1] * c.rot[3 + j] + o.rot[i * 3 + 2] * c.rot[6 + j];
+            r.push_back(std::move(k));
+        }
+        return r;
+    }
+
     // ---- the ground ----
     [[nodiscard]] double earth(double x, double y) const { return level->terrain ? level->terrain->sample_world(static_cast<float>(x), static_cast<float>(y)) : flat_z; }
     double flat_z = 0; // of a level without any ground
@@ -144,6 +164,26 @@ struct In {
             for (const auto& o : level->objects)
                 if (o.has_pos && o.cls == "TSStatic")
                     if (const V3 p{o.pos[0], o.pos[1], o.pos[2]}; wanted(p)) need.insert(tile_at(p)), low = (std::min)(low, p.z);
+            for (const auto& o : level->objects) { // (what comes in a prefab, and the roads all along)
+                if (o.deleted) continue;
+                if (o.cls == "Prefab" || o.cls == "PrefabInstance")
+                    for (const auto& c : prefab_of(o)) {
+                        if (wanted(c.at)) need.insert(tile_at(c.at));
+                    }
+                else if (o.cls == "DecalRoad" || o.cls == "MeshRoad") {
+                    const auto n = read_nodes(o.raw.get("nodes"), o.cls == "MeshRoad");
+                    for (std::size_t i = 0; i < n.size(); ++i) {
+                        const V3 a = n[i].p, d = n[(std::min)(i + 1, n.size() - 1)].p - a;
+                        const int k = (std::min)(2000, 1 + static_cast<int>(length(d) / 50));
+                        for (int j = 0; j < k; ++j)
+                            if (const V3 p = a + d * (static_cast<double>(j) / k); wanted(p)) need.insert(tile_at(p));
+                    }
+                }
+            }
+            auto more = need; // (and the trees around, if they fit)
+            for (const auto& f : level->forest)
+                if (const V3 p{f.pos[0], f.pos[1], f.pos[2]}; wanted(p)) more.insert(tile_at(p));
+            if (!need.empty() && more.size() <= 1500) need = std::move(more);
             flat_z = low < 1e8 ? low - 0.5 : 0;
             rep.note(tr_lit("El nivel no tiene terreno: queda uno liso debajo de todo."));
         }
@@ -780,7 +820,7 @@ struct In {
     std::map<std::string, fs::path> scos; // (shape, scale, solid) -> its file
     fs::path object_of(const std::string& path, const V3& scale, bool solid) {
         char key[80];
-        std::snprintf(key, sizeof(key), "|%.3f|%.3f|%.3f|%d", scale.x, scale.y, scale.z, solid);
+        std::snprintf(key, sizeof(key), "|%.4f|%.4f|%.4f|%d", scale.x, scale.y, scale.z, solid);
         const auto [it, now] = scos.try_emplace(path + key);
         if (!now) return it->second;
         const Shape& s = shape_of(path);
@@ -932,7 +972,10 @@ struct In {
             if (opt.radius_m <= 0) rep.lost(tr_lit("Objetos"), shape.substr(shape.find_last_of('/') + 1), tr_lit("Está afuera del terreno."));
             return;
         }
-        for (double* c : {&scale.x, &scale.y, &scale.z}) *c = std::fabs(*c) < 0.001 ? 1 : std::round(*c * 200) / 200;
+        // (sizes that are nearly the same share a model: nothing moves more than 2 cm by it)
+        const Shape& whole = shape_of(shape);
+        const double reach = whole.known ? (std::max)({1.0, length(whole.lo), length(whole.hi)}) : 1, step = (std::max)(0.0001, (std::min)(0.005, 0.04 / reach));
+        for (double* c : {&scale.x, &scale.y, &scale.z}) *c = std::fabs(*c) < 0.001 ? 1 : std::round(*c / step) * step;
         const fs::path f = object_of(shape, scale, solid);
         if (f.empty()) return;
         float yaw = 0, pitch = 0, bank = 0;
@@ -956,13 +999,7 @@ struct In {
                 }
                 put_shape(shape, p, o.rot, s, lower(o.raw.get("collisionType").as_string()) != "none");
             } else if (o.cls == "Prefab" || o.cls == "PrefabInstance") {
-                for (const auto& c : bng::load_prefab(vfs, o.raw.get("filename").as_string(), level->info.dir)) {
-                    const V3 q{c.pos[0] * s.x, c.pos[1] * s.y, c.pos[2] * s.z};
-                    bng::Mat3 m{};
-                    for (std::size_t i = 0; i < 3; ++i)
-                        for (std::size_t j = 0; j < 3; ++j) m[i * 3 + j] = o.rot[i * 3] * c.rot[j] + o.rot[i * 3 + 1] * c.rot[3 + j] + o.rot[i * 3 + 2] * c.rot[6 + j];
-                    put_shape(c.shape, p + V3{o.rot[0] * q.x + o.rot[1] * q.y + o.rot[2] * q.z, o.rot[3] * q.x + o.rot[4] * q.y + o.rot[5] * q.z, o.rot[6] * q.x + o.rot[7] * q.y + o.rot[8] * q.z}, m, {c.scale[0] * s.x, c.scale[1] * s.y, c.scale[2] * s.z}, true);
-                }
+                for (const auto& c : prefab_of(o)) put_shape(c.shape, c.at, c.rot, c.scale, true);
             } else if (static const std::map<std::string, const char*> kNot{{"GroundCover", "Pasto suelto"}, {"ParticleEmitterNode", "Humo y partículas"}, {"SFXEmitter", "Sonidos"}, {"BeamNGTrigger", "Zonas con programa"}, {"BeamNGVehicle", "Vehículos puestos"}};
                        kNot.count(o.cls))
                 rep.lost(tr_lit(kNot.at(o.cls)), o.cls, tr_lit("Todavía no se convierte."));
@@ -1161,7 +1198,11 @@ struct In {
                 continue;
             }
             const Key at = tile_at(p);
-            if (!tiles.count(at) || !wanted(p)) continue;
+            if (!wanted(p)) continue;
+            if (!tiles.count(at)) {
+                rep.lost(tr_lit("Árboles"), t.name, tr_lit("Está afuera del terreno."));
+                continue;
+            }
             const auto& of = k.fir ? fir : leaf;
             const auto& tree = of[static_cast<std::size_t>(f.type) % of.size()];
             const double h = (std::clamp)(k.high * f.scale, 0.3, 60.0);
