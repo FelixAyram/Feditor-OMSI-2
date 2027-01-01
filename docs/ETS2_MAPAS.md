@@ -24,6 +24,13 @@ No pasa: filas de casas (el juego las arma solo), cercos y cables, objetos anima
 disparadores, sonidos, peatones, postes de semáforo (el tránsito los respeta, el poste hay que ponerlo), texturas guardadas con
 GDeflate, y todo lo cifrado o protegido. Los puentes y túneles del juego quedan afuera porque una caja cerraría la calle.
 
+**American Truck Simulator** usa los mismos archivos: sus mapas también pasan a OMSI, eligiendo como `game_dir` la carpeta de ATS.
+Al revés, de OMSI sale sólo un mapa para ETS2: la calle y el pasto elegidos son de ETS2.
+
+**Mods que agregan zonas** al mapa del juego (`europe`, `usa`) y no traen un mapa propio: se convierte sólo lo que agrega el mod
+(`MapInfo::addon`); con `whole_map = true`, también lo del juego. Casi siempre hay que elegir un radio: en OMSI entran hasta
+1.500 tiles.
+
 **Sin la carpeta del juego** faltan los carriles, los cruces y los tamaños de casi todo: hay que elegirla.
 
 ## De OMSI a Euro Truck Simulator 2
@@ -73,7 +80,7 @@ Todo en `omsi::ets2`. Las dos funciones largas van en un hilo propio.
 
 - `list_maps(mods, game_dir, &notas)`: los mapas que hay en esos archivos (`MapInfo`).
 - `run_import(ImportOptions, Progress)`: `omsi_root`, `mods`, `game_dir`, `map`, `folder`, `radius_m` y `center_x/z` (0: todo),
-  `terrain`, `objects`.
+  `terrain`, `objects`, `whole_map`. Un buen centro es `MapInfo::start_x/start_z`.
 - `run_export(ExportOptions, Progress)`: `omsi_root`, `map_dir`, `mods_dir`, `name`, `title`, `author`, `terrain`, `scs`,
   `objects`, `others`, `models_dir`, y la calle y el pasto del juego (`road_look`, `road_variant`, `road_color`, `road_edge`,
   `ground`).
@@ -92,6 +99,12 @@ Con mapas de otros, sólo para estudiar. Ni ellos ni sus modelos están en el re
 - **N-Map / Niedersachsenmap 3.5**, de SNmaper (ETS2, versión 901), bajado de modhoster.com, donde lo publicó su autor: 380 km de
   calles, 1.007 tiles y 1.641 cruces. Sin la carpeta del juego, así que con cruces simples y sin casas.
 - **indy500**, de *autodrome* de Vojta Molda (licencia MIT, GitHub), de una versión vieja (854): 1,2 km de calles, 4 tiles.
+- **Otros 24 mods de mapas** (10 de ETS2 y 14 de ATS) bajados de modhoster.com, de versiones 876 a 907 (2018 a diciembre de
+  2026). Se leyeron enteros todos sus sectores (más de 2.100) y de cada uno se convirtió todo, o un radio de 5 km si no entraba en
+  OMSI. De ETS2: Paris Rebuild, Road to Athens, Trucker Meeting A7, Elbtal, Greece, Asia Dream, Heart of Africa, RusCentry,
+  Beyond, Road into Wilderness. De ATS: Western Canada, Alaska Expansion, CanaMania, Eastern Expansion, Great America, Mid
+  Atlantic, Michigan, Dakotas, North West, Hawaii, Vermont, Ecuador, Rock River, Alaska Ice Road. Todos sin la carpeta del juego.
+- Cifrados o sin la lista de sus archivos: Bulgaria in Focus y Car Training Ground. No se abren y el programa lo dice.
 - **Tettau** (OMSI), bajado de omsiworld.com: 54 km de calles y 91.397 objetos. Volvió de ETS2 con sus 151 tiles y el terreno a
   8 cm de promedio (1 m o más en el 1 % de los puntos, sobre todo cerca de las calles).
 
@@ -209,3 +222,5 @@ La tabla de idiomas está en `src/ui/i18n_lit.cpp`. Faltan ahí:
 - no es un mapa en el formato del juego (los guardados como texto no se leen).
 - Árboles y plantas del juego
 - Árboles
+- El mapa está protegido por su autor: no se abre.
+- No hay ningún mapa en esos archivos, o su autor escondió la lista de lo que traen.

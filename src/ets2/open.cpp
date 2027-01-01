@@ -6,6 +6,7 @@
 #include "ui/i18n.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace omsi::ets2 {
@@ -76,6 +77,8 @@ std::vector<MapInfo> list_maps(const std::vector<fs::path>& mods, const fs::path
         const auto own = map_sectors(f, name, false);
         m.addon = own.addon;
         if (own.addon) m.game = start = false;
+        // (many leave the start where the game's map has it, far from their streets)
+        if (start) start = std::find(own.names.begin(), own.names.end(), sector_name(static_cast<int>(std::floor(m.start_x / kSectorM)), static_cast<int>(std::floor(m.start_z / kSectorM))) + ".base") != own.names.end();
         std::string fullest, bytes;
         for (const auto& s : own.names) {
             int x = 0, z = 0;

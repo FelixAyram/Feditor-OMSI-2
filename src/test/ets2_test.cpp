@@ -876,6 +876,35 @@ int main(int argc, char** argv) {
         for (const auto& n : notes) std::printf("! %s\n", n.c_str());
         return 0;
     }
+    if (v.size() > 1 && v[0] == "sectors") { // every sector of every map in there: how many things, and what was not understood
+        Files f;
+        std::string why;
+        for (std::size_t i = 1; i < v.size(); ++i)
+            if (!f.add(omsi::text_path(v[i]), false, why)) std::printf("! %s: %s\n", v[i].c_str(), why.c_str());
+        int sectors = 0, bad = 0;
+        std::size_t items = 0;
+        for (const auto& d : f.list("map")) {
+            if (!d.dir) continue;
+            for (const auto& e : f.list("map/" + d.name)) {
+                const auto dot = e.name.rfind('.');
+                int x = 0, z = 0;
+                if (dot == std::string::npos || e.name.substr(dot) != ".base" || !sector_of_name(e.name, x, z)) continue;
+                Sector s;
+                for (const char* ext : {".base", ".aux", ".data"}) {
+                    const auto b = f.read("map/" + d.name + "/" + e.name.substr(0, dot) + ext);
+                    if (!b) continue;
+                    if (std::string(ext) == ".data") read_data(s, *b);
+                    else read_items(s, *b, e.name.substr(0, dot) + ext);
+                }
+                ++sectors;
+                items += s.items.size();
+                bad += !s.problems.empty();
+                if (!s.problems.empty() && bad < 6) std::printf("  %s/%s (%u): %s\n", d.name.c_str(), e.name.c_str(), s.version, s.problems[0].c_str());
+            }
+        }
+        std::printf("%d sectors, %zu things, %d not whole\n", sectors, items, bad);
+        return bad ? 1 : 0;
+    }
     if (v.size() > 4 && v[0] == "import") {
         ImportOptions o;
         o.omsi_root = omsi::text_path(v[1]);

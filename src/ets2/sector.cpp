@@ -27,9 +27,9 @@ Node read_node(Reader& r) {
 void skip_plants(Reader& r, int n) { r.skip(static_cast<u64>(n) * 16); } // token, u16, u8, u8, u16, u16
 void skip_spheres(Reader& r) { r.skip(static_cast<u64>(r.count(20)) * 20); }
 
-// Up to some version near 860 a ground material had no turn of its own and no corner could be moved: where the file does not
-// make sense with them, it is read again without.
-thread_local bool g_turn = true;
+// A ground material has a turn of its own since some version between 877 and 884, and the corners can be moved since one near 860:
+// where the file does not make sense with them, it is read again without.
+thread_local bool g_turn = true, g_moved = true;
 
 Grid read_grid(Reader& r) {
     Grid g;
@@ -42,7 +42,7 @@ Grid read_grid(Reader& r) {
     g.cols = r.get<u16>();
     g.quads.resize(r.count(4));
     for (u32& q : g.quads) q = r.get<u32>();
-    if (!g_turn) return g;
+    if (!g_moved) return g;
     for (auto* l : {&g.offsets, &g.normals}) {
         l->resize(r.count(16));
         for (auto& o : *l) {
@@ -156,6 +156,7 @@ void read_body(Item& it, Reader& r, u32 v) {
             s.edge_r = r.get<u64>();
             s.edge_look_r = r.get<u64>();
         }
+        if (v < 884) r.skip(8);
         break;
     case kBuildings:
         it.name = r.get<u64>();
@@ -203,7 +204,7 @@ void read_body(Item& it, Reader& r, u32 v) {
         it.parts = u64s(r);
         one();
         it.scale = r.f3();
-        r.skip(16);
+        r.skip(v > 884 ? 16 : 12);
         break;
     case kCompany:
         r.skip(24);
@@ -261,7 +262,7 @@ void read_body(Item& it, Reader& r, u32 v) {
         break;
     case kSound:
         it.name = r.get<u64>();
-        r.skip(16);
+        r.skip(v < 884 ? 12 : 16);
         one();
         break;
     case kGarage:
@@ -297,6 +298,7 @@ void read_body(Item& it, Reader& r, u32 v) {
         for (V3& p : it.control) p = r.f3();
         it.tess_x = r.get<u16>();
         it.tess_z = r.get<u16>();
+        if (v < 884) r.skip(4);
         one();
         r.skip(37);
         skip_spheres(r);
@@ -344,8 +346,9 @@ void read_body(Item& it, Reader& r, u32 v) {
             c.stretch = r.get<float>();
             c.scale = r.get<float>();
             c.step = r.get<float>();
-            r.skip(40);
+            r.skip(v > 884 ? 40 : 28);
             c.look = r.get<u64>();
+            if (v <= 884) r.skip(8);
             skip_list(r, 4);
             if (sub) r.skip(20);
             return c;
@@ -353,7 +356,7 @@ void read_body(Item& it, Reader& r, u32 v) {
         if (v < 907) {
             const u64 model = r.get<u64>();
             two();
-            r.skip(16);
+            if (v > 884) r.skip(16);
             it.length = r.get<float>();
             it.curves.push_back(curve(false));
             it.curves[0].model = model;
@@ -366,7 +369,7 @@ void read_body(Item& it, Reader& r, u32 v) {
         break;
     }
     case kCameraPath:
-        for (int i = 0; i < 4; ++i) skip_list(r, 8);
+        for (int i = v > 884 ? 0 : 1; i < 4; ++i) skip_list(r, 8);
         skip_list(r, 40);
         r.skip(4);
         break;
@@ -630,22 +633,28 @@ static void read_items_once(Sector& s, const std::string& bytes, const std::stri
 void read_items(Sector& s, const std::string& bytes, const std::string& what) {
     u32 v = 0;
     if (bytes.size() >= 4) std::memcpy(&v, bytes.data(), 4);
-    g_turn = true;
-    if (v < 880) { // (see g_turn)
-        Sector with, without;
-        read_items_once(with, bytes, what);
-        if (!with.problems.empty()) {
-            g_turn = false;
-            read_items_once(without, bytes, what);
-            g_turn = !without.problems.empty();
+    g_turn = g_moved = true;
+    if (v < 884) { // (see g_turn)
+        std::size_t best = ~std::size_t(0);
+        bool turn = v >= 880, moved = v >= 860;
+        for (int k = 0; k < 3 && best; ++k) { // both, only the corners, none
+            g_turn = k == 0;
+            g_moved = k < 2;
+            Sector t;
+            read_items_once(t, bytes, what);
+            if (t.problems.size() < best) best = t.problems.size(), turn = g_turn, moved = g_moved;
         }
+        if (best) turn = v >= 880, moved = v >= 860;
+        g_turn = turn;
+        g_moved = moved;
     }
     read_items_once(s, bytes, what);
-    g_turn = true;
+    g_turn = g_moved = true;
 }
 
 void read_data(Sector& s, const std::string& bytes) {
-    g_turn = s.version >= 860;
+    g_turn = s.version >= 880;
+    g_moved = s.version >= 860;
     std::unordered_map<u64, Item*> by;
     for (Item& it : s.items)
         if (it.type == kRoad || it.type == kPrefab) by[it.uid] = &it;
@@ -675,12 +684,14 @@ void read_data(Sector& s, const std::string& bytes) {
                     }
                 };
                 try {
-                    try {
-                        sides();
-                    } catch (const std::exception&) {
-                        g_turn = !g_turn;
-                        sides();
-                    }
+                    for (int k = 0;; ++k) try { // (see g_turn)
+                            sides();
+                            break;
+                        } catch (const std::exception&) {
+                            if (k == 3) throw;
+                            g_turn = k == 0;
+                            g_moved = k < 2;
+                        }
                     t.has_data = true;
                     *it->second = std::move(t);
                 } catch (const std::exception&) {
