@@ -113,6 +113,8 @@ add_library(omsi_core
     src/ui/sco_texture_window.cpp
     src/ui/assistant_window.cpp
     src/editor/map_assistant.cpp
+    src/editor/own_building.cpp
+    src/editor/vehicle_tune.cpp
     src/editor/assistant_places.cpp
     src/ui/own_object_window.cpp
     src/tt/tt_loader.cpp
@@ -543,6 +545,11 @@ add_executable(mcp_test EXCLUDE_FROM_ALL src/test/mcp_test.cpp)
 add_executable(online_test EXCLUDE_FROM_ALL src/test/online_test.cpp)
 target_link_libraries(online_test PRIVATE omsi_core)
 target_link_libraries(mcp_test PRIVATE omsi_core)
+# Houses from their measures, and a vehicle's numbers in a copy of one's own (both also build on Linux)
+add_executable(own_building_test EXCLUDE_FROM_ALL src/test/own_building_test.cpp)
+target_link_libraries(own_building_test PRIVATE omsi_core)
+add_executable(vehicle_tune_test EXCLUDE_FROM_ALL src/test/vehicle_tune_test.cpp)
+target_link_libraries(vehicle_tune_test PRIVATE omsi_core)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
