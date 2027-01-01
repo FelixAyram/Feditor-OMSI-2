@@ -504,4 +504,22 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/coop.html"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/cooperativo.html"/>
   </url>
+  <url>
+    <loc>https://felixayram.github.io/Feditor-OMSI-2/feditor-vs-neditor.html</loc>
+    <lastmod>2027-01-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/feditor-vs-neditor.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html"/>
+  </url>
+  <url>
+    <loc>https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html</loc>
+    <lastmod>2027-01-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+    <xhtml:link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/feditor-vs-neditor.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html"/>
+  </url>
 </urlset>
