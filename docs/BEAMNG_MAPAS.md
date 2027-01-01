@@ -14,6 +14,11 @@ objetos sueltos: ninguno se corrió más de 2 cm. No están en el repositorio.
 | German Autobahn (sin terreno) | <https://www.beamng.com/resources/german-autobahn.23023/> | 267 tiles, 3930 splines, 219760 árboles |
 | River Highway (8 x 8 km) | <https://www.beamng.com/resources/river-highway.18662/> | 784 tiles, 35645 splines, 8958 objetos, 230049 árboles, en unos 50 s |
 
+Un mapa real de OMSI pasó a BeamNG: Region Grundorf V4, de Erilambus, SGTVP, TobiB. y cedric p.
+(<https://www.modhoster.com/mods/region-grundorf>): 198 tiles, 6211 splines, 7604 objetos, 52606 árboles, 833 caminos de tránsito y 47
+puntos de aparición. Se probó sin OMSI instalado, así que faltaron las calles y objetos que vienen con el juego. Todas las
+texturas que nombra el `.zip` están adentro.
+
 ## De BeamNG a OMSI
 
 | En BeamNG | En OMSI |
