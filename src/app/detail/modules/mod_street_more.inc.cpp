@@ -869,7 +869,7 @@
         st_say(b);
     };
 
-    // ---- "Calle", at the top of a spline's properties ----
+    // ---- the streets' left panel ----
     // (what a button asks for is done in st_tick: the panel is half drawn here, and holds the street's old values)
     auto st_scope_combo = [&]() {
         namespace i18n = omsi::ui::i18n;
@@ -878,8 +878,14 @@
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::tr_lit("Hasta dónde llegan los cambios de mano, carriles, tipo, forma, puente, Metrobús y farolas. Las flechas verdes muestran qué calles son."));
     };
+    // The left panel of the streets (ui/street_menu): what can be done, by subjects. What a button asks for is done in st_tick.
     ui::set_street_panel([&]() {
         namespace i18n = omsi::ui::i18n;
+        namespace sm = omsi::ui::street_menu;
+        namespace dm = omsi::ui::demo;
+        using D = dm::Id;
+        using G = sm::Page;
+        const auto L = [](const char* s) { return i18n::tr_lit(s); };
         const auto which = row_splines();
         const map::SplineInst* one = nullptr;
         for (const int i : which)
@@ -887,115 +893,193 @@
                 one = &edit_splines[static_cast<std::size_t>(i)];
                 break;
             }
-        if (!one) return;
-        st.panel_t = glfwGetTime();
-        ImGui::PushID("st_panel");
-        if (ImGui::CollapsingHeader((std::string(i18n::tr_lit("Calle")) + "###calle").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (!one && !which.empty()) return; // (rails, fences: only their values, below)
+        st.panel_t = glfwGetTime(); // (also with no street picked: drawing and adding start from there)
+        sm::Info info;
+        if (one) {
             const auto def = spline::load_sli_shared(one->sli_path);
             int f = 0, g = 0, b = 0;
             for (const auto& p : def->paths)
                 if (p.typ == 0) ++(p.direction == 2 ? b : (p.direction == 1) != static_cast<bool>(one->mirror) ? g : f);
             const auto c = street::carriageway(*def);
-            ImGui::TextDisabled("%s", one->sli_path.stem().string().c_str());
-            if (which.size() > 1) ImGui::Text(i18n::tr_lit("%d calles elegidas"), static_cast<int>(which.size()));
-            else if (b > 0) ImGui::Text(i18n::tr_lit("Un carril para las dos manos, calzada de %.1f m"), c.r - c.l);
-            else ImGui::Text(i18n::tr_lit("%d carriles de ida, %d de vuelta, calzada de %.1f m"), f, g, c.r - c.l);
-            const float gap = ImGui::GetStyle().ItemSpacing.x, w = ImGui::GetContentRegionAvail().x;
-            int col = 0, cols = 1;
-            const auto row = [&](int n) { col = 0, cols = n; };
-            const auto cell = [&]() {
-                if (col++ % cols != 0) ImGui::SameLine();
-                return ImVec2((w - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols) - 0.5f, 0.f);
-            };
-            const auto act = [&](const char* text, const char* tip, std::function<void()> fn) {
-                if (ImGui::Button(text, cell())) st.act = std::move(fn);
-                if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-            };
-            const auto pick = [&](const char* text, const char* tip, int k) {
-                const bool on = st.pick == k;
-                if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                if (ImGui::Button(text, cell())) st.pick = on ? static_cast<int>(StreetTools::none) : k, st.pts.clear();
-                if (on) ImGui::PopStyleColor();
-                if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-            };
-            ImGui::BeginDisabled(view_only || edit_mode != EditMode::None || st.rise.on);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(i18n::tr_lit("Alcance"));
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            st_scope_combo();
-            ImGui::SeparatorText(i18n::tr_lit("Mano y carriles"));
-            row(3);
-            act(i18n::tr_lit("Mano única"), i18n::tr_lit("Todos los carriles en el sentido de la flecha verde."), [&]() { st_ways(0); });
-            act(i18n::tr_lit("Al revés"), i18n::tr_lit("Todos los carriles contra la flecha verde."), [&]() { st_ways(1); });
-            act(i18n::tr_lit("Doble mano"), nullptr, [&]() { st_ways(2); });
-            row(2);
-            act(i18n::tr_lit("+ carril izquierda"), nullptr, [&]() { st_lane(true, -1); });
-            act(i18n::tr_lit("+ carril derecha"), nullptr, [&]() { st_lane(true, 1); });
-            act(i18n::tr_lit("- carril izquierda"), nullptr, [&]() { st_lane(false, -1); });
-            act(i18n::tr_lit("- carril derecha"), nullptr, [&]() { st_lane(false, 1); });
-            act(i18n::tr_lit("Sumar de a poco, izquierda"), i18n::tr_lit("Un carril más que crece a lo largo de toda esta calle, en el sentido en que está puesta."), [&]() { st_grow(-1); });
-            act(i18n::tr_lit("Sumar de a poco, derecha"), i18n::tr_lit("Un carril más que crece a lo largo de toda esta calle, en el sentido en que está puesta."), [&]() { st_grow(1); });
-            ImGui::SeparatorText(i18n::tr_lit("Tipo de calle"));
-            const auto kind = st_kind();
-            act(i18n::tr_lit("Copiar este tipo"), i18n::tr_lit("Para ponérselo después a otras calles."), [&, sli = one->sli_path]() {
-                st.kind = sli;
-                st_say(omsi::ui::i18n::tr_lit("Tipo copiado: ") + sli.stem().string());
-            });
-            ImGui::BeginDisabled(kind.empty());
-            act(st.kind.empty() ? i18n::tr_lit("Poner el del catálogo") : i18n::tr_lit("Poner el copiado"), kind.empty() ? nullptr : kind.stem().string().c_str(), [&]() {
+            char t[160];
+            if (which.size() > 1) std::snprintf(t, sizeof t, L("%d calles elegidas"), static_cast<int>(which.size()));
+            else if (b > 0) std::snprintf(t, sizeof t, L("Un carril para las dos manos, calzada de %.1f m"), c.r - c.l);
+            else std::snprintf(t, sizeof t, L("Carriles: %d de ida, %d de vuelta · %.1f m de ancho"), f, g, c.r - c.l);
+            info.name = path_utf8(one->sli_path.stem()), info.about = t, info.picked = static_cast<int>(which.size());
+        }
+        info.done = [&]() { st.pick = StreetTools::none, st.pts.clear(); };
+        info.all = [&]() { st.open = true; };
+        info.scope = [&]() {
+            const char* how[3] = {L("Sólo ésta"), L("Hasta el cruce"), L("Toda la calle")};
+            const float w = (ImGui::GetContentRegionAvail().x - 12.f) / 3.f;
+            for (int i = 0; i < 3; ++i) {
+                const bool on = st.scope == i;
+                if (i) ImGui::SameLine(0.f, 6.f);
+                if (on) ImGui::PushStyleColor(ImGuiCol_Button, omsi::ui::theme::rgb(omsi::ui::theme::accent)), ImGui::PushStyleColor(ImGuiCol_Text, omsi::ui::theme::rgb(omsi::ui::theme::crust));
+                if (ImGui::Button(how[i], ImVec2(w, 32.f))) st.scope = i;
+                if (on) ImGui::PopStyleColor(2);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", L("Hasta dónde llegan los cambios de mano, carriles, tipo, forma, puente, Metrobús y farolas. Las flechas verdes muestran qué calles son."));
+            }
+        };
+        std::vector<sm::Item> all;
+        all.reserve(48);
+        // done at once, on the street picked / a tool that waits for its click on the map
+        const auto act = [&](G page, const char* group, D pic, const char* name, const char* text, std::function<void()> fn, bool off = false) {
+            all.push_back({page, group, pic, name, text, [&, fn = std::move(fn)]() { st.act = fn; }, true, false, off, nullptr});
+        };
+        const auto pick = [&](G page, const char* group, D pic, const char* name, const char* text, int k, std::function<void()> more = nullptr, bool off = false) {
+            const bool on = st.pick == k && !(k == StreetTools::walk && st.sym_on);
+            all.push_back({page, group, pic, name, text,
+                           [&, k, on]() {
+                               st.pick = on ? static_cast<int>(StreetTools::none) : k, st.pts.clear();
+                               if (k == StreetTools::walk) st.sym_on = false, st.walk_from = false;
+                           },
+                           false, on, off, std::move(more)});
+        };
+        const auto shape = [&](int kind) {
+            return [&, kind]() { st.draw_kind = kind, st.pts.clear(), st.pick = StreetTools::draw; };
+        };
+        const auto drawing = [&](D pic, const char* name, int kind) {
+            const bool on = st.pick == StreetTools::draw && st.draw_kind == kind;
+            all.push_back({G::Draw, L("Punto por punto"), pic, name,
+                           L("Del tipo del .sli del catálogo, o de la calle elegida. Cerca de la punta de otra calle se engancha a ella, con su altura. Donde cruza otras se hacen los cruces."),
+                           shape(kind), false, on, false, nullptr});
+        };
+        const auto wide = []() { ImGui::SetNextItemWidth(-FLT_MIN); };
+        const auto metres = [&, wide](const char* name, float* v, float lo, float hi, const char* fmt) { // (the name over its slider)
+            ImGui::TextUnformatted(name, ImGui::FindRenderedTextEnd(name));
+            wide();
+            ImGui::PushID(v);
+            ImGui::SliderFloat("##m", v, lo, hi, fmt);
+            ImGui::PopID();
+        };
+        const auto many = [&, wide](const char* name, int* v, int lo, int hi) {
+            ImGui::TextUnformatted(name);
+            wide();
+            ImGui::PushID(v);
+            ImGui::SliderInt("##n", v, lo, hi);
+            ImGui::PopID();
+        };
+
+        // ---- draw ----
+        drawing(D::DrawCurve, L("Seguir una calle, con curva"), 0);
+        drawing(D::DrawStraight, L("Recta"), 1);
+        drawing(D::DrawCorner, L("Con una esquina redondeada"), 2);
+        drawing(D::DrawTwoCorners, L("Con dos esquinas redondeadas"), 3);
+        pick(G::Draw, L("Todo de una vez"), D::Blocks, L("Manzanas"), L("Poner las manzanas, con sus cruces"), StreetTools::blocks, [&, metres, many]() {
+            many(L("A lo ancho"), &st.bx, 1, 8), many(L("A lo largo"), &st.by, 1, 8);
+            metres(L("Ancho de la manzana"), &st.bw, 50.f, 400.f, "%.0f m"), metres(L("Largo de la manzana"), &st.bh, 50.f, 400.f, "%.0f m");
+        });
+        act(G::Draw, L("Todo de una vez"), D::Parallel, L("Paralelas a las elegidas"), L("Hacer las paralelas"), [&]() { st_parallel(); });
+        // ---- crossings ----
+        all.push_back({G::Cross, L("Unir"), D::Full, L("Crear cruce / rotonda"), L("Une calles que terminan en un hueco: arma el asfalto, las veredas, la pintura y los carriles para el tránsito."),
+                       [&]() { st.act = [&]() { junc_set_active(true); }; }, false, false, false, nullptr});
+        pick(G::Cross, L("Unir"), D::Oval, L("Rotonda ovalada"), L("Poner la rotonda; las calles que la tocan entran"), StreetTools::oval, [&, metres]() {
+            metres(L("Medio largo"), &st.oa, 15.f, 80.f, "%.0f m");
+            st.ob = (std::clamp)(st.ob, st.oa * 0.5f, st.oa);
+            metres(L("Medio ancho"), &st.ob, st.oa * 0.5f, st.oa, "%.0f m");
+        });
+        pick(G::Cross, L("Unir"), D::ForkY, L("Bifurcación"), L("Clic en la punta libre de una calle: se abre en dos. Forma y ángulo en \"Más opciones\"."), StreetTools::fork, [&, metres]() {
+            const char* forks[] = {i18n::tr_lit("En Y"), i18n::tr_lit("Sigue derecho y sale una a la derecha"), i18n::tr_lit("Sigue derecho y sale una a la izquierda")};
+            static constexpr D ids[3] = {D::ForkY, D::ForkR, D::ForkL};
+            dm::combo(D::ForkY, "##fork", &st.fork_shape, forks, ids, 3);
+            metres(L("Ángulo"), &st.fork_angle, 10.f, 70.f, "%.0f°");
+        });
+        pick(G::Cross, L("Unir"), D::Level, L("Paso a nivel"), L("Hacer el paso donde una vía corta la calle"), StreetTools::level);
+        pick(G::Cross, L("Cambiar los que hay"), D::MedianThrough, L("Cantero por el cruce"), L("Clic en un cruce: el cantero de la avenida sigue entero. Otro clic lo saca."), StreetTools::median);
+        pick(G::Cross, L("Cambiar los que hay"), D::Zone, L("Rehacer los cruces de una zona"), L("Vuelve a hacer cada cruce con sus mismas opciones y sus calles como están ahora. Sirve también para los del mapa generado."),
+             StreetTools::zone, [&, metres]() { metres(L("Radio de la zona"), &st.zone_r, 20.f, 400.f, "%.0f m"); });
+        act(G::Cross, L("Cambiar los que hay"), D::Again, L("Rehacer sus cruces"), nullptr, [&]() {
+            std::vector<std::array<float, 2>> at;
+            for (const auto& r : st_chains())
+                for (const auto& q : r)
+                    if (const auto* s = st_find(q.first)) st_ends(*s, at);
+            push_undo("redo_crossings");
+            int n = 0;
+            for (const auto& p : at) n += st_redo_at(p[0], p[1], 45.f, true);
+            st_say(n ? std::to_string(n) + i18n::tr_lit(" cruces: se están rehaciendo...") : i18n::tr_lit("Ahí no hay cruces hechos por Feditor."));
+        });
+        // ---- lanes ----
+        act(G::Lanes, L("Sumar un carril"), D::LaneMoreL, L("A la izquierda"), nullptr, [&]() { st_lane(true, -1); });
+        act(G::Lanes, L("Sumar un carril"), D::LaneMoreR, L("A la derecha"), nullptr, [&]() { st_lane(true, 1); });
+        act(G::Lanes, L("Sacar un carril"), D::LaneLessL, L("De la izquierda"), nullptr, [&]() { st_lane(false, -1); });
+        act(G::Lanes, L("Sacar un carril"), D::LaneLessR, L("De la derecha"), nullptr, [&]() { st_lane(false, 1); });
+        act(G::Lanes, L("Hacia dónde van los autos"), D::OneWay, L("Mano única"), L("Todos los carriles en el sentido de la flecha verde."), [&]() { st_ways(0); });
+        act(G::Lanes, L("Hacia dónde van los autos"), D::WayBack, L("Al revés"), L("Todos los carriles contra la flecha verde."), [&]() { st_ways(1); });
+        act(G::Lanes, L("Hacia dónde van los autos"), D::TwoWay, L("Doble mano"), nullptr, [&]() { st_ways(2); });
+        act(G::Lanes, L("Que crezca de a poco"), D::Smooth, L("Sumar de a poco, izquierda"), L("Un carril más que crece a lo largo de toda esta calle, en el sentido en que está puesta."), [&]() { st_grow(-1); });
+        act(G::Lanes, L("Que crezca de a poco"), D::Smooth, L("Sumar de a poco, derecha"), L("Un carril más que crece a lo largo de toda esta calle, en el sentido en que está puesta."), [&]() { st_grow(1); });
+        // ---- things on it ----
+        pick(G::Add, L("Para el colectivo"), D::Stop, L("Parada"), nullptr, StreetTools::stop, [&, wide]() {
+            const char* kinds[] = {i18n::tr_lit("Poste"), i18n::tr_lit("Refugio")};
+            wide(), ImGui::Combo("##stop", &st.stop_kind, kinds, 2);
+            wide(), ImGui::InputTextWithHint("##stop_name", L("Nombre"), st.stop_name, sizeof st.stop_name);
+        });
+        pick(G::Add, L("Para el colectivo"), D::Bay, L("Dársena"), L("Del lado del mouse. La vereda se angosta hasta 1,5 m y lo que falta sale hacia afuera. Los autos no entran."), StreetTools::bay, [&, metres]() {
+            metres(L("Largo para parar"), &st.bay_len, 4.f, 80.f, "%.0f m"), metres(L("Hondo"), &st.bay_deep, 1.5f, 6.f, "%.1f m");
+        });
+        pick(G::Add, L("Para cruzar y frenar"), D::WalkBars, L("Senda de vereda a vereda"), L("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."), StreetTools::walk);
+        pick(G::Add, L("Para cruzar y frenar"), D::Hump, L("Lomo o badén"), nullptr, StreetTools::bump, [&, metres]() {
+            const char* kinds[] = {i18n::tr_lit("Lomo de burro"), i18n::tr_lit("Cruce peatonal elevado"), i18n::tr_lit("Badén")};
+            static constexpr D ids[3] = {D::Hump, D::WalkRaised, D::Ditch};
+            dm::combo(D::Hump, "##bump", &st.bump_kind, kinds, ids, 3);
+            metres(L("Alto"), &st.bump_cm, 3.f, 12.f, "%.0f cm");
+        });
+        pick(G::Add, L("Para doblar y salir"), D::TurnLane, L("Carril de giro"), L("Clic cerca del cruce: un carril más sólo para doblar, con flechas pintadas."), StreetTools::turn,
+             [&, metres]() { metres(L("Largo del carril de giro"), &st.turn_len, 8.f, 150.f, "%.0f m"); });
+        pick(G::Add, L("Para doblar y salir"), D::Drive, L("Entrada de garaje"), nullptr, StreetTools::drive, [&, metres]() { metres(L("Ancho de la entrada"), &st.drive_w, 2.5f, 10.f, "%.1f m"); });
+        pick(G::Add, L("Para doblar y salir"), D::DeadEnd, L("Terminar sin salida"), nullptr, StreetTools::dead, [&]() { dm::check(D::DeadEnd, L("Con círculo para dar la vuelta"), &st.circle); });
+        act(G::Add, L("Al costado"), D::LampRow, L("Farolas y cables"), L("Poner la fila"), [&]() { st_lamps(); });
+        all.push_back({G::Add, L("Al costado"), D::Sign, L("Carteles y marcas"), L("Marcas, carteles, rejas e isletas"), [&]() { st.open = true, st.go = 2; }, false, false, false, nullptr});
+        // ---- shape ----
+        act(G::Shape, L("Emparejar"), D::Straighten, L("Enderezar"), L("Una recta de punta a punta."), [&]() { st_shape(0); });
+        act(G::Shape, L("Emparejar"), D::EvenGrade, L("Pendiente pareja"), L("La misma pendiente de punta a punta."), [&]() { st_shape(1); });
+        act(G::Shape, L("Emparejar"), D::OnGround, L("Apoyar en el terreno"), L("Las puntas de cada tramo a la altura del terreno; las que tocan un cruce u otra calle quedan."), [&]() { st_shape(2); });
+        act(G::Shape, L("Emparejar"), D::Reverse, L("Dar vuelta"), L("El principio pasa a ser el final: la izquierda y la derecha cambian."), [&]() { st_reverse(); });
+        pick(G::Shape, L("Cortar, unir y pegar"), D::CutClick, L("Cortar en dos"), nullptr, StreetTools::split);
+        act(G::Shape, L("Cortar, unir y pegar"), D::Join, L("Unir tramos iguales"), L("Los tramos seguidos del mismo tipo, curva y pendiente quedan en uno."), [&]() { st_join(); });
+        pick(G::Shape, L("Cortar, unir y pegar"), D::StickBeside, L("Pegar al borde de otra"), L("Clic en otra calle: la elegida se le pone al lado, vereda con vereda, con su misma curva y altura."), StreetTools::stick, nullptr, !one);
+        act(G::Shape, L("Elegir más"), D::WholeRoad, L("Elegir la calle entera"), nullptr, [&]() { st_pick_road(); });
+        act(G::Shape, L("Elegir más"), D::PickBeside, L("Sumar las de al lado"), L("Elige también lo que corre paralelo a menos de 28 m (la otra calzada, vías, cordones), para moverlo todo junto."), [&]() { st_pick_beside(); });
+        // ---- kind ----
+        const auto kind = st_kind();
+        act(G::Kind, nullptr, D::CopyKind, L("Copiar este tipo"), L("Para ponérselo después a otras calles."), [&, sli = one ? one->sli_path : std::filesystem::path{}]() {
+            st.kind = sli;
+            st_say(i18n::tr_lit("Tipo copiado: ") + path_utf8(sli.stem()));
+        });
+        act(G::Kind, nullptr, D::PutKind, st.kind.empty() ? L("Poner el del catálogo") : L("Poner el copiado"), nullptr,
+            [&]() {
                 std::vector<std::int32_t> ids;
                 for (const int i : st_scope()) ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
                 st_retype(ids, st_kind());
-            });
-            row(1);
-            pick(i18n::tr_lit("Cambiar con un clic, de cruce a cruce"), i18n::tr_lit("Cada calle que toques toma ese tipo, entera de un cruce al otro, y los cruces se rehacen."), StreetTools::retype);
-            ImGui::EndDisabled();
-            ImGui::SeparatorText(i18n::tr_lit("Agregar con un clic en el mapa"));
-            row(2);
-            pick(i18n::tr_lit("Dársena"), i18n::tr_lit("Lugar para que pare el colectivo, del lado del mouse. Medidas en \"Más opciones\"."), StreetTools::bay);
-            pick(i18n::tr_lit("Carril de giro"), i18n::tr_lit("Clic cerca del cruce: un carril más sólo para doblar, con flechas pintadas."), StreetTools::turn);
-            pick(i18n::tr_lit("Cantero por el cruce"), i18n::tr_lit("Clic en un cruce: el cantero de la avenida sigue entero. Otro clic lo saca."), StreetTools::median);
-            pick(i18n::tr_lit("Parada"), nullptr, StreetTools::stop);
-            pick(i18n::tr_lit("Senda de vereda a vereda"), i18n::tr_lit("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."), StreetTools::walk);
-            pick(i18n::tr_lit("Lomo o badén"), nullptr, StreetTools::bump);
-            pick(i18n::tr_lit("Entrada de garaje"), nullptr, StreetTools::drive);
-            pick(i18n::tr_lit("Terminar sin salida"), nullptr, StreetTools::dead);
-            pick(i18n::tr_lit("Cortar en dos"), nullptr, StreetTools::split);
-            pick(i18n::tr_lit("Bifurcación"), i18n::tr_lit("Clic en la punta libre de una calle: se abre en dos. Forma y ángulo en \"Más opciones\"."), StreetTools::fork);
-            pick(i18n::tr_lit("Pegar al borde de otra"), i18n::tr_lit("Clic en otra calle: la elegida se le pone al lado, vereda con vereda, con su misma curva y altura."), StreetTools::stick);
-            ImGui::Checkbox(i18n::tr_lit("Cruces y calles al costado con un clic"), &lc.click);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i18n::tr_lit("Donde se juntan calles, el clic hace el cruce; en medio de una, abre otra al costado."));
-            ImGui::Checkbox(i18n::tr_lit("Cruce al arrimar una calle a otra"), &lc.join);
-            ImGui::SeparatorText(i18n::tr_lit("Forma"));
-            act(i18n::tr_lit("Enderezar"), i18n::tr_lit("Una recta de punta a punta."), [&]() { st_shape(0); });
-            act(i18n::tr_lit("Pendiente pareja"), i18n::tr_lit("La misma pendiente de punta a punta."), [&]() { st_shape(1); });
-            act(i18n::tr_lit("Apoyar en el terreno"), i18n::tr_lit("Las puntas de cada tramo a la altura del terreno; las que tocan un cruce u otra calle quedan."), [&]() { st_shape(2); });
-            act(i18n::tr_lit("Dar vuelta"), i18n::tr_lit("El principio pasa a ser el final: la izquierda y la derecha cambian."), [&]() { st_reverse(); });
-            act(i18n::tr_lit("Unir tramos iguales"), i18n::tr_lit("Los tramos seguidos del mismo tipo, curva y pendiente quedan en uno."), [&]() { st_join(); });
-            act(i18n::tr_lit("Elegir la calle entera"), nullptr, [&]() { st_pick_road(); });
-            act(i18n::tr_lit("Sumar las de al lado"), i18n::tr_lit("Elige también lo que corre paralelo a menos de 28 m (la otra calzada, vías, cordones), para moverlo todo junto."), [&]() { st_pick_beside(); });
-            act(i18n::tr_lit("Dibujar una calle nueva"), i18n::tr_lit("Clic a clic, del mismo tipo. Cerca de la punta de otra calle se engancha."), [&]() { st.pts.clear(), st.pick = StreetTools::draw; });
-            ImGui::SeparatorText(i18n::tr_lit("Puente y Metrobús"));
-            act(i18n::tr_lit("Subir o bajar..."), i18n::tr_lit("Puentes, trincheras y túneles con sus rampas."), [&]() { st.open = true, st.go = 1, st_rise_begin(); });
-            act(st_base(one->sli_path, kStDeck).empty() ? i18n::tr_lit("Poner tablero") : i18n::tr_lit("Sacar tablero"), i18n::tr_lit("Un puente bajo la calle como está, sin moverla."),
-                [&, on = st_base(one->sli_path, kStDeck).empty()]() { st_deck(on); });
-            act(st_plain_of(one->sli_path).empty() ? i18n::tr_lit("Pasar a Metrobús") : i18n::tr_lit("Sacar el Metrobús"), nullptr, [&, on = st_plain_of(one->sli_path).empty()]() { st_metrobus(on); });
-            act(i18n::tr_lit("Rehacer sus cruces"), nullptr, [&]() {
-                std::vector<std::array<float, 2>> at;
-                for (const auto& r : st_chains())
-                    for (const auto& q : r)
-                        if (const auto* s = st_find(q.first)) st_ends(*s, at);
-                push_undo("redo_crossings");
-                int n = 0;
-                for (const auto& p : at) n += st_redo_at(p[0], p[1], 45.f, true);
-                st_say(n ? std::to_string(n) + omsi::ui::i18n::tr_lit(" cruces: se están rehaciendo...") : omsi::ui::i18n::tr_lit("Ahí no hay cruces hechos por Feditor."));
-            });
-            row(1);
-            act(i18n::tr_lit("Más opciones de calle..."), i18n::tr_lit("La ventana Herramientas de calle, con esta calle ya elegida: medidas, dibujar con curvas, manzanas, rotondas, farolas, paso a nivel, onda verde."),
-                [&]() { st.open = true; });
-            ImGui::EndDisabled();
-            ImGui::Spacing();
+            },
+            kind.empty());
+        pick(G::Kind, nullptr, D::ClickKind, L("Cambiar con un clic, de cruce a cruce"), L("Cada calle que toques toma ese tipo, entera de un cruce al otro, y los cruces se rehacen."), StreetTools::retype, nullptr, kind.empty());
+        // ---- bridge, Metrobus ----
+        act(G::Bridge, nullptr, D::Rise, L("Subir o bajar..."), L("Puentes, trincheras y túneles con sus rampas."), [&]() { st.open = true, st.go = 1, st_rise_begin(); });
+        const bool bare = !one || st_base(one->sli_path, kStDeck).empty(), usual = !one || st_plain_of(one->sli_path).empty();
+        act(G::Bridge, nullptr, D::Deck, bare ? L("Poner tablero") : L("Sacar tablero"), L("Un puente bajo la calle como está, sin moverla."), [&, bare]() { st_deck(bare); });
+        act(G::Bus, nullptr, D::Metrobus, usual ? L("Pasar a Metrobús") : L("Sacar el Metrobús"), L("Los carriles del medio quedan para colectivos, con cordón y SOLO BUS. Si la avenida es angosta se le agrega un carril por lado."),
+            [&, usual]() { st_metrobus(usual); });
+        pick(G::Bus, nullptr, D::Station, L("Poner una estación"), nullptr, StreetTools::station, [&, wide, metres]() {
+            wide(), ImGui::InputTextWithHint("##station", L("Nombre"), st.stop_name, sizeof st.stop_name);
+            metres(L("Largo del andén"), &st.plat_len, 18.f, 80.f, "%.0f m");
+        });
+
+        ImGui::BeginDisabled(view_only || edit_mode != EditMode::None || st.rise.on);
+        sm::draw(st.menu, info, all);
+        if (st.menu.open && (st.menu.page == G::Home || st.menu.page == G::Draw || st.menu.page == G::Cross)) {
+            ImGui::SeparatorText(L("Automático al crear con N"));
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::theme::rgb(ui::theme::muted));
+            ImGui::TextWrapped("%s", L("Con todo apagado, la calle queda tal como la ponés."));
+            ImGui::PopStyleColor();
+            dm::check(D::CrossTouch, L("Cruce al arrimar una calle a otra"), &lc.join);
+            dm::check(D::CrossClick, L("Cruces y calles al costado con un clic"), &lc.click, L("Donde se juntan calles, el clic hace el cruce; en medio de una, abre otra al costado."));
+            dm::check(D::Again, L("Los cruces siguen a sus calles"), &lc.adapt);
+            dm::check(D::Length, L("Mostrar largo, radio y ángulos en el mapa"), &lc.guides);
         }
-        ImGui::PopID();
+        ImGui::EndDisabled();
+        ImGui::Spacing();
     });

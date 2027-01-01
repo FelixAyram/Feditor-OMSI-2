@@ -8,6 +8,7 @@
 // are for: (1) pre-execution logging, (2) optional scripted/test dispatch by name,
 // (3) gradual migration of actions into Execute()/Undo() objects.
 
+#include "omsi/path_utf8.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -89,7 +90,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (log_file_.is_open()) log_file_.close();
         log_path_ = log_file_path;
-        log_file_.open(log_file_path, std::ios::out | std::ios::app);
+        log_file_.open(text_path(log_file_path), std::ios::out | std::ios::app);
         log_unlocked_("--- Command Log Initialized ---");
     }
 

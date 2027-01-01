@@ -1,3 +1,5 @@
+#include "omsi/path_utf8.hpp"
+#include "omsi/utf8_win32.hpp"
 #include "omsi/map_create.hpp"
 
 #include "omsi/logger.hpp"
@@ -92,9 +94,9 @@ bool read_text_file(const fs::path& p, std::string& text, bool& utf16) {
         // ANSI (Windows-1252) names would show as garbage in the UI: turn them into UTF-8
         if (!raw.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw.data(), static_cast<int>(raw.size()),
                                                 nullptr, 0) == 0) {
-            const int wn = MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
+            const int wn = MultiByteToWideChar(omsi::text_page(), 0, raw.data(), static_cast<int>(raw.size()), nullptr, 0);
             std::wstring w(static_cast<std::size_t>(wn), L'\0');
-            MultiByteToWideChar(CP_ACP, 0, raw.data(), static_cast<int>(raw.size()), w.data(), wn);
+            MultiByteToWideChar(omsi::text_page(), 0, raw.data(), static_cast<int>(raw.size()), w.data(), wn);
             const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, nullptr, 0, nullptr, nullptr);
             text.assign(static_cast<std::size_t>(n), '\0');
             WideCharToMultiByte(CP_UTF8, 0, w.data(), wn, text.data(), n, nullptr, nullptr);
@@ -318,7 +320,7 @@ fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions
     for (const auto& l : out) joined += l + "\r\n";
     if (!write_text_file(cfg, joined)) return fail("No se pudo escribir global.cfg");
     (void)ensure_global_cfg_utf16(dest); // the template's tile is UTF-16: OMSI wants global.cfg the same
-    log::info("new map from OMSI template: " + cfg.string() + (opt.world_coordinates ? " [worldcoordinates] " : " ") +
+    log::info("new map from OMSI template: " + omsi::path_utf8(cfg) + (opt.world_coordinates ? " [worldcoordinates] " : " ") +
               tile_name);
     return cfg;
 }

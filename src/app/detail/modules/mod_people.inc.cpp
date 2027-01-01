@@ -14,6 +14,8 @@
         int walking = 70;       // on the pavements round the camera
         int needs = 8;          // % in a wheelchair, with a pram, blind...
         bool questions = true;  // they ask the driver things
+        bool by_town = true;    // more or fewer by the place, the hour and the weather
+        int police = 3;         // on foot near the camera
     } people_opt;
     struct PeoplePose { // a pose of a look, on the card once
         std::size_t chunk = kNoChunk;
@@ -52,7 +54,7 @@
         std::unordered_map<std::uint32_t, PeopleShown> shown;
         std::unordered_map<int, PeopleLook> looks;
         std::unordered_map<std::int64_t, PeoplePose> poses;
-        std::array<std::size_t, 5> props{kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk}; // the first of each kind
+        std::array<std::size_t, 9> props{kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk}; // the first of each kind
         std::size_t skins = 0;   // chunks with a skin of their own, worn or not
         std::uint32_t round = 0;
         OoPeopleStats st{};
@@ -73,6 +75,8 @@
         std::size_t scan_i = 0;
         double scan_next = 0.0;
         std::uint64_t scan_sent = 0;
+        std::uint32_t hand = 0;           // whose wheelchair the player pushes (mod_walk_body): drawn before their hands,
+        std::array<float, 4> hand_at{};   // here (x y z, the way it faces), and not where the last step left it
         bool map_due = false;
         bool ground_due = false; // a stop whose ground is not read yet
         int ground_waits = 0;
@@ -108,6 +112,8 @@
             else if (key == "caminando") people_opt.walking = (std::clamp)(v, 0, 300);
             else if (key == "necesidades") people_opt.needs = (std::clamp)(v, 0, 50);
             else if (key == "preguntas") people_opt.questions = v != 0;
+            else if (key == "segun_lugar") people_opt.by_town = v != 0;
+            else if (key == "policias") people_opt.police = (std::clamp)(v, 0, 20);
             else if (key == "version") current = v >= 2;
         }
         // (a file from before 1.46: its limit left no room for the people at the stops)
@@ -121,6 +127,7 @@
             if (v > 0) people_opt.most = (std::clamp)(v, 1, 600);
         }
         if (const char* e = std::getenv("FEDITOR_PEOPLE_NEEDS"); e && *e) people_opt.needs = (std::clamp)(std::atoi(e), 0, 100); // (test)
+        if (const char* e = std::getenv("FEDITOR_PEOPLE_POLICE"); e && *e) people_opt.police = (std::clamp)(std::atoi(e), 0, 40); // (test)
     }
     auto people_options = [&]() {
         namespace i18n = omsi::ui::i18n;
@@ -163,6 +170,12 @@
             row("##crowdwalk", i18n::tr_lit("Personas caminando por las veredas"), &o.walking, 0, 300,
                 i18n::tr_lit("Alrededor de la cámara, con el tráfico encendido y donde el mapa tiene veredas. Como mucho la mitad del "
                              "máximo."));
+            done |= ImGui::Checkbox(i18n::tr_lit("Más o menos gente según el lugar, la hora y el clima"), &o.by_town);
+            tip(i18n::tr_lit("Los números de arriba valen para una calle común al mediodía. Hay más donde paran muchas líneas y en las horas "
+                             "pico, y menos de noche, en las afueras y con lluvia."));
+            row("##police", i18n::tr_lit("Policías en las veredas"), &o.police, 0, 20,
+                i18n::tr_lit("Caminan, se quedan parados en una esquina y a veces los llaman por radio. Si alguien queda en el suelo, se "
+                             "acercan. Necesitan el tráfico encendido."));
             row("##needs", i18n::tr_lit("Con silla de ruedas, cochecito, bastón… (%)"), &o.needs, 0, 50,
                 i18n::tr_lit("Cuántos van en silla de ruedas, con un cochecito, con un bebé en brazos, son ciegos o necesitan más lugar. "
                              "Tienen prioridad en los asientos."));
@@ -178,7 +191,7 @@
             std::ofstream f(people_file(), std::ios::trunc);
             f << "gente=" << (o.on ? 1 : 0) << "\ntope=" << o.most << "\ndetalle=" << o.skins << "\ncantidad=" << std::lround(o.density) << "\nparadas=" << o.stops
               << "\npor_parada=" << o.each << "\ncaminando=" << o.walking << "\nnecesidades=" << o.needs
-              << "\npreguntas=" << (o.questions ? 1 : 0) << "\nversion=2\n";
+              << "\npreguntas=" << (o.questions ? 1 : 0) << "\nsegun_lugar=" << (o.by_town ? 1 : 0) << "\npolicias=" << o.police << "\nversion=2\n";
         }
     };
     ui::set_options_traffic_section([&]() {
@@ -350,6 +363,10 @@
             oo_people_set_crowd(p.sim, people_opt.stops * 0.01f, static_cast<float>(people_opt.each), people_opt.walking);
             oo_people_set_folk(p.sim, people_opt.needs * 0.01f, people_opt.questions ? 1 : 0);
         }
+        {
+            const auto& wp = omsi::sky::weather_preset(panel.imgui_state().weather_id);
+            oo_people_set_city(p.sim, wp.precip != 0 ? wp.precip_intensity : 0.f, wp.precip == 2 ? 1 : 0, people_opt.police, people_opt.by_town ? 1 : 0);
+        }
         if (p.map_due) {
             p.map_due = false;
             std::vector<OoPeopleStop> stops;
@@ -380,6 +397,7 @@
             if (bus && bus_alighting == 0 && p.st.alighting_mine > 0) log::info("people: somebody in the bus wants to get off");
             bus_riders = bus ? p.st.riding_mine : 0;
             bus_alighting = bus ? p.st.alighting_mine : 0;
+            bus_riders_aboard = p.st.riding_mine;
         }
         if (now - p.log_t > 10.0) {
             p.log_t = now;
@@ -416,6 +434,14 @@
             r.index_start = first;
             r.index_count = count;
             const std::string name = file;
+            if (name.size() == 7 && name[0] == '#') { // (a plain colour: a uniform's)
+                const auto rgb = std::strtoul(name.c_str() + 1, nullptr, 16);
+                r.has_solid = true;
+                r.solid_rgba[0] = static_cast<float>((rgb >> 16) & 255u) / 255.f, r.solid_rgba[1] = static_cast<float>((rgb >> 8) & 255u) / 255.f;
+                r.solid_rgba[2] = static_cast<float>(rgb & 255u) / 255.f, r.solid_rgba[3] = 1.f;
+                l.parts.push_back(std::move(r));
+                continue;
+            }
             r.texture_path = std::filesystem::path(std::u8string(name.begin(), name.end()));
             r.alpha_mode = static_cast<std::uint8_t>((std::clamp)(alpha, 0, 2));
             l.parts.push_back(std::move(r));
@@ -442,7 +468,7 @@
         return ch;
     };
     // What somebody has with them, in their own frame (feet at the origin, y ahead, z up): 1 a wheelchair, 2 a pram,
-    // 3 a baby in the arms, 4 a white cane
+    // 3 a baby in the arms, 4 a white cane, 5 to 8 an open umbrella of one colour or another
     auto people_prop_mesh = [&](int kind) -> std::size_t {
         std::vector<omsi::o3d::Vertex> v;
         std::vector<std::uint32_t> idx;
@@ -542,6 +568,33 @@
             ball({0.04f, 0.25f, 1.24f}, {0.2f, 0.09f, 0.095f}); // in a blanket, the head on the left arm
             colour(0.86f, 0.64f, 0.5f);
             ball({-0.17f, 0.25f, 1.3f}, {0.066f, 0.066f, 0.072f});
+        } else if (kind >= 5) {
+            // (held in the left hand, leaning over the head: eight ribs, the cloth hollow between them)
+            static constexpr float kCloth[4][3] = {{0.05f, 0.05f, 0.07f}, {0.10f, 0.14f, 0.30f}, {0.42f, 0.07f, 0.09f}, {0.16f, 0.28f, 0.20f}};
+            const auto& k = kCloth[(kind - 5) & 3];
+            colour(0.30f, 0.30f, 0.33f);
+            bar({-0.208f, 0.237f, 1.25f}, {-0.135f, 0.15f, 2.09f}, 0.013f);
+            colour(0.09f, 0.07f, 0.06f);
+            bar({-0.208f, 0.237f, 1.25f}, {-0.197f, 0.223f, 1.38f}, 0.026f);
+            colour(k[0], k[1], k[2]);
+            constexpr int kSides = 16, kRings = 4;
+            const auto at = [](int ring, int side) -> std::array<float, 3> {
+                const float t = static_cast<float>(ring) / kRings, a = 6.2831853f * static_cast<float>(side) / kSides;
+                const float r = 0.53f * t * (side % 2 ? 0.94f : 1.f); // (in between two ribs the edge comes in)
+                return {-0.137f + r * std::cos(a), 0.152f + r * std::sin(a), 2.06f - 0.215f * t * t + (side % 2 ? 0.012f * t : 0.f)};
+            };
+            for (int ring = 0; ring < kRings; ++ring)
+                for (int side = 0; side < kSides; ++side) {
+                    const std::array<float, 3> q[4] = {at(ring, side), at(ring + 1, side), at(ring + 1, side + 1), at(ring, side + 1)};
+                    float pt[4][3];
+                    for (int c = 0; c < 4; ++c)
+                        for (int d = 0; d < 3; ++d) pt[c][d] = q[c][d];
+                    XMFLOAT3 n;
+                    const float a = 6.2831853f * (static_cast<float>(side) + 0.5f) / kSides, lean = 0.8f * (static_cast<float>(ring) + 0.5f) / kRings;
+                    XMStoreFloat3(&n, XMVector3Normalize(XMVectorSet(lean * std::cos(a), lean * std::sin(a), 1.f, 0.f)));
+                    const float nn[3] = {n.x, n.y, n.z};
+                    face(pt, nn);
+                }
         } else {
             colour(0.95f, 0.95f, 0.95f);
             bar({0.27f, 0.36f, 0.95f}, {0.08f, 1.1f, 0.12f}, 0.022f);
@@ -582,7 +635,7 @@
             PeopleLook& l = people_look(q.look);
             if (l.bad) continue;
             PeopleShown& w = p.shown[q.id];
-            const int prop = q.prop >= 1 && q.prop <= 4 ? q.prop : 0;
+            const int prop = q.prop == 5 ? 5 + static_cast<int>((q.id * 2654435761u) >> 30) : q.prop >= 1 && q.prop <= 4 ? q.prop : 0;
             if (w.prop != kNoChunk && w.prop_kind != prop) renderer.release_chunk_gpu(w.prop), w.prop = kNoChunk;
             if (prop && w.prop == kNoChunk) {
                 auto& first = p.props[static_cast<std::size_t>(prop)];
@@ -637,7 +690,7 @@
             if (w.pose >= 0) p.poses[people_pose_key(w.look, w.pose)].used = now;
             if (!l.ready) { // shown once every texture is there
                 if (l.asked < 0.0) l.asked = now;
-                if (std::all_of(l.parts.begin(), l.parts.end(), [&](const omsi::gfx::dx12::ProcMeshSubrange& r) { return renderer.texture_file_resident(r.texture_path); })) {
+                if (std::all_of(l.parts.begin(), l.parts.end(), [&](const omsi::gfx::dx12::ProcMeshSubrange& r) { return r.has_solid || renderer.texture_file_resident(r.texture_path); })) {
                     l.ready = true;
                 } else {
                     if (now - l.asked > 20.0 && !renderer.chunk_textures_late({w.chunk})) {
@@ -655,6 +708,10 @@
             }
             XMFLOAT4X4 m{};
             std::memcpy(&m, q.m, sizeof(m));
+            if (p.hand && q.id == p.hand) {
+                const float s = std::sin(p.hand_at[3]), c = std::cos(p.hand_at[3]);
+                m = XMFLOAT4X4(c, -s, 0.f, 0.f, s, c, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, p.hand_at[0], p.hand_at[1], p.hand_at[2], 1.f);
+            }
             if (q.bus != 0 && q.bus != UINT64_MAX) // (a car is drawn between two steps, turning too: they go with it)
                 if (const auto it = ai_traffic_cars.find(q.bus); it != ai_traffic_cars.end() && !it->second.base.empty()) ai_car_carry(it->second, m);
             if (std::memcmp(&m, &w.at, sizeof(m)) != 0) {

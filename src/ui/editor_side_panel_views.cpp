@@ -240,10 +240,20 @@ void EditorSidePanel::swap_spline_list(std::vector<EditorListItem>& items) {
     if (tool_ == EditorTool::Spline) refill_instances();
 }
 void EditorSidePanel::set_catalog_objects(const std::vector<EditorListItem>& items) {
+    // (the one chosen stays the same one, wherever the new list has it: it is what "+ Agregar" places)
+    if (auto& sel = catalog_obj_sel_; sel >= 0 && sel < static_cast<int>(catalog_objects_.size())) {
+        const auto it = std::find_if(items.begin(), items.end(), [p = catalog_objects_[static_cast<std::size_t>(sel)].path](const auto& e) { return e.path == p; });
+        if (it != items.end()) sel = static_cast<int>(it - items.begin());
+    }
     catalog_objects_ = items;
     if (tool_ == EditorTool::Object) refill_catalog();
 }
 void EditorSidePanel::set_catalog_splines(const std::vector<EditorListItem>& items) {
+    // (the one chosen stays the same one, wherever the new list has it: it is what "+ Agregar" places)
+    if (auto& sel = catalog_sli_sel_; sel >= 0 && sel < static_cast<int>(catalog_splines_.size())) {
+        const auto it = std::find_if(items.begin(), items.end(), [p = catalog_splines_[static_cast<std::size_t>(sel)].path](const auto& e) { return e.path == p; });
+        if (it != items.end()) sel = static_cast<int>(it - items.begin());
+    }
     catalog_splines_ = items;
     if (tool_ == EditorTool::Spline) refill_catalog();
 }
@@ -343,6 +353,8 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.spline_set_mode = ui.spline_set_mode;
     imgui_state_.ui_animations = ui.ui_animations;
     imgui_state_.invert_zoom = ui.invert_zoom;
+    imgui_state_.camera_wasd = ui.camera_wasd;
+    imgui_state_.camera_turn = ui.camera_turn;
     imgui_state_.ui_sounds = ui.ui_sounds;
     i18n::set_language(i18n::lang_from_int(ui.language));
     if (s_chk_ends_)
@@ -497,6 +509,8 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.spline_set_mode = imgui_state_.spline_set_mode;
         out.ui_animations = imgui_state_.ui_animations;
         out.invert_zoom = imgui_state_.invert_zoom;
+        out.camera_wasd = imgui_state_.camera_wasd;
+        out.camera_turn = imgui_state_.camera_turn;
         out.ui_sounds = imgui_state_.ui_sounds;
         out.language = static_cast<int>(i18n::language());
         return;

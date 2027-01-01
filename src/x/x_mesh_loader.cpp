@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/x_mesh.hpp"
 
 #include <array>
@@ -646,7 +647,7 @@ std::mutex g_x_mu;
 std::unordered_map<std::string, std::shared_ptr<const XFile>> g_x_cache;
 
 std::string x_key(const std::filesystem::path& p) {
-    auto s = p.lexically_normal().string();
+    auto s = omsi::path_utf8(p.lexically_normal());
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }

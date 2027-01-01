@@ -70,7 +70,7 @@ PackPicture read_tga(const fs::path& p) {
 }
 
 PackPicture read_picture(const fs::path& p) {
-    if (low(p.extension().string()) == ".tga") return read_tga(p);
+    if (low(omsi::path_utf8(p.extension())) == ".tga") return read_tga(p);
     PackPicture o;
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     IWICImagingFactory* f = nullptr;
@@ -99,7 +99,7 @@ PackPicture read_picture(const fs::path& p) {
 // The picture a spline names: in the texture folder beside it, or in the game's.
 fs::path picture_of(const fs::path& sli, const fs::path& root, const std::string& name) {
     std::error_code ec;
-    const fs::path n = fs::path(name).filename();
+    const fs::path n = text_path(name).filename();
     for (const fs::path& d : {sli.parent_path() / "texture", sli.parent_path().parent_path() / "texture", root / "Texture"}) {
         if (fs::is_regular_file(d / n, ec)) return d / n;
         for (const char* x : {".dds", ".bmp", ".tga", ".png", ".jpg"}) {
@@ -223,7 +223,7 @@ struct Laid {
 };
 
 double name_cost(const PackStreet& s, const PackWant& want) {
-    const std::string name = low(s.file.stem().string());
+    const std::string name = low(omsi::path_utf8(s.file.stem()));
     const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* k) { return name.find(k) != std::string::npos; }); };
     double cost = 0.01 * static_cast<double>(name.size());
     for (const char* odd : {"cross", "zebra", "park", "stop", "halt", "tram", "gleis", "zone", "invis", "transition", "start", "end", "dirt", "gravel", "feldweg", "pflaster", "cobble"})
@@ -251,7 +251,7 @@ std::shared_ptr<const SplinePack> SplinePack::read(const fs::path& root, const s
     int seen = 0;
     std::map<fs::path, Walk> walks;
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (low(it->path().extension().string()) != ".sli" || ++seen > 3000) continue;
+        if (low(omsi::path_utf8(it->path().extension())) != ".sli" || ++seen > 3000) continue;
         PackStreet s;
         if (read_street(it->path(), root, s)) p->all_.push_back(std::move(s));
         Walk w;
@@ -315,7 +315,7 @@ PackFit SplinePack::like(const PackWant& want) const {
         auto p = best_for(0, turn, a), q = best_for(turn, n - turn, b);
         if (p.s && q.s && (std::max)(a, b) + 3 < whole) f.parts = {std::move(p), std::move(q)};
     }
-    f.bus = want.bus && f.ok() && std::any_of(f.parts.begin(), f.parts.end(), [](const auto& p) { return low(p.s->file.stem().string()).find("bus") != std::string::npos; });
+    f.bus = want.bus && f.ok() && std::any_of(f.parts.begin(), f.parts.end(), [](const auto& p) { return low(omsi::path_utf8(p.s->file.stem())).find("bus") != std::string::npos; });
     return f;
 }
 
@@ -439,7 +439,7 @@ std::vector<std::string> spline_packs(const fs::path& root) {
         int n = 0, looked = 0;
         std::error_code e2;
         for (auto it = fs::recursive_directory_iterator(d.path(), fs::directory_options::skip_permission_denied, e2); !e2 && it != fs::recursive_directory_iterator() && n < 3 && looked < 4000; it.increment(e2))
-            ++looked, n += low(it->path().extension().string()) == ".sli";
+            ++looked, n += low(omsi::path_utf8(it->path().extension())) == ".sli";
         if (n >= 3) v.push_back(name);
     }
     std::sort(v.begin(), v.end(), [](const std::string& a, const std::string& b) { return low(a) < low(b); });

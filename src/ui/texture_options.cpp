@@ -111,7 +111,7 @@ bool draw_decor(int& decor) {
     return changed;
 }
 
-bool draw_train_source(const std::filesystem::path& root, std::string& train, std::string& tram) {
+bool draw_train_source(const std::filesystem::path& root, std::string& train, std::string& tram, bool& metro, std::string& metro_train) {
     using i18n::tr_lit;
     static std::filesystem::path s_root;
     static std::future<std::vector<routegen::TrainFile>> s_reading;
@@ -142,6 +142,13 @@ bool draw_train_source(const std::filesystem::path& root, std::string& train, st
     };
     pick("##train", tr_lit("Trenes"), train);
     pick("##tram", tr_lit("Tranvías"), tram);
+    changed |= ImGui::Checkbox(tr_lit("Subtes"), &metro);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", tr_lit("Los subtes que figuran en OpenStreetMap: túneles con sus desvíos, estaciones con andenes, gente y escaleras mecánicas, y bocas en la calle donde hay lugar."));
+    if (metro) {
+        ImGui::SameLine();
+        pick("##metro", tr_lit("Trenes del subte"), metro_train);
+    }
     return changed;
 }
 

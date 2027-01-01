@@ -16,6 +16,7 @@
 //
 // Do NOT put std::filesystem::exists on the main thread again.
 
+#include "omsi/path_utf8.hpp"
 #include "omsi/job_system.hpp"
 
 #include <cstdint>
@@ -53,13 +54,13 @@ public:
     // Absent from the map => unknown => optimistically "present".
     static bool missing_in(const Map& map, const std::filesystem::path& p) {
         if (p.empty()) return true;
-        const auto it = map.find(p.lexically_normal().string());
+        const auto it = map.find(omsi::path_utf8(p.lexically_normal()));
         return it != map.end() && it->second != 0;
     }
 
     static bool known_in(const Map& map, const std::filesystem::path& p) {
         if (p.empty()) return true;
-        return map.find(p.lexically_normal().string()) != map.end();
+        return map.find(omsi::path_utf8(p.lexically_normal())) != map.end();
     }
 
     // Main thread. Queues unknown paths; submits at most one background job per call.
@@ -71,7 +72,7 @@ public:
             todo.reserve(paths.size());
             for (auto& p : paths) {
                 if (p.empty()) continue;
-                const std::string key = p.lexically_normal().string();
+                const std::string key = omsi::path_utf8(p.lexically_normal());
                 if (map_->find(key) != map_->end()) continue;
                 if (!pending_.insert(key).second) continue; // already queued or in flight
                 todo.push_back(std::move(p));
@@ -87,7 +88,7 @@ public:
                     std::error_code ec;
                     bool miss = !std::filesystem::exists(p, ec);
                     if (miss && !root.empty()) miss = !std::filesystem::exists(root / p, ec);
-                    results.emplace_back(p.lexically_normal().string(),
+                    results.emplace_back(omsi::path_utf8(p.lexically_normal()),
                                          miss ? static_cast<char>(1) : static_cast<char>(0));
                 }
                 std::lock_guard<std::mutex> lock(mutex_);

@@ -11,6 +11,7 @@ constexpr const char* kRecipe = "feditor_recorrido.txt";
 
 struct Recipe {
     Options opt;
+    bool metro = false; // (it says whether it has one)
     Options whole; // opt and all else it was made with: the lines (none in a map made up to 1.41), the bus, the times
     double lat = 0, lon = 0;
     bool left_hand = false, far_lights = false;
@@ -24,6 +25,8 @@ struct Recipe {
     std::vector<char> made; // by cluster: on one of the map's tiles (its crossing is there, or was left out)
     std::vector<Edge> edges; // their pieces: only id and kind
     std::string text;
+    std::string land; // (Gen::land, land_up; not in older maps)
+    double land_up = std::numeric_limits<double>::quiet_NaN();
 };
 
 void put_cluster(std::ostream& o, const Cluster& c, bool made) {
@@ -109,6 +112,9 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             if (int v = 0; s >> v) r.opt.real_skins = v != 0;
         } else if (k == "calles") {
             s >> r.lib;
+        } else if (k == "pais") {
+            s >> r.land;
+            if (double v = 0; s >> v && v > -1000) r.land_up = v;
         } else if (k == "mapa") { // (from 1.42 on: what the map itself is made of, for its update)
             auto& o = r.whole;
             s >> o.paint >> o.textures >> o.nearby_lines >> o.max_nearby >> o.real_times >> o.headway_min >> o.first_hour >> o.last_hour >> o.max_tiles;
@@ -117,6 +123,8 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             r.opt.own_ground = false; // (maps made before 1.46 stand on the world's: what is added goes on from there)
             if (int v = 0; s >> v) r.opt.side = o.side = (std::clamp)(v, 0, 2);
             if (int v = 0; s >> v) r.opt.own_ground = v != 0;
+            r.opt.world_ground = 0; // (as the map stands: the new tiles must meet it)
+            if (int v = 0; s >> v) r.opt.world_ground = (std::clamp)(v, 0, 1);
         } else if (k == "splines") {
             r.opt.pack = line_rest(line);
         } else if (k == "bus") {
@@ -127,6 +135,11 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         } else if (k == "trenes") {
             const auto v = line_parts(line);
             if (v.size() > 2) r.whole.train = v[1], r.whole.tram = v[2];
+        } else if (k == "subtes") {
+            const auto v = line_parts(line);
+            r.whole.metro = v.size() > 1 && v[1] == "1";
+            if (v.size() > 2) r.whole.metro_train = v[2];
+            r.metro = true;
         } else if (k == "gtfs") {
             r.whole.gtfs_zip = fs::u8path(line_rest(line));
         } else if (k == "gtfs_mas") {
@@ -188,10 +201,11 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         auto w = std::move(r.whole);
         r.whole = r.opt;
         r.whole.edits = std::move(w.edits), r.whole.lines = std::move(w.lines), r.whole.gtfs_zip = std::move(w.gtfs_zip), r.whole.gtfs_more = std::move(w.gtfs_more);
-        r.whole.side = w.side, r.whole.own_ground = r.opt.own_ground;
+        r.whole.side = w.side, r.whole.own_ground = r.opt.own_ground, r.whole.world_ground = r.opt.world_ground;
         r.whole.decor = w.decor, r.whole.paint = w.paint, r.whole.textures = w.textures, r.whole.nearby_lines = w.nearby_lines, r.whole.max_nearby = w.max_nearby, r.whole.real_times = w.real_times;
         r.whole.headway_min = w.headway_min, r.whole.first_hour = w.first_hour, r.whole.last_hour = w.last_hour, r.whole.max_tiles = w.max_tiles;
         r.whole.bus = w.bus, r.whole.ai_map = w.ai_map, r.whole.ai_depot = w.ai_depot, r.whole.train = w.train, r.whole.tram = w.tram;
+        r.whole.metro = r.metro && w.metro, r.whole.metro_train = w.metro_train; // (maps made before had none)
     }
     return origin && !r.lib.empty() && !r.edges.empty();
 }
@@ -322,6 +336,31 @@ void measure_again(Edge& e) { // where its pieces begin, its length, its line
 
 } // namespace
 
+// All it was asked for; world: whose ground it stands on (Options::world_ground).
+static void put_options(std::ostream& o, const Options& opt, int world) {
+    o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
+      << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << ' '
+      << opt.hk_3d_buildings << ' ' << opt.hk_3d_auto_prepare << '\n';
+    o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << ' ' << opt.real_skins << "\n";
+    write_object_list(o, opt.objects);
+    // (all else it was made with: to make it again, map_update.hpp)
+    o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
+      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.side << ' ' << opt.own_ground << ' ' << world << '\n';
+    if (!opt.pack.empty()) o << "splines " << one_line(opt.pack) << '\n';
+    o << "bus " << one_line(opt.bus) << '\n';
+    if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
+    if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
+    o << "subtes \t" << opt.metro << '\t' << one_line(opt.metro_train) << '\n';
+    if (!opt.gtfs_zip.empty()) o << "gtfs " << path_utf8(opt.gtfs_zip) << '\n';
+    for (const auto& z : opt.gtfs_more) o << "gtfs_mas " << path_utf8(z) << '\n';
+    for (const auto& l : opt.lines) {
+        o << "linea \t" << l.osm_id << ' ' << l.stops << ' ' << l.km << ' ' << l.lat << ' ' << l.lon << ' ' << l.around << ' ' << l.part;
+        for (const auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) o << '\t' << one_line(*t);
+        o << '\t' << path_utf8(l.gtfs_zip);
+        if (l.rail) o << '\t' << (l.turned ? 2 : 1) << '\t' << one_line(l.cut_from) << '\t' << one_line(l.cut_to);
+        o << '\n';
+    }
+}
 // What a map needs to be made larger later on.
 bool Gen::write_recipe() const {
     std::ostringstream o;
@@ -333,27 +372,8 @@ bool Gen::write_recipe() const {
     o << "origen " << la << ' ' << lo << "\nmano " << left_hand << ' ' << far_lights << '\n';
     o << "paleta " << pal.asphalt.r << ' ' << pal.asphalt.g << ' ' << pal.asphalt.b << ' ' << pal.sidewalk.r << ' ' << pal.sidewalk.g << ' ' << pal.sidewalk.b << ' ' << pal.yellow_centre << '\n';
     write_tones(o);
-    o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
-      << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << ' '
-      << opt.hk_3d_buildings << ' ' << opt.hk_3d_auto_prepare << '\n';
-    o << "casas " << opt.slim_houses << ' ' << opt.keep_roofs << ' ' << opt.real_skins << "\n";
-    write_object_list(o, opt.objects);
-    // (all else it was made with: to make it again, map_update.hpp)
-    o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
-      << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.side << ' ' << opt.own_ground << '\n';
-    if (!opt.pack.empty()) o << "splines " << one_line(opt.pack) << '\n';
-    o << "bus " << one_line(opt.bus) << '\n';
-    if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
-    if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
-    if (!opt.gtfs_zip.empty()) o << "gtfs " << path_utf8(opt.gtfs_zip) << '\n';
-    for (const auto& z : opt.gtfs_more) o << "gtfs_mas " << path_utf8(z) << '\n';
-    for (const auto& l : opt.lines) {
-        o << "linea \t" << l.osm_id << ' ' << l.stops << ' ' << l.km << ' ' << l.lat << ' ' << l.lon << ' ' << l.around << ' ' << l.part;
-        for (const auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) o << '\t' << one_line(*t);
-        o << '\t' << path_utf8(l.gtfs_zip);
-        if (l.rail) o << '\t' << (l.turned ? 2 : 1) << '\t' << one_line(l.cut_from) << '\t' << one_line(l.cut_to);
-        o << '\n';
-    }
+    if (land.size() == 2) o << "pais " << land << ' ' << (std::isnan(land_up) ? -9999.0 : std::round(land_up)) << '\n';
+    put_options(o, opt, dem ? dem->world() : (std::max)(opt.world_ground, 0));
     o << "calles " << path_utf8(lib_dir.filename()) << '\n';
     for (const auto& r : routes) {
         if (r.nearby) continue;
@@ -837,6 +857,10 @@ void Gen::meet_ground() {
     }
 }
 
+// (route_map_gen_resume.inc.cpp)
+static bool mark_extension(const fs::path& stage, const fs::path& map_dir, const fs::path& sco_dir);
+static std::shared_ptr<void> note_pending(Job& job, const fs::path& root, const char* what, const std::string& folder, const Options* opt, const std::vector<std::pair<std::int32_t, std::int32_t>>& tiles);
+
 bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     const auto t0 = std::chrono::steady_clock::now();
     const auto secs = [&] { return std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s"; };
@@ -849,8 +873,10 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         ~Undo() { f(); }
     } undo{[&] {
         std::error_code ec;
-        if (!stage.empty()) fs::remove_all(stage, ec);
-        if (finished) return;
+        if (finished) {
+            if (!stage.empty()) fs::remove_all(stage, ec);
+            return;
+        }
         for (const auto& p : added) fs::remove(p, ec);
         for (const auto& p : aside) {
             fs::path was = p;
@@ -858,6 +884,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             fs::rename(was, p, ec);
         }
         if (!sco_dir.empty()) fs::remove_all(sco_dir, ec); // (this enlargement's own folder)
+        if (!stage.empty()) fs::remove_all(stage, ec); // (last: cut here, it still says what there is to undo)
         log::info("routegen: enlarging: the map stays as it was");
     }};
     const auto fail = [&](const std::string& e) {
@@ -879,6 +906,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
     hong_kong = pal.style && pal.style->cc == "HK";
     british = hong_kong || (pal.style && pal.style->cc == "GB");
+    // (a map made before it was written down: that of its streets, unless they were asked for British)
+    land = rec.land.size() == 2 ? rec.land : pal.style && pal.style->cc.size() == 2 && opt.paint != 1 ? pal.style->cc : country_near(rec.lat, rec.lon), land_up = rec.land_up;
     apart = rec.apart, mouths = rec.mouths, corner_r = rec.corner_r;
     const auto cfg = map_dir / "global.cfg";
     const auto have = map::load_global_map(cfg);
@@ -908,6 +937,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         fs::remove_all(stage, ec);
         fs::create_directories(stage / "map", ec);
         if (!fs::copy_file(cfg, stage / "map" / "global.cfg", fs::copy_options::overwrite_existing, ec)) return fail(tr_lit("No se pudo crear la carpeta de trabajo"));
+        if (!mark_extension(stage, map_dir, sco_dir)) return fail(tr_lit("No se pudo crear la carpeta de trabajo"));
     }
     // what is there: the tiles beside, their ground, the highest id
     std::map<TileKey, map::MapTileData> beside_it;
@@ -941,7 +971,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     std::vector<TileKey> data = tiles;
     data.insert(data.end(), ctx.begin(), ctx.end());
     std::vector<Box> boxes;
-    dem = std::make_unique<Dem>(cache / "dem", opt.own_ground);
+    dem = std::make_unique<Dem>(cache / "dem", opt.own_ground, opt.world_ground);
     const auto bounds = [&](TileKey k) {
         const V2d o = fr.tile_origin(k.first, k.second);
         Box b;
@@ -972,6 +1002,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         dems = dem->load(job);
         prepare_heights();
     });
+    auto f_leaves = std::async(std::launch::async, [&] { fetch_leaves(boxes, cache); });
     parallel(static_cast<int>(data.size()), 10, job, [&](int i) {
         const auto k = data[static_cast<std::size_t>(i)];
         const Box b = bounds(k);
@@ -989,9 +1020,11 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     });
     const bool streets_ok = f_osm.get();
     f_dem.get();
+    f_leaves.get();
     if (job.cancelled()) return false;
     if (!streets_ok) return fail(err.empty() ? tr_lit("OpenStreetMap no respondió; probá de nuevo en un rato") : err);
     if (dems <= 0) return fail(tr_lit("No se pudieron bajar las alturas; probá de nuevo en un rato")); // (flat beside hills: no)
+    if (opt.world_ground == 1 && dem->world() != 1) return fail(tr_lit("No se pudieron bajar las alturas; probá de nuevo en un rato")); // (on others there would be a step)
     if (got == 0) job.note(tr_lit("Sin fotos satelitales: anchos y colores van por defecto"));
     log::info("routegen: enlarging: data " + secs());
 
@@ -1057,6 +1090,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     make_net();
     adding = true;
     fetch_decor();
+    fetch_things();
     fetch_houses(); // (in the background, while the crossings are arranged)
     library();
     split_crossings(make_net);
@@ -1078,6 +1112,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     for (auto& f : write_bike_road()) added.push_back(std::move(f));
     lay_rails();
     for (auto& f : write_rail_road()) added.push_back(std::move(f));
+    plan_platforms();
     job.edit([&](Snapshot& s) {
         for (const auto& e : net.edges) s.streets += !e.old && !e.pieces.empty();
     });
@@ -1090,7 +1125,9 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     meet_ground();
     press_ground();
     sink_water();
+    press_crossings();
     plan_decor();
+    claim_fuel();
 
     std::vector<std::vector<int>> cl_of(tiles.size());
     std::map<TileKey, std::vector<std::pair<int, int>>> sp_of;
@@ -1142,6 +1179,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         add_wires(t);
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
+        if (opt.bins) add_bins(t);
+        add_steps(t);
         add_pillars(t);
         add_tunnels(t);
         add_decor(t);
@@ -1149,7 +1188,9 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         add_marks(t);
         add_hong_kong(t);
         add_piers(t);
+        add_edges(t);
         if (opt.trees) add_green(t);
+        add_corner_things(t);
         if (job.cancelled()) return;
         send_strays(t);
         note_tile(t);
@@ -1217,34 +1258,41 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         if (map::get_kachel_index_with_coord(*now, k.first, k.second) >= 0) return fail(tr_lit("Ese tile ya está en el mapa"));
         cfg_text += wide_text("\r\n[map]\r\n" + std::to_string(k.first) + "\r\n" + std::to_string(k.second) + "\r\n" + file_of(k) + "\r\n");
     }
+    struct Move {
+        fs::path from, to;
+        bool had = false; // (of a tile taken out of the map)
+    };
+    std::vector<Move> moves;
+    std::string said; // (written before the first one: cut half way, undo_cut_extensions puts the map back as it was)
+    const auto plan = [&](TileKey k, const fs::path& from, const fs::path& to) {
+        moves.push_back({from, to, fs::exists(to, ec)});
+        said += std::to_string(k.first) + ' ' + std::to_string(k.second) + '\t' + (moves.back().had ? '1' : '0') + '\t' + path_utf8(from.lexically_relative(stage)) + '\t' + path_utf8(to.lexically_relative(map_dir)) + '\n';
+    };
     for (const auto& k : tiles)
         for (const char* sx : {"", ".terrain", ".LM.bmp", ".water"}) {
             const auto from = stage / "map" / (file_of(k) + sx), to = map_dir / (file_of(k) + sx);
             if (!fs::exists(from, ec)) continue;
             if (fs::exists(to, ec) && sx[0] == '\0') return fail(tr_lit("Ese tile ya está en el mapa"));
-            if (fs::exists(to, ec)) {
-                fs::path keep = to;
-                keep += L".antes_de_ampliar";
-                if (fs::exists(keep, ec) || !MoveFileExW(to.c_str(), keep.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(to.filename()));
-                aside.push_back(to);
-            }
-            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(to.filename()));
-            added.push_back(to);
+            plan(k, from, to);
         }
     for (const auto& k : tiles) // the ground's masks
         for (std::size_t i = 0; i < layers.size(); ++i) {
+            if (was[i] < 1 || is[i] < 1) continue;
             const auto from = ground_mask(stage / "map" / file_of(k), was[i]), to = ground_mask(map_dir / file_of(k), is[i]);
-            if (was[i] < 1 || is[i] < 1 || !fs::exists(from, ec)) continue;
-            fs::create_directories(to.parent_path(), ec);
-            if (fs::exists(to, ec)) { // (of a tile taken out of the map)
-                fs::path keep = to;
-                keep += L".antes_de_ampliar";
-                if (fs::exists(keep, ec) || !MoveFileExW(to.c_str(), keep.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(to.filename()));
-                aside.push_back(to);
-            }
-            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(to.filename()));
-            added.push_back(to);
+            if (fs::exists(from, ec)) plan(k, from, to);
         }
+    if (!replace_file(stage / "receta_antes.txt", rec.text) || !replace_file(stage / "mudanza.txt", said)) return fail(tr_lit("No se pudo crear la carpeta de trabajo"));
+    for (const auto& m : moves) {
+        fs::create_directories(m.to.parent_path(), ec);
+        if (m.had) {
+            fs::path keep = m.to;
+            keep += L".antes_de_ampliar";
+            if (fs::exists(keep, ec) || !MoveFileExW(m.to.c_str(), keep.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(m.to.filename()));
+            aside.push_back(m.to);
+        }
+        if (!MoveFileExW(m.from.c_str(), m.to.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(m.to.filename()));
+        added.push_back(m.to);
+    }
     if (opt.aerials)
         for (const auto& k : tiles) {
             const auto to = map::tile_aerial_jpg_path(opt.omsi_root, map_dir, map_dir / file_of(k));
@@ -1264,6 +1312,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         return fail(std::string(tr_lit("No se pudo escribir ")) + "global.cfg");
     }
     finished = true;
+    write_rail_rules(true);
     clear_far(opt.omsi_root / "Sceneryobjects" / fs::u8path(rec.lib), tiles); // (what was painted there to be seen from afar)
     if (fit.over) {
         char b[260];
@@ -1327,6 +1376,7 @@ static bool run_extension(Job& job) {
     }
     g_ext_last = req.has_value();
     if (!req) return false;
+    undo_cut_extensions(req->omsi_root);
     Recipe rec;
     if (!read_recipe(req->map_dir / kRecipe, rec)) {
         const auto why = extend_problem(req->map_dir);
@@ -1337,6 +1387,7 @@ static bool run_extension(Job& job) {
         return true;
     }
     rec.opt.omsi_root = req->omsi_root;
+    const auto pending = note_pending(job, req->omsi_root, "ampliar", path_utf8(req->map_dir.filename()), nullptr, req->tiles);
     Gen g(rec.opt, job);
     (void)g.extend(*req, rec);
     return true;

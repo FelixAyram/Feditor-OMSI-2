@@ -1,4 +1,5 @@
 #include "routegen/city_look.hpp"
+#include "routegen/look_rules.hpp"
 
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
@@ -15,7 +16,9 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <set>
 #include <sstream>
+#include <tuple>
 
 namespace omsi::routegen {
 
@@ -23,6 +26,12 @@ namespace fs = std::filesystem;
 using omsi::ui::i18n::tr_lit;
 
 namespace {
+
+struct Anchor { // a place in a country
+    char cc[3];
+    float lat, lon;
+};
+#include "routegen/world_looks.inc.cpp"
 
 // ---- the looks ----
 
@@ -56,6 +65,9 @@ std::vector<CityLook> make_looks() {
         {"spain", tr_lit("España"), "italy", 0.5f, 20.f, 0.f, 0.f, 0.15f, 0.f, 0.2f, 0.2f, 0.7f, 9.f, 2, 4, false},
         {"portugal", tr_lit("Portugal"), "spain", 0.8f, 22.f, 0.f, 0.f, 0.4f, 0.8f, 0.5f, 0.25f, 0.5f, 8.f, 1, 3, false},
     };
+    // air conditioners a window, the tanks on the roofs; what is not here has neither
+    const std::tuple<const char*, float, char> kCool[] = {{"ba", 0.35f, 'r'}, {"ba_palermo", 0.45f, 'c'}, {"ba_colegiales", 0.4f, 'c'}, {"ba_solano", 0.25f, 'r'}, {"ba_flores", 0.4f, 'r'}, {"ba_9dejulio", 0.5f, 'c'},
+                                                           {"brazil", 0.4f, 'c'}, {"mexico", 0.2f, 'r'}, {"usa", 0.12f, 0}, {"france", 0.04f, 0}, {"poland", 0.06f, 0}, {"italy", 0.35f, 0}, {"spain", 0.45f, 0}, {"portugal", 0.25f, 0}};
     std::vector<CityLook> v;
     for (const Row& r : rows) {
         CityLook l;
@@ -63,8 +75,11 @@ std::vector<CityLook> make_looks() {
         l.pitched = r.pitched, l.slope = r.slope, l.mansard = r.mansard, l.bay = r.bay, l.chimneys = r.chimneys, l.setback = r.setback, l.railing = r.railing;
         l.garage = r.garage, l.balcony = r.balcony, l.plot = r.plot, l.storeys_lo = r.lo, l.storeys_hi = r.hi, l.row = r.row;
         l.centre_yellow = r.row || l.id == "usa"; // (the Americas)
+        for (const auto& [id, ac, tank] : kCool)
+            if (l.id == id) l.ac = ac, l.tank = tank;
         v.push_back(std::move(l));
     }
+    add_world(v);
     return v;
 }
 
@@ -90,10 +105,6 @@ constexpr Town kTowns[] = {
 constexpr double kCaba[][2] = {{-34.533, -58.460}, {-34.549, -58.501}, {-34.615, -58.531}, {-34.654, -58.529}, {-34.705, -58.461}, {-34.662, -58.420}, {-34.656, -58.368}, {-34.632, -58.335}, {-34.570, -58.370}};
 
 // A place in each country, some in the big ones: what lies nearest says which country it is, near enough for a look.
-struct Anchor {
-    char cc[3];
-    float lat, lon;
-};
 constexpr Anchor kAnchors[] = {
     {"AR", -34.6f, -58.4f}, {"AR", -31.4f, -64.2f}, {"AR", -32.9f, -68.6f}, {"AR", -26.8f, -65.2f}, {"AR", -24.8f, -65.4f}, {"AR", -27.5f, -58.8f}, {"AR", -27.4f, -55.95f}, {"AR", -38.0f, -57.6f}, {"AR", -38.7f, -62.3f}, {"AR", -38.95f, -68.1f},
     {"AR", -41.1f, -71.0f}, {"AR", -45.9f, -67.5f}, {"AR", -51.6f, -69.2f}, {"AR", -32.9f, -60.7f}, {"UY", -34.85f, -56.1f}, {"UY", -32.3f, -57.0f}, {"PY", -25.3f, -57.5f}, {"PY", -25.5f, -54.8f}, {"CL", -33.45f, -70.7f}, {"CL", -36.8f, -73.0f},
@@ -125,11 +136,11 @@ const char* look_for(const std::string& cc) {
         {"AR", "ba"}, {"UY", "ba"}, {"PY", "ba_solano"}, {"CL", "ba"}, {"BO", "ba_solano"}, {"PE", "ba"}, {"EC", "ba"}, {"CO", "ba"}, {"VE", "ba"}, {"BR", "brazil"},
         {"MX", "mexico"}, {"GT", "mexico"}, {"HN", "mexico"}, {"SV", "mexico"}, {"NI", "mexico"}, {"CR", "mexico"}, {"PA", "mexico"}, {"CU", "mexico"}, {"DO", "mexico"}, {"PR", "mexico"},
         {"US", "usa"}, {"CA", "usa"}, {"GB", "england"}, {"AU", "london"}, {"NZ", "london"}, {"ZA", "london"}, {"IE", "ireland"}, {"FR", "france"}, {"LU", "france"}, {"BE", "netherlands"}, {"NL", "netherlands"},
-        {"DE", "germany"}, {"AT", "germany"}, {"CH", "germany"}, {"LI", "germany"}, {"DK", "germany"}, {"SE", "germany"}, {"NO", "germany"}, {"FI", "germany"}, {"PL", "poland"}, {"CZ", "poland"}, {"SK", "poland"}, {"HU", "poland"}, {"SI", "germany"},
+        {"DE", "germany"}, {"DK", "germany"}, {"SE", "germany"}, {"NO", "germany"}, {"FI", "germany"}, {"PL", "poland"}, {"CZ", "poland"}, {"SK", "poland"}, {"HU", "poland"}, {"SI", "germany"},
         {"HR", "italy"}, {"RS", "poland"}, {"BA", "poland"}, {"ME", "italy"}, {"MK", "poland"}, {"AL", "italy"}, {"RO", "poland"}, {"BG", "poland"}, {"MD", "poland"}, {"UA", "poland"}, {"BY", "poland"}, {"LT", "poland"}, {"LV", "poland"}, {"EE", "poland"}, {"RU", "poland"},
-        {"IT", "italy"}, {"SM", "italy"}, {"MT", "italy"}, {"GR", "italy"}, {"CY", "italy"}, {"TR", "italy"}, {"IL", "spain"}, {"EG", "spain"}, {"MA", "spain"}, {"ES", "spain"}, {"AD", "spain"}, {"PT", "portugal"}};
+        {"IT", "italy"}, {"SM", "italy"}, {"MT", "italy"}, {"GR", "italy"}, {"CY", "italy"}, {"TR", "italy"}, {"IL", "spain"}, {"ES", "spain"}, {"AD", "spain"}, {"PT", "portugal"}};
     const auto it = kBy.find(cc);
-    return it == kBy.end() ? nullptr : it->second;
+    return it == kBy.end() ? world_look(cc) : it->second;
 }
 double km_between(double la, double lo, double la2, double lo2) {
     double d = std::fabs(lo - lo2);
@@ -217,7 +228,19 @@ int look_index(const std::string& id) {
     return -1;
 }
 
-const CityLook& look_of(const std::string& cc, double lat, double lon) {
+std::string country_near(double lat, double lon) {
+    double least = 1e18;
+    const char* cc = "";
+    const auto look = [&](const auto& list) {
+        for (const Anchor& a : list)
+            if (const double d = km_between(lat, lon, a.lat, a.lon); d < least) least = d, cc = a.cc;
+    };
+    look(kAnchors), look(kWorldAnchors);
+    return cc;
+}
+
+const CityLook& look_of(const std::string& cc, double lat, double lon) { return look_of(cc, lat, lon, std::nan("")); }
+const CityLook& look_of(const std::string& cc, double lat, double lon, double up) {
     const auto& all = all_looks();
     const auto by = [&](const char* id) -> const CityLook& {
         const int i = id ? look_index(id) : -1;
@@ -231,17 +254,39 @@ const CityLook& look_of(const std::string& cc, double lat, double lon) {
     if (km_between(lat, lon, -34.6037, -58.3816) < 55 && lon < -57.95) return by(in_caba(lat, lon) ? "ba" : "ba_solano");
     std::string c = cc;
     for (char& ch : c) ch = static_cast<char>(ch >= 'a' && ch <= 'z' ? ch - 32 : ch);
-    if (const char* id = look_for(c)) return by(id);
-    double least = 1e18;
-    for (const Anchor& a : kAnchors)
-        if (const double d = km_between(lat, lon, a.lat, a.lon); d < least) least = d, c = a.cc;
-    return by(look_for(c));
+    c = land_there(look_for(c) ? c : country_near(lat, lon), lat, lon);
+    return by(alpine(c, lat, lon, up) ? "alpine" : look_for(c));
 }
 
 fs::path look_dir(const CityLook& l) {
     const fs::path dir = assets_looks();
     std::error_code ec;
     return dir.empty() || !fs::is_directory(dir / l.id, ec) ? fs::path{} : dir / l.id;
+}
+
+// What a look without pictures borrows: "look:photo,photo;look:..."
+static std::vector<LookFront> lent_to(const CityLook& l) {
+    std::vector<LookFront> out;
+    std::istringstream all(l.loans);
+    for (std::string part; std::getline(all, part, ';');) {
+        const auto colon = part.find(':');
+        const int who = colon == std::string::npos ? -1 : look_index(part.substr(0, colon));
+        const fs::path dir = who < 0 ? fs::path{} : look_dir(all_looks()[static_cast<std::size_t>(who)]);
+        if (dir.empty()) continue;
+        std::vector<int> ids;
+        std::istringstream in(part.substr(colon + 1));
+        for (std::string id; std::getline(in, id, ',');) ids.push_back(std::atoi(id.c_str()));
+        for (LookFront f : read_fronts(dir / "fronts.csv"))
+            if (std::find(ids.begin(), ids.end(), f.photo) != ids.end()) f.from = who, out.push_back(f);
+    }
+    return out;
+}
+
+fs::path pictures_dir(const CityLook& l) {
+    fs::path dir = look_dir(l);
+    if (const auto colon = l.loans.find(':'); dir.empty() && colon != std::string::npos)
+        if (const int who = look_index(l.loans.substr(0, colon)); who >= 0) dir = look_dir(all_looks()[static_cast<std::size_t>(who)]);
+    return dir;
 }
 
 const std::vector<LookFront>& fronts_of(const CityLook& l) {
@@ -251,9 +296,11 @@ const std::vector<LookFront>& fronts_of(const CityLook& l) {
     const auto it = kept.find(l.id);
     if (it != kept.end()) return it->second;
     const fs::path dir = look_dir(l);
-    return kept.emplace(l.id, dir.empty() ? std::vector<LookFront>{} : read_fronts(dir / "fronts.csv")).first->second;
+    return kept.emplace(l.id, dir.empty() ? lent_to(l) : read_fronts(dir / "fronts.csv")).first->second;
 }
 
 std::string look_texture(const CityLook& l, const std::string& stem) { return "asp_" + l.id + "_" + stem + ".dds"; }
 
 } // namespace omsi::routegen
+
+#include "routegen/look_rules.inc.cpp"

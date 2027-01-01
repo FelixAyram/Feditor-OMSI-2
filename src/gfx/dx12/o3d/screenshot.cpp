@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -149,7 +150,7 @@ bool HelloO3dRenderer::save_screenshot_bmp(const std::filesystem::path& path) {
     const bool ok = write_bmp_bgra8(path, static_cast<const std::uint8_t*>(mapped), width_, height_,
                                     footprint.Footprint.RowPitch);
     d.screenshot_readback->Unmap(0, nullptr);
-    if (ok) omsi::log::info("screenshot: " + path.string());
+    if (ok) omsi::log::info("screenshot: " + omsi::path_utf8(path));
     return ok;
 }
 

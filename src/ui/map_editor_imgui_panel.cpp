@@ -31,6 +31,7 @@
 #include "ui/editor_shortcuts.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
+#include "ui/option_demo.hpp"
 #include "ui/theme.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/zone_tool.hpp"
@@ -447,6 +448,7 @@ constexpr float kLayLeftW = 380.f;
 float kLayRightW = 300.f; // inspector width: drag its left edge
 constexpr float kLayStatusH = 30.f;
 static void insp_label(const char* label);
+using Demo = demo::Id; // (the picture of an option, and what it does shown moving with the mouse on it)
 static bool insp_switch(const char* label, bool* v);
 static bool insp_segmented(const char* id, const char* const* labels, int n, int* cur);
 // Primary action (Aceptar / Aplicar): solid accent with dark text, so the main choice of a dialog reads at a glance.
@@ -496,14 +498,16 @@ static bool prop_rows_begin(const char* id, float label_frac = 0.36f) {
     ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }
-static void prop_row(const char* label, const char* tip = nullptr) {
+static void prop_row(const char* label, const char* tip = nullptr, Demo pic = Demo::None) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
+    if (pic != Demo::None) demo::icon(pic);
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
-    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
+    if (pic != Demo::None) demo::hover(pic, label, tip);
+    else if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
     ImGui::TableNextColumn();
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
@@ -940,7 +944,7 @@ const gfx::dx12::CpuRgbaImage* thumb_load_tex(const std::filesystem::path& from_
     if (!resolved) resolved = gfx::dx12::resolve_texture_path_day(sco_path, tex, omsi_root);
     if (!resolved) {
         std::error_code ec;
-        const auto beside = sco_path.parent_path() / std::filesystem::path(tex);
+        const auto beside = sco_path.parent_path() / omsi::text_path(tex);
         if (std::filesystem::is_regular_file(beside, ec)) resolved = beside;
     }
     if (!resolved) return nullptr;
@@ -1801,6 +1805,9 @@ void draw_object_props_single(EditorSidePanel& panel) {
     if (ImGui::Button(i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-1.f, 0.f))) st.relief_win_open = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
+    if (ImGui::Button(i18n::tr_lit("Cambiar la textura"), ImVec2(-1.f, 0.f))) st.sco_texture_open = true, st.sco_texture_tab = 0;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::tr_lit("Tono, suciedad, carteles, otra imagen o su posición, en una copia del objeto. También para hornear varios en una sola textura."));
     prop_group(i18n::tr_lit("Vinculos"), kColLink);
     float parent_f = static_cast<float>(st.parent_id_field);
     float attach_f = static_cast<float>(st.attach_point_field);
@@ -2023,12 +2030,12 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
     }
 
     prop_group(i18n::tr_lit("Geometria"), kColGeom);
-    if (prop_rows_begin("##spl_geom")) {
-        prop_row(i18n::tr_lit("Largo (m)"));
+    if (prop_rows_begin("##spl_geom", 0.44f)) {
+        prop_row(i18n::tr_lit("Largo (m)"), nullptr, Demo::Length);
         dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Largo"), "spline.length", &sp.length, 0.1f, 0.f, 1.e6f, "%.3f", true);
-        prop_row(i18n::tr_lit("Rotacion"));
+        prop_row(i18n::tr_lit("Rotacion"), nullptr, Demo::Turn);
         dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Rotacion"), "spline.rot", &sp.rot, 0.2f, -360.f, 360.f, "%.2f", true);
-        prop_row(i18n::tr_lit("Radio (m)"), "0 = recta");
+        prop_row(i18n::tr_lit("Radio (m)"), i18n::tr_lit("Radio = 0 (recto)"), Demo::Radius);
         const float x_w = ImGui::GetFrameHeight();
         dirty |= spin_float(st, omsi::ui::i18n::tr_lit("Radio"), "spline.radius", &sp.radius, 0.1f, 0.f, 0.f, "%.3f", true, x_w + 6.f);
         ImGui::SameLine(0.f, 6.f);
@@ -2047,7 +2054,7 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
     prop_group(i18n::tr_lit("Pendiente, peralte y skew"), kColSlope);
     if (ImGui::BeginTable("##spl_ends", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings)) {
         const float w = ImGui::GetContentRegionAvail().x;
-        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed, (std::max)(60.f, w * 0.30f));
+        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed, (std::max)(60.f, w * 0.42f));
         ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableNextRow();
@@ -2056,29 +2063,30 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         ImGui::TextDisabled("%s", i18n::tr_lit("Inicio"));
         ImGui::TableNextColumn();
         ImGui::TextDisabled("%s", i18n::tr_lit("Fin"));
-        auto pair = [&](const char* label, const char* tip, const char* k0, float* v0, const char* k1, float* v1, float step) {
+        auto pair = [&](Demo pic, const char* label, const char* tip, const char* k0, float* v0, const char* k1, float* v1, float step) {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
+            demo::icon(pic);
             ImGui::AlignTextToFramePadding();
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
             ImGui::TextUnformatted(label);
             ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
+            demo::hover(pic, label, tip);
             ImGui::TableNextColumn();
             dirty |= spin_float(st, label, k0, v0, step, 0.f, 0.f, "%.3f", true);
             ImGui::TableNextColumn();
             dirty |= spin_float(st, label, k1, v1, step, 0.f, 0.f, "%.3f", true);
         };
-        pair(i18n::tr_lit("Pendiente"), omsi::ui::i18n::tr_lit("Gradiente al inicio / al final (Grad0 / Grad1)"), "spline.start_grad", &sp.start_grad,
+        pair(Demo::Grade, i18n::tr_lit("Pendiente"), omsi::ui::i18n::tr_lit("Gradiente al inicio / al final (Grad0 / Grad1)"), "spline.start_grad", &sp.start_grad,
              "spline.end_grad", &sp.end_grad, 0.05f);
-        pair(i18n::tr_lit("Peralte"), omsi::ui::i18n::tr_lit("Peralte al inicio / al final, en % (Cant0 / Cant1). Inclina solo el ancho que cubren los [heightprofile] de la .sli: sin ellos no cambia nada."), "spline.cant_start", &sp.cant_start,
+        pair(Demo::Cant, i18n::tr_lit("Peralte"), omsi::ui::i18n::tr_lit("Peralte al inicio / al final, en % (Cant0 / Cant1). Inclina solo el ancho que cubren los [heightprofile] de la .sli: sin ellos no cambia nada."), "spline.cant_start", &sp.cant_start,
              "spline.cant_end", &sp.cant_end, 0.1f); // (percent, as OMSI: 0.01 a step moved nothing you could see)
-        pair(i18n::tr_lit("Skew"), omsi::ui::i18n::tr_lit("Skew al inicio / al final (Skew0 / Skew1)"), "spline.skew_start", &sp.skew_start,
+        pair(Demo::Skew, i18n::tr_lit("Skew"), omsi::ui::i18n::tr_lit("Skew al inicio / al final (Skew0 / Skew1)"), "spline.skew_start", &sp.skew_start,
              "spline.skew_end", &sp.skew_end, 0.05f);
         ImGui::EndTable();
     }
-    if (prop_rows_begin("##spl_dh", 0.30f)) {
-        prop_row(i18n::tr_lit("Delta H (m)"), omsi::ui::i18n::tr_lit("Diferencia de altura fija entre inicio y final (spline_h)"));
+    if (prop_rows_begin("##spl_dh", 0.42f)) {
+        prop_row(i18n::tr_lit("Delta H (m)"), omsi::ui::i18n::tr_lit("Diferencia de altura fija entre inicio y final (spline_h)"), Demo::DeltaH);
         if (ImGui::Checkbox("##dh_on", &sp.use_delta_h)) dirty = true;
         ImGui::SameLine(0.f, 6.f);
         ImGui::BeginDisabled(!sp.use_delta_h);
@@ -2088,45 +2096,41 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
     }
 
     prop_group(i18n::tr_lit("Forma"), kColTools);
-    if (insp_switch(i18n::tr_lit("Espejar (mirror)"), &sp.mirror)) dirty = true;
-    if (prop_rows_begin("##spl_tools", 0.30f)) {
-        prop_row(i18n::tr_lit("Grupo"));
-        ImGui::BeginDisabled(spline_group_count < 2);
-        if (ImGui::Button(i18n::tr_lit("Mirror grupal"), ImVec2(-FLT_MIN, 0.f))) {
-            EditorSidePanelState ev{};
-            ev.apply_spline_mirror_only = true;
-            fire(panel, ev);
-        }
-        ImGui::EndDisabled();
-        prop_row(i18n::tr_lit("R max"), omsi::ui::i18n::tr_lit("Radio maximo que usa Completar"));
-        const float bw = 92.f;
-        dirty |= spin_float(st, "R max", "spline.max_radius", &st.spline_max_radius, 1.f, 1.f, 2000.f, "%.1f", true, bw + 6.f);
-        ImGui::SameLine(0.f, 6.f);
-        if (ImGui::Button(i18n::tr_lit("Completar"), ImVec2(-FLT_MIN, 0.f))) {
+    if (demo::check(Demo::Mirror, i18n::tr_lit("Espejar (mirror)"), &sp.mirror)) dirty = true;
+    ImGui::BeginDisabled(spline_group_count < 2);
+    if (demo::button(Demo::GroupMirror, i18n::tr_lit("Mirror grupal"), ImVec2(-FLT_MIN, 0.f))) {
+        EditorSidePanelState ev{};
+        ev.apply_spline_mirror_only = true;
+        fire(panel, ev);
+    }
+    ImGui::EndDisabled();
+    {
+        // an action, and at its right the number it uses
+        const float num = 92.f, act_w = (std::max)(90.f, ImGui::GetContentRegionAvail().x - num - 6.f);
+        if (demo::button(Demo::Complete, i18n::tr_lit("Completar"), ImVec2(act_w, 0.f), i18n::tr_lit("Radio maximo que usa Completar"))) {
             EditorSidePanelState ev{};
             ev.spline_complete = true;
             fire(panel, ev);
         }
-        prop_row(i18n::tr_lit("Cortes"), omsi::ui::i18n::tr_lit("Cantidad de cortes para Dividir"));
-        ImGui::SetNextItemWidth((std::max)(40.f, ImGui::GetContentRegionAvail().x - bw - 6.f));
-        ImGui::InputInt("##cuts", &st.spline_cut_count);
-        if (st.spline_cut_count < 1) st.spline_cut_count = 1;
-        if (st.spline_cut_count > 32) st.spline_cut_count = 32;
         ImGui::SameLine(0.f, 6.f);
-        if (ImGui::Button(i18n::tr_lit("Dividir"), ImVec2(-FLT_MIN, 0.f))) {
+        dirty |= spin_float(st, "R max", "spline.max_radius", &st.spline_max_radius, 1.f, 1.f, 2000.f, "R %.0f m", true);
+        if (demo::button(Demo::Split, i18n::tr_lit("Dividir"), ImVec2(act_w, 0.f), i18n::tr_lit("Cantidad de cortes para Dividir"))) {
             EditorSidePanelState ev{};
             ev.spline_split = true;
             ev.spline_split_cuts = st.spline_cut_count;
             fire(panel, ev);
         }
-        ImGui::EndTable();
+        ImGui::SameLine(0.f, 6.f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::DragInt("##cuts", &st.spline_cut_count, 0.1f, 1, 32, "x %d");
+        st.spline_cut_count = (std::clamp)(st.spline_cut_count, 1, 32);
     }
 
-    if (ImGui::Button(i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-1.f, 0.f))) st.relief_win_open = true;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
+    if (demo::button(Demo::Materials, i18n::tr_lit("Materiales (normal, relieve, PBR)"), ImVec2(-FLT_MIN, 0.f),
+                     i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad.")))
+        st.relief_win_open = true;
     prop_group(i18n::tr_lit("Terreno"), kColTerrain);
-    if (prop_rows_begin("##spl_terr", 0.30f)) {
+    if (prop_rows_begin("##spl_terr", 0.46f)) {
         // Must sit before the dirty→fire gate so combo changes reach edit_splines / .map patch.
         static const char* kAlignTerrain[] = {
             "No",
@@ -2138,13 +2142,12 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         int al = sp.terrain_align;
         if (al < 0) al = 0;
         if (al > 4) al = 4;
-        prop_row(i18n::tr_lit("AlignTerrain"));
+        prop_row(i18n::tr_lit("AlignTerrain"), nullptr, Demo::GroundCut);
         if (ImGui::Combo("##align_terrain", &al, kAlignTerrain, IM_ARRAYSIZE(kAlignTerrain))) {
             sp.terrain_align = al;
             dirty = true;
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("[spline_terrain_align_2] — estampa heightfield + corte del suelo\n"
+        demo::hover(Demo::GroundCut, i18n::tr_lit("AlignTerrain"), omsi::ui::i18n::tr_lit("[spline_terrain_align_2] — estampa heightfield + corte del suelo\n"
                              "Hueco: [terrainholeprofile] o, si falta, trough auto desde [profile]\n"
                              "(OMSI load 0x5adc52 / openOMSI terrain_hole_profiles)"));
         ImGui::EndTable();
@@ -2188,31 +2191,29 @@ void draw_spline_props_single(EditorSidePanel& panel, std::size_t spline_group_c
         // chain neighbours: click = select it and frame the camera on it
         auto& eds = panel.imgui_spline_edit();
         if (ImGui::BeginTable("##spl_chain", 2, tf)) {
-            auto link = [&](const char* label, std::int32_t id, const char* tip) {
+            auto link = [&](Demo pic, const char* label, std::int32_t id, const char* tip) {
                 ImGui::TableNextColumn();
                 char lab[64];
                 if (id != 0) std::snprintf(lab, sizeof(lab), "%s  #%d##%s", label, static_cast<int>(id), label);
                 else std::snprintf(lab, sizeof(lab), "%s  -##%s", label, label);
                 ImGui::BeginDisabled(id == 0);
-                if (ImGui::Button(lab, ImVec2(-FLT_MIN, 0.f))) {
+                if (demo::button(pic, lab, ImVec2(-FLT_MIN, 0.f), id != 0 ? tip : omsi::ui::i18n::tr_lit("Sin spline conectada de ese lado"))) {
                     EditorSidePanelState ev{};
                     ev.select_spline_id = id;
                     fire(panel, ev);
                 }
                 ImGui::EndDisabled();
-                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("%s", id != 0 ? tip : omsi::ui::i18n::tr_lit("Sin spline conectada de ese lado"));
             };
-            link("< Anterior", eds.prev_id, omsi::ui::i18n::tr_lit("Spline anterior de la cadena: click la selecciona y mueve la camara"));
-            link("Siguiente >", eds.next_id, omsi::ui::i18n::tr_lit("Spline siguiente de la cadena: click la selecciona y mueve la camara"));
+            link(Demo::Prev, "< Anterior", eds.prev_id, omsi::ui::i18n::tr_lit("Spline anterior de la cadena: click la selecciona y mueve la camara"));
+            link(Demo::Next, "Siguiente >", eds.next_id, omsi::ui::i18n::tr_lit("Spline siguiente de la cadena: click la selecciona y mueve la camara"));
             ImGui::TableNextColumn();
-            if (ImGui::Button(i18n::tr_lit("Alinear inicio"), ImVec2(-FLT_MIN, 0.f))) {
+            if (demo::button(Demo::AlignStart, i18n::tr_lit("Alinear inicio"), ImVec2(-FLT_MIN, 0.f))) {
                 EditorSidePanelState ev{};
                 ev.spline_align_start = true;
                 fire(panel, ev);
             }
             ImGui::TableNextColumn();
-            if (ImGui::Button(i18n::tr_lit("Alinear final"), ImVec2(-FLT_MIN, 0.f))) {
+            if (demo::button(Demo::AlignEnd, i18n::tr_lit("Alinear final"), ImVec2(-FLT_MIN, 0.f))) {
                 EditorSidePanelState ev{};
                 ev.spline_align_end = true;
                 fire(panel, ev);
@@ -3503,7 +3504,14 @@ void draw_object_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
 }
 
 void draw_spline_props(EditorSidePanel& panel, const MapEditorImGuiArgs& args) {
-    if (g_street_panel && (panel.imgui_spline_edit().valid || args.spline_group_count > 0)) g_street_panel(); // (what a street can do, first)
+    // the values first, as always; what can be done with streets, folded under them
+    struct Below {
+        ~Below() {
+            if (!g_street_panel) return;
+            ImGui::Spacing();
+            g_street_panel(); // (rails or a fence: nothing)
+        }
+    } below;
     if (args.object_group_count + args.spline_group_count > 1) {
         draw_group_spline_block(panel, args);
         ImGui::Spacing();
@@ -3926,39 +3934,32 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
     // Make mesh (it runs over the Spline tool): nothing of splines, only what moving with snap uses
     const bool mesh_on = g_mesh_tab_active && g_mesh_tab_active();
     if (!mesh_on && tool == EditorTool::Spline && insp_header(i18n::tr_lit("Encadenado de splines"), kColLink)) {
-        markers_changed |= insp_switch(i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
+        markers_changed |= demo::check(Demo::Stick, i18n::tr_lit("Pegar cadena"), &st.spline_stick_chain,
+                                    omsi::ui::i18n::tr_lit("Pegar cadena: al mover o editar una spline, las conectadas (anterior y siguiente)\n"
                               "se ajustan solas para que la union siga continua.\n"
                               "Usalo al editar tramos de carretera/via ya conectados."));
-        markers_changed |= insp_switch(i18n::tr_lit("Rellenar cadena"), &st.spline_fill_chain);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Rellenar cadena: al mover un extremo, crea tramos temporales que rellenan el hueco\n"
+        markers_changed |= demo::check(Demo::Fill, i18n::tr_lit("Rellenar cadena"), &st.spline_fill_chain,
+                                    omsi::ui::i18n::tr_lit("Rellenar cadena: al mover un extremo, crea tramos temporales que rellenan el hueco\n"
                               "hasta el vecino en vez de dejar la union rota.\n"
                               "Usalo al arrastrar un nodo lejos de su posicion original."));
     }
     if (!mesh_on && tool == EditorTool::Spline && insp_header(i18n::tr_lit("Alinear spline a la de abajo"), kColGeom)) {
-        spawn_changed |= insp_switch(i18n::tr_lit("Alinear a la spline de abajo"), &st.conform_enabled);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::tr_lit("Al mover una spline con G sobre otra (o manteniendo Alt mientras la mueves),\n"
+        spawn_changed |= demo::check(Demo::Conform, i18n::tr_lit("Alinear a la spline de abajo"), &st.conform_enabled,
+                                    i18n::tr_lit("Al mover una spline con G sobre otra (o manteniendo Alt mientras la mueves),\n"
                               "se adapta sola a la de abajo: altura, gradientes, delta H, peralte, radio y\n"
                               "rotacion, teniendo en cuenta su desplazamiento lateral (radio +/- offset).\n"
                               "Si una sola spline no alcanza, al soltar se subdivide en un conjunto."));
         if (st.conform_enabled) {
             ImGui::Indent(14.f);
-            spawn_changed |= insp_switch(i18n::tr_lit("Alinear al mismo inicio"), &st.conform_same_start);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Empieza donde empieza la spline de abajo: solo se mueve el eje X (lateral)."));
-            spawn_changed |= insp_switch(i18n::tr_lit("Alinear hasta el final"), &st.conform_to_end);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("El largo llega hasta el final de la spline de abajo."));
-            spawn_changed |= insp_switch(i18n::tr_lit("Alinear rotacion"), &st.conform_rotation);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Misma rotacion y radio que la de abajo. Desactivalo para rotarla libremente\n"
+            spawn_changed |= demo::check(Demo::SameStart, i18n::tr_lit("Alinear al mismo inicio"), &st.conform_same_start,
+                                    i18n::tr_lit("Empieza donde empieza la spline de abajo: solo se mueve el eje X (lateral)."));
+            spawn_changed |= demo::check(Demo::ToEnd, i18n::tr_lit("Alinear hasta el final"), &st.conform_to_end,
+                                    i18n::tr_lit("El largo llega hasta el final de la spline de abajo."));
+            spawn_changed |= demo::check(Demo::SameTurn, i18n::tr_lit("Alinear rotacion"), &st.conform_rotation,
+                                    i18n::tr_lit("Misma rotacion y radio que la de abajo. Desactivalo para rotarla libremente\n"
                                   "(p. ej. un desvio de lineas): las alturas igual se adaptan."));
-            spawn_changed |= insp_switch(i18n::tr_lit("Alinear radio"), &st.conform_radius);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Toma el radio de la spline de abajo (en su desplazamiento lateral), tambien con\n"
+            spawn_changed |= demo::check(Demo::SameRadius, i18n::tr_lit("Alinear radio"), &st.conform_radius,
+                                    i18n::tr_lit("Toma el radio de la spline de abajo (en su desplazamiento lateral), tambien con\n"
                                   "la rotacion libre y al ajustar con RR: arrastra el final y el radio y la rotacion\n"
                                   "siguen a la calle de abajo. Sigue a otras splines aunque no esten encadenadas."));
             ImGui::TextUnformatted(i18n::tr_lit("Separacion (cm)"));
@@ -3972,45 +3973,55 @@ void draw_spawn_float(EditorSidePanel& panel, const ImGuiViewport* vp, const Map
             ImGui::PopStyleColor();
         }
         ImGui::Spacing();
-        if (ImGui::Button(i18n::tr_lit("Adaptar a la superficie de abajo"), ImVec2(-FLT_MIN, 0.f))) {
+        if (demo::button(Demo::Adapt, i18n::tr_lit("Adaptar a la superficie de abajo"), ImVec2(-FLT_MIN, 0.f),
+                         i18n::tr_lit("La spline seleccionada (o el grupo) se apoya entera sobre lo que tenga debajo:\n"
+                              "terreno, objetos 3D y otras splines. Ajusta altura, gradientes, delta H y peralte\n"
+                              "de una sola vez, sin ondas. Si esta encadenada, el inicio no se mueve."))) {
             EditorSidePanelState ev{};
             ev.adapt_spline_surface = true;
             fire(panel, ev);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::tr_lit("La spline seleccionada (o el grupo) se apoya entera sobre lo que tenga debajo:\n"
-                              "terreno, objetos 3D y otras splines. Ajusta altura, gradientes, delta H y peralte\n"
-                              "de una sola vez, sin ondas. Si esta encadenada, el inicio no se mueve."));
+    }
+    if (!mesh_on && tool == EditorTool::Spline && insp_header(i18n::tr_lit("Bake SLI → .sco"), kColLink)) {
+        const bool one = args.spline_group_count > 0 || panel.imgui_spline_edit().valid;
+        const auto ask = [&](bool EditorSidePanelState::*what) {
+            EditorSidePanelState ev{};
+            ev.*what = true;
+            fire(panel, ev);
+        };
+        if (one) ImGui::TextDisabled(i18n::tr_lit("Splines elegidas: %d"), (std::max)(1, static_cast<int>(args.spline_group_count)));
+        else ImGui::TextWrapped("%s", i18n::tr_lit("Elegí una spline para hacer el bake. Con Ctrl+clic sumás más."));
+        ImGui::BeginDisabled(!one);
+        if (ImGui::Button((std::string(i18n::tr_lit("Hacer el bake")) + "##sli_bake").c_str(), ImVec2(-FLT_MIN, 0.f))) ask(&EditorSidePanelState::sli_bake_run);
+        ImGui::EndDisabled();
+        if (args.sli_bake_ready) {
+            if (ImGui::Button((std::string(i18n::tr_lit("Reemplazar por .sco")) + "##sli_bake_put").c_str(), ImVec2(-FLT_MIN, 0.f))) ask(&EditorSidePanelState::sli_bake_replace);
+            if (!args.sli_bake_label.empty()) ImGui::TextDisabled("%s", args.sli_bake_label.c_str());
+        }
     }
     if (insp_header(i18n::tr_lit("Colocacion"), kColGeom)) {
         if (!mesh_on) {
         // A .sco has no start / end: only its height follows the 3D below.
-        spawn_changed |= insp_switch(tool == EditorTool::Object ? i18n::tr_lit("Alinear altura al 3D")
-                                                                : i18n::tr_lit("Apoyar inicio sobre 3D"),
-                                     &st.spawn_on_meshes);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(omsi::ui::i18n::tr_lit("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
+        spawn_changed |= demo::check(Demo::StartOn3D, tool == EditorTool::Object ? i18n::tr_lit("Alinear altura al 3D") : i18n::tr_lit("Apoyar inicio sobre 3D"), &st.spawn_on_meshes,
+                                    omsi::ui::i18n::tr_lit("Spawn mesh: al colocar (N) el objeto/spline se apoya sobre otras mallas\n"
                               "(edificios, puentes) y no solo sobre el terreno.\n"
                               "Desactivalo para colocar siempre a la altura del terreno."));
-        if (tool != EditorTool::Object &&
-            (spawn_changed |= insp_switch(i18n::tr_lit("Apoyar final sobre 3D"), &st.spawn_end_on_mesh), true) &&
-            ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::tr_lit("Al colocar o editar una spline, su nodo FINAL baja / sube solo a la altura\n"
+        if (tool != EditorTool::Object)
+            spawn_changed |= demo::check(Demo::EndOn3D, i18n::tr_lit("Apoyar final sobre 3D"), &st.spawn_end_on_mesh,
+                                         i18n::tr_lit("Al colocar o editar una spline, su nodo FINAL baja / sube solo a la altura\n"
                               "de lo que haya debajo (terreno, objetos 3D u otras splines) con delta H.\n"
                               "El inicio queda donde esta."));
         if (tool != EditorTool::Object && st.spawn_end_on_mesh) {
             ImGui::Indent(14.f);
-            spawn_changed |= insp_switch(i18n::tr_lit("Alinear gradientes"), &st.end_align_grad);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Ademas del final, ajusta gradientes y delta H para que ninguna parte de la\n"
+            spawn_changed |= demo::check(Demo::AlignGrad, i18n::tr_lit("Alinear gradientes"), &st.end_align_grad,
+                                    i18n::tr_lit("Ademas del final, ajusta gradientes y delta H para que ninguna parte de la\n"
                                   "spline atraviese lo que tiene debajo, con el cuerpo lo mas pegado posible\n"
                                   "a esa superficie. Se calcula al soltar, sin congelar."));
             ImGui::Unindent(14.f);
         }
         }
-        insp_switch(i18n::tr_lit("Snap con Ctrl+Alt"), &st.grab_snap);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::tr_lit("Mientras movés (G) o arrastrás una flecha X/Y/Z, mantené Ctrl+Alt:\n"
+        demo::check(Demo::Snap, i18n::tr_lit("Snap con Ctrl+Alt"), &st.grab_snap,
+                                    i18n::tr_lit("Mientras movés (G) o arrastrás una flecha X/Y/Z, mantené Ctrl+Alt:\n"
                               "se marca el vertice, la arista o la cara 3D mas cercana al mouse\n"
                               "y el objeto / spline se pega ahi (respeta el eje elegido)."));
         if (st.grab_snap) {
@@ -4404,13 +4415,13 @@ void draw_tool_content(EditorSidePanel& panel, const EditorTool tool, const Edit
         if (panel.imgui_spline_edit().valid && panel.imgui_spline_edit().set_count > 1) {
             // "Conjunto de spline": only for splines that are part of a set (made by "alinear a la de abajo")
             auto& st = panel.imgui_state();
-            if (insp_switch(i18n::tr_lit("Conjunto de spline"), &st.spline_set_mode)) {
+            if (demo::check(Demo::Set, i18n::tr_lit("Conjunto de spline"), &st.spline_set_mode,
+                            i18n::tr_lit("Mantiene subdivisiones de splines: varias splines, pero usted solo vera una unica spline para facilitar la edicion."))) {
                 EditorSidePanelState ev{};
                 ev.save_ui_settings = true;
                 fire(panel, ev);
             }
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::disabled));
-            ImGui::TextWrapped("%s", i18n::tr_lit("Mantiene subdivisiones de splines: varias splines, pero usted solo vera una unica spline para facilitar la edicion."));
             ImGui::Text(i18n::tr_lit("Partes: %d"), panel.imgui_spline_edit().set_count);
             ImGui::PopStyleColor();
         }
@@ -4548,7 +4559,7 @@ void draw_shortcuts_editor(const MapEditorImGuiArgs& args) {
     ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
     ImGui::SeparatorText(i18n::tr_lit("Fijos (no se reasignan)"));
     ImGui::TextWrapped("%s", i18n::tr_lit("Shift/Ctrl + clic en 3D o lista: sumar / quitar del grupo.  Ctrl + clic en un valor: escribir.  "
-                                          "Ctrl+Z deshacer, Ctrl+Y rehacer.  Ctrl+Alt+Z camara atras.  Shift+D clonar recuadro, "
+                                          "Ctrl+Z deshacer, Ctrl+Y / Ctrl+Shift+Z rehacer.  Ctrl+Alt+Z camara atras.  Shift+D clonar recuadro, "
                                           "Shift+S seleccionar recuadro."));
     ImGui::PopStyleColor();
     ImGui::End();
@@ -4611,7 +4622,7 @@ void bus_whole_start(const std::vector<omsi::bus_catalog::BusEntry>* cat) {
                 rear[i] = l.has_front;
                 named[i] = l.named;
                 if (l.behind.empty()) continue;
-                const auto it = index.find(key(files[i].parent_path() / std::filesystem::path(l.behind)));
+                const auto it = index.find(key(files[i].parent_path() / omsi::text_path(l.behind)));
                 if (it == index.end() || it->second == static_cast<int>(i)) continue;
                 int& to = lead[static_cast<std::size_t>(it->second)];
                 if (to < 0) to = static_cast<int>(i);
@@ -4760,7 +4771,11 @@ void set_bus_preview_provider(BusPreviewFn fn) {
     std::lock_guard<std::mutex> lk(g_bus_prev_mu);
     g_bus_prev_fn = std::move(fn);
 }
+namespace {
+void vehicle_photos_stop(); // (vehicle_photo.inc.cpp)
+}
 void set_preview3d_slot(std::function<ID3D12Device*(std::uint64_t&, std::uint64_t&)> fn) {
+    vehicle_photos_stop();
     // (another map is another run of the editor: its device, its ImGui context - that may well be at the same address - and
     // its table of textures are new. And at the program's end no viewer may still be reading files.)
     for (auto* p : {&g_p3d_win, &g_p3d_side, &g_p3d_browser, &g_p3d_bus}) {
@@ -5617,8 +5632,8 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                     if (ImGui::BeginDragDropTarget()) {
                         if (auto* pl = ImGui::AcceptDragDropPayload("SCO_PATH")) {
                             const char* path = (const char*)pl->Data;
-                            if (path && *path && std::filesystem::path(path).extension() == ".sco")
-                                st.spray_categories[(size_t)ci].items.push_back({std::filesystem::path(path), omsi::path_utf8(std::filesystem::path(path).filename()), true, 1});
+                            if (path && *path && omsi::text_path(path).extension() == ".sco")
+                                st.spray_categories[(size_t)ci].items.push_back({omsi::text_path(path), omsi::path_utf8(omsi::text_path(path).filename()), true, 1});
                             save_editor_docks(st);
                         }
                         ImGui::EndDragDropTarget();
@@ -5681,7 +5696,7 @@ void draw_fav_preset_docks(EditorSidePanel& panel, const ImGuiViewport* vp, cons
                 if (ImGui::BeginDragDropTarget()) {
                     if (auto* pl = ImGui::AcceptDragDropPayload("SCO_PATH")) {
                         const char* path = (const char*)pl->Data;
-                        if (path && *path) { auto pp = std::filesystem::path(path); if (pp.extension() == ".sco") cat.items.push_back({pp, omsi::path_utf8(pp.filename()), true, 1}); save_editor_docks(st); }
+                        if (path && *path) { auto pp = omsi::text_path(path); if (pp.extension() == ".sco") cat.items.push_back({pp, omsi::path_utf8(pp.filename()), true, 1}); save_editor_docks(st); }
                     }
                     if (auto* pl = ImGui::AcceptDragDropPayload("SPRAY_MOVE")) {
                         struct P { int cat; int item; };
@@ -6004,6 +6019,15 @@ void draw_object_3d(const std::filesystem::path& sco, const std::filesystem::pat
     preview3d_canvas(s_pane, omsi_root, ImVec2(w, h));
 }
 
+void draw_memory_picture(int place, const std::uint32_t* px, int w, int h, float x0, float y0, float x1, float y1) {
+    static Preview3DPane* s_pane[4]{}; // (kept as the other viewers are)
+    auto*& P = s_pane[place & 3];
+    if (!P) P = new Preview3DPane{};
+    const bool fresh = px && w > 0 && h > 0 && w <= Preview3DRenderer::kMaxW && h <= Preview3DRenderer::kMaxH;
+    if (fresh) P->px.assign(px, px + static_cast<std::size_t>(w) * static_cast<std::size_t>(h)), P->pw = w, P->ph = h;
+    preview3d_image(*P, fresh, ImGui::GetWindowDrawList(), ImVec2(x0, y0), ImVec2(x1, y1));
+}
+
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn) {
     g_thumb_tex_provider = std::move(fn);
 }
@@ -6308,6 +6332,8 @@ TexturePreview texture_preview(const std::filesystem::path& tex, int max_px) {
     return out;
 }
 
+#include "detail/vehicle_photo.inc.cpp"
+
 void set_catalog_thumb_srv_evictor(std::function<void(const std::filesystem::path&)> fn) {
     g_thumb_srv_evict = std::move(fn);
 }
@@ -6539,6 +6565,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 if (ImGui::MenuItem(i18n::tr_lit("Materiales (normal, relieve, PBR)"), nullptr, hst.relief_win_open)) hst.relief_win_open = !hst.relief_win_open;
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Genera el normal map desde las texturas del .sco o .sli elegido, así tienen profundidad."));
+                if (ImGui::MenuItem(i18n::tr_lit("Cambiar la textura"))) hst.sco_texture_open = true, hst.sco_texture_tab = 0;
+                if (ImGui::MenuItem(i18n::tr_lit("Hornear en una sola textura"))) hst.sco_texture_open = true, hst.sco_texture_tab = 1;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", i18n::tr_lit("Junta las texturas de los objetos elegidos en una sola: menos texturas y menos trabajo para el juego. Los originales no se tocan."));
                 if (ImGui::MenuItem(i18n::tr_lit("Crear mesh .o3d"))) {
                     EditorSidePanelState ev{};
                     ev.enter_mesh_edit = true;
@@ -7294,6 +7324,11 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
 
     hud_mark("draw_spawn_float");
     draw_spawn_float(panel, vp, args);
+    { // the option under the mouse, shown at work over the inspector
+        const second::Area area(second::tools());
+        insp_compute_rect();
+        demo::draw(g_insp_pos, g_insp_size);
+    }
     hud_mark("draw_group_windows");
     draw_group_windows(panel, vp, args);
     hud_mark("draw_fav_preset_docks");

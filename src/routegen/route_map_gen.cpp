@@ -1,3 +1,4 @@
+#include "omsi/options.hpp"
 #include "omsi/route_map_gen.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -24,6 +25,8 @@
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
 #include "routegen/signs.hpp"
+#include "routegen/metro_art.hpp"
+#include "routegen/shop_fronts.hpp"
 #include "omsi/street_tools.hpp"
 #include "routegen/photo_read.hpp"
 #include "routegen/city_models.hpp"
@@ -32,12 +35,27 @@
 #include "routegen/spline_pack.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
+#include "routegen/stop_models.hpp"
+#include "routegen/bents.hpp"
+#include "routegen/rail_decks.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/resume.hpp"
 #include "routegen/decor_shapes.hpp"
+#include "routegen/edges.hpp"
+#include "routegen/dem_world.hpp"
+#include "routegen/ground_art.hpp"
+#include "routegen/ground_kinds.hpp"
+#include "routegen/land_cover.hpp"
 #include "routegen/places.hpp"
 #include "routegen/footprints.hpp"
+#include "routegen/forest_shape.hpp"
 #include "routegen/fronts.hpp"
+#include "routegen/tall_fronts.hpp"
 #include "routegen/house_shapes.hpp"
+#include "routegen/volumes.hpp"
+#include "routegen/look_rules.hpp"
+#include "routegen/own_line.hpp"
+#include "routegen/rooftop.hpp"
 #include "routegen/street_look.hpp"
 #include "routegen/zone.hpp"
 #include "editor/editor_ground.hpp"
@@ -45,7 +63,20 @@
 #include "routegen/gtfs_times.hpp"
 #include "routegen/route_arrows.hpp"
 #include "routegen/route_edits.hpp"
+#include "routegen/ground_press.hpp"
 #include "routegen/route_map_gen_wires.hpp"
+#include "routegen/crossing_gear.hpp"
+#include "routegen/footways.hpp"
+#include "routegen/light_posts.hpp"
+#include "routegen/route_signs.hpp"
+#include "routegen/station_shapes.hpp"
+#include "routegen/fuel_station.hpp"
+#include "routegen/signal_models.hpp"
+#include "editor/junction_posts.hpp"
+#include "routegen/lamp_looks.hpp"
+#include "routegen/corner_things.hpp"
+#include "routegen/name_plates.hpp"
+#include "routegen/street_rules.hpp"
 #include "routegen/smooth.hpp"
 #include "o3d/o3d_loader.hpp"
 #include "ui/i18n.hpp"
@@ -74,6 +105,8 @@
 #include <locale>
 #include <map>
 #include <mutex>
+#include <queue>
+#include <span>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -102,6 +135,7 @@ Job& global_job() {
     return j;
 }
 Job::~Job() {
+    closing_ = running_.load();
     cancel_ = true;
     if (th_.joinable()) th_.join();
 }
@@ -150,6 +184,7 @@ bool Job::start(const Options& opt) {
             gen_speed::ended(snapshot().done);
         } catch (const std::exception& e) {
             gen_speed::ended(false);
+            log::error("routegen: stopped at \"" + snapshot().stage + "\": " + e.what());
             edit([&](Snapshot& s) {
                 s.failed = true;
                 s.error = e.what();
@@ -239,6 +274,17 @@ std::string folder_stem(const std::string& folder, const fs::path& root, std::si
     return old ? was : now;
 }
 
+// A name Windows cannot put in its code page, a file it cannot be asked about: that thing is left out and the log says so,
+// the rest of the map goes on.
+void left_out(const std::string& what, const std::system_error& e) { log::warn("routegen: left out: " + what + ": " + e.what()); }
+template <class F> void alone(const char* what, F&& f) {
+    try {
+        f();
+    } catch (const std::system_error& e) {
+        left_out(what, e);
+    }
+}
+
 template <class F> void parallel(int n, int threads, const Job& job, F&& f) {
     std::atomic<int> next{0};
     std::vector<std::thread> v;
@@ -262,7 +308,8 @@ template <class F> void parallel(int n, int threads, const Job& job, F&& f) {
 class Dem {
 public:
     // own: with the place's own measurement, where there is one (place_data.hpp)
-    Dem(fs::path cache, bool own) : dir_(std::move(cache)), own_(own) {}
+    // world: which of the whole world's heights (dem_world.hpp): 0 Terrarium, 1 Mapterhorn's, -1 the better one here
+    Dem(fs::path cache, bool own, int world = 0) : dir_(std::move(cache)), own_(own), world_(world) {}
     void need(double lat, double lon) {
         double fx = 0, fy = 0;
         here_ = here_ || in_hong_kong(lat, lon);
@@ -287,13 +334,15 @@ public:
             if (im.ok()) ++ok;
             img_[{x, y}] = std::move(im); // (the slots exist already: no rehash between threads)
         });
-        if (own_ && here_ && !job.cancelled()) {
+        // (world_ 1: the map being enlarged stands on that one, whatever there is of its own now)
+        if (own_ && here_ && world_ != 1 && !job.cancelled()) {
             auto g = std::make_unique<HongKongGround>();
             std::string err;
             if (g->load(dir_, [&job] { return job.cancelled(); }, err)) ground_ = std::move(g);
             else log::warn("routegen: Hong Kong's own ground could not be had (" + err + "): the world's instead");
         }
-        if (own_ && !ground_ && !v.empty() && !job.cancelled()) load_fine(v, job);
+        if (own_ && world_ != 1 && !ground_ && !v.empty() && !job.cancelled()) load_fine(v, job);
+        if (world_ != 0 && fine_.empty() && !ground_ && !v.empty() && !job.cancelled()) load_world(v, job, ok);
         if (!fine_.empty()) ok = (std::max)(ok.load(), 1);
         const int want = static_cast<int>(v.size());
         if (ok < want) log::warn("routegen: " + std::to_string(want - ok) + " of " + std::to_string(want) + " pictures of heights could not be had");
@@ -301,6 +350,7 @@ public:
     }
     [[nodiscard]] bool bare() const { return ground_ != nullptr || !fine_.empty(); } // the ground itself, without what stands on it
     [[nodiscard]] bool fine() const { return !fine_.empty(); }
+    [[nodiscard]] int world() const { return took_world_ ? 1 : 0; } // (what is added to the map later stands on the same)
     [[nodiscard]] double at(double lat, double lon) const { // (NaN: no data there)
         if (ground_)
             if (const double z = ground_->at(lat, lon); !std::isnan(z)) return z;
@@ -318,7 +368,7 @@ public:
 private:
     static constexpr int kZ = 14;
     // Mapterhorn (mapterhorn.com): the ground as each country has measured it from the air, put together. Where a picture
-    // of this zoom exists there is such a survey; elsewhere it only has the world's 30 m, which is no better than ours.
+    // of this zoom exists there is such a survey; elsewhere it only has the world's 30 m (load_world).
     static constexpr int kFine = 512;
     using Fine = std::vector<float>;
     static bool read_fine(const std::string& t, Fine& o) {
@@ -362,6 +412,75 @@ private:
         if (lost > 0 || (n - none) * 2 < n) return; // (half of a town on one survey and half on another: a step between them)
         for (std::size_t i = 0; i < v.size(); ++i)
             if (!got[i].empty()) fine_[v[i]] = std::move(got[i]);
+    }
+    // The world's 30 m from the same place, a picture for each 16 of ours: instead of ours, all of them or none. For a map
+    // that stands on them already (world_ 1) only where they have none - the open sea - ours stay.
+    void load_world(const std::vector<std::pair<int, int>>& v, Job& job, std::atomic<int>& ok) {
+        constexpr int kUp = 2;
+        std::map<std::pair<int, int>, HeightGrid> above;
+        for (const auto& [x, y] : v) above[{x >> kUp, y >> kUp}];
+        std::vector<std::pair<const std::pair<int, int>, HeightGrid>*> list;
+        for (auto& a : above) list.push_back(&a);
+        std::error_code ec;
+        fs::create_directories(dir_ / "mapterhorn", ec);
+        std::atomic<int> lost{0};
+        parallel(static_cast<int>(list.size()), 4, job, [&](int i) {
+            auto& [k, g] = *list[static_cast<std::size_t>(i)];
+            const std::string at = std::to_string(kZ - kUp) + "/" + std::to_string(k.first) + "/" + std::to_string(k.second);
+            const fs::path f = dir_ / "mapterhorn" / (std::to_string(kZ - kUp) + "_" + std::to_string(k.first) + "_" + std::to_string(k.second) + ".webp");
+            const auto read = [&g = g](const std::string& t) { return !t.empty() && read_fine(t, g.z) && (g.n = kFine) > 0; };
+            {
+                std::ifstream in(f, std::ios::binary);
+                if (read({std::istreambuf_iterator<char>(in), {}})) return;
+            }
+            const std::string u = "https://tiles.mapterhorn.com/" + at + ".webp";
+            for (int n = 0; n < 3 && !job.cancelled(); ++n) {
+                if (n) std::this_thread::sleep_for(std::chrono::milliseconds(400 * n));
+                const auto r = http::http_get(std::wstring(u.begin(), u.end()), L"User-Agent: Feditor (OMSI map editor)\r\n");
+                if (r.status == 404 || r.status == 204) return;
+                const std::string t(r.body.begin(), r.body.end());
+                if (r.status != 200 || !read(t)) continue;
+                std::ofstream(f, std::ios::binary | std::ios::trunc).write(t.data(), static_cast<std::streamsize>(t.size()));
+                return;
+            }
+            ++lost;
+        });
+        std::map<std::pair<int, int>, HeightGrid> cut;
+        HeightScore ours, theirs;
+        for (const auto& [x, y] : v) {
+            HeightGrid g = part_of(above.at({x >> kUp, y >> kUp}), kUp, x, y, 256);
+            look_at(theirs, g);
+            if (const auto& im = img_.at({x, y}); im.ok()) {
+                HeightGrid o;
+                o.n = 256, o.z.resize(256 * 256);
+                for (int j = 0; j < 256; ++j)
+                    for (int i = 0; i < 256; ++i) o.z[static_cast<std::size_t>(j) * 256 + static_cast<std::size_t>(i)] = static_cast<float>(metres_in(im.at(i, j)));
+                look_at(ours, o);
+            }
+            cut[{x, y}] = std::move(g);
+        }
+        const int all = static_cast<int>(v.size());
+        const bool take = world_ == 1 ? lost == 0 : theirs.n == all && take_theirs(ours, theirs);
+        char b[220];
+        std::snprintf(b, sizeof(b), "routegen: the world's heights: %s (Terrarium %d of %d, lowest %.0f m, %.2f m rough; Mapterhorn %d, %.0f m, %.2f m)", take ? "Mapterhorn" : "Terrarium", ours.n, all, ours.low, ours.rough, theirs.n, theirs.low, theirs.rough);
+        log::info(b);
+        if (!take) return;
+        int have = 0;
+        for (auto& [k, g] : cut) { // (as pictures of the other kind: what reads them stays as it is)
+            if (!g.ok()) {
+                have += img_.at(k).ok();
+                continue;
+            }
+            Image im;
+            im.w = im.h = 256;
+            im.bgr.resize(256 * 256 * 3);
+            for (std::size_t i = 0; i < g.z.size(); ++i) {
+                const int q = (std::clamp)(static_cast<int>(std::lround((g.z[i] + 32768.0) * 256.0)), 0, 0xFFFFFF);
+                im.bgr[i * 3 + 2] = static_cast<std::uint8_t>(q >> 16), im.bgr[i * 3 + 1] = static_cast<std::uint8_t>(q >> 8), im.bgr[i * 3] = static_cast<std::uint8_t>(q);
+            }
+            img_.at(k) = std::move(im), ++have;
+        }
+        took_world_ = true, ok = have;
     }
     [[nodiscard]] double fine_at(std::pair<int, int> k, double fx, double fy) const {
         const auto here = fine_.find(k);
@@ -454,7 +573,8 @@ private:
         return (std::max)(-20.0, metres_in(c));
     }
     fs::path dir_;
-    bool own_ = false, here_ = false;
+    bool own_ = false, here_ = false, took_world_ = false;
+    int world_ = 0;
     std::unique_ptr<HongKongGround> ground_;
     std::map<std::pair<int, int>, Fine> fine_;
     std::set<std::pair<int, int>> want_;
@@ -478,6 +598,7 @@ struct Made {
     std::int32_t object = 0;
     TileKey tile{};
     std::vector<Hop> hops;
+    std::vector<std::vector<V2d>> islands; // the raised ones, on the plane
 };
 
 struct Stop {
@@ -532,6 +653,8 @@ struct Gen {
     bool hong_kong = false;  // (british too, but for what route_map_gen_hongkong.inc.cpp has of its own)
     bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool far_lights = false; // the Americas: traffic lights past the crossing too
+    std::string land;        // the country it is in, "AR": as the map service says, else the nearest place's we know
+    double land_up = std::numeric_limits<double>::quiet_NaN(); // how high it lies, m (NaN: not known)
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
     std::map<TileKey, int> tile_order;
@@ -625,7 +748,7 @@ struct Gen {
     struct Rs {
         V2d p;
         double z, half;
-        int edge;
+        int edge; // (-1: a crossing, a bike path, a track; -2: a street without cars)
         int lv = 0; // 0: the ground follows it, 1: up on a bridge or a ramp, -1: sunk
         V2d d{};    // along the street
         double road = 0, wl = 0, wr = 0; // half its asphalt, its sidewalks to the left and right of d
@@ -1138,23 +1261,24 @@ struct Gen {
             }
         ground.find(k)->second = std::move(h); // (the slots exist already)
     }
+    void lower_ground(TileKey k, int x, int y, float by) { // (a point on a tile's edge is in its neighbours too)
+        const auto at = [&](std::int32_t gx, std::int32_t gy, int px, int py) -> float* {
+            const auto it = ground.find({gx, gy});
+            return it == ground.end() || it->second.empty() ? nullptr : &it->second[static_cast<std::size_t>(py * 61 + px)];
+        };
+        if (!ctx.empty()) // (what the map has already stays as it is)
+            for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
+                for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
+                    if (ctx.count({k.first + a, k.second + b})) return;
+        for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
+            for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
+                if (float* h = at(k.first + a, k.second + b, x - a * 60, y - b * 60)) *h -= by;
+    }
+    void press_crossings(); // (route_map_gen_press.inc.cpp) the same under the crossings as they will be
     // No grass over the asphalt: wherever the ground between its points still comes through a street or a crossing,
     // those points go down as much as it takes.
     void press_ground() {
         const double st = fr.tile_span() / 60.0;
-        const auto at = [&](std::int32_t gx, std::int32_t gy, int x, int y) -> float* {
-            const auto it = ground.find({gx, gy});
-            return it == ground.end() || it->second.empty() ? nullptr : &it->second[static_cast<std::size_t>(y * 61 + x)];
-        };
-        const auto lower = [&](TileKey k, int x, int y, float by) { // (a point on a tile's edge is in its neighbours too)
-            if (!ctx.empty()) // (what the map has already stays as it is)
-                for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
-                    for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
-                        if (ctx.count({k.first + a, k.second + b})) return;
-            for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
-                for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)
-                    if (float* h = at(k.first + a, k.second + b, x - a * 60, y - b * 60)) *h -= by;
-        };
         for (int pass = 0; pass < 6; ++pass) {
             int hit = 0;
             for (const auto& r : rs) {
@@ -1185,7 +1309,7 @@ struct Gen {
                     ++hit;
                     const double w[4] = {(1 - u) * (1 - v), u * (1 - v), (1 - u) * v, u * v};
                     for (int i = 0; i < 4; ++i)
-                        if (w[i] > 0.02) lower(k, x + (i & 1), y + (i >> 1), static_cast<float>(over * (std::min)(1.0, w[i] * 2.2)));
+                        if (w[i] > 0.02) lower_ground(k, x + (i & 1), y + (i >> 1), static_cast<float>(over * (std::min)(1.0, w[i] * 2.2)));
                 }
             }
             if (!hit) break;
@@ -1255,7 +1379,7 @@ struct Gen {
         const auto& k = pine && !firs.empty() ? firs[h % firs.size()] : trees[(h ^ (h >> 11)) % trees.size()];
         const Beside by = beside(p); // (on a sidewalk it stands on that, not on the ground pressed down under it)
         if (by.gap < 0) put(t, k.sco, p, by.z + (by.walk && by.side > 0 ? 0.25 : 0.1), h % 360, {}, 0, true);
-        else put(t, k.sco, p, 0, h % 360);
+        else put(t, k.sco, p, held_up(p, {t.grid_x, t.grid_y}), h % 360);
         if (k.tex.empty()) return; // (a tree with a model of its own)
         auto& o = t.objects.back();
         const double ratio = 1.0 + 0.01 * ((h >> 9) % 25);
@@ -1276,9 +1400,8 @@ struct Gen {
         int kind = 0;
     };
     [[nodiscard]] static Spot spot(const Edge& e, double q) {
-        const Piece* pc = &e.pieces.front();
-        for (const auto& k : e.pieces)
-            if (k.s0 <= q) pc = &k;
+        // (the last one that begins before it; a railway has hundreds, and is gone over every few metres)
+        const Piece* pc = &*(std::upper_bound(e.pieces.begin() + 1, e.pieces.end(), q, [](double v, const Piece& k) { return v < k.s0; }) - 1);
         Spot o;
         const double x = q - pc->s0, L = pc->length, t = L > 0 ? (std::clamp)(x / L, 0.0, 1.0) : 0.0;
         o.d = dir_of_heading(pc->heading);
@@ -1455,6 +1578,7 @@ struct Gen {
     std::map<TileKey, std::array<double, 4>> water; // by tile: its corners' heights, SW SE NW NE
     void sink_water();
     bool bend_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
+    bool lower_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
     struct Shore { // a place on the water's edge
         V2d p, in;          // in: towards the water
         float wide = 0;     // how wide the water is there, up to 16 m
@@ -1471,8 +1595,86 @@ struct Gen {
         Edge e;
         std::vector<char> in_road; // by piece: 0 on its bed, 1 in a street's asphalt, 2 on a deck over a sunken one
         int chain = -1;            // a line's own track: which stretch of it
+        bool deep = false;         // in a tunnel of its own (route_map_gen_metro.inc.cpp): all its in_road are 4
+        std::size_t edge = 0;      // of the network lay_rails made, and where on it this begins
+        double from = 0;
+        std::vector<metro::Section> sections; // (deep) by piece
+        std::vector<char> rim;     // by piece, of those on a deck: its edges with a parapet (rail_deck_file)
     };
-    std::vector<Rail> tracks;
+    std::vector<Rail> tracks;    // the deep ones last
+    std::size_t open_tracks = 0; // how many are not
+    [[nodiscard]] std::span<const Rail> surface() const { return {tracks.data(), open_tracks}; }
+    // (route_map_gen_metro.inc.cpp) the railways under the ground
+    struct MetroPoint { // their tracks, every 2 m
+        V2d p, d;
+        double z, s;
+        int edge;
+    };
+    struct MetroMouth {
+        V2d p, u; // where one comes out, going u
+        int door = -1;
+    };
+    struct MetroHall {
+        struct Track {
+            std::size_t edge;
+            double a, b; // where its platform begins and ends on it
+            bool along;
+        };
+        struct Row { // across it, s metres from its middle; x: its tracks from the left to the right
+            double s = 0;
+            Spot at;
+            std::vector<double> x;
+        };
+        std::string name;
+        double z = 0, top = 0;
+        bool mono = false;
+        std::vector<Track> tracks;
+        std::vector<Row> rows;
+        std::vector<MetroMouth> mouths;
+        std::vector<std::pair<V2d, double>> people;
+    };
+    struct MetroStop { // where the front of a train halts
+        std::size_t edge = 0;
+        double s = 0;
+        bool fwd = true;
+        std::string name;
+        Spot at;
+        std::int32_t id = 0;
+    };
+    struct MetroThing {
+        std::string stem;
+        V2d p;
+        double z = 0, heading = 0;
+        bool cuts = false; // a hole in the ground
+    };
+    struct MetroCall {
+        std::size_t stop;
+        int entry;
+        double in, total;
+    };
+    using MetroKeep = std::function<void(const std::string&, V2d, double, double, bool)>;
+    using MetroMoving = std::function<void(V2d, V2d, double, double, bool)>;
+    using MetroWalk = std::function<void(V2d, V2d, double, double)>;
+    using MetroSteps = std::function<void(metro::Mesher&, V2d, V2d, double, double, double, double)>;
+    bool metro_on = false; // (a map being made: what is added to one has none)
+    std::vector<MetroPoint> metro_pts;
+    std::map<std::pair<int, int>, std::vector<int>> metro_at;
+    std::vector<MetroHall> metro_halls;
+    std::vector<MetroStop> metro_stops;
+    std::map<TileKey, std::vector<MetroThing>> metro_things;
+    std::vector<Edge> metro_walks;
+    std::vector<Edge> metro_paths();
+    void sink_metro(Network& n, const std::vector<char>& deep, std::size_t own);
+    [[nodiscard]] metro::Section metro_section(std::size_t edge, double s, const Spot& at, bool mono) const;
+    [[nodiscard]] bool metro_open(const Spot& at) const;
+    void find_metro_mouths(std::vector<Rs>& keep);
+    void write_metro_splines();
+    void plan_metro();
+    void build_metro_hall(MetroHall& H, std::size_t number, const MetroKeep& keep, const MetroMoving& moving, const MetroWalk& walk);
+    void build_metro_way(const std::vector<V2d>& w, const MetroMouth& M, double z, double rise, const std::string& stem, const std::string& name, const MetroMoving& moving, const MetroSteps& steps, const MetroKeep& keep);
+    void add_metro(map::MapTileData& t);
+    [[nodiscard]] double metro_halt(const Rail& r, bool fwd, double q) const;
+    [[nodiscard]] std::vector<MetroCall> metro_calls(const std::vector<std::pair<std::size_t, bool>>& way) const;
     // (route_map_gen_rail.inc.cpp) the lines that run on rails
     struct RailZ { // their tracks, every 5 m: how high, over a bridge or not, how much over the ground
         V2d p;
@@ -1492,6 +1694,7 @@ struct Gen {
         std::size_t leg = 0;
         double side = 0;       // where people wait: that far to the right of the track
         bool plat = false;
+        bool deep = false;     // in a station under the ground
         TileKey tile;
         std::int32_t id = 0;
     };
@@ -1509,8 +1712,7 @@ struct Gen {
     };
     void monorail_profiles(std::vector<MonoRun>& runs) const;
     bool add_pierced(o3d::WritableMesh& m, const House& h, V2d c, double z0, double k) const;
-    void add_mono_pillars(map::MapTileData& t);
-    [[nodiscard]] static const char* track_file(const Rail& r, std::size_t i);
+    [[nodiscard]] static std::string track_file(const Rail& r, std::size_t i);
     // The street up on a bridge that runs along d right there, no further than `reach` from its paving: its height, and how
     // far outside its asphalt p is. A tramway over a bridge of a street's has no other deck than that.
     bool deck_along(V2d p, V2d d, double reach, double& z, double& gap) const;
@@ -1534,7 +1736,7 @@ struct Gen {
     void plan_wires();
     void add_wires(map::MapTileData& t); // (after add_houses: they are tied to the fronts)
     void write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, const std::unordered_map<std::int32_t, int>& first_path);
-    void write_rail_rules() const;
+    void write_rail_rules(bool add = false) const; // add: to the map's own, what it does not list yet
     void lay_rails();
     std::vector<fs::path> write_rail_road() const;
     void put_rails(map::MapTileData& t) const;
@@ -1559,10 +1761,66 @@ struct Gen {
     struct RoadNote { // a sign or a hump on a street: 0 stop, 1 give way, 2 hump, 3 cushions
         V2d p;
         int what;
+        bool all = false; // (a stop) every street that comes there has one
     };
     std::vector<RoadNote> road_notes;
     std::once_flag notes_once;
     void load_notes();
+    // (route_map_gen_signs.inc.cpp) the signs at the streets' sides, their names at the corners, their lamps
+    struct RoadSigns;
+    std::shared_ptr<RoadSigns> road_signs;
+    std::once_flag signs_once, lamps_once;
+    std::vector<std::vector<LampSpot>> lamps_there; // by street: the mapped ones
+    [[nodiscard]] std::string sign_country() const;
+    // (route_map_gen_lamps.inc.cpp) every street's, by street; what is said of the mapped ones; the country they are of
+    std::vector<std::vector<LampSpot>> lamps_plan;
+    std::vector<LampTold> lamp_notes;
+    std::map<std::pair<int, int>, std::vector<LampKeep>> lamps_keep; // by cell: what they keep off
+    std::string lamp_cc;
+    bool own_lamps = false;
+    std::mutex lamp_mu;
+    std::map<std::string, bool> lamp_done; // the models written
+    void plan_streets_lamps();
+    [[nodiscard]] const std::vector<LampSpot>& lamps_of(const Edge& e);
+    fs::path own_lamp(const LampLook& l);
+    bool put_lamp(map::MapTileData& t, const Edge& e, const LampSpot& l, V2d q, double z, V2d to_road);
+    [[nodiscard]] fs::path place_lamp(bool plaza);
+    [[nodiscard]] double off_asphalt(V2d p) const; // how far p is from any street's asphalt (< 0: on it)
+    [[nodiscard]] std::vector<V2d> plate_feet(const TileKey& k) const;
+    void add_signs(map::MapTileData& t);
+    // (route_map_gen_steps.inc.cpp) crossings of a railway, paths, streets without cars, ways under and over
+    struct FootWork;
+    std::shared_ptr<const FootWork> foot_work;
+    std::once_flag steps_once, malls_once;
+    std::mutex foot_mu;
+    std::map<TileKey, std::vector<std::pair<V2d, double>>> foot_took; // what they stand on, for what is put there later
+    std::vector<std::pair<V2d, Tags>> crossing_notes;                // railway=level_crossing
+    std::vector<V2d> ways_down;                                      // railway=subway_entrance: another draws what is there
+    std::map<std::pair<int, int>, std::vector<V2d>> malls;           // by 20 m: the streets without cars, every 3 m
+    void plan_steps();
+    void add_steps(map::MapTileData& t);
+    [[nodiscard]] double track_off(V2d p) const;
+    [[nodiscard]] double cars_gap(V2d p, bool asphalt = false) const;
+    [[nodiscard]] bool on_promenade(V2d p, double within);
+    [[nodiscard]] double plat_off(V2d p) const; // to the nearest platform's edge (negative: on it)
+    [[nodiscard]] double feet_z(V2d p) const;   // what one stands on off the streets: a platform, the ground
+    [[nodiscard]] bool in_hall(V2d p) const;    // in a station somebody draws as one
+    [[nodiscard]] std::vector<std::pair<V2d, double>> foot_taken(const map::MapTileData& t);
+    // (route_map_gen_corners.inc.cpp) what stands on the sidewalks and at the corners besides
+    struct Corners;
+    struct Seen { // something mapped
+        std::int64_t id = 0;
+        V2d p;
+        Tags tags;
+    };
+    std::shared_ptr<Corners> corners_;
+    std::once_flag corners_once;
+    std::vector<Seen> corner_told; // the ones plan_decor came upon
+    void fetch_things();
+    Corners& corners_of();
+    [[nodiscard]] int street_life(const Corners& c, const Edge& e, V2d p) const;
+    std::vector<V2d> pole_feet(const TileKey& k);
+    void add_corner_things(map::MapTileData& t);
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
     std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
@@ -1609,6 +1867,8 @@ struct Gen {
     void set_mouths();
     std::once_flag bus_light_once; // (its files are written: by one thread)
     fs::path bus_light;
+    std::once_flag lights_once;
+    SignalLook lights_look; // (signals_here)
     void mouth_case(int ci, MouthCase& m);
     [[nodiscard]] double lie_over(const MouthCase& m, const Network& n) const;
     [[nodiscard]] double judge_mouths(const MouthCase& m, const std::vector<double>& out, float round, double* lost = nullptr) const;
@@ -1646,6 +1906,8 @@ struct Gen {
     std::string aside_lib;
     std::atomic<long long> like_was{0}, like_now{0}; // (sums, in 1/10000)
     void add_crossing(map::MapTileData& t, int ci);
+    const SignalLook& signals_here();
+    bool add_lights(map::MapTileData& t, int ci, const editor::JunctionResult& r, std::int32_t object);
     bool build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitted = nullptr); // fitted: is it one of its own, off its photo?
     void read_hops(int ci, const editor::JunctionResult& r, V2d& at);
     // crossings that are alike (route_map_gen_share.inc.cpp)
@@ -1684,6 +1946,14 @@ struct Gen {
         V2d mid;                                // the middle of its outline, in its own frame
     };
     std::vector<Stock> stock;
+    struct ShopAt { // a shop's front on a wall of a house, on the plane
+        ShopFront f;
+        V2d a, b;                             // that wall
+        double high = 0, floor = 0, low = 0;  // how much of it is free, its floor (absolute), from there to the lowest ground
+        double room = 0, above = 0;           // to the kerb (0: nothing stands out), the wall over its board
+        bool back = false;                    // it stands back from the sidewalk: no garden before it
+        std::vector<std::pair<ShopThing, double>> things; // what stands before it, how high the ground is there
+    };
     struct Lot { // a house nobody has drawn on the map
         House h;
         V2d c, out;     // its middle, the way from the street to its back
@@ -1692,7 +1962,27 @@ struct Gen {
         double yard = 0;       // the garden or yard before it, m (0: on the sidewalk's edge)
         HouseShape shape;      // its roof (house_shapes.hpp)
         std::vector<std::shared_ptr<const Skin>> skins; // as it was photographed: drawn instead of h
+        std::vector<House> more; // (route_map_gen_volumes.inc.cpp) what stands on h or is the building instead of it: on the plane, their bases over its door
+        bool bare = false;       // h itself is not built, only they are
+        bool counted = false;  // somebody has counted its storeys, or measured it
+        int kin = -1;          // which series of like houses it is of (look_rules.hpp)
+        std::vector<ShopAt> shops; // on its ground floor
     };
+    // (route_map_gen_shops.inc.cpp) the shops along the streets
+    struct Shopping {
+        std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+        std::future<std::vector<PlaceSeen>> f;
+        ~Shopping() { *stop = true; }
+    } shopping;
+    ShopStyle shop_look; // what they are like in this country
+    std::once_flag shops_once;
+    std::vector<ShopSeen> shops_all;
+    void fetch_shops(const std::vector<Box>& boxes);
+    const std::vector<ShopSeen>& shops_known();
+    void plan_shops();
+    [[nodiscard]] std::vector<std::pair<V2d, double>> shop_feet(const TileKey& k) const; // (after add_houses)
+    void add_shops(o3d::WritableMesh& m, const Lot& l, V2d c, double k, double z0) const;
+    [[nodiscard]] static bool shop_over(const Lot& l, std::size_t wall, double s0, double s1, double k);
     std::map<std::string, std::string> pictures; // of the skins: where each is on this computer
     void fetch_skins();
     void add_skins(map::MapTileData& t, const std::vector<const Lot*>& v, V2d c, double z0, double k, const std::string& stem);
@@ -1706,6 +1996,7 @@ struct Gen {
         bool ok = false, high = false;
         std::string why, why_low; // what went wrong
         std::set<std::string> who; // whose measurements the houses' are, beyond Overture's
+        std::vector<Footprint> parts; // of Overture's buildings
     };
     struct Asking {
         std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
@@ -1720,6 +2011,7 @@ struct Gen {
         bool exact = false;  // a survey's outline: it stands where it is
         std::vector<std::shared_ptr<const Skin>> skins;
         double skinned = 0;  // m2 of them
+        std::vector<MappedPart> parts; // what it is mapped as made of
     };
     std::vector<Told> told;     // by area
     std::deque<Tags> print_tags; // (areas point at them)
@@ -1739,8 +2031,20 @@ struct Gen {
     std::once_flag lots_once;
     void load_stock();
     void plan_houses();
+    void settle_houses(); // all of them, once: it moves walls back, which others read (area_at)
+    bool high_front(House& h, const Tags* t, double area, bool photos, bool part = false) const; // (route_map_gen_tall.inc.cpp)
+    std::future<bool> settle_high();
     void dress_houses(); // their street sides, their corners, their fronts
+    // (route_map_gen_series.inc.cpp) houses built all alike
+    void find_series(const std::vector<Lot*>& all) const;
+    static int join_series(const std::vector<Lot*>& all, std::vector<std::vector<V2d>>& poly, std::vector<std::vector<Wall>>& sides);
     void hide_walls(); // (route_map_gen_walls.inc.cpp)
+    void join_parts(const std::vector<Footprint>& parts); // (route_map_gen_volumes.inc.cpp)
+    void compose(Lot& l, std::size_t ai);
+    void add_pieces(o3d::WritableMesh& m, const Lot& l, const House& h, V2d c, double k) const;
+    void volume_pictures() const;
+    std::vector<char> area_spired; // by area: a church with its tower in its own model
+    mutable bool volumes_drawn = false;
     [[nodiscard]] double street_within(V2d p, double most) const;
     [[nodiscard]] bool house_shows(const std::vector<V2d>& poly, int floors) const;
     struct Look { // what the photo shows on a lot: shares of its points, and how much its lightness varies
@@ -1762,10 +2066,96 @@ struct Gen {
     [[nodiscard]] int grows(V2d p);                      // Greenery's kinds; -1: no photo
     [[nodiscard]] Rgb clear_color(V2d p, int r = 1);     // color() without the photo's haze and cast
     void sort_greens();                                  // which greens are squares somebody goes to
+    // (route_map_gen_forest.inc.cpp) the leaves' measured heights, and the closed woods
+    CanopyHeights leaves;
+    void fetch_leaves(const std::vector<Box>& boxes, const fs::path& cache);
+    [[nodiscard]] std::vector<float> leaves_on(TileKey k) const; // 512 x 512, the first row the south; empty: not known
+    [[nodiscard]] double way_within(V2d p, double most) const;
+    [[nodiscard]] double tree_most(V2d p, double r) const;
+    std::vector<float> wood_on(TileKey k, const std::vector<float>& leaf, int n);
+    void add_forest(map::MapTileData& t, std::vector<float> cells, int n, const std::vector<float>& away, double from, const std::vector<Crown>& alone);
+    int far_woods(o3d::WritableMesh& mesh, const CanopyHeights& all, TileKey k, V2d mid, double m, int away, const std::function<bool(V2d)>& wet, const std::function<double(V2d)>& real,
+                  const std::function<double(V2d)>& drawn) const;
     void add_lamps(map::MapTileData& t);
     std::atomic<bool> lamps_told{false};
     void add_parked(map::MapTileData& t);
+    // (route_map_gen_bins.inc.cpp) containers and wheelie bins
+    std::once_flag bins_once, real_bins_once;
+    bool bins_there = false;
+    std::vector<V2d> real_bins_at;
+    std::mutex car_bins_mu;
+    std::map<TileKey, std::vector<std::pair<V2d, V2d>>> car_bins; // where they are by tile, and which way they look
+    [[nodiscard]] bool buenos_aires(V2d p) const;
+    fs::path own_bin(const char* name);
+    const std::vector<V2d>& real_bins();
+    bool bin_for_car(map::MapTileData& t, V2d p, double z, V2d in, unsigned h);
+    void add_bins(map::MapTileData& t);
+    // (route_map_gen_decks.inc.cpp) the parapets of the railways' decks, the piers under all there is up in the air
+    void plan_rims();
+    struct Carrying {
+        std::vector<Bent> bents;
+        std::vector<DeckWall> walls;
+        std::vector<std::pair<V2d, std::pair<V2d, double>>> posts; // where a parapet ends: along, how high
+    };
+    std::once_flag bents_once;
+    std::map<TileKey, Carrying> carried;
+    std::map<TileKey, std::vector<std::pair<V2d, double>>> deck_keep; // where no tree may grow for them, how far round
+    std::map<std::pair<int, int>, std::vector<const std::vector<V2d>*>> house_at; // by 20 m: the outlines
+    [[nodiscard]] bool in_house(V2d p) const;
+    void plan_bents();
     void add_pillars(map::MapTileData& t);
+    // (route_map_gen_edges.inc.cpp) medians, retaining walls and slopes, fences, walls round the plots, outdoor stairs
+    struct PlotWall { // told by add_houses: along the street side of a yard, or between two
+        V2d a, b;     // the yard to its left
+        double za = 0, zb = 0;
+        std::vector<std::pair<double, double>> open; // metres from a: a drive, a path
+        unsigned seed = 0;
+    };
+    struct Stairs {
+        edges::Way way; // from its foot up
+        edges::Flight flight;
+        unsigned seed = 0;
+    };
+    struct Mapped { // a wall, fence or hedge of OpenStreetMap
+        std::vector<V2d> p;
+        edges::Barrier b;
+        V2d lo, hi;
+        std::vector<std::pair<V2d, double>> open; // its gates: where, half as wide as they are
+        unsigned seed = 0;
+    };
+    OsmData edge_osm; // (what fetch_decor asked for them; empty once they are planned)
+    std::vector<Mapped> mapped;
+    std::map<std::pair<int, int>, std::vector<V2d>> mapped_at, median_at; // by 10 m, a place every 2 m; every 4 m
+    std::map<TileKey, std::vector<std::pair<V2d, double>>> yard_open;     // where a drive or a path comes out of a yard they go round
+    using EdgeDraw = std::function<void(V2d, const std::function<void(edges::Pen&, edges::Pen&)>&)>; // where; what, into its cell's meshes
+    std::once_flag edges_once;
+    std::vector<edges::Strip> strips; // by edge
+    std::vector<V2d> stop_way;        // by stop: along its kerb
+    std::vector<edges::MedianRun> medians;
+    std::vector<Stairs> flights;
+    std::map<std::pair<int, int>, std::vector<int>> stop_at, flight_at; // by 40 m
+    std::map<std::pair<int, int>, std::vector<V2d>> way_in;             // by 10 m: driven on, and none of the streets there are
+    std::map<std::pair<int, int>, std::vector<V2d>> way_down;           // by 10 m: stairs to a way under or over, which somebody else draws
+    std::mutex edges_mu;
+    std::map<TileKey, std::vector<PlotWall>> plot_walls;
+    std::map<TileKey, std::vector<std::pair<edges::Side, edges::Side>>> held; // the slopes behind walls
+    [[nodiscard]] edges::Habits habits_here() const;
+    [[nodiscard]] bool walled_plot(const Lot& l) const;
+    [[nodiscard]] edges::Lie edge_lie();
+    [[nodiscard]] bool edge_free(V2d p, double r, bool ways = true) const;
+    void plan_edges();
+    void add_edges(map::MapTileData& t);
+    void add_fences(const map::MapTileData& t, const EdgeDraw& draw);
+    void add_plot_walls(const map::MapTileData& t, const EdgeDraw& draw);
+    [[nodiscard]] double held_up(V2d p, TileKey k);
+    [[nodiscard]] std::function<void(V2d, V2d, double, double, const std::vector<std::pair<double, double>>&)> yard_wall(const Lot& l, TileKey tk, V2d c, double k, double z0);
+    [[nodiscard]] bool some_at(const std::map<std::pair<int, int>, std::vector<V2d>>& grid, V2d p, double r) const;
+    [[nodiscard]] V2d off_paving(V2d p) const;
+    [[nodiscard]] double edge_foot(V2d p) const;
+    [[nodiscard]] std::vector<std::string> barrier_questions() const;
+    static void fetch_barriers(const std::vector<std::string>& ask, const fs::path& cache, Job& job, const std::atomic<bool>& stop, bool dead, OsmData& into);
+    void plan_barriers(const edges::Habits& habit);
+    void add_barriers(const map::MapTileData& t, const EdgeDraw& draw, const std::function<double(V2d)>& up);
     void add_tunnels(map::MapTileData& t); // (route_map_gen_tunnels.inc.cpp) the hill over them, their mouths
     std::string hill_texture();
     std::once_flag hill_once;
@@ -1775,6 +2165,9 @@ struct Gen {
         OsmData osm;
         std::vector<Footprint> prints;
         bool lacking = false;
+        CanopyHeights leaves; // coarse
+        OsmData edges; // barrier=*, asked for on its own
+        LandCover land;
     };
     struct DecorMark {
         decor::Mark m;
@@ -1788,18 +2181,80 @@ struct Gen {
         ~StopFar() { *s = true; }
     };
     std::future<std::unique_ptr<Far>> far_;
+    std::future<std::unique_ptr<OsmData>> things_; // (route_map_gen_corners.inc.cpp)
     StopFar far_end{far_stop};
     std::map<TileKey, std::vector<std::string>> decor_whole; // models at a tile's middle, their heights the world's
     std::map<TileKey, std::vector<DecorMark>> decor_marks;
     std::set<int> no_pillars; // edges on a bridge with towers of its own
     bool far_lacking = true; // the decoration has nothing to go by
+    LandCover land_cover; // what the world's map of it says the ground is, once plan_decor() has it
+    [[nodiscard]] Land land_at(V2d p) const {
+        if (land_cover.empty()) return Land::none;
+        double la = 0, lo = 0;
+        fr.to_latlon(p, la, lo);
+        return land_cover.at(la, lo);
+    }
     bool adding = false; // tiles to a map that is there already
     [[nodiscard]] int far_rings() const;
     void fetch_decor();
     void plan_decor();
     void add_decor(map::MapTileData& t);
+    // (route_map_gen_station.inc.cpp) platforms, the roofs over them, stations
+    struct StationAt {
+        V2d p;
+        std::int64_t id = 0;
+        Tags tags;
+        bool stop = false, small_ = false, under = false; // only where its trains halt; a halt; below ground or no railway's
+        int year = 0;
+    };
+    struct StationPlat {
+        std::vector<station::Cut> cuts; // on the plane; their heights once `set`
+        std::string stem;
+        std::int64_t id = 0;
+        TileKey tile;
+        V2d mid, lo, hi;
+        bool low = false, set = false;
+        int told = 0, of = -1; // (of: which of `stations`)
+        std::vector<station::Span> mapped, houses[2];
+        std::vector<station::Span> full; // where along it something stands (plan_stations)
+    };
+    struct StationHall {
+        station::Hall h;
+        std::int64_t id = 0;
+        int plat = -1, of = -1;
+        bool near_ = false;
+    };
+    std::unique_ptr<Far> far_got;
+    station::Look station_look;
+    station::Tracks rail_lines; // and which of `tracks` each is
+    std::vector<std::size_t> rail_of;
+    std::vector<StationAt> stations;
+    std::vector<StationPlat> plats;
+    std::vector<StationHall> station_halls;
+    std::set<std::int64_t> of_station; // the outlines drawn as a part of one: no houses
+    std::map<TileKey, std::vector<GreatPlace>> station_things;
+    bool plats_planned = false;
+    [[nodiscard]] const Far* far_data();
+    [[nodiscard]] double street_gap(V2d p, bool low) const;
+    [[nodiscard]] double plat_gap(V2d p) const; // to the nearest platform's edge, up to some 30 m (negative: on it)
+    [[nodiscard]] double stand_z(V2d p) const;
+    [[nodiscard]] V2d wait_at(V2d on, V2d d, double side) const;
+    [[nodiscard]] bool rail_by(V2d p, double reach, double& z) const;
+    void plan_platforms(bool late = false);
+    void plan_stations();
+    void add_stations(map::MapTileData& t);
     static void clear_far(const fs::path& scos, const std::vector<TileKey>& on);
+    // (route_map_gen_fuel.inc.cpp) the filling stations
+    std::map<TileKey, std::vector<MetroThing>> fuel_things;
+    std::vector<std::vector<V2d>> fuel_rings;          // the ground they take, until claim_fuel gives it to `areas`
+    std::vector<std::pair<V2d, double>> fuel_gates;    // where one drives in over the sidewalk, how far round
+    void plan_fuel(const OsmData* far_osm);
+    void claim_fuel();
+    [[nodiscard]] bool at_fuel_gate(V2d p, double more) const;
+    void add_fuel(map::MapTileData& t);
     void place_stops();
+    static std::pair<double, double> beside_street(const Edge& e, V2d p);
+    void mapped_stops(); // (route_map_gen_mapped_stops.inc.cpp) those of the map no line of ours calls at
     [[nodiscard]] std::string line_bay(const Route& r, std::size_t i, bool& own) const;
     void part_bays();
     // from p to the nearest other street: its asphalt, or its sidewalk where that is one (the strip of a metre at most
@@ -1865,6 +2320,18 @@ struct Gen {
         log::info(b + (r.mouth > 0 ? r.mouth_of + where(r.mouth_at) : std::string("-")));
     }
     void add_stops(map::MapTileData& t);
+    // (route_map_gen_stops.inc.cpp) what stands at the stops, as the country has it (stop_looks.hpp)
+    struct StopNotes;
+    struct StopKit;
+    std::shared_ptr<const StopNotes> stop_notes;
+    std::once_flag stop_notes_once;
+    const StopNotes& notes_of_stops();
+    std::shared_ptr<StopKit> stop_kit(const map::MapTileData& t, bool others);
+    void dress_stop(map::MapTileData& t, StopKit& kit, const Stop& s, double top, double walk, bool shed);
+    void lone_shed(StopKit& kit, const Stop& s, V2d p, double z, double heading, double walk);
+    void dress_station(StopKit& kit, const Stop& s, V2d p, double z, double heading, double lean);
+    void lone_post(StopKit& kit, const std::string& name, const Tags& tags, V2d p, double z, double heading);
+    void finish_stops(map::MapTileData& t, StopKit& kit, const std::string& mark = {}); // mark: of a second picture of the tile's
     void find_stations(); // which of the stops are
     void nearby_lines();
     void mend_ways(Route& r) const; // where a crossing has no way for it: a short way round, by streets that have
@@ -1908,13 +2375,16 @@ struct Gen {
     void write_ai();
     void patch_global();
     // the ground's textures beyond the grass (route_map_gen_ground.inc.cpp): their numbers in global.cfg, < 1: none
-    enum : std::size_t { kLayEarth, kLayPiso, kLayDry, kLayPark, kLayBed, kLayPath, kLayLeaves, kLayStones, kLaySand, kLayWet, kLayers };
+    enum : std::size_t { kLayEarth, kLayPiso, kLayDry, kLayPark, kLayBed, kLayPath, kLayLeaves, kLayStones, kLaySand, kLayWet, kLayBrush, kLayers };
     using Layers = std::array<int, kLayers>;
-    Layers layers{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, layer_px{512, 512, 512, 512, 512, 512, 512, 512, 512, 512}; // and how many points a side their masks have
+    Layers layers{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, layer_px{512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512}; // and how many points a side their masks have
     [[nodiscard]] bool wants_layer(std::size_t l) const; // (sand only where there is a beach, and so on)
     void ground_layers(std::string& global_cfg);  // finds them in the file's bytes, or adds them
     void paint_ground(map::MapTileData& t);       // the masks of a tile whose file is written
-    void real_grass(std::string& global_cfg) const;
+    void real_grass(std::string& global_cfg);
+    std::once_flag greens_once;
+    soil::Greens greens_; // how the plants look on this map's photos
+    const soil::Greens& greens();
     void colour_paths() const; // the squares' paths in the colour the photo has them
     void note_streets();
     std::once_flag streets_once;
@@ -1941,25 +2411,45 @@ struct Gen {
     bool extend(const ExtendRequest& req, const Recipe& rec);
 };
 
+namespace {
+bool is_monorail(const Tags& t); // (route_map_gen_monorail.inc.cpp)
+bool under_ground(const Tags& t); // (route_map_gen_metro.inc.cpp)
+} // namespace
 #include "routegen/route_map_gen_share.inc.cpp"
 #include "routegen/route_map_gen_tones.inc.cpp"
 #include "routegen/route_map_gen_green.inc.cpp"
+#include "routegen/route_map_gen_forest.inc.cpp"
 #include "routegen/route_map_gen_real.inc.cpp"
 #include "routegen/route_map_gen_marks.inc.cpp"
+#include "routegen/route_map_gen_signs.inc.cpp"
+#include "routegen/route_map_gen_lights.inc.cpp"
+#include "routegen/route_map_gen_lamps.inc.cpp"
+#include "routegen/route_map_gen_corners.inc.cpp"
 #include "routegen/route_map_gen_hongkong.inc.cpp"
 #include "routegen/route_map_gen_bays.inc.cpp"
 #include "routegen/route_map_gen_sights.inc.cpp"
 #include "routegen/route_map_gen_monorail.inc.cpp"
+#include "routegen/route_map_gen_metro.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_outdoors.inc.cpp"
+#include "routegen/route_map_gen_edges.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
 #include "routegen/route_map_gen_tunnels.inc.cpp"
 #include "routegen/route_map_gen_prints.inc.cpp"
+#include "routegen/route_map_gen_volumes.inc.cpp"
+#include "routegen/route_map_gen_mapped_stops.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
+#include "routegen/route_map_gen_shops.inc.cpp"
+#include "routegen/route_map_gen_tall.inc.cpp"
+#include "routegen/route_map_gen_series.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"
 #include "routegen/route_map_gen_skins.inc.cpp"
 #include "routegen/route_map_gen_decor.inc.cpp"
+#include "routegen/route_map_gen_station.inc.cpp"
+#include "routegen/route_map_gen_fuel.inc.cpp"
 #include "routegen/route_map_gen_places.inc.cpp"
+#include "routegen/route_map_gen_stops.inc.cpp"
+#include "routegen/route_map_gen_bins.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_kept.inc.cpp"
@@ -1969,6 +2459,9 @@ struct Gen {
 #include "routegen/route_map_gen_trains.inc.cpp"
 #include "routegen/route_map_gen_rail.inc.cpp"
 #include "routegen/route_map_gen_catenary.inc.cpp"
+#include "routegen/route_map_gen_steps.inc.cpp"
+#include "routegen/route_map_gen_decks.inc.cpp"
 #include "routegen/route_map_gen_wires.inc.cpp"
+#include "routegen/route_map_gen_press.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

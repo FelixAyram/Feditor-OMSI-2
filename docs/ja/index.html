@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feditor OMSI 2：無料のOMSI 2マップエディタ（オープンソース、DirectX 12対応）</title>
+<meta name="description" content="Feditorは、無料のオープンソースOMSI 2マップエディタです。.mapタイル、.sliスプライン、.scoオブジェクトを編集できるほか、AI交通システムでマップ上をバスを運転することもできます。Windows、DirectX 12、VulkanまたはOpenGLに対応し、18言語で利用可能です。">
+<meta name="keywords" content="OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor">
+<meta name="author" content="Felix Ayram">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="de" href="https://felixayram.github.io/Feditor-OMSI-2/de/">
+<link rel="alternate" hreflang="fr" href="https://felixayram.github.io/Feditor-OMSI-2/fr/">
+<link rel="alternate" hreflang="pt" href="https://felixayram.github.io/Feditor-OMSI-2/pt/">
+<link rel="alternate" hreflang="ru" href="https://felixayram.github.io/Feditor-OMSI-2/ru/">
+<link rel="alternate" hreflang="zh" href="https://felixayram.github.io/Feditor-OMSI-2/zh/">
+<link rel="alternate" hreflang="it" href="https://felixayram.github.io/Feditor-OMSI-2/it/">
+<link rel="alternate" hreflang="pl" href="https://felixayram.github.io/Feditor-OMSI-2/pl/">
+<link rel="alternate" hreflang="cs" href="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<link rel="alternate" hreflang="hu" href="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<link rel="alternate" hreflang="nl" href="https://felixayram.github.io/Feditor-OMSI-2/nl/">
+<link rel="alternate" hreflang="ro" href="https://felixayram.github.io/Feditor-OMSI-2/ro/">
+<link rel="alternate" hreflang="tr" href="https://felixayram.github.io/Feditor-OMSI-2/tr/">
+<link rel="alternate" hreflang="uk" href="https://felixayram.github.io/Feditor-OMSI-2/uk/">
+<link rel="alternate" hreflang="lb" href="https://felixayram.github.io/Feditor-OMSI-2/lb/">
+<link rel="alternate" hreflang="ja" href="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<link rel="alternate" hreflang="ko" href="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" type="application/atom+xml" title="Feditor" href="../feed.xml">
+<link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Feditor OMSI 2">
+<meta property="og:title" content="Feditor：無料のOMSI 2マップエディタ">
+<meta property="og:description" content="OMSI 2のマップを編集しながら、同時にバスを運転できます。無料かつオープンソースです。">
+<meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:locale:alternate" content="it_IT">
+<meta property="og:locale:alternate" content="pl_PL">
+<meta property="og:locale:alternate" content="cs_CZ">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta property="og:locale:alternate" content="nl_NL">
+<meta property="og:locale:alternate" content="ro_RO">
+<meta property="og:locale:alternate" content="tr_TR">
+<meta property="og:locale:alternate" content="uk_UA">
+<meta property="og:locale:alternate" content="lb_LU">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Feditor：無料のOMSI 2マップエディタ">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Feditor：無料のOMSI 2マップエディタ">
+<meta name="twitter:description" content="OMSI 2のマップを編集しながら、同時にバスを運転できます。無料かつオープンソースです。">
+<meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta name="twitter:image:alt" content="Feditor：無料のOMSI 2マップエディタ">
+<meta name="theme-color" content="#14100c">
+<link rel="icon" href="/Feditor-OMSI-2/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/Feditor-OMSI-2/assets/logo.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/Feditor-OMSI-2/icon-192.png">
+<link rel="apple-touch-icon" href="/Feditor-OMSI-2/apple-touch-icon.png">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body class="home">
+<header><div class="wrap"> <a class="brand" href="./">Feditor</a> <nav><a href="#features">特徴</a><a href="#performance">パフォーマンス</a><a href="#requirements">要件</a><a href="#guides">ガイド</a><a href="#download">ダウンロード</a><a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a><a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a></nav>
+<details class="lang"><summary aria-label="日本語">日本語</summary><ul><li><a href="../" hreflang="es" lang="es">Español</a></li><li><a href="../en/" hreflang="en" lang="en">English</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="../pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="../ru/" hreflang="ru" lang="ru">Русский</a></li><li><a href="../zh/" hreflang="zh" lang="zh-CN">中文</a></li><li><a href="../it/" hreflang="it" lang="it">Italiano</a></li><li><a href="../pl/" hreflang="pl" lang="pl">Polski</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../hu/" hreflang="hu" lang="hu">Magyar</a></li><li><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></li><li><a href="../ro/" hreflang="ro" lang="ro">Română</a></li><li><a href="../tr/" hreflang="tr" lang="tr">Türkçe</a></li><li><a href="../uk/" hreflang="uk" lang="uk">Українська</a></li><li><a href="../lb/" hreflang="lb" lang="lb">Lëtzebuergesch</a></li><li><a href="./" hreflang="ja" lang="ja" aria-current="page">日本語</a></li><li><a href="../ko/" hreflang="ko" lang="ko">한국어</a></li></ul></details>
+</div></header>
+
+<main class="wrap">
+<section class="hero">
+<h1><span>OMSI 2のマップを編集する。</span> <span>バスでそこを通り抜ける。</span> <span>同時に。</span></h1>
+<p class="lead">Feditorは、OMSI 2用の無料のオープンソース地図エディタです。道路を移動させ、その数秒後にコンピュータ制御の交通状況の中でその道路を走行できます。</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Windows版をダウンロード</a><a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">ソースコード</a></div>
+<p class="fact">無料、広告なし、アカウント不要。Windows 10または11と、OMSI 2のライセンスが必要です。</p>
+<figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="Feditorのウィンドウ：OMSI 2の都市を3Dビューで表示し、その周囲に編集パネルを表示。" fetchpriority="high" decoding="async"></a></figure>
+</section>
+
+<section id="maps">
+<h2>数回のクリックでバス路線を地図に変換</h2>
+<p>国を選択し、番号、会社、または地域でバス路線を検索します。Feditorは全画面でルート全体を表示し、道路、路地、家屋、バスを選択すると、編集および運転可能なOMSI 2マップが作成されます。</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="全画面表示のルートプレビュー：地図のタイル上に、両方向のルートが表示されます。" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="路線検索：国を選択し、会社ごとに路線を検索します。" loading="lazy" decoding="async"></a><figcaption><strong>1. バス路線を検索します。</strong>国を選択し、番号、会社名、または地域名を入力してください。路線情報は、世界中の交通機関の公式GTFSデータに基づいています。</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="プレビューで選ばれた通り。路地、自転車レーン、そして家々が並んでいる。" loading="lazy" decoding="async"></a><figcaption><strong>2. ルートを調整します。</strong>道路を追加したり、削除したり、タイルの端まで延長したり、車線や自転車レーンを変更したり、住宅の位置を決めたりします。</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="生成された地図上の道路を3Dビューで表示" loading="lazy" decoding="async"></a><figcaption><strong>3. 生成して運転する。</strong>道路、交差点、信号機、家屋、木々、停留所、時刻表はバックグラウンドで構築され、都市が公開している実際の出発時刻が使用されます。</figcaption></figure></div>
+<p class="dim">時刻表は公開されたファイルと同じ最新のものであり、いくつかの分岐点については修正が必要な場合があります。生成された地図はFeditorとopenOMSIでテストしましたが、OMSI 2自体の中ではテストしていません。</p>
+</section>
+
+<section id="features">
+<h2>道路を建設しながらテストする</h2>
+<p>OMSI 2フォルダから任意のバスを選択し、エディタを開いた状態で運転してみてください。すると、バスの運転席カメラ、動作するミラー、昼夜モード、そして変更した交差点を利用するAI車両や時刻表バスが表示されます。</p>
+<figure class="wide"><a href="../assets/screens/drive-while-editing.jpg"><img src="../assets/screens/drive-while-editing.jpg" width="1600" height="900" alt="エディターで選択された道路を走る青いバス。他の車線にはAIカーが走っている。" loading="lazy" decoding="async"></a></figure>
+</section>
+
+<section id="new">
+<h2>バージョン1.48の新機能</h2><figure class="wide"><a href="../assets/screens/gente-subiendo.jpg"><img src="../assets/screens/gente-subiendo.jpg" width="1600" height="900" alt="115番系統のバスに乗車する人々" loading="lazy" decoding="async"></a></figure>
+<ul><li><strong>数回のクリックで街全体が再現。OMSI</strong> 2とProton Bus Simulator向けに、オープンデータから作成された道路、建物、鉄道駅、地下鉄路線、商店、ガソリンスタンドなど。</li><li><strong>エディターに希望する内容を伝えましょう。</strong>「この通りの両側に木を植える」と入力し、変更内容を確認して適用してください。MCP を介して独自の AI を接続することもできます。デフォルトでは無効になっています。</li><li><strong>ゲーム「Proton Bus」と「OMSI」間で変換されたバスモデルです。</strong>双方向変換に対応しています。他人が作成したバスモデルを公開する場合は、必ず作者に許可を得てください。</li><li><strong>ガラスに当たる雨粒や、さらに多くの乗り物。</strong>雨粒、雪、ワイパー、曇る窓。さらに、ブランド名のない37種類の乗り物、地下鉄、電車、トロリーバス、路面電車が含まれたオプションパックも用意されています。</li></ul>
+<ul><li><strong>テキストは保持されます。</strong>テキストが多数含まれているオブジェクト、標識、樹木などは、マップを保存してもデータが失われることはなくなりました。</li><li><strong>運転ボタンと新しいスマートフォン。</strong>徒歩でも、車でも、仕事中でも、バスの中でも遊べます。</li><li><strong>列車を運転しよう。OpenStreetMap</strong>の鉄道ルートを貼り付けると、Feditorが線路、駅、時刻表を含む地図を作成します。</li><li><strong>その他のアルファベット。</strong>新しい地図では、道路名や停留所名が「???」と表示されなくなりました。</li></ul>
+<h3>新機能：マップはOMSI 2からプロトンバスへ、そしてプロトンバスからOMSIへと移動できます。</h3><p>Feditorは地図を双方向に変換します。OMSIからProtonへは、道路、家屋、樹木、バス路線、バス停、人々、ミニマップ、交通状況が反映されます。ProtonからOMSIへは、道路と家屋が反映され、地形は編集可能な地形となり、車やバスの経路は丸みを帯びた曲線になります。</p><p class="dim">地図の著作権は依然として作者に帰属します。変換版を公開するには作者の許可が必要です。保護されたオブジェクトはコピーされず、代わりにシンプルなオブジェクトが使用されます。</p>
+<ul><li>新しい地図は、各国が測定し公表している地盤高や建物のデータに基づいて作成されています。対象となる国は、香港、ドイツ、オランダ、フランス、日本などです。</li><li><strong>実際の正面形状を持つ建物。</strong>日本では、写真に写ったテクスチャとともに個別にダウンロードされます。その他の国では、CityGML ファイルをフォルダ内に残しておいてください。ブエノスアイレスとサンパウロでは、各建物の実測高さが使用されています。</li><li>たとえ今はもう運行していなくても、数年前のバス路線の様子を探してみてください。</li><li>歩く人もいれば、駐車した車に乗り込む人も、歩道で待つ人もいる。人数はあなたが決める。</li><li>AI車両はカーブの手前で減速し、交差点で立ち往生すると道を譲る。</li><li>このバスは衝突事故後も修理可能で、ステアリングホイールにはフォースフィードバック機能付きの専用モードが搭載されている。</li><li>バス車内には「停車希望」を示す点灯式標識があり、タイヤは路面状況、速度、空気圧に応じて音が鳴る。</li><li>ミニマップには、交差点上の車線も表示されます。</li><li>2つのマップを結合しても、同じ名前のマップが混同されることはなくなりました。新しい道路は地面に沿って表示され、ビューはダウンロードした地形に追従し、テクスチャ検索もよりスムーズになりました。</li><li>マップにどれだけの装飾を施すかを選択できます。吊り橋、斜張橋、アーチ橋、鉄橋、プラットフォーム、尖塔、記念碑、そしてマップの端を超えて続く風景などです。</li><li>設置済みの列車や路面電車の中から1つを選択すると、マップ上の線路を終日運行します。また、イギリス国内の路線が増え、新しいイギリス風の家々も追加されます。</li><li>既に生成済みの地図を、変更内容を失うことなく専用フォルダ内で更新できます。OpenStreetMapが応答しない場合は、お使いのPCに保存されている地域ファイルから地図が作成されます。</li><li>各マップを構成するオブジェクトを選択し、都市の倉庫を見つけ、エディタが予期せず終了した場合でも、再度開いたときに変更内容を復元できます。</li><li>新しい地図には、実際のスピードバンプや隆起した交差点、道路に「BUS」とペイントされたイタリアのバス停、テントやキャンピングカーのあるキャンプ場などが再現されている。</li><li>駐車した人が車から降りて立ち去ると、歩道から別の人が出てきて、駐車してある車に乗り込み、走り去る。</li><li>新しい地図では、貨物列車は車庫を出発し、空車でターミナルまで運行し、運行終了後に車庫に戻ります。</li><li>2台が正面衝突した場合、片方が隙間に寄るか、もう片方が通り過ぎるまで後退する。バイクや自転車も同様だ。</li><li>地図上の線を選んで、ナビゲーター、乗降客、路線と目的地を示す標識とともに運転しましょう。ハンドルやジョイスティックでも操作できます。</li><li>生成された地図には、砂浜、テント、パラソルのあるビーチ、緑豊かな広場、そして森が描かれている。</li><li>FPSをさらに向上させるには、FSR 1、FSR 3.1、FPS制限、30または60を維持するように自動的に低下するスケールなどが有効です。</li><li>ウィンドウ、境界線なしの全画面表示、または独自の解像度を選択してください。</li><li>いつも地図の写真から始まります</li><li>誰も出版していない地図に、自分だけの線を引いてみよう</li><li>より滑らかに生成された道路、鉄道下の地下道、および島のある交差点</li><li>複数のオブジェクトを同時に、またあなたの別のマップのオブジェクトも</li><li>元に戻す、やり直し、保存を数百ステップで検証済み</li><li>NVIDIA RTXカード向け実験的DLSS（自分でファイルを追加して使用）</li></ul>
+<div class="duo"><figure><a href="../assets/screens/bus-126.jpg"><img src="../assets/screens/bus-126.jpg" width="1600" height="900" alt="生成された道路を走る126番系統のバス" loading="lazy" decoding="async"></a></figure><figure><video src="../assets/video/goma-3d.mp4" poster="../assets/video/goma-3d.jpg" width="1280" height="720" style="width:100%;height:auto" controls preload="none"></video><figcaption>タイヤが縁石と路面の穴に接触した状態（空気圧120psiと60psi）。Feditorの物理演算を用いて再現した画像。</figcaption></figure></div>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="マップエクスプローラーFeditorは、" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="インスブルックの島々に囲まれた人工的な交差点" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair"><div><h3>すべてのオプションを1つのウィンドウに表示</h3><p>グラフィック、距離、視覚補助、インターフェース、サウンド、交通状況は、設定画面から選択できるようになりました。画質設定は「非常に低い」から「最高」まで、1つのボタンで全てを一度に変更でき、その後各オプションを個別に調整できます。</p><ul><li>MSAA x2、x4 または x8、FXAA および SMAA</li><li>カメラが停止したときにエッジを滑らかにする精密処理</li><li>レンダリングスケールを50～200%に設定</li><li>コンタクトシャドウ、ライトグロー、5つの写真スタイル</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="グラフィックページの「設定」ウィンドウには、品質プリセットとアンチエイリアシングオプションが表示されます。" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair flip"><div><h3>入力しながらオブジェクトや道路を検索</h3><p>検索は.scoファイルと.sliファイルのみを対象とし、バックグラウンドで実行されるため、入力中にエディタがフリーズすることはありません。名前の一部を入力すると、一致するファイルと、その名前のフォルダが表示されます。よく使うフォルダが最初に表示されます。</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="検索ボックスに単語を入力すると、一致するフォルダー、オブジェクト、スプラインのリストが表示されます。" loading="lazy" decoding="async"></a></figure></div>
+</section>
+
+<section>
+<h2>昼から夜にかけて、より良い光</h2>
+<p>読み込まれたマップの端は、以前のようにはっきりとした線で終わるのではなく、空に溶け込むように表示されるようになりました。街灯は光り、地面に置かれた物体には接触影ができ、雨が降ると道路は濡れて反射します。</p>
+<div class="trio"><figure><a href="../assets/screens/city-day.jpg"><img src="../assets/screens/city-day.jpg" width="1600" height="900" alt="日中の街並みを3Dビューで見る" loading="lazy" decoding="async"></a><figcaption>日</figcaption></figure><figure><a href="../assets/screens/city-sunset.jpg"><img src="../assets/screens/city-sunset.jpg" width="1600" height="900" alt="夕暮れ時の同じ街" loading="lazy" decoding="async"></a><figcaption>夕日</figcaption></figure><figure><a href="../assets/screens/night-lights.jpg"><img src="../assets/screens/night-lights.jpg" width="1600" height="900" alt="街灯と窓が灯る夜の街" loading="lazy" decoding="async"></a><figcaption>夜</figcaption></figure></div>
+</section>
+
+<section id="performance">
+<h2>どれくらいの速さで走るか</h2>
+<p>Core i3-12100FとRadeon RX 570を搭載したPCで、バージョン1.36を使用し、1600×900の解像度でVSyncをオフにして、ベルリンのX10路線でバスを運転している状態で測定しました。</p>
+<ul><li><strong>アップスケーリングなしの場合</strong>：平均107fps、最も遅い1%では69fps。</li><li><strong>FSR 1を67%に設定した場合</strong>：平均147fps、最も遅い1%では82fps。</li></ul>
+<p>画質設定ボタン（「非常に低い」から「最高」まで）は、視界の範囲と読み込まれるタイルの数も変更します。</p>
+<p class="dim">これは1台のPCと1回のテストの結果です。実際の数値は、マップ、グラフィックカード、トラフィック量によって異なります。2コアまたは4GBのRAMを搭載したPCでは、ラップトップモードが自動的にオンになります。</p>
+</section>
+
+<section id="accessibility">
+<h2>より多くの人向けに作られました</h2>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="設定ウィンドウの言語リスト" loading="lazy" decoding="async"></a></figure><h3>18言語</h3><p>編集者は、スペイン語、英語、ドイツ語、フランス語、ポルトガル語、ロシア語、中国語、イタリア語、ポーランド語、ウクライナ語、チェコ語、トルコ語、ハンガリー語、ルーマニア語、オランダ語、ルクセンブルク語、日本語、韓国語を話します。</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="色覚異常フィルターをオンにした3Dビュー" loading="lazy" decoding="async"></a></figure><h3>色覚異常フィルター</h3><p>第二色覚異常、第一色覚異常、第三色覚異常に対応した3種類のフィルターにより、3Dビューの色が変化し、車線、矢印、選択範囲などが見やすくなります。フィルターの強度はユーザーが設定できます。また、インターフェースのテキストは最大140%まで拡大できます。</p></div></div>
+</section>
+
+<section id="tools">
+<h2>その他のツール</h2>
+<div class="tools">
+<div><figure><a href="../assets/screens/spline-edit.jpg"><img src="../assets/screens/spline-edit.jpg" width="1600" height="900" alt="エディタで選択された道路スプラインとその矢印およびジオメトリ値" loading="lazy" decoding="async"></a></figure><h3>道路を編集する</h3><p>ギズモを使ってスプラインを移動、回転、連結できます。両端で傾斜、バンク角、スキュー角を設定し、その上に車線を描画します。</p></div>
+<div><figure><a href="../assets/screens/spline-creator.jpg"><img src="../assets/screens/spline-creator.jpg" width="1440" height="860" alt="2D断面図と3Dプレビューを備えたスプライン作成ツール" loading="lazy" decoding="async"></a></figure><h3>自分だけの道を作り出そう</h3><p>2Dで断面図を描き、3Dで道路を表示します。それを新しい.sliファイルとして保存します。</p></div>
+<div><figure><a href="../assets/screens/merge-maps.jpg"><img src="../assets/screens/merge-maps.jpg" width="1456" height="819" alt="マージ画面にタイルとして表示される2つのマップ" loading="lazy" decoding="async"></a></figure><h3>2つの地図を結合する</h3><p>2枚目の地図をドラッグして回転させ、橋のタイルを選択して高さを合わせます。元の地図はそのまま残ります。</p></div>
+<div><figure><a href="../assets/screens/bus-editor-gizmos.jpg"><img src="../assets/screens/bus-editor-gizmos.jpg" width="1920" height="1032" alt="衝突判定ボックス、車軸、カメラ、ライトが3Dでマークされたバス" loading="lazy" decoding="async"></a></figure><h3>バスをチューニングする</h3><p>バスが走行中にカメラ、ライト、車軸を3D空間で移動させ、バックアップとともに.busファイルに保存します。</p></div>
+<div><figure><a href="../assets/screens/google-3d.jpg"><img src="../assets/screens/google-3d.jpg" width="1594" height="858" alt="Googleマップのスプラインに沿って配置された3D建物" loading="lazy" decoding="async"></a></figure><h3>実際の場所をたどる</h3><p>参考として、Googleの3D建物と地形をタイル上に表示します。地図には何も書き込まれません。</p></div>
+<div><figure><a href="../assets/screens/cab-mirrors-traffic.jpg"><img src="../assets/screens/cab-mirrors-traffic.jpg" width="1600" height="870" alt="交通渋滞時の運転席からの眺め。左側のミラーには後方の道路が映っている。" loading="lazy" decoding="async"></a></figure><h3>運転席から見てみよう</h3><p>各バスの運転席にあるカメラを使用し、ミラーが正常に機能し、マウスで頭を動かすことができます。</p></div>
+</div>
+<ul class="also"><li>LANまたはインターネット経由で友達と同じマップを編集する</li><li>地図を歩きながら編集する（F7キー）</li><li>Ctrl+Altで頂点、辺、面にスナップします</li><li>エディター内のストリートビュー</li><li>マップとそのマップで使用するすべてのものを.zipファイルに圧縮する。</li><li>DirectX 12、Vulkan、またはOpenGLのいずれかが選択されます。</li><li>白い窓のない、暗いスタートアップ</li><li>事前に確認する自動更新</li></ul>
+</section>
+
+<section id="download"><div class="get">
+<h2>ダウンロードして開始</h2>
+<ol><li>リリースページからダウンロードしてください<code>Feditor-&lt;version&gt;.zip</code>。「ソースコード」は必要ありません。</li><li>それをあなたのフォルダ（例：）に解凍してください<code>C:\Games\Feditor</code>。</li><li>実行して<code>omsi_f4_viewer.exe</code>、OMSI 2フォルダを選択し、マップを開きます。</li></ol>
+<p>他にインストールするものはありません。Windows SmartScreenで警告が表示された場合は、<strong>「詳細情報」→「とにかく実行」</strong>を選択してください。このプログラムは有料証明書で署名されていません。マップフォルダを編集する前にコピーしてください。</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Windows版をダウンロード</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Feditorはお好きですか？<a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHubでスターを付けて</a>いただけると、他のユーザーがFeditorを見つけやすくなります。</p>
+</div></section>
+
+<section id="faq" class="faq">
+<h2>質問</h2>
+<details><summary>Feditorは無料ですか？</summary><p>はい、無料、オープンソース（AGPL-3.0）、広告なし、アカウント不要、有料版なしです。</p></details>
+<details><summary>OMSI 2は必要ですか？</summary><p>はい、FeditorはOMSI 2のインストールファイルを読み込みます。</p></details>
+<details><summary>編集した地図はOMSI 2でも引き続き使用できますか？</summary><p>はい、元の OMSI 2 フォーマット (<code>.map</code>、<code>.sli</code>、<code>.sco</code>、<code>global.cfg</code>) を保存します。</p></details>
+<details><summary>標準のエディターを置き換えるものですか？</summary><p>それはそれを補完するものであり、同じ地図上で両方を使用できます。</p></details>
+<details><summary>私の古いノートパソコンでも動作しますか？</summary><p>おそらく、2コア/4GBのPCではラップトップモードが自動的にオンになります。<a href="#requirements">システム要件を</a>参照してください。</p></details>
+<details><summary>LinuxやMacで動作しますか？</summary><p>公式にはサポートされていません（Windowsのみ）。Linuxでは、Proton/Wine + VKD3Dを使用すれば動作する可能性がありますが、サポート対象外です。</p></details>
+<details><summary>ウイルスに感染していますか？</summary><p>いいえ。ソースコード全体はGitHubにあり、zipファイルはそのソースコードから作成されています。アンチウイルスソフトは、署名されていない新しいバイナリを警戒します。</p></details>
+</section>
+
+<div class="more"><section>
+<h2 id="requirements">システム要件</h2>
+<div class="req-hl"> <strong>Feditorは、一般的なPCでも動作します。4GB</strong>のRAMと統合グラフィックス（AMD A6-9220C / Radeon R5）<strong>を搭載した2コアノートPC</strong>向けに設計・シミュレーションされています。このようなPCでは、自動的に<strong>ノートPCモード</strong>が有効になり、影なし、256ピクセルのテクスチャ、最大300mの視野、75%の解像度で鮮明なUIを備えた3D表示が実現します。 </div>
+<table class="req">
+  <thead><tr><th></th><th>最小表示（ノートパソコンモード）</th><th>推奨</th><th>理想的</th></tr></thead>
+  <tbody>
+    <tr><td>OS</td><td>Windows 10 64ビット</td><td>Windows 10 / 11 64ビット</td><td>Windows 11 64ビット</td></tr>
+    <tr><td>CPU</td><td>2コア、1.6GHz（AMD A6、Celeron、Pentium）</td><td>4コア（Ryzen 3 / Core i3 第8世代）</td><td>6コア以上（Ryzen 5 / Core i5）</td></tr>
+    <tr><td>RAM</td><td>4GB</td><td>8 GB</td><td>16 GB</td></tr>
+    <tr><td>GPU</td><td>統合型、DirectX 11クラスまたはOpenGL 3.3（Radeon R5、Intel HD 4400+）</td><td>ベガ 8–11 / アイリス Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 以上</td></tr>
+    <tr><td>ディスク</td><td>350 MB + OMSI 2</td><td>SSD</td><td>SSD</td></tr>
+    <tr><td>スクリーン</td><td>1366×768</td><td>1920×1080</td><td>1920×1080以上</td></tr>
+    <tr><td>期待されるパフォーマンス</td><td>約60fps、視野300m、影なし</td><td>60fps、影付き、1～2km</td><td>60fps以上、すべてオン</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>OMSI <strong>2の</strong>インストールファイル（Steam版でもそれ以外でも可）。OMSIファイルは含まれていません。</li>
+  <li>グラフィックスバックエンドは自動的に選択されます: <strong>DirectX 12</strong> → <strong>Vulkan</strong> → <strong>OpenGL 3.3+</strong> → <strong>WARP</strong> (ソフトウェア)。強制的に選択するには、<strong>グラフィック</strong>ランチャーのリスト、またはこのオプション: <code>--gfx d3d12|vulkan|opengl|warp</code>。</li>
+  <li>最小スペックの数値は、実際のA6ではなく、シミュレーション（Vega 11を2コアに制限）によるものです。</li>
+</ul>
+</section>
+<section>
+<h2>Feditorを選ぶ理由</h2>
+<table>
+  <thead><tr><th></th><th>Feditor</th><th>標準のOMSI 2エディタ</th></tr></thead>
+  <tbody>
+    <tr><td>価格</td><td><strong>無料</strong></td><td>ゲームに付属しています</td></tr>
+    <tr><td>グラフィック</td><td>DirectX 12、Vulkan、またはOpenGL。カスケードシャドウ、SMAA、霧、空、および時間帯。</td><td>DirectX 9</td></tr>
+    <tr><td>パフォーマンス</td><td>マルチスレッドストリーミング、目標フレームレート60fps</td><td>シングルスレッド</td></tr>
+    <tr><td>コープ</td><td><strong>はい</strong>：複数人が同時に同じ地図を編集できます</td><td>いいえ</td></tr>
+    <tr><td>地図を歩く</td><td>はい、そして徒歩で編集します</td><td>いいえ</td></tr>
+    <tr><td>編集しながらバスを運転する</td><td><strong>はい</strong>：openOMSIシミュレーション、運転席カメラ、ミラー</td><td>ゲーム内のみ</td></tr>
+    <tr><td>編集中のAIトラフィック</td><td><strong>はい</strong>：車、駐車中の車、バスの時刻表</td><td>いいえ</td></tr>
+    <tr><td>マップを.zipファイルに圧縮する</td><td>はい</td><td>いいえ</td></tr>
+    <tr><td>オープンソース</td><td>はい（AGPL-3.0）</td><td>いいえ</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="guides"><h2>ガイド</h2><ul><li><a href="../en/install.html">Feditorのインストール</a>：必要条件、初回起動方法、よくあるエラー。</li><li><a href="../en/edit-omsi-2-map.html">OMSI 2マップを段階的に編集します</a>：オブジェクト、スプライン、入口、駐車場など。</li><li><a href="../en/coop.html">友達と一緒にマップを作成しましょう</a>：ルームを作成して招待するだけで、ポートフォワーディングは不要です。</li><li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.ja.md">完全なドキュメント</a></li></ul></section>
+</div><section><h2>その他のスクリーンショット</h2><div class="thumbs"><figure><a href="../assets/screens/map-browser.jpg"><img src="../assets/screens/map-browser.jpg" width="1456" height="819" alt="インストールされているすべての地図を備えた地図ブラウザ" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/object-selection.jpg"><img src="../assets/screens/object-selection.jpg" width="1600" height="841" alt="エディターで選択された建物" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-picker.jpg"><img src="../assets/screens/bus-picker.jpg" width="1600" height="900" alt="3Dプレビューとリペイント機能を備えたバス選択ツール" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-edit-mode.jpg"><img src="../assets/screens/bus-edit-mode.jpg" width="1600" height="900" alt="バス編集モード：カメラ、衝突判定ボックス、サスペンション" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-camera-edit.jpg"><img src="../assets/screens/bus-camera-edit.jpg" width="1600" height="900" alt="編集しながらドライバーのカメラ映像を見る" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/timetable-tracks.jpg"><img src="../assets/screens/timetable-tracks.jpg" width="1600" height="841" alt="線路と時刻表パネル" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/night-city.jpg"><img src="../assets/screens/night-city.jpg" width="1600" height="900" alt="夜間、ライトアップされたガソリンスタンドの横に停車するバス" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cab-night.jpg"><img src="../assets/screens/cab-night.jpg" width="1600" height="900" alt="夜間の運転席" loading="lazy" decoding="async"></a></figure></div></section>
+<div class="more"><section>
+<h2 id="story">Feditorの誕生秘話</h2>
+<div class="story">
+<p><strong>アルゼンチン</strong>出身の<strong>フェリックス</strong>です。</p>
+<p>OMSIは私の人生の大部分を共に過ごしてきました。辛い時、運転席に乗り込み、雨に濡れたフロントガラスの下を夜間に走り、停車駅ごとに停車することで、頭をすっきりさせ、深呼吸することができました。私にとってOMSIは決して「ただのゲーム」ではなく、帰るべき場所だったのです。</p>
+<p>運転中、私がいつも望んでいたのは、<strong>自分だけの地図を作ること</strong>でした。自分の街の道路、隅々まで知り尽くした路線。しかし、OMSI用の地図を作るのは大変です。公式エディタは古く、動作も遅く、ゲームを起動して閉じないと作成した地図をテストできません。素晴らしいアイデアを持っている多くの人が、最初の道路を完成させる前に諦めてしまうのです。</p>
+<p><strong>Feditorは、OMSIが私に与えてくれたものへの恩返しとして作ったものです</strong>。つまり、誰でもより簡単、迅速、そして楽しく地図を作成できるツールです。もしこのツールが、夢見ていた地図を完成させる手助けを一人でもできれば、それだけで価値があると思っています。</p>
+</div>
+</section>
+<section>
+<h2 id="thanks">感謝とインスピレーションを</h2>
+<ul class="thanks">
+  <li><a href="https://neditor.eu/en" rel="noopener"></a><strong>mmiki26</strong>氏による<a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a>：OMSI 2用の最新マップエディタであり、<strong>私にとって最大のインスピレーション源</strong>です。その開発過程には心から感服しています。OMSI 2用のマップエディタをお探しなら、nEditorもぜひチェックしてみてください（Feditorは独立したプロジェクトであり、nEditorとは関係ありません）。</li>
+  <li><a href="https://www.omnibussimulator.de/" rel="noopener"><strong>MR Software</strong></a>（Marcel KuhntとRüdiger Hülsmann）には、OMSIを開発し、長年にわたってMOD開発を可能にしてくれたことに感謝します。</li>
+  <li><a href="https://github.com/openOMSI-org/openOMSI" rel="noopener"><strong>openOMSIは</strong></a>、Feditorがバスの運転や交通状況のシミュレーションに使用する車両シミュレーションソフトウェアです。</li>
+  <li>Blenderとツールのコミュニティ：<a href="https://github.com/space928/Blender-O3D-IO-Public" rel="noopener">Blender-O3D-IO</a>（space928）、<a href="https://github.com/Road-hog123/Blender-OMSI-Exporter" rel="noopener">Blender-OMSI-Exporter</a>（Road-hog123）、MichauStoのO3D Model Exporterと<a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a>（pietr26）。</li>
+  <li>OMSIコミュニティのすべてのマップ制作者、モッダー、リペインター、テスターの皆さん、あなた方のおかげでOMSIは存続しています。</li>
+</ul>
+</section>
+<section>
+<h2 id="contact">お問い合わせとご提案</h2>
+<p>アイデア、提案、不足している機能、または単に挨拶だけでも、すべて読んでいます。エディターにも記載されています。<strong>ヘルプ → 提案と連絡先</strong>。</p>
+<div class="contact">
+  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord<span>Feditorサーバーに参加してください</span></a>
+  <a href="mailto:felixayram33@gmail.com">メール<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">バグを報告する<span>GitHub Issues</span></a>
+</div>
+<h2 id="donate">Feditorをサポートする</h2>
+<p>Feditorは無料であり、今後も無料です。寄付は任意であり、寄付によって何か特典が得られるわけではありません。</p>
+<div class="contact">
+  <a href="https://cafecito.app/feditor" rel="noopener">Cafecito<span>アルゼンチン（ペソ）</span></a>
+  <a href="https://ko-fi.com/feditor" rel="noopener">Ko-fi<span>その他の国</span></a>
+  <a href="https://www.paypal.com/paypalme/FeditorOMSI" rel="noopener">PayPal<span>その他の国</span></a>
+  <a href="https://app.binance.com/uni-qr/Um8uXgfH" rel="noopener">Binance<span>アプリでは</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.ja.md#support-feditor" rel="noopener">USDT<span>アドレス、BNBスマートチェーン（BEP20）ネットワーク</span></a>
+</div>
+</section>
+</div>
+</main>
+
+<footer><div class="wrap">
+<p>FeditorはGNU AGPL-3.0ライセンスに基づくフリーソフトウェアです。OMSIおよびOMSI 2はMR Software / Aerosoftの商標です。Feditorは独立したコミュニティプロジェクトであり、MR Software / Aerosoftとは一切関係がなく、また両社から承認も受けていません。openOMSIは別のプロジェクトです。</p>
+<p><a href="https://github.com/FelixAyram">@FelixAyram</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> ·<a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">リリース</a>·<a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">問題</a>· <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a></p>
+</div></footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Feditor OMSI 2",
+  "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
+  "description": "Feditorは、無料のオープンソースOMSI 2マップエディタです。.mapタイル、.sliスプライン、.scoオブジェクトを編集できるほか、AI交通システムでマップ上をバスを運転することもできます。Windows、DirectX 12、VulkanまたはOpenGLに対応し、18言語で利用可能です。",
+  "url": "https://felixayram.github.io/Feditor-OMSI-2/ja/",
+  "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
+  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
+  "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
+  "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
+  "applicationCategory": "DesignApplication",
+  "applicationSubCategory": "Map editor",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "1.48",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "isAccessibleForFree": true,
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},
+  "author": {"@type": "Person", "name": "Felix Ayram", "url": "https://github.com/FelixAyram"},
+  "sameAs": ["https://github.com/FelixAyram/Feditor-OMSI-2"],
+  "keywords": "OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+{"@type": "Question", "name": "Feditorは無料ですか？", "acceptedAnswer": {"@type": "Answer", "text": "はい、無料、オープンソース（AGPL-3.0）、広告なし、アカウント不要、有料版なしです。"}},
+{"@type": "Question", "name": "OMSI 2は必要ですか？", "acceptedAnswer": {"@type": "Answer", "text": "はい、FeditorはOMSI 2のインストールファイルを読み込みます。"}},
+{"@type": "Question", "name": "編集した地図はOMSI 2でも引き続き使用できますか？", "acceptedAnswer": {"@type": "Answer", "text": "はい、オリジナルのOMSI 2形式（.map、.sli、.sco、global.cfg）を保存します。"}},
+{"@type": "Question", "name": "標準のエディターを置き換えるものですか？", "acceptedAnswer": {"@type": "Answer", "text": "それはそれを補完するものであり、同じ地図上で両方を使用できます。"}},
+{"@type": "Question", "name": "私の古いノートパソコンでも動作しますか？", "acceptedAnswer": {"@type": "Answer", "text": "おそらく、2コア/4GBのPCではラップトップモードが自動的にオンになります。システム要件を参照してください。"}},
+{"@type": "Question", "name": "LinuxやMacで動作しますか？", "acceptedAnswer": {"@type": "Answer", "text": "公式にはサポートされていません（Windowsのみ）。Linuxでは、Proton/Wine + VKD3Dを使用すれば動作する可能性がありますが、サポート対象外です。"}},
+{"@type": "Question", "name": "ウイルスに感染していますか？", "acceptedAnswer": {"@type": "Answer", "text": "いいえ。ソースコード全体はGitHubにあり、zipファイルはそのソースコードから作成されています。アンチウイルスソフトは、署名されていない新しいバイナリを警戒します。"}}
+  ]
+}
+</script>
+</body>
+</html>

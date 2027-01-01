@@ -2,6 +2,7 @@
 // Disk read timing (textures, .o3d maps, VFS reads): how many reads, MB, ms per read, the slowest file,
 // and how much of it ran on the main thread (a read there is a frame stutter). One summary line every
 // few seconds via disk_stats::maybe_log (DISK ... in logfile.log, next to MAPPERF_SPIKE).
+#include "omsi/path_utf8.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -81,7 +82,7 @@ inline void note(Kind k, std::uint64_t bytes, double ms, const std::filesystem::
         std::lock_guard<std::mutex> lk(g_slowest_mu);
         char b[32];
         std::snprintf(b, sizeof(b), " %.1f ms", ms);
-        g_slowest = path.filename().string() + b;
+        g_slowest = omsi::path_utf8(path.filename()) + b;
     }
 }
 

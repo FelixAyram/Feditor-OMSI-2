@@ -1,0 +1,127 @@
+'	Puertas, luces de cola y pantografo de los vehiculos de transporte de Feditor
+
+{macro:tr_todo}
+	(L.L.AI_Scheduled_AtStation) 0.5 > (L.L.Velocity) abs 0.8 < &&
+	{if}
+		(L.L.AI_Scheduled_AtStation_Side) 1.5 > (S.L.tr_x)
+		(L.L.AI_Scheduled_AtStation_Side) 0.5 < (L.L.tr_x) max (S.L.tr_td)
+		(L.L.AI_Scheduled_AtStation_Side) 0.5 > (S.L.tr_ti)
+		1 (S.L.tr_td)
+		0 (S.L.tr_ti)
+	{else}
+		(L.L.tr_od) (S.L.tr_td)
+		(L.L.tr_oi) (S.L.tr_ti)
+	{endif}
+	(L.L.Velocity) abs 3 >
+	{if}
+		0 (S.L.tr_od)
+		0 (S.L.tr_oi)
+		0 (S.L.tr_td)
+		0 (S.L.tr_ti)
+	{endif}
+	(L.S.Timegap) 0.6667 * (S.L.tr_t)
+	(L.L.tr_td) (L.L.tr_puerta_d) - (L.L.tr_t) min 0 (L.L.tr_t) - max (L.L.tr_puerta_d) + (S.L.tr_puerta_d)
+	(L.L.tr_puerta_d) 8 * 1 min (S.L.tr_puerta_d_sale)
+	(L.L.tr_ti) (L.L.tr_puerta_i) - (L.L.tr_t) min 0 (L.L.tr_t) - max (L.L.tr_puerta_i) + (S.L.tr_puerta_i)
+	(L.L.tr_puerta_i) 8 * 1 min (S.L.tr_puerta_i_sale)
+	(L.L.tr_td) (L.L.tr_sd) >
+	{if}
+		(T.L.ev_tr_abre)
+	{endif}
+	(L.L.tr_td) (L.L.tr_sd) <
+	{if}
+		(T.L.ev_tr_cierra)
+	{endif}
+	(L.L.tr_td) (S.L.tr_sd)
+	(L.L.tr_ti) (L.L.tr_si) >
+	{if}
+		(T.L.ev_tr_abre)
+	{endif}
+	(L.L.tr_ti) (L.L.tr_si) <
+	{if}
+		(T.L.ev_tr_cierra)
+	{endif}
+	(L.L.tr_ti) (S.L.tr_si)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry0_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit0_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry1_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit1_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry2_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit2_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry3_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit3_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry4_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit4_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry5_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit5_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry6_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit6_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry7_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit7_Open)
+	(L.L.AI_Blinker_L) (S.L.tr_guino_L)
+	(L.L.AI_Blinker_R) (S.L.tr_guino_R)
+{end}
+
+{trigger:bus_doorfront0}
+	(L.L.tr_od) 0.5 < (S.L.tr_od)
+{end}
+
+{trigger:bus_dooraft}
+	(L.L.tr_oi) 0.5 < (S.L.tr_oi)
+{end}
+
+{frame}
+	(M.L.tr_todo)
+'	Traccion para quien maneja (el trolebus usa la suya y de aca solo el sentido)
+	1 (S.L.engine_on)
+	1 (L.L.tr_marcha) - (S.L.Trolley_Direction)
+	(L.L.tr_marcha) 0 <
+	{if}
+		-1 (S.L.Trolley_Direction)
+	{endif}
+	(L.L.tr_vel) 60 * 800 + (S.L.engine_n)
+	(L.L.Velocity) abs 3.6 / (S.L.tr_vel)
+	(L.L.Throttle) 115200 * (L.L.tr_vel) 1 max / 11500 (L.L.Throttle) * min (S.L.M_Wheel)
+	(L.L.tr_marcha) 0 <
+	{if}
+		(L.L.tr_vel) 5 <
+		{if}
+			(L.L.M_Wheel) -0.5 * (S.L.M_Wheel)
+		{else}
+			0 (S.L.M_Wheel)
+		{endif}
+	{endif}
+	(L.L.tr_marcha) 0.5 > (L.L.tr_vel) 20 > ||
+	{if}
+		0 (S.L.M_Wheel)
+	{endif}
+	(L.L.Brake) 90000 * (S.L.Brakeforce)
+	(L.L.Throttle) 0.02 < (L.L.tr_vel) 0.4 < &&
+	{if}
+		(L.L.Brakeforce) 25000 max (S.L.Brakeforce)
+	{endif}
+{end}
+
+{trigger:automatic_D}
+	0 (S.L.tr_marcha)
+{end}
+
+{trigger:automatic_N}
+	1 (S.L.tr_marcha)
+{end}
+
+{trigger:automatic_R}
+	(L.L.tr_vel) 1 <
+	{if}
+		-1 (S.L.tr_marcha)
+	{endif}
+{end}
+
+{frame_ai}
+	1 (S.L.Trolley_Direction)
+	(M.L.tr_todo)
+{end}
+
+{trigger:ai_scheduled_settarget}
+	(L.$.SetLineTo) $RemoveSpaces " " $+ (L.L.AI_target_index) 0 (M.V.GetTerminusString) $RemoveSpaces $+ (S.$.tr_cartel)
+{end}

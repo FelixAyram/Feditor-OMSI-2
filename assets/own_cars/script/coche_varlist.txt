@@ -15,3 +15,6 @@ coche_ver_3
 coche_guino_L
 coche_guino_R
 coche_giros
+coche_cuerpo
+coche_kmh
+coche_rpm

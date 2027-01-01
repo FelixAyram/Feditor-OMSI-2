@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feditor OMSI 2: bezplatný editor map OMSI 2 (open source, DirectX 12)</title>
+<meta name="description" content="Feditor je bezplatný editor map s otevřeným zdrojovým kódem pro OMSI 2. Upravujte dlaždice .map, spline .sli a objekty .sco a zároveň projíždějte mapou autobusem s využitím umělé inteligence. Windows, DirectX 12, Vulkan nebo OpenGL, 18 jazyků.">
+<meta name="keywords" content="OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor">
+<meta name="author" content="Felix Ayram">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="de" href="https://felixayram.github.io/Feditor-OMSI-2/de/">
+<link rel="alternate" hreflang="fr" href="https://felixayram.github.io/Feditor-OMSI-2/fr/">
+<link rel="alternate" hreflang="pt" href="https://felixayram.github.io/Feditor-OMSI-2/pt/">
+<link rel="alternate" hreflang="ru" href="https://felixayram.github.io/Feditor-OMSI-2/ru/">
+<link rel="alternate" hreflang="zh" href="https://felixayram.github.io/Feditor-OMSI-2/zh/">
+<link rel="alternate" hreflang="it" href="https://felixayram.github.io/Feditor-OMSI-2/it/">
+<link rel="alternate" hreflang="pl" href="https://felixayram.github.io/Feditor-OMSI-2/pl/">
+<link rel="alternate" hreflang="cs" href="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<link rel="alternate" hreflang="hu" href="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<link rel="alternate" hreflang="nl" href="https://felixayram.github.io/Feditor-OMSI-2/nl/">
+<link rel="alternate" hreflang="ro" href="https://felixayram.github.io/Feditor-OMSI-2/ro/">
+<link rel="alternate" hreflang="tr" href="https://felixayram.github.io/Feditor-OMSI-2/tr/">
+<link rel="alternate" hreflang="uk" href="https://felixayram.github.io/Feditor-OMSI-2/uk/">
+<link rel="alternate" hreflang="lb" href="https://felixayram.github.io/Feditor-OMSI-2/lb/">
+<link rel="alternate" hreflang="ja" href="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<link rel="alternate" hreflang="ko" href="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" type="application/atom+xml" title="Feditor" href="../feed.xml">
+<link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Feditor OMSI 2">
+<meta property="og:title" content="Feditor: bezplatný editor map OMSI 2">
+<meta property="og:description" content="Upravte mapu OMSI 2 a zároveň přes ni projeďte autobus. Zdarma a s otevřeným zdrojovým kódem.">
+<meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<meta property="og:locale" content="cs_CZ">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:locale:alternate" content="it_IT">
+<meta property="og:locale:alternate" content="pl_PL">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta property="og:locale:alternate" content="nl_NL">
+<meta property="og:locale:alternate" content="ro_RO">
+<meta property="og:locale:alternate" content="tr_TR">
+<meta property="og:locale:alternate" content="uk_UA">
+<meta property="og:locale:alternate" content="lb_LU">
+<meta property="og:locale:alternate" content="ja_JP">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Feditor: bezplatný editor map OMSI 2">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Feditor: bezplatný editor map OMSI 2">
+<meta name="twitter:description" content="Upravte mapu OMSI 2 a zároveň přes ni projeďte autobus. Zdarma a s otevřeným zdrojovým kódem.">
+<meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta name="twitter:image:alt" content="Feditor: bezplatný editor map OMSI 2">
+<meta name="theme-color" content="#14100c">
+<link rel="icon" href="/Feditor-OMSI-2/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/Feditor-OMSI-2/assets/logo.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/Feditor-OMSI-2/icon-192.png">
+<link rel="apple-touch-icon" href="/Feditor-OMSI-2/apple-touch-icon.png">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body class="home">
+<header><div class="wrap"> <a class="brand" href="./">Feditor</a> <nav><a href="#features">Funkce</a><a href="#performance">Výkon</a><a href="#requirements">Požadavky</a><a href="#guides">Průvodci</a><a href="#download">Stáhnout</a><a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a><a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a></nav>
+<details class="lang"><summary aria-label="Čeština">Čeština</summary><ul><li><a href="../" hreflang="es" lang="es">Español</a></li><li><a href="../en/" hreflang="en" lang="en">English</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="../pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="../ru/" hreflang="ru" lang="ru">Русский</a></li><li><a href="../zh/" hreflang="zh" lang="zh-CN">中文</a></li><li><a href="../it/" hreflang="it" lang="it">Italiano</a></li><li><a href="../pl/" hreflang="pl" lang="pl">Polski</a></li><li><a href="./" hreflang="cs" lang="cs" aria-current="page">Čeština</a></li><li><a href="../hu/" hreflang="hu" lang="hu">Magyar</a></li><li><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></li><li><a href="../ro/" hreflang="ro" lang="ro">Română</a></li><li><a href="../tr/" hreflang="tr" lang="tr">Türkçe</a></li><li><a href="../uk/" hreflang="uk" lang="uk">Українська</a></li><li><a href="../lb/" hreflang="lb" lang="lb">Lëtzebuergesch</a></li><li><a href="../ja/" hreflang="ja" lang="ja">日本語</a></li><li><a href="../ko/" hreflang="ko" lang="ko">한국어</a></li></ul></details>
+</div></header>
+
+<main class="wrap">
+<section class="hero">
+<h1><span>Upravte mapu OMSI 2.</span> <span>Projeďte přes to autobusem.</span> <span>Ve stejnou dobu.</span></h1>
+<p class="lead">Feditor je bezplatný editor map s otevřeným zdrojovým kódem pro OMSI 2. Přejeďte po silnici a o sekundu později po ní jeďte, zatímco kolem vás bude řízena počítačem.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Stáhnout pro Windows</a><a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">Zdrojový kód</a></div>
+<p class="fact">Zdarma, bez reklam, bez účtu. Vyžaduje Windows 10 nebo 11 a vlastní kopii OMSI 2.</p>
+<figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="Okno Feditor: město OMSI 2 v 3D zobrazení s editačními panely kolem něj" fetchpriority="high" decoding="async"></a></figure>
+</section>
+
+<section id="maps">
+<h2>Proměňte autobusovou linku v mapu několika kliknutími</h2>
+<p>Vyberte zemi a najděte autobusovou linku podle čísla, společnosti nebo čtvrti. Feditor vám zobrazí celou trasu na celé obrazovce, vy si vyberete ulice, pruhy, domy a autobus a z mapy se stane mapa OMSI 2, kterou můžete upravovat a po které můžete jezdit.</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="Náhled trasy na celou obrazovku: oba směry čáry přes dlaždice mapy" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="Hledání linek: vybraná země a nalezené linky, společnost po společnosti" loading="lazy" decoding="async"></a><figcaption><strong>1. Vyhledejte autobusovou linku.</strong> Vyberte zemi a zadejte číslo, společnost nebo čtvrť. Linky pocházejí z oficiálních dat GTFS dopravních společností po celém světě.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="Ulice vybraná v náhledu s jízdními pruhy, cyklostezkou a domy" loading="lazy" decoding="async"></a><figcaption><strong>2. Upravte trasu.</strong> Přidejte ulice, vynechejte je nebo je protáhněte až k okraji dlaždice, změňte jízdní pruhy a cyklostezky a rozhodněte se, kde se nacházejí domy.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="Ulice na vygenerované mapě v 3D zobrazení" loading="lazy" decoding="async"></a><figcaption><strong>3. Generujte a jeďte.</strong> Ulice, křižovatky, semafory, domy, stromy, zastávky a jízdní řády se vytvářejí na pozadí a zároveň se skutečnými časy odjezdů tam, kde je město zveřejňuje.</figcaption></figure></div>
+<p class="dim">Jízdní řád je stejně aktuální jako publikovaný soubor a některé křižovatky možná budou potřebovat doladit. Vygenerované mapy jsme testovali ve Feditor a openOMSI, nikoli v samotném OMSI 2.</p>
+</section>
+
+<section id="features">
+<h2>Otestujte ulici během její stavby</h2>
+<p>Vyberte si libovolný autobus ze složky OMSI 2 a jeďte s otevřeným editorem. Získáte kamery v kabině řidiče autobusu, funkční zrcátka ve dne i v noci a auta s umělou inteligencí a autobusy s jízdním řádem s využitím křižovatky, kterou jste právě změnili.</p>
+<figure class="wide"><a href="../assets/screens/drive-while-editing.jpg"><img src="../assets/screens/drive-while-editing.jpg" width="1600" height="900" alt="Modrý autobus jedoucí po silnici vybrané v editoru, v ostatních pruzích jsou auta s umělou inteligencí" loading="lazy" decoding="async"></a></figure>
+</section>
+
+<section id="new">
+<h2>Novinka ve verzi 1.48</h2><figure class="wide"><a href="../assets/screens/gente-subiendo.jpg"><img src="../assets/screens/gente-subiendo.jpg" width="1600" height="900" alt="Lidé nastupující do autobusu linky 115" loading="lazy" decoding="async"></a></figure>
+<ul><li><strong>Celé město na pár kliknutí.</strong> Ulice, budovy, vlakové stanice, linky metra, obchody a čerpací stanice z otevřených dat pro OMSI 2 a Proton Bus Simulator.</li><li><strong>Řekněte editorovi, co chcete.</strong> Napište „umístěte stromy na obě strany této ulice“, podívejte se na změnu a použijte ji. Můžete si také připojit vlastní umělou inteligenci prostřednictvím MCP; ve výchozím nastavení je vypnutá.</li><li><strong>Modely autobusů konvertované mezi hrami Proton Bus a OMSI.</strong> Jsou konvertovány oběma směry. Před publikováním modelu autobusu vytvořeného někým jiným požádejte autora o svolení.</li><li><strong>Déšť na skle a další vozidla.</strong> Kapky, sníh, stěrače a okna, která se zamlžují; a volitelný balíček s 37 vozidly bez značky, metro, vlak, trolejbus a autobus-tramvaj.</li></ul>
+<ul><li><strong>Vaše texty zůstanou zachovány.</strong> Objekty s mnoha texty, připojené cedule a stromy již při ukládání mapy neztrácejí svá data.</li><li><strong>Tlačítko pro řízení a nový telefon.</strong> Hrajte pěšky, autem, v práci nebo na autobusové lince.</li><li><strong>Vlaky k řízení.</strong> Vložte železniční trasu z OpenStreetMap a Feditor vytvoří mapu s kolejemi, stanicemi a jízdním řádem.</li><li><strong>Jiné abecedy.</strong> Názvy ulic a zastávek se v nových mapách již nezobrazují jako „???“.</li></ul>
+<h3>Něco nového: vaše mapa se může přepínat z OMSI 2 na Proton Bus a z Proton Bus na OMSI</h3><p>Feditor převádí mapy oběma směry. Z OMSI do Protonu se převádějí ulice, domy, stromy, autobusové linky, zastávky, lidé, minimapa a doprava. Z Protonu do OMSI se převádějí ulice a domy, reliéf se stává upravitelným terénem a cesty pro auta a autobusy dostávají zaoblené křivky.</p><p class="dim">Mapa stále patří svému autorovi: zveřejnění konverze vyžaduje jeho souhlas. Chráněné objekty se nekopírují, nahrazují je jednoduché objekty.</p>
+<ul><li>Nové mapy používají nadmořské výšky a budovy, které každá země naměřila a kde je zveřejňuje: Hongkong, Německo, Nizozemsko, Francie, Japonsko a další.</li><li><strong>Budovy s jejich skutečnými průčelími.</strong> V Japonsku se stahují samy s vyfotografovanými texturami; pro ostatní země ponechte soubor CityGML v jeho složce. Buenos Aires a São Paulo nyní používají naměřenou výšku každé budovy.</li><li>Hledejte autobusovou linku, jaká byla v jiném roce, i když už nejezdí.</li><li>Lidé, kteří jdou pěšky, nastupují do zaparkovaných aut a čekají na chodníku. Vy si vyberete, kolik jich bude.</li><li>Auta s umělou inteligencí zpomalují před zatáčkou a dávají přednost, když uvíznou na křižovatce.</li><li>Autobus lze po nehodě opravit a volant má vlastní režim se silovou zpětnou vazbou.</li><li>Uvnitř autobusu rozsvícená cedule s požadavkem na zastavení a pneumatiky, které vydávají zvuk v závislosti na povrchu, rychlosti a tlaku.</li><li>Minimapa také zobrazuje jízdní pruhy nad křižovatkami.</li><li>Spojením dvou map se již nezamění, pokud sdílejí stejný název. Nové ulice kopírují terén, pohled sleduje stažený terén a vyhledávání textur je přehlednější.</li><li>Vyberte si, kolik dekorací mapa dostane: visuté, zavěšené, obloukové a železné mosty, plošiny, věže, monumenty a krajina, která sahá až za okraj.</li><li>Vyberte si jeden z vlaků nebo tramvají, které jste si nainstalovali, a ten bude jezdit celý den po kolejích na mapě. Také další linky ve Spojeném království a nové anglické domy.</li><li>Aktualizujte mapu, kterou jste již vygenerovali, v její vlastní složce bez ztráty změn. Pokud OpenStreetMap neodpovídá, mapa se vytvoří ze souboru regionu uloženého ve vašem počítači.</li><li>Vyberte si objekty, ze kterých je každá mapa postavena, najděte městské sklady a pokud se editor neočekávaně zavře, po jeho opětovném otevření si obnovte provedené změny.</li><li>Nové mapy mají skutečné zpomalovací prahy a vyvýšené křižovatky, italské autobusové zastávky s nápisem BUS namalovaným na silnici a kempy se stany a karavany.</li><li>Kdo zaparkuje, vystoupí a odejde. Někdo jiný přijde z chodníku, nastoupí do zaparkovaného auta a odjede.</li><li>Na nových mapách služba opouští depo, jede prázdná k terminálu a po skončení se vrací zpět.</li><li>Když se dva čelně setkají, jeden z nich zajede do mezery nebo couvne, dokud ho ten druhý nepředjede. Motorky a kola také.</li><li>Vyberte si čáru mapy a projeďte ji s navigátorem, lidmi, kteří nastupují a vystupují, a značkami s čárou a cílem. Také s volantem nebo joystickem.</li><li>Pláže s pískem, stany a slunečníky, zelenější náměstí a lesy v generovaných mapách</li><li>Více FPS: FSR 1, FSR 3.1, limit FPS a stupnice, která se sama snižuje na 30 nebo 60</li><li>Vyberte okno, celou obrazovku bez okrajů nebo vlastní rozlišení</li><li>Vždycky to začíná obrázky tvých map</li><li>Vytvořte si vlastní čáru na mapě, když ji nikdo nezveřejní</li><li>Plynulejší generované ulice, podjezdy pod železnicí a křižovatky s jejich ostrůvky</li><li>Několik objektů najednou, a to i z jiné vaší mapy</li><li>Vrácení, opakování a ukládání, kontrolováno stovkami kroků</li><li>Experimentální DLSS pro grafické karty NVIDIA RTX se soubory, které si sami přidáte</li></ul>
+<div class="duo"><figure><a href="../assets/screens/bus-126.jpg"><img src="../assets/screens/bus-126.jpg" width="1600" height="900" alt="Autobus linky 126 v generované ulici" loading="lazy" decoding="async"></a></figure><figure><video src="../assets/video/goma-3d.mp4" poster="../assets/video/goma-3d.jpg" width="1280" height="720" style="width:100%;height:auto" controls preload="none"></video><figcaption>Pneumatika narážející na obrubník a výmol, při tlaku 120 a 60 psi. Rekonstrukce provedená pomocí fyziky Feditor.</figcaption></figure></div>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="Průzkumník map Feditor začíná s" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="Generovaná křižovatka v Innsbrucku s ostrovy" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair"><div><h3>Všechny možnosti v jednom okně</h3><p>Grafika, vzdálenost, vizuální pomůcky, rozhraní, zvuk a provoz jsou nyní k dispozici v Nastavení. Jedno tlačítko kvality, od Velmi nízké po Ultra, změní vše najednou a každou možnost můžete upravit i později.</p><ul><li>MSAA x2, x4 nebo x8, FXAA a SMAA</li><li>Zjemňovací průchod, který vyhladí hrany po zastavení kamery</li><li>Měřítko vykreslení od 50 do 200 %</li><li>Kontaktní stíny, světelná záře a pět obrazových stylů</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="Okno Nastavení na stránce Grafika s předvolbami kvality a možnostmi vyhlazování" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair flip"><div><h3>Najděte jakýkoli objekt nebo silnici během psaní</h3><p>Vyhledávání se dívá pouze na soubory .sco a .sli a běží na pozadí, takže psaní nezasekne editor. Napište část názvu a zobrazí se vám odpovídající soubory a složky s daným názvem. Složky, které používáte nejčastěji, se zobrazí jako první.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="Vyhledávací pole se zadaným slovem a seznamem odpovídajících složek, objektů a spline." loading="lazy" decoding="async"></a></figure></div>
+</section>
+
+<section>
+<h2>Lepší světlo, od poledne do noci</h2>
+<p>Okraj načtené mapy nyní splývá s oblohou, místo aby končil v ostré linii. Pouliční lampy svítí, objekty leží na zemi s kontaktními stíny a silnice zmoknou a odrážejí se, když prší.</p>
+<div class="trio"><figure><a href="../assets/screens/city-day.jpg"><img src="../assets/screens/city-day.jpg" width="1600" height="900" alt="Městská ulice za denního světla v 3D zobrazení" loading="lazy" decoding="async"></a><figcaption>Den</figcaption></figure><figure><a href="../assets/screens/city-sunset.jpg"><img src="../assets/screens/city-sunset.jpg" width="1600" height="900" alt="Totéž město při západu slunce" loading="lazy" decoding="async"></a><figcaption>Západ slunce</figcaption></figure><figure><a href="../assets/screens/night-lights.jpg"><img src="../assets/screens/night-lights.jpg" width="1600" height="900" alt="Město v noci s rozsvícenými pouličními lampami a okny" loading="lazy" decoding="async"></a><figcaption>Noc</figcaption></figure></div>
+</section>
+
+<section id="performance">
+<h2>Jak rychle to běží</h2>
+<p>Měřeno s verzí 1.36 na PC s procesorem Core i3-12100F a grafickou kartou Radeon RX 570, v rozlišení 1600×900 bez VSync, za jízdy autobusem v X10 Berlin.</p>
+<ul><li><strong>Bez upscalingu</strong>: 107 fps v průměru a 69 v nejpomalejším 1 %.</li><li><strong>S FSR 1 na 67 %</strong>: 147 fps v průměru a 82 v nejpomalejším 1 %.</li></ul>
+<p>Jedno tlačítko kvality, od Velmi nízké po Ultra, také mění, jak daleko dohlédnete a kolik dlaždic se načte.</p>
+<p class="dim">Toto je jeden počítač a jeden test. Vaše čísla závisí na mapě, grafické kartě a množství provozu. Na počítačích se 2 jádry nebo 4 GB RAM se režim notebooku zapne sám.</p>
+</section>
+
+<section id="accessibility">
+<h2>Stvořeno pro více lidí</h2>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="Seznam jazyků v okně Nastavení" loading="lazy" decoding="async"></a></figure><h3>18 jazyků</h3><p>Redaktor hovoří španělsky, anglicky, německy, francouzsky, portugalsky, rusky, čínsky, italsky, polsky, ukrajinsky, česky, turecky, maďarsky, rumunsky, nizozemsky, lucembursky, japonsky a korejsky.</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="3D zobrazení se zapnutým barevným filtrem" loading="lazy" decoding="async"></a></figure><h3>Filtry pro barvoslepé</h3><p>Tři filtry, pro deuteranopii, protanopii a tritanopii, mění barvy 3D zobrazení tak, aby se pruhy, šipky a výběry snáze rozlišovaly. Sílu filtru si nastavujete sami. Text v rozhraní se může zvětšit až o 140 %.</p></div></div>
+</section>
+
+<section id="tools">
+<h2>Ostatní nástroje</h2>
+<div class="tools">
+<div><figure><a href="../assets/screens/spline-edit.jpg"><img src="../assets/screens/spline-edit.jpg" width="1600" height="900" alt="Spline silnice vybraná v editoru se svými šipkami a geometrickými hodnotami" loading="lazy" decoding="async"></a></figure><h3>Upravit silnice</h3><p>Pohybujte, otáčejte a řetězte spline pomocí gizmů. Nastavte sklon, klopení a zkosení na každém konci s nakreslenými pruhy nahoře.</p></div>
+<div><figure><a href="../assets/screens/spline-creator.jpg"><img src="../assets/screens/spline-creator.jpg" width="1440" height="860" alt="Tvůrce spline s 2D průřezem a 3D náhledem" loading="lazy" decoding="async"></a></figure><h3>Vytvořte si vlastní silnice</h3><p>Nakreslete průřez ve 2D a zobrazte silnici ve 3D. Uložte jej jako nový soubor .sli.</p></div>
+<div><figure><a href="../assets/screens/merge-maps.jpg"><img src="../assets/screens/merge-maps.jpg" width="1456" height="819" alt="Dvě mapy zobrazené jako dlaždice na obrazovce sloučení" loading="lazy" decoding="async"></a></figure><h3>Sloučit dvě mapy</h3><p>Přetáhněte a otočte druhou mapu, vyberte dlaždice mostu a srovnejte jejich výšky. Originály zůstanou nedotčené.</p></div>
+<div><figure><a href="../assets/screens/bus-editor-gizmos.jpg"><img src="../assets/screens/bus-editor-gizmos.jpg" width="1920" height="1032" alt="Autobus s 3D vyznačeným nárazovým boxem, nápravami, kamerami a světly" loading="lazy" decoding="async"></a></figure><h3>Nalaďte autobus</h3><p>Pohybujte kamerami, světly a nápravami ve 3D za jízdy autobusu a poté je uložte do souboru .bus se zálohou.</p></div>
+<div><figure><a href="../assets/screens/google-3d.jpg"><img src="../assets/screens/google-3d.jpg" width="1594" height="858" alt="3D budovy Google zarovnané se splinemi mapy" loading="lazy" decoding="async"></a></figure><h3>Vystopovat skutečné místo</h3><p>Zobrazit 3D budovy a terén z Googlu nad dlaždicí jako referenci. Do mapy se nic nezapisuje.</p></div>
+<div><figure><a href="../assets/screens/cab-mirrors-traffic.jpg"><img src="../assets/screens/cab-mirrors-traffic.jpg" width="1600" height="870" alt="Pohled z místa řidiče v provozu, přičemž levé zrcátko ukazuje ulici za vozidlem" loading="lazy" decoding="async"></a></figure><h3>Podívejte se na to z kabiny řidiče</h3><p>Používejte kamery v kabině řidiče každého autobusu s funkčními zrcátky a otáčením hlavy myší.</p></div>
+</div>
+<ul class="also"><li>Upravujte stejnou mapu s přáteli přes LAN nebo internet</li><li>Procházka mapou a úpravy pěšky (F7)</li><li>Přichytit k vrcholům, hranám a plochám pomocí Ctrl+Alt</li><li>Street View v editoru</li><li>Zabalte mapu se vším, co používá, do souboru .zip</li><li>DirectX 12, Vulkan nebo OpenGL, vybráno pro vás</li><li>Temný startup bez bílých oken</li><li>Automatické aktualizace, které se jako první zeptají</li></ul>
+</section>
+
+<section id="download"><div class="get">
+<h2>Stáhnout a spustit</h2>
+<ol><li>Stáhněte si <code>Feditor-&lt;version&gt;.zip</code> z Releases. Nepotřebujete „zdrojový kód“.</li><li>Rozbalte ho do libovolné složky, například <code>C:\Games\Feditor</code>.</li><li>Spusťte <code>omsi_f4_viewer.exe</code>, vyberte složku OMSI 2 a otevřete mapu.</li></ol>
+<p>Není třeba nic dalšího instalovat. Pokud se na obrazovce Windows SmartScreen zobrazí varování, zvolte <strong>Další informace → Spustit i tak</strong>: program není podepsán placeným certifikátem. Před úpravou zkopírujte složku s mapou.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Stáhnout pro Windows</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Líbí se vám Feditor? <a href="https://github.com/FelixAyram/Feditor-OMSI-2">Hvězdička na GitHubu</a> pomáhá ostatním ji najít.</p>
+</div></section>
+
+<section id="faq" class="faq">
+<h2>Otázky</h2>
+<details><summary>Je Feditor zdarma?</summary><p>Ano – zdarma, open source (AGPL-3.0), žádné reklamy, žádný účet, žádná placená edice.</p></details>
+<details><summary>Potřebuji OMSI 2?</summary><p>Ano, Feditor načte vaši instalaci OMSI 2.</p></details>
+<details><summary>Fungují upravené mapy stále v OMSI 2?</summary><p>Ano: ukládá původní formáty OMSI 2 (<code>.map</code>, <code>.sli</code>, <code>.sco</code>, <code>global.cfg</code>).</p></details>
+<details><summary>Nahrazuje to editor stocků?</summary><p>Doplňuje to to: obojí můžete použít na stejné mapě.</p></details>
+<details><summary>Poběží to na mém starém notebooku?</summary><p>Pravděpodobně: režim notebooku se na počítačích s 2 jádry / 4 GB zapne sám. Viz <a href="#requirements">systémové požadavky</a>.</p></details>
+<details><summary>Běží to na Linuxu nebo Macu?</summary><p>Oficiálně ne (pouze Windows). Na Linuxu může fungovat s Proton/Wine + VKD3D, není podporováno.</p></details>
+<details><summary>Má to viry?</summary><p>Ne. Celý zdrojový kód je na GitHubu a zip archiv je z něj sestaven. Antivirový software si je opatrný při nových nepodepsaných binárních souborech.</p></details>
+</section>
+
+<div class="more"><section>
+<h2 id="requirements">Systémové požadavky</h2>
+<div class="req-hl"> <strong>Feditor běží na skromných počítačích.</strong> Byla navržena a simulována pro <strong>notebook s dvoujádrovým procesorem, 4 GB RAM</strong> a integrovanou grafikou (AMD A6-9220C / Radeon R5). Na takových počítačích se sama zapne do <strong>režimu notebooku</strong>: žádné stíny, textury s rozlišením 256 px, zorné pole až 300 m a 3D v rozlišení 75 % s ostrým uživatelským rozhraním. </div>
+<table class="req">
+  <thead><tr><th></th><th>Minimální (režim notebooku)</th><th>Doporučeno</th><th>Ideál</th></tr></thead>
+  <tbody>
+    <tr><td>OS</td><td>Windows 10 64bitová verze</td><td>Windows 10 / 11 64bitová verze</td><td>Windows 11 64bitová verze</td></tr>
+    <tr><td>Procesor</td><td>2 jádra, 1,6 GHz (AMD A6, Celeron, Pentium)</td><td>4 jádra (Ryzen 3 / Core i3 8. generace)</td><td>6+ jader (Ryzen 5 / Core i5)</td></tr>
+    <tr><td>BERAN</td><td>4 GB</td><td>8 GB</td><td>16 GB</td></tr>
+    <tr><td>Grafický procesor</td><td>Integrovaná grafická karta s podporou DirectX 11 nebo OpenGL 3.3 (Radeon R5, Intel HD 4400+)</td><td>Vega 8–11 / Iris Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 nebo lepší</td></tr>
+    <tr><td>Disk</td><td>350 MB + vaše OMSI 2</td><td>SSD disk</td><td>SSD disk</td></tr>
+    <tr><td>Obrazovka</td><td>1366×768</td><td>1920×1080</td><td>1920×1080 nebo více</td></tr>
+    <tr><td>Očekávaný výkon</td><td>~60 fps, zorné pole 300 m, bez stínů</td><td>60 fps se stíny, 1–2 km</td><td>60+ fps, všechno zapnuté</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Instalace <strong>OMSI 2</strong> (Steam nebo jiná). Soubory OMSI nejsou součástí balení.</li>
+  <li>Grafické backendy, vybírané automaticky: <strong>DirectX 12</strong> → <strong>Vulkan</strong> → <strong>OpenGL 3.3+</strong> → <strong>WARP</strong> (software). Pro vynucení jednoho použijte <strong>Grafika</strong> seznam ve spouštěči nebo tuto možnost: <code>--gfx d3d12|vulkan|opengl|warp</code>.</li>
+  <li>Minimální specifikace pocházejí ze simulace (Vega 11 omezena na 2 jádra), nikoli ze skutečného A6.</li>
+</ul>
+</section>
+<section>
+<h2>Proč Feditor</h2>
+<table>
+  <thead><tr><th></th><th>Feditor</th><th>Editor akcií OMSI 2</th></tr></thead>
+  <tbody>
+    <tr><td>Cena</td><td><strong>Uvolnit</strong></td><td>Dodává se s hrou</td></tr>
+    <tr><td>Grafika</td><td>DirectX 12, Vulkan nebo OpenGL; kaskádové stíny, SMAA, mlha, obloha a denní doba</td><td>DirectX 9</td></tr>
+    <tr><td>Výkon</td><td>Vícevláknové streamování, cíl 60 fps</td><td>Jednovláknové</td></tr>
+    <tr><td>Družstvo</td><td><strong>Ano</strong>: stejnou mapu upravuje několik lidí najednou</td><td>Žádný</td></tr>
+    <tr><td>Projděte se po mapě</td><td>Ano, a upravovat pěšky</td><td>Žádný</td></tr>
+    <tr><td>Řízení autobusu během editace</td><td><strong>Ano</strong>: simulace openOMSI, kamery na sedadle řidiče, zrcátka</td><td>Pouze ve hře</td></tr>
+    <tr><td>Provoz s umělou inteligencí během úprav</td><td><strong>Ano</strong>: auta, zaparkovaná auta, autobusy dle jízdního řádu</td><td>Žádný</td></tr>
+    <tr><td>Zabalení mapy do souboru .zip</td><td>Ano</td><td>Žádný</td></tr>
+    <tr><td>Otevřený zdrojový kód</td><td>Ano (AGPL-3.0)</td><td>Žádný</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="guides"><h2>Průvodci</h2><ul><li><a href="../en/install.html">Instalace Feditor</a>: požadavky, první spuštění a běžné chyby.</li><li><a href="../en/edit-omsi-2-map.html">Upravte mapu OMSI 2 krok za krokem</a>: objekty, spline, vstupní body a parkoviště.</li><li><a href="../en/coop.html">Vytvořte mapu s přáteli</a>: vytvořte místnost a pozvěte, žádné přesměrování portů.</li><li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.cs.md">Kompletní dokumentace</a></li></ul></section>
+</div><section><h2>Další snímky obrazovky</h2><div class="thumbs"><figure><a href="../assets/screens/map-browser.jpg"><img src="../assets/screens/map-browser.jpg" width="1456" height="819" alt="Prohlížeč map s každou nainstalovanou mapou" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/object-selection.jpg"><img src="../assets/screens/object-selection.jpg" width="1600" height="841" alt="Budova vybraná v editoru" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-picker.jpg"><img src="../assets/screens/bus-picker.jpg" width="1600" height="900" alt="Výběr autobusů s 3D náhledem a překreslením" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-edit-mode.jpg"><img src="../assets/screens/bus-edit-mode.jpg" width="1600" height="900" alt="Režim úprav autobusu: kamery, kolizní box a odpružení" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-camera-edit.jpg"><img src="../assets/screens/bus-camera-edit.jpg" width="1600" height="900" alt="Pohled přes kameru řidiče při úpravě" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/timetable-tracks.jpg"><img src="../assets/screens/timetable-tracks.jpg" width="1600" height="841" alt="Panel s kolejemi a jízdním řádem" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/night-city.jpg"><img src="../assets/screens/night-city.jpg" width="1600" height="900" alt="Autobus v noci vedle osvětlené čerpací stanice" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cab-night.jpg"><img src="../assets/screens/cab-night.jpg" width="1600" height="900" alt="Kabina řidiče v noci" loading="lazy" decoding="async"></a></figure></div></section>
+<div class="more"><section>
+<h2 id="story">Příběh Feditor</h2>
+<div class="story">
+<p>Jsem <strong>Felix</strong> z <strong>Argentiny</strong>.</p>
+<p>OMSI mě provází velkou část mého života. V těžkých chvílích mi umožnilo nastoupit do kabiny řidiče a v noci jet po trase s deštěm na čelním skle a zastavovat na každé zastávce, což mi umožnilo vyčistit si hlavu a nadechnout se. Nikdy to pro mě nebyla „jen hra“: bylo to místo, kam se chci vracet.</p>
+<p>A když jsem řídil, vždycky jsem chtěl totéž: <strong>stavět si vlastní mapy</strong>. Ulice mého města, čáry, které znám nazpaměť. Ale tvorba map pro OMSI je těžká: oficiální editor je starý, pomalý a nemůžete otestovat to, co vytvoříte, aniž byste ho zavřeli a otevřeli hru. Spousta lidí se skvělými nápady to vzdá ještě před dokončením své první ulice.</p>
+<p><strong>Feditor je můj způsob, jak vrátit to, co mi dala OMSI</strong>: nástroj, který usnadňuje, zrychluje a zpříjemňuje tvorbu map pro kohokoli. Pokud to pomůže ještě jednomu člověku dokončit mapu, o které snil, stálo to za to.</p>
+</div>
+</section>
+<section>
+<h2 id="thanks">Díky a inspirace</h2>
+<ul class="thanks">
+  <li><a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a> od <strong>mmiki26</strong>: moderní editor map pro OMSI 2 a <strong>moje největší inspirace</strong>. Naprosto obdivuji práci, která za ním stojí. Pokud hledáte editory map pro OMSI 2, podívejte se také na nEditor (Feditor je nezávislý projekt, který s ním nijak nesouvisí).</li>
+  <li><a href="https://www.omnibussimulator.de/" rel="noopener"><strong>MR Software</strong></a> (Marcel Kuhnt a Rüdiger Hülsmann) za vytvoření OMSI a jeho dlouhodobé udržování otevřeného pro modding.</li>
+  <li><a href="https://github.com/openOMSI-org/openOMSI" rel="noopener"><strong>openOMSI</strong></a>, simulátor vozidel, který Feditor používá k řízení autobusů a řízení dopravy.</li>
+  <li>Komunita Blenderu a dalších nástrojů: <a href="https://github.com/space928/Blender-O3D-IO-Public" rel="noopener">Blender-O3D-IO</a> (space928), <a href="https://github.com/Road-hog123/Blender-OMSI-Exporter" rel="noopener">Blender-OMSI-Exporter</a> (Road-hog123), MichauSto's O3D Model Exporter a <a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a> (pietr26).</li>
+  <li>Každý tvůrce map, modder, překreslovač a tester z komunity OMSI: vy udržujete OMSI při životě.</li>
+</ul>
+</section>
+<section>
+<h2 id="contact">Kontakt a návrhy</h2>
+<p>Nápady, návrhy, chybějící funkce nebo jen pozdrav: Čtu všechno. Je to také v editoru, pod <strong>Nápověda → Návrhy a kontakt</strong>.</p>
+<div class="contact">
+  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord<span>Připojte se k serveru Feditor</span></a>
+  <a href="mailto:felixayram33@gmail.com">E-mail<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">Nahlásit chybu<span>Problémy s GitHubem</span></a>
+</div>
+<h2 id="donate">Podpora Feditor</h2>
+<p>Feditor je zdarma a zdarma zůstane. Darování je dobrovolné a nic neodemyká.</p>
+<div class="contact">
+  <a href="https://cafecito.app/feditor" rel="noopener">Cafecito<span>Argentina, v pesos</span></a>
+  <a href="https://ko-fi.com/feditor" rel="noopener">Ko-fi<span>Jakákoli jiná země</span></a>
+  <a href="https://www.paypal.com/paypalme/FeditorOMSI" rel="noopener">PayPal<span>Jakákoli jiná země</span></a>
+  <a href="https://app.binance.com/uni-qr/Um8uXgfH" rel="noopener">Binance<span>V aplikaci</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.cs.md#support-feditor" rel="noopener">USDT<span>Adresa, síť BNB Smart Chain (BEP20)</span></a>
+</div>
+</section>
+</div>
+</main>
+
+<footer><div class="wrap">
+<p>Feditor je svobodný software pod licencí GNU AGPL-3.0. OMSI a OMSI 2 jsou ochranné známky společnosti MR Software / Aerosoft. Feditor je nezávislý komunitní projekt, který není s nimi spojen ani jimi není schválen. openOMSI je samostatný projekt.</p>
+<p><a href="https://github.com/FelixAyram">@FelixAyram</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Vydání</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Problémy</a> · <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a></p>
+</div></footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Feditor OMSI 2",
+  "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
+  "description": "Feditor je bezplatný editor map s otevřeným zdrojovým kódem pro OMSI 2. Upravujte dlaždice .map, spline .sli a objekty .sco a zároveň projíždějte mapou autobusem s využitím umělé inteligence. Windows, DirectX 12, Vulkan nebo OpenGL, 18 jazyků.",
+  "url": "https://felixayram.github.io/Feditor-OMSI-2/cs/",
+  "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
+  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
+  "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
+  "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
+  "applicationCategory": "DesignApplication",
+  "applicationSubCategory": "Map editor",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "1.48",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "isAccessibleForFree": true,
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},
+  "author": {"@type": "Person", "name": "Felix Ayram", "url": "https://github.com/FelixAyram"},
+  "sameAs": ["https://github.com/FelixAyram/Feditor-OMSI-2"],
+  "keywords": "OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+{"@type": "Question", "name": "Je Feditor zdarma?", "acceptedAnswer": {"@type": "Answer", "text": "Ano – zdarma, open source (AGPL-3.0), žádné reklamy, žádný účet, žádná placená edice."}},
+{"@type": "Question", "name": "Potřebuji OMSI 2?", "acceptedAnswer": {"@type": "Answer", "text": "Ano, Feditor načte vaši instalaci OMSI 2."}},
+{"@type": "Question", "name": "Fungují upravené mapy stále v OMSI 2?", "acceptedAnswer": {"@type": "Answer", "text": "Ano: ukládá původní formáty OMSI 2 (.map, .sli, .sco, global.cfg)."}},
+{"@type": "Question", "name": "Nahrazuje to editor stocků?", "acceptedAnswer": {"@type": "Answer", "text": "Doplňuje to to: obojí můžete použít na stejné mapě."}},
+{"@type": "Question", "name": "Poběží to na mém starém notebooku?", "acceptedAnswer": {"@type": "Answer", "text": "Pravděpodobně: režim notebooku se na počítačích s 2 jádry / 4 GB zapne sám. Viz systémové požadavky."}},
+{"@type": "Question", "name": "Běží to na Linuxu nebo Macu?", "acceptedAnswer": {"@type": "Answer", "text": "Oficiálně ne (pouze Windows). Na Linuxu může fungovat s Proton/Wine + VKD3D, není podporováno."}},
+{"@type": "Question", "name": "Má to viry?", "acceptedAnswer": {"@type": "Answer", "text": "Ne. Celý zdrojový kód je na GitHubu a zip archiv je z něj sestaven. Antivirový software si je opatrný při nových nepodepsaných binárních souborech."}}
+  ]
+}
+</script>
+</body>
+</html>

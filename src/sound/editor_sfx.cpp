@@ -26,6 +26,9 @@ struct SfxEngine {
     ma_sound voices[kVoicePool]{};
     bool voice_alive[kVoicePool]{};
     int steal = 0;
+    ma_sound leaves{};
+    int leaves_state = 0; // 0 not read yet, 1 there, -1 it cannot be
+    float leaves_vol = 0.f;
 };
 
 const char* cue_filename(SfxCue c) {
@@ -60,6 +63,22 @@ const char* cue_filename(SfxCue c) {
         return "phone_notice.wav";
     case SfxCue::PhoneLock:
         return "phone_lock.wav";
+    case SfxCue::RefuseLift:
+        return "refuse_lift.wav";
+    case SfxCue::RefuseDown:
+        return "refuse_down.wav";
+    case SfxCue::RefuseKnock:
+        return "refuse_knock.wav";
+    case SfxCue::RefusePress:
+        return "refuse_press.wav";
+    case SfxCue::BagSoft:
+        return "bag_soft.wav";
+    case SfxCue::BagIn:
+        return "bag_in.wav";
+    case SfxCue::LeafHit:
+        return "leaves_hit.wav";
+    case SfxCue::LeafSnap:
+        return "leaves_snap.wav";
     default:
         return "hint.wav";
     }
@@ -254,6 +273,7 @@ void EditorSfx::shutdown() {
                 se->voice_alive[i] = false;
             }
         }
+        if (se->leaves_state == 1) ma_sound_uninit(&se->leaves);
         ma_engine_uninit(&se->eng);
         delete se;
         engine_ = nullptr;
@@ -279,6 +299,37 @@ void EditorSfx::play(SfxCue cue, float pan, float pitch_mul, float vol_mul) {
 void EditorSfx::play_own(SfxCue cue, float vol01, float pitch_mul) {
     if (vol01 <= 0.f) return;
     start_(cue, 0.f, std::clamp(pitch_mul, 0.7f, 1.4f), std::clamp(vol01, 0.f, 1.f), 0.03);
+}
+
+void EditorSfx::brush(float vol01, float pitch, float pan) {
+    auto* se = as_eng(engine_);
+    if (!ready_ || !se || se->leaves_state < 0) return;
+    vol01 = std::isfinite(vol01) ? std::clamp(vol01, 0.f, 1.f) : 0.f;
+    if (se->leaves_state == 0) {
+        if (vol01 <= 0.f) return;
+        const auto file = assets_root_ / "leaves_brush.wav";
+        if (!std::filesystem::exists(file) ||
+            ma_sound_init_from_file_w(&se->eng, file.c_str(), MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_ASYNC | MA_SOUND_FLAG_NO_SPATIALIZATION, nullptr,
+                                      nullptr, &se->leaves) != MA_SUCCESS) {
+            se->leaves_state = -1;
+            log::warn("EditorSfx: no leaves_brush.wav");
+            return;
+        }
+        ma_sound_set_looping(&se->leaves, MA_TRUE);
+        se->leaves_state = 1;
+    }
+    const float was = se->leaves_vol;
+    se->leaves_vol += (vol01 - was) * (vol01 > was ? 0.35f : 0.12f);
+    if (se->leaves_vol < 0.003f) {
+        se->leaves_vol = 0.f;
+        if (was > 0.f) ma_sound_stop(&se->leaves);
+        return;
+    }
+    ma_sound_set_volume(&se->leaves, se->leaves_vol);
+    ma_sound_set_pitch(&se->leaves, std::clamp(pitch, 0.6f, 1.6f));
+    ma_sound_set_pan(&se->leaves, std::clamp(pan, -1.f, 1.f));
+    ma_sound_set_stop_time_in_milliseconds(&se->leaves, ma_engine_get_time_in_milliseconds(&se->eng) + 300);
+    if (!ma_sound_is_playing(&se->leaves)) ma_sound_start(&se->leaves);
 }
 
 void EditorSfx::start_(SfxCue cue, float pan, float pitch_mul, float vol, double cool) {

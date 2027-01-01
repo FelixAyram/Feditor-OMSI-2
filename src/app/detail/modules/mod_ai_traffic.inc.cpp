@@ -101,6 +101,37 @@
         ~AiSmooth() { oo_smooth_destroy(s); }
         OoSmooth* get() { return s ? s : (s = oo_smooth_create()); }
     } ai_smooth;
+    // The player's own breakdown truck (mod_tow): what it asks of the traffic, done between two of its steps, and how the
+    // car it is about stands.
+    struct AiTow {
+        std::function<bool(double[3])> hook_at; // x, y, the way it faces (deg); false: no truck at work
+        bool want = false, start = false;       // a car within `radius` of x, y; it goes on the cable
+        double x = 0.0, y = 0.0, radius = 0.0, near_ = 0.0, ask_t = 0.0;
+        int end = -1; // 0 left alone, 1 delivered
+        bool busy = false;            // the job is on, and
+        const void* truck = nullptr;  // at work with this one (its lamps go by themselves)
+        std::uint64_t id = 0;
+        int state = 0;    // oo_traffic_tow_state
+        double v[8]{};
+    } ai_tow;
+    auto ai_tow_step = [&](OoTraffic* t) {
+        double h[3]{};
+        const bool on = ai_tow.hook_at && ai_tow.hook_at(h);
+        oo_traffic_tow_hook(t, on ? 1 : 0, h[0], h[1], h[2]);
+        if (ai_tow.end >= 0) {
+            if (ai_tow.id) oo_traffic_tow_end(t, ai_tow.id, ai_tow.end);
+            ai_tow.end = -1, ai_tow.id = 0, ai_tow.state = 0, ai_tow.start = false;
+        }
+        if (ai_tow.want && !ai_tow.id && glfwGetTime() - ai_tow.ask_t > 1.0) {
+            ai_tow.ask_t = glfwGetTime();
+            ai_tow.id = oo_traffic_tow_call(t, ai_tow.x, ai_tow.y, ai_tow.radius, ai_tow.near_, nullptr);
+            if (ai_tow.id) ai_tow.want = false;
+        }
+        if (!ai_tow.id) return;
+        if (ai_tow.start) (void)oo_traffic_tow_start(t, ai_tow.id), ai_tow.start = false;
+        ai_tow.state = oo_traffic_tow_state(t, ai_tow.id, ai_tow.v);
+        if (!ai_tow.state) ai_tow.id = 0;
+    };
     double ai_play_t = 0.0; // the moment of the traffic's clock this picture shows
     constexpr int kAiParts = 33;
     // Something that is with car `c` as the last step left it (a rider, a lamp), taken along to where the car is drawn.
@@ -208,7 +239,7 @@
     // (0 calm .. 100 in a hurry), emergency vehicles sent out an hour. Kept in a small file next to the editor's
     // preferences (ai_life_file).
     struct AiLife {
-        float park = 15.f, dbl = 4.f, mood = 50.f, calls = 6.f;
+        float park = 15.f, dbl = 4.f, mood = 50.f, calls = 6.f, flats = 1.f;
         float motos = 14.f, bicis = 5.f; // % of the vehicles (mod_two_wheels)
         int near_m = 100, every = 4;     // the cars further away are worked out every so many times (AiEye)
         bool sent = false; // the traffic has them
@@ -308,6 +339,7 @@
         return (static_cast<std::int64_t>(ix) << 32) ^ static_cast<std::uint32_t>(iy);
     };
     std::mutex ai_traffic_ground_query_mu;
+    std::atomic<int> ai_ground_asks{0}; // how often a step stood still for the main thread's answer (the log)
     std::atomic<std::uint64_t> ai_ground_hits{0}, ai_ground_misses{0}, ai_ground_miss_us{0}; // (AI_SLOW)
     // the editor's own surface height (roads, objects, terrain); its lists belong to the main thread
     auto ai_ground_query = [&](std::int64_t key, bool used) {
@@ -493,9 +525,10 @@
         auto* slot = ai_traffic_ground_table.find(key, v);
         const bool hit = slot && ai_ground_valid(AiGroundTable::gen(v), (ix + 0.5f) * kAiGroundCell, (iy + 0.5f) * kAiGroundCell);
         if (hit && (v & 1u) && AiGroundTable::gen(v) == ai_ground_snap.gen) return AiGroundTable::height(v);
-        // (a height known from before a [surface] object came or went over it: well away from the view a car keeps it for
-        //  the few pictures until the main thread has it again, instead of all cars standing still for the answer)
-        if (slot && !hit && !ai_old_way && std::hypot(gx - ai_ground_snap.ex, gy - ai_ground_snap.ey) > 80.f) {
+        // (a height known from before a [surface] object came or went over it: a car keeps it for the few pictures until
+        //  the main thread has it again, instead of all cars standing still for the answer - near the view too: a step
+        //  gets an answer or two a picture, and with a street of cells to ask for it took a second, all cars with it)
+        if (slot && !hit && !ai_old_way) {
             std::lock_guard<std::mutex> lk(ai_ground_edge_mu);
             ai_ground_stale.push_back(key);
             return AiGroundTable::height(v);
@@ -509,7 +542,18 @@
             slot->val.compare_exchange_strong(v, AiGroundTable::pack(h, ai_ground_snap.gen, true));
             return h;
         }
-        return ai_tick.off_main.load() ? ai_tick.ask(key) : ai_ground_query(key, true);
+        if (!ai_tick.off_main.load()) return ai_ground_query(key, true);
+        // (never read: the same street half a metre or a metre beside it does until the main thread has this one)
+        if (!ai_old_way)
+            for (int r = 1; r <= 2; ++r)
+                for (int dy = -r; dy <= r; ++dy)
+                    for (int dx = -r; dx <= r; ++dx) {
+                        std::uint64_t q = 0;
+                        if ((std::max)(std::abs(dx), std::abs(dy)) != r || !ai_traffic_ground_table.find(ai_ground_key(ix + dx, iy + dy), q)) continue;
+                        if (ai_ground_valid(AiGroundTable::gen(q), (ix + dx + 0.5f) * kAiGroundCell, (iy + dy + 0.5f) * kAiGroundCell)) return AiGroundTable::height(q);
+                    }
+        ai_ground_asks.fetch_add(1, std::memory_order_relaxed);
+        return ai_tick.ask(key);
     };
     // The same for the people, who never wait for the main thread: a cell nobody has read yet goes to it for the next
     // pictures (false meanwhile). 60 people appearing at once waited a picture each, and the cars with them: half a second.
@@ -694,6 +738,7 @@
         ai_lanes_go.clear();
         ai_feed_soon.clear();
         ai_live_all_soon = false;
+        ai_tow.id = 0, ai_tow.state = 0, ai_tow.end = -1;
         ai_picture_due = false;
         for (auto& p : ai_pictures) p.n = p.lamps_n = 0;
         ai_pose_left.clear();
@@ -755,6 +800,15 @@
                                     const auto o3d_path = model->cfg_path.parent_path() / mesh.mesh_file;
                                     if (const auto [at, first] = files->try_emplace(mesh.mesh_file); first)
                                         at->second = o3d::load_mapped_shared(o3d_path);
+                                    // (its bytes off the disk here: a mapped file is read when it is first looked at,
+                                    //  and that was the picture putting it on the GPU - 0.3 s once, on a busy disk)
+                                    if (const auto& held = files->at(mesh.mesh_file)) {
+                                        const auto bytes = held->bytes();
+                                        std::uint8_t sum = 0;
+                                        for (std::size_t at_b = 0; at_b < bytes.size(); at_b += 4096) sum ^= bytes[at_b];
+                                        static std::atomic<std::uint8_t> s_read{0};
+                                        s_read.store(sum, std::memory_order_relaxed); // (so that it is not left out)
+                                    }
                                     for (const auto& m : mesh.materials)
                                         for (const auto* map : {&m.item_nightmap_texture, &m.item_lightmap_texture})
                                             if (m.is_matl_change && *map && !(*map)->empty())
@@ -3303,6 +3357,7 @@
             else if (key == "doble_fila") ai_life.dbl = std::clamp(v, 0.f, 100.f);
             else if (key == "animo") ai_life.mood = std::clamp(v, 0.f, 100.f);
             else if (key == "emergencias_hora") ai_life.calls = std::clamp(v, 0.f, 60.f);
+            else if (key == "pinchaduras") ai_life.flats = std::clamp(v, 0.f, 20.f);
             else if (key == "motos") ai_life.motos = std::clamp(v, 0.f, 50.f);
             else if (key == "bicis") ai_life.bicis = std::clamp(v, 0.f, 40.f);
             else if (key == "radio_detalle") ai_life.near_m = static_cast<int>(std::clamp(v, 20.f, 400.f));
@@ -3348,6 +3403,9 @@
             i18n::tr_lit("Qué tan pegados manejan, cuánto aceleran, cuánto tardan en arrancar y qué huecos aceptan."));
         row("##calls", i18n::tr_lit("Emergencias"), &l.calls, 60.f, l.calls < 0.5f ? i18n::tr_lit("ninguna") : i18n::tr_lit("%.0f por hora"),
             i18n::tr_lit("Patrulleros, ambulancias y bomberos con sirena que piden paso. Usa los que tengas instalados en Vehicles."));
+        row("##flats", i18n::tr_lit("Ruedas pinchadas"), &l.flats, 20.f, l.flats < 0.5f ? i18n::tr_lit("ninguna") : "%.0f %%",
+            i18n::tr_lit("Cuántos autos pinchan una rueda. Paran donde los demás puedan pasar o en un hueco entre los estacionados, "
+                         "cambian la rueda o esperan el auxilio, y siguen."));
         const auto whole = [&](const char* id, const char* name, int* v, int lo, int hi, const char* fmt, const char* tip) {
             ImGui::TextUnformatted(name);
             ImGui::SetNextItemWidth(260.f);
@@ -3378,11 +3436,12 @@
                 ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s", i18n::tr_lit("No hay vehículos de emergencia instalados"));
         }
         own_cars_options();
+        bins_options_ref();
         ImGui::PopID();
         if (done) {
             std::ofstream f(ai_life_file(), std::ios::trunc);
             f << "estacionan=" << std::lround(l.park) << "\ndoble_fila=" << std::lround(l.dbl) << "\nanimo=" << std::lround(l.mood)
-              << "\nemergencias_hora=" << std::lround(l.calls) << "\nmotos=" << std::lround(l.motos) << "\nbicis=" << std::lround(l.bicis)
+              << "\nemergencias_hora=" << std::lround(l.calls) << "\npinchaduras=" << std::lround(l.flats) << "\nmotos=" << std::lround(l.motos) << "\nbicis=" << std::lround(l.bicis)
               << "\nradio_detalle=" << l.near_m << "\nlejos_cada=" << l.every << "\n";
         }
     };
@@ -3395,6 +3454,7 @@
             ai_life.sent = true;
             oo_traffic_set_behaviour(sim, ai_life.park, ai_life.dbl, ai_life.mood, ai_life.calls);
             oo_traffic_set_two_wheels(sim, ai_life.motos, ai_life.bicis);
+            oo_traffic_set_flats(sim, ai_life.flats);
         }
         if (now - ai_life.stat_t > 1.0) {
             ai_life.stat_t = now;
@@ -3504,9 +3564,13 @@
         static float s_owed_dt = 0.f;
         // The traffic's clock: now, the moment the tick under way brings it to, the moment of the pictures shown.
         static double s_clock = 0.0, s_covers = 0.0, s_shown = 0.0;
+        // A step covers a quarter of a second at the most. Where one takes longer the clock runs that much slower, and the
+        // cars with it: at its full pace it ran the quarter and stopped, and every car stood still and jumped with each step.
+        static float s_pace = 1.f, s_step_real = 0.f;
         {
             const float was = s_owed_dt;
-            s_owed_dt = (std::min)(s_owed_dt + dt, 0.25f);
+            s_step_real += dt;
+            s_owed_dt = (std::min)(s_owed_dt + dt * s_pace, 0.25f);
             s_clock += s_owed_dt - was;
         }
         // The pictures come faster than the steps, and what a step works out comes a picture or two later. Every vehicle is
@@ -3542,6 +3606,13 @@
                 }
                 const int n = oo_smooth_pose(ai_smooth.get(), id, &now[0]._11, kAiParts);
                 if (n <= 0) continue;
+                // (the car on the player's own hook is drawn a moment behind as all are, and his truck is not: its nose
+                //  goes to where the hook is in this picture)
+                if (double h[3]; id == ai_tow.id && ai_tow.state >= 3 && ai_tow.v[5] < 0.03 && ai_tow.hook_at && ai_tow.hook_at(h)) {
+                    const float front = static_cast<float>(ai_tow.v[4]);
+                    const float ox = static_cast<float>(h[0]) - (now[0]._41 + now[0]._21 * front), oy = static_cast<float>(h[1]) - (now[0]._42 + now[0]._22 * front);
+                    if (ox * ox + oy * oy < 9.f) now[0]._41 += ox, now[0]._42 += oy;
+                }
                 car.shown_t = s_clock;
                 const float span = static_cast<float>(car.base_at - car.from_t);
                 const float blend = !car.any_turn || span <= 1e-4f ? 1.f : (std::clamp)(static_cast<float>(play - car.from_t) / span, 0.f, 1.f);
@@ -3733,6 +3804,12 @@
         s_shown = s_covers;
         oo_smooth_arrived(ai_smooth.get(), s_clock, s_shown);
         s_covers = s_clock;
+        {
+            const float pace = (std::min)(1.f, 0.24f / (std::max)(s_step_real, 0.01f));
+            s_pace += (pace - s_pace) * (pace < s_pace ? 0.5f : 0.25f);
+            if (s_pace > 0.995f) s_pace = 1.f;
+            s_step_real = 0.f;
+        }
         dt = s_owed_dt;
         s_owed_dt = 0.f;
         refresh_surface_index(); // the cars stand on every [surface] object, bus or no bus
@@ -3861,6 +3938,7 @@
         ai_lap(1);
         // the player's bus: its front section's box and every coupled section's (the traffic sees the whole
         // articulated bus, not a 12 m box around its front)
+        ai_tow_step(ai_traffic);
         oo_traffic_set_bus(ai_traffic, omsi_bus && omsi_bus->oo ? omsi_bus->oo : nullptr);
         // the player's bus just put down (spawned, reset, taken over from a timetable bus): the AI cars whose bodies
         // overlap its rectangle (plus 1 m) are taken off - they stood inside it
@@ -3873,6 +3951,7 @@
                 const float fx2 = std::sin(hr), fy2 = std::cos(hr); // forward (OMSI heading)
                 const float cx = omsi_bus->x + fx2 * omsi_bus->doc.bbox_offset_y, cy = omsi_bus->y + fy2 * omsi_bus->doc.bbox_offset_y;
                 std::vector<std::uint64_t> under;
+                const auto rears = bus_rear_boxes(*omsi_bus);
                 const int nc = oo_traffic_car_count(ai_traffic);
                 for (int i = 0; i < nc; ++i) {
                     std::uint64_t cid = 0;
@@ -3882,7 +3961,12 @@
                     const float dx = b16[12] - cx, dy = b16[13] - cy;
                     const float along = dx * fx2 + dy * fy2, side = dx * fy2 - dy * fx2;
                     // (the car's own half size, about 2.5 x 1 m, counts too)
-                    if (std::fabs(along) < hl + 2.5f && std::fabs(side) < hw + 1.f) under.push_back(cid);
+                    bool in = std::fabs(along) < hl + 2.5f && std::fabs(side) < hw + 1.f;
+                    for (std::size_t r = 0; r < rears.size() && !in; ++r) { // (nor in its rear sections)
+                        const double sn = std::sin(rears[r].heading), cs = std::cos(rears[r].heading), rx = b16[12] - rears[r].center.x, ry = b16[13] - rears[r].center.y;
+                        in = std::fabs(rx * sn + ry * cs) < rears[r].half.y + 3.5 && std::fabs(rx * cs - ry * sn) < rears[r].half.x + 2.0;
+                    }
+                    if (in) under.push_back(cid);
                 }
                 for (const auto cid : under) (void)oo_traffic_remove_car(ai_traffic, cid);
                 if (!under.empty())
@@ -3914,6 +3998,10 @@
         // (on its own thread with a bus of yours too: it takes the bus's outline above and does not touch it again. Here
         //  it held the picture up for 2 ms, in the worst frames for 13)
         oo_traffic_set_night(ai_traffic, ai_traffic_night ? 1 : 0);
+        {
+            const auto& wet = omsi::sky::weather_preset(panel.imgui_state().weather_id);
+            oo_traffic_set_rain(ai_traffic, wet.precip == 0 ? 0.f : (std::min)(1.f, 0.4f + 0.6f * wet.precip_intensity));
+        }
         const float tick_hour = panel.imgui_state().sim_hour;
         // the view cone for the pictures below: a car well out of it is posed every 6th frame only
         float vfx = camera.target_x - ex, vfy = camera.target_y - ey, vfz = camera.target_z - ez;
@@ -4146,12 +4234,12 @@
                             ++hidden;
                             char fb[512];
                             if (hidden <= 6 && oo_traffic_car_mesh_file(ai_traffic, i, k, fb, sizeof(fb)))
-                                hidden_names += std::string(" ") + std::filesystem::u8path(fb).filename().string();
+                                hidden_names += std::string(" ") + omsi::path_utf8(std::filesystem::u8path(fb).filename());
                         } else ++none;
                     }
                     int chunks = 0;
                     for (const auto c : car.chunks) chunks += c != kNoChunk;
-                    log::info("ai traffic: DIAG type " + std::filesystem::u8path(buf).filename().string() + ": " +
+                    log::info("ai traffic: DIAG type " + omsi::path_utf8(std::filesystem::u8path(buf).filename()) + ": " +
                               std::to_string(mc) + " meshes, " + std::to_string(chunks) + " with a model chunk, shown " +
                               std::to_string(shown) + " hidden " + std::to_string(hidden) + hidden_names);
                     for (std::size_t k = 0; k < car.chunks.size() && k < 10; ++k)
@@ -4339,7 +4427,7 @@
             ai_traffic_log_t = now;
             if (oo_traffic_stats(ai_traffic, buf, sizeof(buf)))
                 log::info(std::string("ai traffic: ") + buf + " asked=" + std::to_string(want) + " longest_step_ms=" +
-                          std::to_string(static_cast<int>(ai_step_ms.exchange(0.0))));
+                          std::to_string(static_cast<int>(ai_step_ms.exchange(0.0))) + " ground_asks=" + std::to_string(ai_ground_asks.exchange(0)));
             int slots = 0, lit = 0, cars_lit = 0;
             for (const auto& [cid, c] : ai_traffic_cars) {
                 int on = 0;

@@ -1,3 +1,5 @@
+#include "omsi/path_utf8.hpp"
+#include "omsi/utf8_win32.hpp"
 #include "omsi/editor_sli_bake.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/editor_tile_bake.hpp"
@@ -39,13 +41,13 @@ std::string lower_ascii(std::string_view s) {
 std::string sco_texture_ref(const std::filesystem::path& tex_rel) {
     // SCO [matl] uses bare filename (cubo.sco / MergeMapTrees style)
     if (tex_rel.empty()) return "white.bmp";
-    return tex_rel.filename().string();
+    return omsi::path_text(tex_rel.filename()); // (the .o3d and .sco take the letters of Windows' page)
 }
 
 std::filesystem::path sco_relative_path(const std::string& ref) {
     std::string s = ref;
     std::replace(s.begin(), s.end(), '\\', '/');
-    return std::filesystem::path(s).lexically_normal();
+    return omsi::text_path(s).lexically_normal();
 }
 
 // Returns the basename written under texture\ (may differ from tex_rel if resolved to .dds).
@@ -54,16 +56,16 @@ std::string copy_bake_texture(const std::filesystem::path& sli_path, const std::
                               const std::filesystem::path& omsi_root, const std::filesystem::path& sco_dir,
                               std::unordered_set<std::string>& copied) {
     if (tex_rel.empty()) return {};
-    const auto src = gfx::dx12::resolve_texture_path(sli_path, tex_rel.string(), omsi_root);
+    const auto src = gfx::dx12::resolve_texture_path(sli_path, omsi::path_utf8(tex_rel), omsi_root);
     if (!src || !std::filesystem::exists(*src)) {
         // Fall back: try bare filename under common folders already handled by resolve; keep name for material
         return sco_texture_ref(tex_rel);
     }
     // Critical: dest must use the REAL file extension (.dds when source is dds).
     // Writing shrubbery_03.dds bytes as Shrubbery_03.tga makes the GPU loader fail → white meshes.
-    const std::string dest_name = src->filename().string();
+    const std::string dest_name = omsi::path_text(src->filename());
     if (!copied.insert(dest_name).second) return dest_name;
-    const auto dest = sco_dir / "texture" / dest_name;
+    const auto dest = sco_dir / "texture" / src->filename();
     std::error_code ec;
     std::filesystem::create_directories(dest.parent_path(), ec);
     if (!std::filesystem::exists(dest, ec)) {
@@ -338,7 +340,7 @@ std::string lower_ascii_str(std::string s) {
 }
 
 bool name_has_carpark_tag(const sco::SceneryObject& sco) {
-    return lower_ascii_str(sco.sco_path.filename().string()).find("carpark") != std::string::npos;
+    return lower_ascii_str(omsi::path_utf8(sco.sco_path.filename())).find("carpark") != std::string::npos;
 }
 
 bool sco_has_texttexture(const sco::SceneryObject& sco) {
@@ -368,7 +370,7 @@ bool sco_excluded(const sco::SceneryObject* sco, std::string& reason) {
         reason = "carpark_p";
         return true;
     }
-    const auto low = lower_ascii_str(sco->sco_path.filename().string());
+    const auto low = lower_ascii_str(omsi::path_utf8(sco->sco_path.filename()));
     if (low.find("entrypoint") != std::string::npos) {
         reason = "entrypoint";
         return true;
@@ -403,7 +405,7 @@ bool sco_should_keep_on_map(const sco::SceneryObject* sco, const std::filesystem
         if (reason == "missing_sco") return false;
         return true;
     }
-    const auto low = lower_ascii_str(sco_path.filename().string());
+    const auto low = lower_ascii_str(omsi::path_utf8(sco_path.filename()));
     if (low.find("entrypoint") != std::string::npos) return true;
     if (low.find("carpark") != std::string::npos) return true;
     if (low.find("busstop") != std::string::npos || low.find("bus_stop") != std::string::npos) return true;
@@ -549,10 +551,10 @@ std::vector<int> merge_traffic_lights(AccumMesh& acc, const sco::ScoTrafficLight
 
 int ensure_material(AccumMesh& acc, const std::string& tex_ref, const void*,
                     const std::filesystem::path& resolve_from) {
-    std::string bare = std::filesystem::path(tex_ref).filename().string();
+    std::string bare = omsi::path_text(omsi::text_path(tex_ref).filename());
     if (!bare.empty()) {
         const std::string dest =
-            copy_bake_texture(resolve_from, std::filesystem::path(bare), acc.omsi_root, acc.out_dir, acc.copied_tex);
+            copy_bake_texture(resolve_from, omsi::text_path(bare), acc.omsi_root, acc.out_dir, acc.copied_tex);
         if (!dest.empty()) bare = dest;
     }
     if (bare.empty()) bare = "white.bmp";
@@ -592,8 +594,8 @@ bool append_transformed_mesh(AccumMesh& acc, const o3d::NativeMesh& src, const m
         if (tex.empty()) tex = "white.bmp";
         // copy texture file (basename may become .dds)
         const std::string bare =
-            copy_bake_texture(resolve_from, std::filesystem::path(tex), acc.omsi_root, acc.out_dir, acc.copied_tex);
-        const std::string mat_tex = bare.empty() ? std::filesystem::path(tex).filename().string() : bare;
+            copy_bake_texture(resolve_from, omsi::text_path(tex), acc.omsi_root, acc.out_dir, acc.copied_tex);
+        const std::string mat_tex = bare.empty() ? omsi::path_text(omsi::text_path(tex).filename()) : bare;
         auto it = acc.mat_by_tex.find(mat_tex);
         if (it == acc.mat_by_tex.end()) {
             o3d::Material om{};
@@ -675,9 +677,9 @@ void collect_matl_alpha(AccumMesh& acc, const sco::SceneryObject& sco) {
         std::string key = mat.diffuse_texture.empty() ? mat.texture_key : mat.diffuse_texture;
         if (key.empty()) continue;
         {
-            const std::string dest = copy_bake_texture(sco.sco_path, std::filesystem::path(key), acc.omsi_root,
+            const std::string dest = copy_bake_texture(sco.sco_path, omsi::text_path(key), acc.omsi_root,
                                                        acc.out_dir, acc.copied_tex);
-            key = dest.empty() ? std::filesystem::path(key).filename().string() : dest;
+            key = dest.empty() ? omsi::path_text(omsi::text_path(key).filename()) : dest;
         }
         const std::string uniq = key + "#" + std::to_string(static_cast<int>(mat.alpha_mode));
         if (!acc.alpha_keys.insert(uniq).second) continue;
@@ -694,7 +696,7 @@ bool write_part_sco(const std::filesystem::path& sco_path, const std::filesystem
     if (!sco) return false;
     sco << "[friendlyname]\nTile bake part\n\n";
     // bare o3d filename (same folder layout as MergeMapTrees / user request)
-    std::string mesh_ref = o3d_rel.filename().string();
+    std::string mesh_ref = omsi::path_text(o3d_rel.filename());
     sco << "[mesh]\n" << mesh_ref << "\n\n";
 
     // Only alpha materials (bare filename)
@@ -818,8 +820,8 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
     }
     int bake_hits = 0;
     for (const auto& o : req.objects) {
-        if (is_tile_bake_product_name(o.sco_path.filename().string()) ||
-            is_tile_bake_product_name(o.sco_path.parent_path().filename().string()))
+        if (is_tile_bake_product_name(omsi::path_utf8(o.sco_path.filename())) ||
+            is_tile_bake_product_name(omsi::path_utf8(o.sco_path.parent_path().filename())))
             ++bake_hits;
     }
     if (bake_hits > 0 && bake_hits * 2 >= static_cast<int>(req.objects.size()) && !req.objects.empty()) {
@@ -845,7 +847,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
     std::filesystem::create_directories(out_dir / "texture", ec);
     std::filesystem::create_directories(out_dir / "fbx", ec);
     result.out_dir = out_dir;
-    prog_log(progress, "out_dir=" + out_dir.string());
+    prog_log(progress, "out_dir=" + omsi::path_utf8(out_dir));
 
     std::vector<CellWork> work(cells.size());
     for (std::size_t i = 0; i < cells.size(); ++i) work[i].cell = cells[i];
@@ -922,7 +924,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
 
         for (const map::MapObjectInst* op : cw.objects) {
             if (!op) continue;
-            if (is_tile_bake_product_name(op->sco_path.filename().string())) {
+            if (is_tile_bake_product_name(omsi::path_utf8(op->sco_path.filename()))) {
                 ++obj_skip;
                 continue;
             }
@@ -930,7 +932,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             std::string reason;
             if (sco_excluded(sco, reason)) {
                 ++obj_skip;
-                prog_log(progress, "skip " + op->sco_path.filename().string() + " (" + reason + ")");
+                prog_log(progress, "skip " + omsi::path_utf8(op->sco_path.filename()) + " (" + reason + ")");
                 continue;
             }
             if (sco) {
@@ -943,11 +945,11 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                     if (op->tree_aspect > 0.f) ratio = op->tree_aspect;
                     if (!tex.empty()) {
                         const std::string dest_name = copy_bake_texture(
-                            op->sco_path, std::filesystem::path(tex), req.omsi_root, out_dir, acc.copied_tex);
+                            op->sco_path, omsi::text_path(tex), req.omsi_root, out_dir, acc.copied_tex);
                         // matl_alpha for tree texture (no [tree] block — geometry in o3d)
                         {
                             const std::string bare =
-                                dest_name.empty() ? std::filesystem::path(tex).filename().string() : dest_name;
+                                dest_name.empty() ? omsi::path_text(omsi::text_path(tex).filename()) : dest_name;
                             const std::string uniq = bare + "#1";
                             if (acc.alpha_keys.insert(uniq).second) {
                                 std::ostringstream os;
@@ -958,7 +960,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                         // Billboard cross double-sided (MergeMapTrees _billboard_cross_mesh) in Z-up
                         {
                             const std::string bare =
-                                dest_name.empty() ? std::filesystem::path(tex).filename().string() : dest_name;
+                                dest_name.empty() ? omsi::path_text(omsi::text_path(tex).filename()) : dest_name;
                             auto it = acc.mat_by_tex.find(bare);
                             if (it == acc.mat_by_tex.end()) {
                                 o3d::Material om{};
@@ -1042,7 +1044,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                 std::vector<int> tl_remap;
                 if (sco->traffic_lights_group) {
                     tl_remap = merge_traffic_lights(acc, *sco->traffic_lights_group);
-                    prog_log(progress, "tl merge " + op->sco_path.filename().string() +
+                    prog_log(progress, "tl merge " + omsi::path_utf8(op->sco_path.filename()) +
                                            " lights=" + std::to_string(tl_remap.size()) +
                                            " total=" + std::to_string(acc.traffic_lights.size()));
                 }
@@ -1099,7 +1101,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             if (sco) {
                 // [onlyeditor] helpers: do not bake mesh, paths already collected above
                 if (sco->only_editor_mesh) {
-                    prog_log(progress, "onlyeditor paths-only " + op->sco_path.filename().string());
+                    prog_log(progress, "onlyeditor paths-only " + omsi::path_utf8(op->sco_path.filename()));
                     ++obj_skip;
                     continue;
                 }
@@ -1133,7 +1135,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                             acc = AccumMesh{};
                             part.sub_part++;
                             if (!append_transformed_mesh(acc, mapped->mesh(), pose_with_terrain(*op, sco), op->sco_path, &err, req.tile_origin_x, req.tile_origin_y)) {
-                                prog_log(progress, "drop mesh still over limit " + mesh_path.filename().string());
+                                prog_log(progress, "drop mesh still over limit " + omsi::path_utf8(mesh_path.filename()));
                                 continue;
                             }
                         } else {
@@ -1213,7 +1215,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                 std::string reason;
                 if (sco_excluded(sco, reason)) {
                     ++att_skip;
-                    prog_log(progress, "attachObj KEEP " + att.sco_path.filename().string() + " (" + reason + ")");
+                    prog_log(progress, "attachObj KEEP " + omsi::path_utf8(att.sco_path.filename()) + " (" + reason + ")");
                     continue;
                 }
                 if (!sco) {
@@ -1223,7 +1225,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                 const auto pose_opt = map::compute_attach_obj_pose(att, *pit->second);
                 if (!pose_opt) {
                     ++att_skip;
-                    prog_log(progress, "attachObj SKIP pose_fail " + att.sco_path.filename().string());
+                    prog_log(progress, "attachObj SKIP pose_fail " + omsi::path_utf8(att.sco_path.filename()));
                     continue;
                 }
                 map::MapObjectInst fake{};
@@ -1263,20 +1265,20 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                 if (!def) {
                     ++sli_skip_load;
                     prog_log(progress, "sli SKIP load_fail id=" + std::to_string(sp->id) + " " +
-                                           sp->sli_path.filename().string());
+                                           omsi::path_utf8(sp->sli_path.filename()));
                     continue;
                 }
                 if (def->only_editor) {
                     ++sli_skip_onlyed;
                     prog_log(progress, "sli SKIP onlyeditor id=" + std::to_string(sp->id) + " " +
-                                           sp->sli_path.filename().string());
+                                           omsi::path_utf8(sp->sli_path.filename()));
                     continue; // paths collected later, no mesh
                 }
                 const auto parts = spline::build_spline_meshes(*sp, *def, req.omsi_root, 0.f, std::nullopt);
                 if (parts.empty()) {
                     ++sli_skip_empty;
                     prog_log(progress, "sli SKIP empty_mesh id=" + std::to_string(sp->id) + " " +
-                                           sp->sli_path.filename().string() +
+                                           omsi::path_utf8(sp->sli_path.filename()) +
                                            " len=" + std::to_string(sp->length));
                     continue;
                 }
@@ -1292,7 +1294,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                     if (base + static_cast<std::uint32_t>(partm.vertices.size()) > kO3dMaxVertices) {
                         ++sli_skip_vlimit;
                         prog_log(progress, "sli SKIP vertex_limit id=" + std::to_string(sp->id) + " " +
-                                               sp->sli_path.filename().string() +
+                                               omsi::path_utf8(sp->sli_path.filename()) +
                                                " base=" + std::to_string(base) +
                                                " add=" + std::to_string(partm.vertices.size()));
                         continue;
@@ -1314,7 +1316,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                     }
                     ++sli_ok;
                     prog_log(progress, "sli OK id=" + std::to_string(sp->id) + " " +
-                                           sp->sli_path.filename().string() +
+                                           omsi::path_utf8(sp->sli_path.filename()) +
                                            " verts=" + std::to_string(partm.vertices.size()) +
                                            " tris=" + std::to_string(partm.indices.size() / 3));
                 }
@@ -1342,7 +1344,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                     if (!sp) continue;
                     const auto def = spline::load_sli(sp->sli_path);
                     const bool onlyed = def && def->only_editor;
-                    const auto sli_name = sp->sli_path.filename().string();
+                    const auto sli_name = omsi::path_utf8(sp->sli_path.filename());
 
                     auto push_path = [&](const sco::ScoPath& wp, const char* src) {
                         collected_paths.push_back(wp);

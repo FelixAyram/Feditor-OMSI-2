@@ -4,7 +4,7 @@ import math, os, re, sys
 import numpy as np, numba as nb
 from PIL import Image
 from forma import *
-import texturas as X
+import relojes, texturas as X
 nb.set_num_threads(1); SOL = unit(V([.5, .45, .85]))
 
 
@@ -25,7 +25,7 @@ def zbuf(P, T, zb, idx, bar, lim):
 
 
 def texs(pint, g=0):
-    cie = np.asarray(X.cielo(), float) / 255; return [np.asarray(pint, float) / 255, np.asarray(X.piezas(), float) / 255, np.asarray(X.vidrio(), float) / 255, np.asarray(X.gente(g), float) / 255, np.asarray(X.luces(), float) / 255], cie
+    cie = np.asarray(X.cielo(), float) / 255; return [np.asarray(pint, float) / 255, np.asarray(X.piezas(), float) / 255, np.asarray(X.vidrio(), float) / 255, np.asarray(X.gente(g), float) / 255, np.asarray(X.luces(), float) / 255, np.asarray(X.interior(), float) / 255, np.asarray(relojes.dibuja(), float) / 255], cie
 
 
 def foto(malla, tx, az, el, dist, fov=30, W=640, H=400, centro=(0, 0, .62), ss=2):
@@ -57,7 +57,7 @@ class Leida:
 def armado(D, a, nivel, puertas=(0, 0, 0, 0), gente=(1, 0, 0, 0), sin=()):
     """el coche entero como se ve en ese nivel: puertas = apertura 0..1; gente = quien en cada asiento"""
     from comprueba import mueve
-    cfg = os.path.join(D, "model", a + ".cfg"); L = [x.strip() for x in open(cfg, encoding="cp1252")]; v = {"coche_nivel": nivel, "coche_puerta_3_sale": min(1, puertas[3] * 8), **{f"coche_puerta_{k}": q for k, q in enumerate(puertas)}, **{f"coche_ver_{k}": (q if k == 0 else min(q, 1)) if nivel == 0 else (11 if nivel == 1 and k < 2 and q else 0) for k, q in enumerate(gente)}}; o = Leida()
+    cfg = os.path.join(D, "model", a + ".cfg"); L = [x.strip() for x in open(cfg, encoding="cp1252")]; v = {"coche_nivel": nivel, "coche_cuerpo": (2 if "--propio" in sys.argv else 0) if nivel == 0 else 3, "coche_kmh": 100, "coche_rpm": 3, "coche_puerta_3_sale": min(1, puertas[3] * 8), **{f"coche_puerta_{k}": q for k, q in enumerate(puertas)}, **{f"coche_ver_{k}": (q if k == 0 else min(q, 1)) if nivel == 0 else (11 if nivel == 1 and k < 2 and q else 0) for k, q in enumerate(gente)}}; o = Leida()
     for i, l in enumerate(L):
         if l != "[mesh]": continue
         j = i + L[i:].index("[visible]"); nom = L[i + 1]

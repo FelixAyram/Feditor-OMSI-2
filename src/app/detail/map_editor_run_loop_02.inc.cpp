@@ -143,7 +143,7 @@
                         // (its heights first: with the .map there and no heights it would be a table at 0 between its neighbours)
                         const auto bring_tile = [&](const std::string& file, const std::filesystem::path& dst) {
                             bool ok = true;
-                            for (const char* sx : {".terrain", ".LM.bmp", ".water", ""}) ok = bring(live_now / (file + sx), dst.string() + sx) && ok;
+                            for (const char* sx : {".terrain", ".LM.bmp", ".water", ""}) ok = bring(live_now / (file + sx), std::filesystem::path(dst).concat(sx)) && ok;
                             return ok;
                         };
                         int added = 0, stale = 0;
@@ -773,6 +773,12 @@
                             selected_spline >= 0 || selected_entrypoint >= 0 ||
                             chain_sel_handle_kind == 1 || chain_sel_handle_kind == 2)) {
                     sync_spawn_height_from_ui();
+                    // (a group of one is the spline N has just put: moved like one that was clicked, or it would not
+                    //  lie on the street below it, nor rest its end)
+                    if (group_sel_obj.empty() && group_sel_spl.size() == 1 && group_sel_spl.front() == selected_spline) {
+                        group_sel_spl.clear();
+                        group_sel_spl_ids.clear();
+                    }
                     const bool shift_s_group = !group_sel_obj.empty() || !group_sel_spl.empty();
                     // Nodo: SIEMPRE resolver primary desde el nodo (no desde body seleccionado
                     // ni catálogo). Evita reemplazar .sli de la spline del joint.
@@ -1500,7 +1506,10 @@
             z_undo_was = z_async && ctrl;
             z_was = z_now;
             const bool y_async = (editor_keys_live || walk_undo_live) &&
-                                 (GetAsyncKeyState(sc_vk(ui::EditorAction::Redo, 'Y')) & 0x8000) != 0;
+                                 ((GetAsyncKeyState(sc_vk(ui::EditorAction::Redo, 'Y')) & 0x8000) != 0 ||
+                                  // (Ctrl+Shift+Z is the undo key with Shift, above: here where undo was given another key)
+                                  (sc_vk(ui::EditorAction::Undo, 'Z') != 'Z' && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 &&
+                                   (GetAsyncKeyState('Z') & 0x8000) != 0));
             static bool y_redo_was = false;
             if (y_async && !y_redo_was && ctrl && !alt) {
                 if (edit_mode == EditMode::Mesh) {

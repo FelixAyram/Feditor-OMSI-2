@@ -396,6 +396,47 @@ bool Gen::bend_water(const std::map<TileKey, std::vector<char>>& is, const std::
     return true;
 }
 
+// No sheet over the streets (press::sheets_under), nor over what lies beside them.
+bool Gen::lower_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs) {
+    std::map<std::pair<int, int>, int> no;
+    std::vector<double> z;
+    std::vector<char> fixed;
+    std::vector<SheetPoint> dry;
+    const auto corner = [](const TileKey& k, int i) { return std::pair<int, int>{k.first + (i & 1), k.second + (i >> 1)}; };
+    for (const auto& [k, c] : water)
+        for (int i = 0; i < 4; ++i)
+            if (const auto [it, fresh] = no.try_emplace(corner(k, i), static_cast<int>(z.size())); fresh) z.push_back(c[static_cast<std::size_t>(i)]), fixed.push_back(theirs.count(corner(k, i)) != 0);
+    const auto point = [&](const TileKey& k, double u, double v, double most) {
+        SheetPoint p;
+        for (int i = 0; i < 4; ++i) p.c[static_cast<std::size_t>(i)] = no.at(corner(k, i));
+        p.u = u, p.v = v, p.z = most;
+        dry.push_back(p);
+    };
+    const double span = fr.tile_span();
+    for (const auto& r : rs) {
+        TileKey k;
+        fr.tile_of(r.p, k.first, k.second);
+        if (r.lv != 0 || !water.count(k)) continue;
+        const V2d o = fr.tile_origin(k.first, k.second);
+        point(k, (std::clamp)((r.p.x - o.x) / span, 0.0, 1.0), (std::clamp)((r.p.y - o.y) / span, 0.0, 1.0), r.z - 0.5);
+    }
+    for (const auto& [k, w] : is) {
+        const auto& h = was.at(k);
+        const V2d o = fr.tile_origin(k.first, k.second);
+        for (int y = 0; y < 61; y += 2)
+            for (int x = 0; x < 61; x += 2)
+                if (const auto at = static_cast<std::size_t>(y * 61 + x); !w[at] && road_gap(o + V2d{x * span / 60, y * span / 60}, -1, nullptr, nullptr, true) < 40) point(k, x / 60.0, y / 60.0, h[at] + 0.5);
+    }
+    const auto before = z;
+    if (!press::sheets_under(z, fixed, dry)) return false;
+    double most = 0;
+    for (std::size_t i = 0; i < z.size(); ++i) most = (std::max)(most, before[i] - z[i]);
+    for (auto& [k, c] : water)
+        for (int i = 0; i < 4; ++i) c[static_cast<std::size_t>(i)] = z[static_cast<std::size_t>(no.at(corner(k, i)))];
+    log::info("routegen: water's sheets were over the streets: a corner down by " + std::to_string(most) + " m");
+    return most > 0.3;
+}
+
 // OMSI has one sheet of water a tile, bent between its four corners, seen wherever the ground is lower. The ground goes down
 // where there is water, each of its points as deep as takes the waterline to the shore itself; the bank comes down to it
 // where no street holds it up. What else would lie under the sheet comes up to it.
@@ -493,7 +534,7 @@ void Gen::sink_water() {
         }
         water[k] = c;
     }
-    const bool steep = bend_water(is, was, theirs_at);
+    const bool bent = bend_water(is, was, theirs_at), steep = lower_water(is, was, theirs_at) || bent;
     const auto kept = [&](TileKey k, int x, int y) { // on the edge of a tile the map has already
         for (int a = x == 0 ? -1 : 0; a <= (x == 60 ? 1 : 0); ++a)
             for (int b = y == 0 ? -1 : 0; b <= (y == 60 ? 1 : 0); ++b)

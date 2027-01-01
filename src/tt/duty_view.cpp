@@ -148,6 +148,19 @@ std::vector<Choice> choices() {
     return out;
 }
 
+std::vector<std::string> stop_names(int trip_index) {
+    std::vector<std::string> out;
+    const auto& man = tt::global_tt_man();
+    if (!man.loaded || trip_index < 0 || static_cast<std::size_t>(trip_index) >= man.data.trips.size()) return out;
+    for (const auto& s : man.data.trips[static_cast<std::size_t>(trip_index)].stations) {
+        std::string n = s.name;
+        if (n.empty())
+            if (const auto* bs = busstop_of(man.data, s.object_id)) n = bs->name;
+        out.push_back(std::move(n));
+    }
+    return out;
+}
+
 bool start(const Choice& c, bool at_first_stop) {
     const auto& man = tt::global_tt_man();
     if (!man.loaded || c.trip_index < 0 || static_cast<std::size_t>(c.trip_index) >= man.data.trips.size()) return false;

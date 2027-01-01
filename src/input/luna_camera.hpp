@@ -60,6 +60,10 @@ struct LunaCamera {
     bool editor_nav = false;
     // The right-drag zoom the other way round, as the original OMSI editor has it.
     bool invert_zoom = false;
+    // What turns the view, dragged: 0 the middle button, 1 the right one (the middle one zooms then), 2 Alt + right too.
+    int turn_button = 0;
+    // W A S D move the target over the ground this frame (the app says when those keys are free).
+    bool move_keys = false;
     // UV canvas / other HUD: skip wheel zoom and MMB orbit this frame.
     bool suppress_pointer = false;
     // Text field focused (app sets it): WASDQE must type, not fly.
@@ -137,6 +141,7 @@ private:
     bool has_last_ = false;
     bool rmb_was_down_ = false;
     bool mmb_was_down_ = false;
+    double keys_time_ = 0.0;
     // Light orbit inertia after MMB release (no shake).
     float orbit_vel_theta_ = 0.f;
     float orbit_vel_phi_ = 0.f;

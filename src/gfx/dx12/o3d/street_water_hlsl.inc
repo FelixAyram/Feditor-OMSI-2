@@ -52,9 +52,10 @@ StreetWet StreetWater(float3 P, float foot) {
     return o;
 }
 // The film running down a street: two sets of streaks carried along by the flow, one fading out while the other comes in.
-float2 StreetFlow(float2 P, float2 slope, float t) {
+// (Manning's formula on asphalt: 2 mm deep it creeps, 4 cm deep it runs at 0.7 m/s down 1 in 100)
+float2 StreetFlow(float2 P, float2 slope, float depth, float t) {
     const float g = length(slope);
-    const float2 v = -slope / max(g, 1e-4) * min(sqrt(g) * 3.0, 1.2); // m/s
+    const float2 v = -slope / max(g, 1e-4) * min(pow(clamp(depth, 0.0005, 0.2), 0.6667) * sqrt(g) * 62.5, 2.0); // m/s
     const float a = frac(t * 0.5), b = frac(t * 0.5 + 0.5);
     const float2 pa = (P - v * a * 2.0) * 3.1, pb = (P - v * b * 2.0) * 3.1 + 17.3;
     const float2 na = float2(WetNoise(pa), WetNoise(pa.yx + 5.1)) - 0.5, nb = float2(WetNoise(pb), WetNoise(pb.yx + 5.1)) - 0.5;

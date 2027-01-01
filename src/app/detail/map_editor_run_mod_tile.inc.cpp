@@ -510,7 +510,7 @@
         auto mp = find_tile_path(gx, gy);
         if (cfg.workspace) mp = map::workspace_tile_map_for_read(&*cfg.workspace, mp);
         if (mp.empty()) return {};
-        return std::filesystem::path(mp.string() + ".water");
+        return std::filesystem::path(mp).concat(".water");
     };
     auto find_water = [&](std::int32_t gx, std::int32_t gy) -> WaterTile* {
         for (auto& w : water_tiles)

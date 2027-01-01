@@ -884,6 +884,14 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                          i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
         changed |= check(i18n::tr_lit("Invertir el zoom"), &st.invert_zoom,
                          i18n::tr_lit("Al arrastrar con el botón derecho, el zoom va al revés, como en el editor original de OMSI."));
+        {
+            const int v[] = {0, 1, 2};
+            const char* n[] = {i18n::tr_lit("Rueda"), i18n::tr_lit("Derecho"), i18n::tr_lit("Alt + derecho")};
+            changed |= segmented(i18n::tr_lit("Botón para rotar la vista"), &st.camera_turn, v, n, 3,
+                                 i18n::tr_lit("Con «Derecho», el zoom pasa a arrastrar con la rueda apretada. El clic derecho corto sigue llevando la vista a ese lugar."));
+        }
+        changed |= check(i18n::tr_lit("Mover la vista con WASD"), &st.camera_wasd,
+                         i18n::tr_lit("W, A, S y D mueven la vista por el mapa; más rápido cuanto más lejos está. El autocompletado de la A pasa a Shift+A. No cambia el manejo ni la edición de mallas."));
         section(i18n::tr_lit("Accesibilidad"));
         {
             label(i18n::tr_lit("Filtro para daltonismo"),

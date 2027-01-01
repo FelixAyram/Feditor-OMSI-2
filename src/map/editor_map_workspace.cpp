@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/game_text.hpp"
 #include "omsi/fs_cow.hpp"
 #include "ui/i18n.hpp"
@@ -409,7 +410,10 @@ bool write_text_lines_to(const std::filesystem::path& path, const std::vector<st
     return static_cast<bool>(f);
 }
 // Written next to it and put in its place whole: a crash in the middle never leaves half a tile.
+// Letters the code page has not (中環 in a western Windows) make it UTF-16, which the game reads as well.
 bool write_text_lines(const std::filesystem::path& path, const std::vector<std::string>& lines, bool utf16_le) {
+    if (!utf16_le)
+        utf16_le = std::any_of(lines.begin(), lines.end(), [page = omsi::text::game_page()](const std::string& l) { return !omsi::text::fits(l, page); });
 #ifdef _WIN32
     auto tmp = path;
     tmp += L".cow_tmp";
@@ -719,21 +723,21 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         return ws;
     }
     const auto parent = map_dir.parent_path();
-    const std::string name = omsi::path_text(map_dir.filename());
+    const std::string name = omsi::path_utf8(map_dir.filename());
 
     if (ends_with_ci(name, "_actual")) {
         ws.actual_dir = map_dir;
         ws.actual_global_cfg = global_cfg;
         const auto base = name.substr(0, name.size() - 7);
-        ws.original_dir = parent / (base + "_original");
+        ws.original_dir = parent / omsi::text_path(base + "_original");
         if (!std::filesystem::exists(ws.original_dir)) {
-            const auto legacy = parent / base;
+            const auto legacy = parent / omsi::text_path(base);
             if (std::filesystem::exists(legacy))
                 copy_dir_recursive(legacy, ws.original_dir, false, progress, 0.05f, 0.45f,
                                    "Creando *_original");
         }
         // Keep *_actual as-is (Ctrl+S writes here). Only refresh *_original from live.
-        const auto live_map = parent / base;
+        const auto live_map = parent / omsi::text_path(base);
         if (std::filesystem::exists(live_map / "global.cfg")) {
             copy_dir_recursive(live_map, ws.original_dir, true, progress, 0.20f, 0.50f,
                                "Sincronizando *_original", true);
@@ -748,8 +752,8 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
     if (ends_with_ci(name, "_original")) {
         const auto base = name.substr(0, name.size() - 9);
         ws.original_dir = map_dir;
-        ws.actual_dir = parent / (base + "_actual");
-        const auto live_map = parent / base;
+        ws.actual_dir = parent / omsi::text_path(base + "_actual");
+        const auto live_map = parent / omsi::text_path(base);
         if (!std::filesystem::exists(ws.actual_dir))
             copy_dir_recursive(ws.original_dir, ws.actual_dir, true, progress, 0.1f, 0.52f,
                                omsi::ui::i18n::tr_lit("Copiando a *_actual"));
@@ -761,8 +765,8 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         return ws;
     }
 
-    ws.original_dir = parent / (name + "_original");
-    ws.actual_dir = parent / (name + "_actual");
+    ws.original_dir = parent / omsi::text_path(name + "_original");
+    ws.actual_dir = parent / omsi::text_path(name + "_actual");
     // Live map → *_original: robocopy /MIR skips identical files (fast reopen).
     copy_dir_recursive(map_dir, ws.original_dir, true, progress, 0.05f, 0.30f, "Sincronizando *_original",
                        true);
@@ -848,14 +852,14 @@ std::filesystem::path workspace_overlay_write_path(const EditorMapWorkspace& ws,
 
 std::filesystem::path live_map_dir_from_folder(const std::filesystem::path& map_dir) {
     if (map_dir.empty()) return {};
-    std::string name = omsi::path_text(map_dir.filename());
+    std::string name = omsi::path_utf8(map_dir.filename());
     if (ends_with_ci(name, "_actual")) name = name.substr(0, name.size() - 7);
     else if (ends_with_ci(name, "_original")) name = name.substr(0, name.size() - 9);
     if (name.empty()) return map_dir;
     // the edit copy lives in <OMSI>/.feditor/<Name>_actual: its map is <OMSI>/maps/<Name>
     const auto parent = map_dir.parent_path();
-    if (_wcsicmp(parent.filename().c_str(), L".feditor") == 0) return parent.parent_path() / "maps" / name;
-    return parent / name;
+    if (_wcsicmp(parent.filename().c_str(), L".feditor") == 0) return parent.parent_path() / "maps" / omsi::text_path(name);
+    return parent / omsi::text_path(name);
 }
 
 std::filesystem::path workspace_live_map_dir(const EditorMapWorkspace& ws) {

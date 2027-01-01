@@ -162,6 +162,7 @@ bool HelloO3dRenderer::make_chunk_person(std::size_t chunk_index, const omsi::o3
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size()) return false;
     auto& c = impl_->mesh_chunks[chunk_index];
     c.meta.mesh_file = "__person__";
+    c.scenery_mesh = c.plant_mesh = false; // (those aboard are seen)
     c.content_mesh = -1;
     c.pick_positions = {};
     c.pick_indices = {};
@@ -190,6 +191,48 @@ void HelloO3dRenderer::set_chunk_wind_sway(std::size_t chunk_index, bool on) {
     if (impl_->mesh_chunks[chunk_index].wind_sway == on) return;
     impl_->mesh_chunks[chunk_index].wind_sway = on;
     scene_dirty_chunk(*impl_, chunk_index, "wind_sway");
+}
+
+void HelloO3dRenderer::set_bus_boxes(const BusBox* boxes, int n) {
+    if (!impl_ || gl_) return;
+    auto& d = *impl_;
+    n = boxes ? (std::clamp)(n, 0, 4) : 0;
+    if (n == 0 && d.bus_boxes == 0) return;
+    float now[48]{};
+    for (int k = 0; k < 3; ++k) d.bus_min[k] = 1e30f, d.bus_max[k] = -1e30f;
+    for (int i = 0; i < n; ++i) {
+        const BusBox& b = boxes[i];
+        const float v[12] = {b.centre[0], b.centre[1], b.centre[2], b.half[2], b.forward[0], b.forward[1], b.half[0], b.half[1],
+                             b.rise_along, b.rise_across, b.speed, 1.f};
+        std::memcpy(now + i * 12, v, sizeof(v));
+        const float reach[3] = {std::fabs(b.forward[1]) * b.half[0] + std::fabs(b.forward[0]) * b.half[1],
+                                std::fabs(b.forward[0]) * b.half[0] + std::fabs(b.forward[1]) * b.half[1],
+                                b.half[2] + std::fabs(b.rise_along) * b.half[1] + std::fabs(b.rise_across) * b.half[0]};
+        for (int k = 0; k < 3; ++k) {
+            d.bus_min[k] = (std::min)(d.bus_min[k], b.centre[k] - reach[k]);
+            d.bus_max[k] = (std::max)(d.bus_max[k], b.centre[k] + reach[k]);
+        }
+    }
+    static std::uint64_t s_h = 0;
+    scene_dirty_if(d, s_h, scene_hash_floats_q(now, 48), "bus_boxes");
+    std::memcpy(d.bus_box, now, sizeof(now));
+    d.bus_boxes = n;
+}
+
+int HelloO3dRenderer::plants_near(const float box_min[3], const float box_max[3], float* out, int cap) const {
+    if (!impl_ || !out) return 0;
+    int n = 0;
+    for (const auto& c : impl_->mesh_chunks) {
+        if (n >= cap) break;
+        if (!c.plant_mesh || c.wind_sway || !c.meta.visible || !c.aabb_cache_valid) continue;
+        bool meets = true;
+        for (int k = 0; k < 3; ++k) meets = meets && c.aabb_cache_min[k] <= box_max[k] && c.aabb_cache_max[k] >= box_min[k];
+        if (!meets) continue;
+        std::memcpy(out + n * 6, c.aabb_cache_min, 12);
+        std::memcpy(out + n * 6 + 3, c.aabb_cache_max, 12);
+        ++n;
+    }
+    return n;
 }
 
 void HelloO3dRenderer::set_scene_night_wind(float night_blend, float wind_x_ms, float wind_y_ms) {
@@ -774,7 +817,7 @@ bool HelloO3dRenderer::chunk_freetex_variant_ready(std::size_t chunk_index, std:
     if (!impl_ || chunk_index >= impl_->mesh_chunks.size() || path.empty()) return true;
     const auto& d = *impl_;
     const auto& chunk = d.mesh_chunks[chunk_index];
-    const std::string pkey = (target != 0 ? "t" + std::to_string(target) + "|" : std::string{}) + path.string();
+    const std::string pkey = (target != 0 ? "t" + std::to_string(target) + "|" : std::string{}) + omsi::path_utf8(path);
     bool ready = true;
     auto each = [&](const std::vector<MaterialDrawBatch>& batches) {
         for (const auto& b : batches)
@@ -796,7 +839,7 @@ bool HelloO3dRenderer::set_chunk_freetex_variant(std::size_t chunk_index, std::s
     auto& d = *impl_;
     if (!d.device || !d.srv_heap) return false;
     auto& chunk = d.mesh_chunks[chunk_index];
-    const std::string pkey = path.empty() ? std::string{} : path.string();      // the texture file
+    const std::string pkey = path.empty() ? std::string{} : omsi::path_utf8(path);      // the texture file
     const std::string vkey = (target != 0 ? "t" + std::to_string(target) + "|" : std::string{}) + pkey; // the table
     bool changed = false, recording = false, failed = false;
     auto cpu = [&](std::uint32_t slot) {
@@ -1221,7 +1264,7 @@ bool HelloO3dRenderer::copy_file_texture_srv(const std::filesystem::path& path, 
         slot = it->second;
     else {
         try {
-            if (const auto it2 = d.texture_slot_cache.find(path.string()); it2 != d.texture_slot_cache.end())
+            if (const auto it2 = d.texture_slot_cache.find(omsi::path_utf8(path)); it2 != d.texture_slot_cache.end())
                 slot = it2->second;
         } catch (const std::filesystem::filesystem_error&) {
         }
@@ -1346,7 +1389,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
         chunk.meta.bbox_min[a] = bmin[a];
         chunk.meta.bbox_max[a] = bmax[a];
     }
-    chunk.meta.mesh_file = texture_path.empty() ? "__proc_mesh__" : texture_path.filename().string(); chunk.content_mesh = -1;
+    chunk.meta.mesh_file = texture_path.empty() ? "__proc_mesh__" : omsi::path_utf8(texture_path.filename()); chunk.content_mesh = -1;
     // A terrain tile re-uploaded (streaming, brush stroke, AlignTerrain reload) keeps its terrain marking:
     // it must stay in the terrain pass / terrain bias, never fall back into the surface pass.
     if (keep_is_terrain) chunk.meta.mesh_file = "__oo_terrain__"; chunk.content_mesh = -1;
@@ -1482,7 +1525,7 @@ bool HelloO3dRenderer::replace_textured_mesh(std::size_t chunk_index, const omsi
         }
         if (!bound && !force_tex) {
             try {
-                if (auto it2 = d.texture_cache.find(texture_path.string()); it2 != d.texture_cache.end()) {
+                if (auto it2 = d.texture_cache.find(omsi::path_utf8(texture_path)); it2 != d.texture_cache.end()) {
                     batch.has_texture = true;
                     batch.srv_gpu = it2->second;
                     bound = true;
@@ -1912,7 +1955,7 @@ void HelloO3dRenderer::invalidate_texture_path(const std::filesystem::path& path
     if (!impl_ || path.empty()) return;
     auto& d = *impl_;
     texture_detail::cpu_texture_cache_invalidate(path);
-    const std::string p = path.string();
+    const std::string p = omsi::path_utf8(path);
     const std::string key = p + "#env#white";
     d.texture_cache.erase(key);
     d.texture_cache.erase(p);

@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -103,7 +104,7 @@ void maybe_log_sli_stats() {
 }
 
 std::string cache_key(const std::filesystem::path& p) {
-    std::string s = p.lexically_normal().string();
+    std::string s = omsi::path_utf8(p.lexically_normal());
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
@@ -204,7 +205,7 @@ void write_str(std::ostream& out, const std::string& s) {
 }
 
 void write_slib_body(std::ostream& out, const SplineDefinition& def) {
-    write_str(out, def.sli_path.string());
+    write_str(out, omsi::path_utf8(def.sli_path));
     write_f32(out, def.path_length);
     write_u32(out, def.only_editor ? 1u : 0u);
 
@@ -277,7 +278,7 @@ void write_slib_body(std::ostream& out, const SplineDefinition& def) {
 bool read_slib_body(std::istream& in, SplineDefinition& def, const std::filesystem::path& fallback_path) {
     std::string path_s;
     if (!read_str(in, path_s)) return false;
-    def.sli_path = path_s.empty() ? fallback_path : std::filesystem::path(path_s);
+    def.sli_path = path_s.empty() ? fallback_path : omsi::text_path(path_s);
     if (!read_f32(in, def.path_length)) return false;
     std::uint32_t only_ed = 0;
     if (!read_u32(in, only_ed)) return false;
@@ -608,7 +609,7 @@ std::shared_ptr<const SplineDefinition> parse_sli_text(const std::filesystem::pa
     }
 
     fill_ground_profiles(*def);
-    log::info("sli load " + sli_path.filename().string() + " paths=" + std::to_string(def->paths.size()) +
+    log::info("sli load " + omsi::path_utf8(sli_path.filename()) + " paths=" + std::to_string(def->paths.size()) +
               " profiles=" + std::to_string(def->profiles.size()) +
               " holes=" + std::to_string(def->hole_profiles.size()) +
               (def->patchwork.valid ? (" patchwork seg=" + std::to_string(def->patchwork.seg_length)) : ""));

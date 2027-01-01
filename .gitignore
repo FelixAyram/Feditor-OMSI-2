@@ -7,7 +7,7 @@
 /release/
 *.exe
 *.dll
-!/third_party/vkd3d/*.dll
+!/third_party/vkd3d/**/*.dll
 !/third_party/fsr31/*.dll
 *.pdb
 *.lib

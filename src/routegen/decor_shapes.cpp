@@ -125,8 +125,16 @@ bool pictures(const fs::path& dir) {
     Picture8 crown(128, 128), tiles(64, 64), town(128, 128);
     for (int y = 0; y < 128; ++y)
         for (int x = 0; x < 128; ++x) {
-            const double n = noise(x / 2, y / 2, 11) * 20 + soft(x, y, 8, 128, 12) * 26;
-            crown.set(x, y, 64 + n, 88 + n, 44 + n * 0.7);
+            // tufts of leaves, light on top and dark between: 8 x 8 of them, each somewhere in its square; it repeats
+            double least = 1e9, tuft = 0;
+            for (int j = y / 16 - 1; j <= y / 16 + 1; ++j)
+                for (int i = x / 16 - 1; i <= x / 16 + 1; ++i) {
+                    const int a = (i + 8) % 8, b = (j + 8) % 8;
+                    const double dx = i * 16 + 8 + noise(a, b, 16) * 7 - x, dy = j * 16 + 8 + noise(a, b, 17) * 7 - y, d = dx * dx + dy * dy;
+                    if (d < least) least = d, tuft = noise(a, b, 18);
+                }
+            const double n = 21 - (std::min)(least, 120.0) * 0.42 + tuft * 8 + noise(x / 2, y / 2, 11) * 15 + soft(x, y, 8, 128, 12) * 14;
+            crown.set(x, y, 63 + n * 0.95, 87 + n, 43 + n * 0.62);
             const double t = noise(x, y, 14) * 7 + soft(x, y, 32, 128, 15) * 20;
             town.set(x, y, 124 + t, 130 + t, 104 + t);
         }

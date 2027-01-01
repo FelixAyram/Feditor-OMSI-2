@@ -1192,8 +1192,8 @@
         HWND owner = glfwGetWin32Window(window);
         junc.last_dir = *picked;
         std::error_code ec;
-        if (std::filesystem::exists(*picked / (stem + ".sco"), ec) ||
-            std::filesystem::exists(*picked / "model" / (stem + ".o3d"), ec)) {
+        if (std::filesystem::exists(*picked / omsi::text_path(stem + ".sco"), ec) ||
+            std::filesystem::exists(*picked / "model" / omsi::text_path(stem + ".o3d"), ec)) {
             if (omsi::ui::dark::message_box(owner, i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Cruce",
                             MB_YESNO | MB_ICONWARNING) != IDYES)
                 return;

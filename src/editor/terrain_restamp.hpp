@@ -86,6 +86,7 @@ private:
         f4f23ma::f32 overlap_radius;
         f4f23ma::f32 half;
         bool has_hole;
+        bool pit = false;
         // [terrainhole] outline rings in world XY + absolute Z (empty: legacy circle / square path).
         std::vector<std::vector<std::array<f4f23ma::f32, 3>>> outline;
         f4f23ma::f32 out_minx = 0.f, out_miny = 0.f, out_maxx = 0.f, out_maxy = 0.f;

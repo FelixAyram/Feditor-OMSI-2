@@ -169,6 +169,7 @@
         std::int32_t gy = 0;
         std::uint32_t gen = 0;
         bool ok = false;
+        bool alone = false; // it brings its own underlay, open where one looks down a pit
         gfx::BufferMesh mesh;
     };
     struct TerrainDetailQueue {
@@ -200,7 +201,7 @@
                                                    static_cast<std::uint32_t>(dn.mesh.vertices.size()),
                                                    dn.mesh.indices.data(),
                                                    static_cast<std::uint32_t>(dn.mesh.indices.size()),
-                                                   kTerrainDetailRing))
+                                                   kTerrainDetailRing, dn.alone))
                     tc.detail_state = 2;
                 else
                     tc.detail_state = 3;
@@ -258,6 +259,18 @@
                                                                   editor::kTerrainDim);
                         else
                             editor::apply_terrain_hole_mask_to_mesh(out.mesh, mask, editor::kTerrainDim);
+                        std::vector<editor::TerrainHoleRing> pits;
+                        for (const auto& r : rings)
+                            if (r.open) pits.push_back(r);
+                        if (!pits.empty()) { // the underlay the renderer would draw (40 cm down), cut there too
+                            auto under = *base;
+                            editor::apply_terrain_polycut_to_mesh(under, heights, size_m, pits, editor::kTerrainDim);
+                            const auto first = static_cast<std::uint32_t>(out.mesh.vertices.size());
+                            for (auto& v : under.vertices) v.position[2] -= 0.4f;
+                            out.mesh.vertices.insert(out.mesh.vertices.end(), under.vertices.begin(), under.vertices.end());
+                            for (const auto i : under.indices) out.mesh.indices.push_back(first + i);
+                            out.alone = true;
+                        }
                         out.ok = true;
                     } catch (...) {
                         out.ok = false;

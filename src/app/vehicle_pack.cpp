@@ -8,9 +8,13 @@
 #include "../../third_party/miniz/miniz.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -24,6 +28,26 @@ std::atomic<float> g_progress{0.f};
 bool whole(const fs::path& d) {
     std::error_code ec;
     return fs::is_regular_file(d / "catalogo.txt", ec);
+}
+
+// A version.txt (tools/own_transit/cierra.py): "+ hash length path" a line -> path: {hash, length}.
+struct Listed {
+    std::string hash;
+    std::uintmax_t size = 0;
+};
+std::map<std::string, Listed> listed(const fs::path& file) {
+    std::map<std::string, Listed> r;
+    std::ifstream f(file);
+    for (std::string line; std::getline(f, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        // (a path stays inside its folder)
+        if (line.rfind("+ ", 0) != 0 || line.find("..") != std::string::npos || line.find(':') != std::string::npos) continue;
+        std::istringstream w(line.substr(2));
+        Listed l;
+        std::string path;
+        if (w >> l.hash >> l.size && std::getline(w >> std::ws, path) && path[0] != '/' && path[0] != '\\') r[path] = l;
+    }
+    return r;
 }
 
 } // namespace
@@ -110,6 +134,59 @@ void download() {
         }
         fs::remove(file, ec);
     }).detach();
+}
+
+bool outdated() {
+    if (status().state != State::Ready) return false;
+    static std::atomic<int> looked{-1}; // (asked every picture while its panel is open)
+    static std::atomic<double> when{-10.0};
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (looked < 0 || now - when > 2.0) {
+        std::error_code ec;
+        looked = fs::is_regular_file(folder() / "transit" / "version.txt", ec) ? 0 : 1;
+        when = now;
+    }
+    return looked == 1;
+}
+
+int install_transit(const fs::path& omsi_root) {
+    static std::mutex one; // (at start, and again after a download)
+    std::lock_guard<std::mutex> lk(one);
+    std::error_code ec;
+    if (omsi_root.empty() || status().state != State::Ready || !fs::is_directory(omsi_root / "Vehicles", ec)) return 0;
+    const fs::path from = folder() / "transit", to = omsi_root / "Vehicles" / "Feditor_Transporte";
+    const auto fresh = listed(from / "version.txt");
+    if (fresh.empty()) return 0;
+    const auto old = listed(to / "version.txt");
+    const auto place = [&](const std::string& p) {
+        if (p.rfind("trains/", 0) == 0) return omsi_root / "Trains" / fs::u8path(p.substr(7));
+        if (p.rfind("fonts/", 0) == 0) return omsi_root / "Fonts" / fs::u8path(p.substr(6));
+        return to / fs::u8path(p);
+    };
+    int n = 0;
+    bool all = true;
+    for (const auto& [path, l] : fresh) {
+        const fs::path b = place(path);
+        const auto was = old.find(path);
+        ec.clear();
+        const auto size = fs::file_size(b, ec);
+        if (!ec && size == l.size && was != old.end() && was->second.hash == l.hash) continue;
+        fs::create_directories(b.parent_path(), ec);
+        ec.clear();
+        fs::copy_file(from / fs::u8path(path), b, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            all = false; // (held open by the game: the list stays the old one, so it is tried again)
+            log::warn("vehicle pack: " + path + " not put into the game: " + ec.message());
+        } else {
+            ++n;
+        }
+    }
+    // (by name, what only an earlier pack had: nothing of anybody else's)
+    for (const auto& [path, l] : old)
+        if (!fresh.count(path)) fs::remove(place(path), ec);
+    if (all && n > 0) fs::copy_file(from / "version.txt", to / "version.txt", fs::copy_options::overwrite_existing, ec);
+    if (n > 0) log::info("vehicle pack: " + std::to_string(n) + " files of the metro, train, trolleybus and tram-bus put into the game");
+    return all ? n : -1;
 }
 
 bool remove() {

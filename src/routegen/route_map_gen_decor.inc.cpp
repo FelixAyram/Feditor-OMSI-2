@@ -20,10 +20,11 @@ void Gen::fetch_decor() {
     }
     std::vector<Box> boxes;
     for (const auto& [c, b] : parts) boxes.push_back(b);
+    const std::vector<std::string> walls = barrier_questions(); // (route_map_gen_edges.inc.cpp)
     const double ring = (far_rings() + 0.5) * fr.tile_span();
     const fs::path cache = opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir;
-    const bool houses = opt.buildings, whole = !adding;
-    far_ = std::async(std::launch::async, [boxes, ring, cache, houses, whole, stop = far_stop, &job = job] {
+    const bool houses = opt.buildings, whole = !adding, trees_too = opt.trees;
+    far_ = std::async(std::launch::async, [boxes, walls, ring, cache, houses, whole, trees_too, stop = far_stop, &job = job] {
         const auto t0 = std::chrono::steady_clock::now();
         auto f = std::make_unique<Far>();
         const auto wider = [](Box b, double m) {
@@ -31,6 +32,15 @@ void Gen::fetch_decor() {
             return Box{b.s - la, b.w - lo, b.n + la, b.e + lo};
         };
         std::error_code ec;
+        std::future<void> leaves_there; // (the woods out there, coarse: beside the rest)
+        if (whole && trees_too) {
+            std::vector<Box> all;
+            for (const auto& b : boxes) all.push_back(wider(b, ring));
+            leaves_there = std::async(std::launch::async, [all, cache, stop, t0, &job, to = &f->leaves] {
+                std::string why;
+                if (!to->load(all, true, cache, [&] { return job.cancelled() || *stop || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(90); }, why)) log::warn("routegen: leaves past the edge: " + why);
+            });
+        }
         for (const auto& b0 : boxes) {
             if (job.cancelled() || *stop) return f;
             const auto text = [](const Box& b) {
@@ -40,9 +50,11 @@ void Gen::fetch_decor() {
             };
             const std::string x = text(wider(b0, ring)), y = text(wider(b0, 3000));
             std::string ask = "nw[man_made~\"^(bridge|lighthouse|chimney|water_tower|silo|storage_tank|crane|obelisk|gasometer)$\"]" + x + ";way[\"bridge:structure\"]" + x + ";node[\"bridge:support\"]" + x +
-                              ";nw[power=generator][\"generator:source\"=wind]" + y + ";node[power=tower]" + x + ";way[power=line]" + x + ";way[railway=platform]" + x + ";way[public_transport=platform][train=yes]" + x + ";rel[type=multipolygon][railway=platform]" + x +
+                              ";nw[power=generator][\"generator:source\"=wind]" + y + ";node[power=tower]" + x + ";way[power=line]" + x + ";way[railway=platform]" + x + ";nw[railway~\"^(station|halt)$\"]" + x + ";node[railway=stop]" + x + ";way[public_transport=platform][train=yes]" + x + ";rel[type=multipolygon][railway=platform]" + x +
                               ";nw[attraction=big_wheel]" + y + ";nw[historic~\"^(monument|memorial|castle|triumphal_arch)$\"][height]" + x + ";node[amenity~\"^(post_box|telephone)$\"]" + x + ";way[building=roof]" + x +
                               ";nw[man_made~\"^(lighthouse|chimney|water_tower|obelisk)$\"][height]" + y + ";node[highway=street_lamp][lamp_type=floodlight]" + x + ";";
+            ask += "node[railway~\"^(level_crossing|subway_entrance|train_station_entrance)$\"]" + x + ";"; // (route_map_gen_steps.inc.cpp)
+            ask += "nw[amenity=fuel]" + x + ";"; // (route_map_gen_fuel.inc.cpp)
             if (whole)
                 ask += "way[natural~\"^(wood|water|scrub|coastline|beach|sand|heath)$\"]" + x + ";way[landuse~\"^(forest|farmland|meadow|orchard|vineyard|reservoir|residential|industrial|commercial|retail)$\"]" + x +
                        ";rel[type=multipolygon][natural~\"^(water|wood)$\"]" + x + "(if:count_members()<120);rel[type=multipolygon][landuse=forest]" + x + "(if:count_members()<80);";
@@ -73,6 +85,7 @@ void Gen::fetch_decor() {
             for (auto& [id, w] : d.ways) f->osm.ways[id] = std::move(w);
             for (auto& [id, r] : d.rels) f->osm.rels[id] = std::move(r);
         }
+        fetch_barriers(walls, cache, job, *stop, f->lacking, f->edges);
         if (houses && whole) {
             std::vector<Box> all;
             for (const auto& b : boxes) all.push_back(wider(b, ring));
@@ -83,6 +96,14 @@ void Gen::fetch_decor() {
             (void)load_footprints(all, cache, quit, f->prints, why);
             if (far_away.get() && !quit()) (void)add_atlas(f->prints, std::move(atlas));
         }
+        if (!job.cancelled() && !*stop) { // what the ground is where OpenStreetMap says nothing
+            std::vector<Box> all;
+            for (const auto& b : boxes) all.push_back(wider(b, whole ? ring : 0));
+            std::string why;
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60); // (the map does not wait for it any longer)
+            if (!load_land_cover(all, cache, [&job, stop] { return job.cancelled() || *stop; }, f->land, why, [until] { return std::chrono::steady_clock::now() > until; })) log::warn("routegen: land cover: " + why);
+        }
+        if (leaves_there.valid()) leaves_there.get();
         log::info("routegen: decoration: data in " + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
         return f;
     });
@@ -104,18 +125,61 @@ bool ring_has(const std::vector<V2d>& p, V2d q) {
         if ((p[i].y > q.y) != (p[j].y > q.y) && q.x < (p[j].x - p[i].x) * (q.y - p[i].y) / (p[j].y - p[i].y) + p[i].x) in = !in;
     return in;
 }
+// Land the satellite's map tells of, as the country past the edge is drawn. kPlain: bare rock.
+decor::Picture far_look(Land l, decor::Picture unknown) {
+    switch (l) {
+    case Land::forest: return decor::kCrown;
+    case Land::crop: return decor::kField;
+    case Land::urban: return decor::kTown;
+    case Land::sand: return decor::kBeach;
+    case Land::barren: case Land::rock: case Land::snow: return decor::kPlain;
+    case Land::shrub: case Land::grass: case Land::wetland: return decor::kGrass;
+    default: return unknown;
+    }
+}
+// A piece of it, a to d against the clock from its south-west: in one, or where a wood, a shore, the houses end in it in
+// n x n, on the very same two triangles. Without that a river is a stair with steps of 90 m.
+template <class F> void far_ground(o3d::WritableMesh& m, const std::array<decor::V3, 4>& c, decor::Picture what, int n, F&& look) {
+    const auto lay = [&](const decor::V3& p, const decor::V3& q, const decor::V3& r, const decor::V3& s, decor::Picture k) {
+        k == decor::kPlain ? decor::quad(m, p, q, r, s, decor::kConcrete) : decor::ground(m, p, q, r, s, k);
+    };
+    std::array<decor::Picture, 25> k{};
+    bool same = true;
+    for (int i = 0; i < n * n; ++i) k[static_cast<std::size_t>(i)] = look((i % n + 0.5) / n, (i / n + 0.5) / n), same &= k[static_cast<std::size_t>(i)] == what;
+    if (same) return lay(c[0], c[1], c[2], c[3], what);
+    const auto at = [&](int x, int y) { // (split from its south-west corner to its north-east one)
+        const double s = static_cast<double>(x) / n, t = static_cast<double>(y) / n;
+        const auto z = [&](double a, double b, double e, double d) { return s > t ? a + (b - a) * s + (e - b) * t : a + (d - a) * t + (e - d) * s; };
+        return decor::V3{z(c[0].x, c[1].x, c[2].x, c[3].x), z(c[0].y, c[1].y, c[2].y, c[3].y), z(c[0].z, c[1].z, c[2].z, c[3].z)};
+    };
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n;) {
+            int e = x + 1; // (alike side by side: one piece, unless it would leave the triangles)
+            const auto w = k[static_cast<std::size_t>(y * n + x)];
+            while (e < n && k[static_cast<std::size_t>(y * n + e)] == w && (x > y || e < y)) ++e;
+            lay(at(x, y), at(e, y), at(e, y + 1), at(x, y + 1), w);
+            x = e;
+        }
+}
 } // namespace
 
 // All of it worked out once, before the tiles are made: what goes on each of them.
 void Gen::plan_decor() {
-    if (!far_.valid()) return;
+    plan_stations();
+    if (!far_.valid() && !far_got) return plan_fuel(nullptr);
     job.set(tr_lit("Decorando los alrededores"));
     const auto t0 = std::chrono::steady_clock::now();
-    const auto told_ = far_.get();
+    const Far* const told_ = far_data();
     if (!told_ || job.cancelled()) return;
+    land_cover = std::move(far_got->land); // (told_ is that one, but const: it would be copied)
     far_lacking = told_->lacking;
+    edge_osm = std::move(far_got->edges);
     if (told_->lacking) job.note(tr_lit("OpenStreetMap no respondió por la decoración: puede faltar algún puente, monumento o fondo."));
     const OsmData& w = told_->osm;
+    for (const auto& [id, n] : w.nodes)
+        if (tag(n.tags, "railway") == "level_crossing") crossing_notes.push_back({fr.to_plane(n.lat, n.lon), n.tags});
+        else if (walks::entrance(n.tags)) ways_down.push_back(fr.to_plane(n.lat, n.lon));
+    plan_fuel(&w);
     const double span = fr.tile_span();
     const auto tile_at = [&](V2d p) {
         TileKey k;
@@ -412,7 +476,7 @@ void Gen::plan_decor() {
         mark(o->tags, b.c, (b.l + b.w) * 0.5 * k, o->id);
         if (marks.size() > before && marks.back().m.kind == "arch") marks.back().d = right_of(b.d), marks.back().m.size = std::round(b.l * k * 2) / 2;
         // roofs with nothing under them: a filling station's, a station's
-        if (tag(o->tags, "building") == "roof" && !(tag(o->tags, "amenity") == "bus_station" && places::ready()) && b.w * k > 4 && b.l * k < 60) {
+        if (tag(o->tags, "building") == "roof" && !of_station.count(o->id) && !(tag(o->tags, "amenity") == "bus_station" && places::ready()) && b.w * k > 4 && b.l * k < 60) {
             const double h = number_in(tag(o->tags, "height")) > 3 ? number_in(tag(o->tags, "height")) : 5.2;
             bool free = true;
             for (const int x : {-1, 1})
@@ -484,200 +548,7 @@ void Gen::plan_decor() {
     }
     for (const auto& [id, n] : dots) {
         const auto& am = tag(n->tags, "amenity");
-        if (am != "post_box" && am != "telephone") continue;
-        if (cc != "GB" || (am == "telephone" && tag(n->tags, "covered") == "no")) continue;
-        const V2d p = fr.to_plane(n->lat, n->lon);
-        const TileKey k = tile_at(p);
-        if (!tile_order.count(k) || road_gap(p) < -1.0 || area_at(p, 0x1) >= 0) continue; // (on its sidewalk it may well stand)
-        const Beside by = beside(p);
-        if (by.gap < 0 && !by.walk) continue;
-        decor::Mark m;
-        m.kind = am == "post_box" ? "postbox" : "phonebox", m.high = 2;
-        decor_marks[k].push_back({m, p, static_cast<double>(hash_of(id) % 4) * 90.0});
-    }
-
-    // ---- platforms ----
-    int n_plat = 0;
-    const auto deep = [](const Tags& t) {
-        return number_in(tag(t, "layer")) != 0 || tag(t, "tunnel") == "yes" || tag(t, "location") == "underground" || tag(t, "bridge") == "yes" || tag(t, "level").rfind('-', 0) == 0;
-    };
-    // How far a platform is from the streets alone: the tracks are in road_gap too, 4 m wide, and every platform is beside
-    // one. A tram's may well stand on what is made as the street's sidewalk.
-    const auto street_gap = [&](V2d p, bool low) {
-        double best = 1e9;
-        const auto c = cell(p);
-        for (int x = -1; x <= 1; ++x)
-            for (int y = -1; y <= 1; ++y)
-                if (const auto it = rs_grid.find({c.first + x, c.second + y}); it != rs_grid.end())
-                    for (const int i : it->second)
-                        if (const auto& q = rs[static_cast<std::size_t>(i)]; static_cast<std::size_t>(i) < rs_streets && q.lv == 0) best = (std::min)(best, len(p - q.p) - (low ? q.road : q.half));
-        return best;
-    };
-    // One that bends or is wider at one end - a station's long ones all do -: cut across every 10 m, each cut as wide as
-    // it is there, and never nearer to a track than a train is wide.
-    const auto bent = [&](const std::vector<V2d>& p, const Tags& t, bool low) {
-        const Turned b = box_of(p);
-        const double k = scale_at(tile_at(b.c)), off = (low ? 1.35 : 1.6) / k;
-        const V2d r = right_of(b.d);
-        if (b.l * k < 12 || b.l < b.w * 2.5) return false;
-        std::vector<V2d> rails; // along it, to its right
-        for (const auto& tr : tracks) {
-            if (tag(tr.e.tags, "tunnel") == "yes" || tr.e.pieces.empty()) continue;
-            for (double q = 0; q <= tr.e.length; q += 4) {
-                const V2d v = spot(tr.e, q).p - b.c;
-                if (const V2d m{dot(v, b.d), dot(v, r)}; std::fabs(m.x) < b.l / 2 + 5 && std::fabs(m.y) < b.w / 2 + 3) rails.push_back(m);
-            }
-        }
-        struct Cut {
-            double s, lo = 1e9, hi = -1e9, z = 0;
-        };
-        const int n = (std::max)(2, static_cast<int>(b.l * k / 10));
-        std::vector<Cut> cuts;
-        for (int i = 0; i <= n; ++i) {
-            Cut c{(static_cast<double>(i) / n - 0.5) * (b.l - 0.6)};
-            for (std::size_t j = 0, q = p.size() - 1; j < p.size(); q = j++) {
-                const double s0 = dot(p[q] - b.c, b.d) - c.s, s1 = dot(p[j] - b.c, b.d) - c.s;
-                if ((s0 > 0) == (s1 > 0)) continue;
-                const double v0 = dot(p[q] - b.c, r), v = v0 + (dot(p[j] - b.c, r) - v0) * s0 / (s0 - s1);
-                c.lo = (std::min)(c.lo, v), c.hi = (std::max)(c.hi, v);
-            }
-            const double mid = (c.lo + c.hi) / 2;
-            for (const V2d m : rails)
-                if (std::fabs(m.x - c.s) < 6) (m.y < mid ? c.lo : c.hi) = m.y < mid ? (std::max)(c.lo, m.y + off) : (std::min)(c.hi, m.y - off);
-            if (low && c.hi > c.lo) { // (streets are drawn a little wider or narrower than they are: a narrower platform, not none)
-                const double at = (c.lo + c.hi) / 2, half = (std::min)((c.hi - c.lo) / 2, street_gap(b.c + b.d * c.s + r * at, true));
-                c.lo = at - half, c.hi = at + half;
-            }
-            c.z = terrain(b.c + b.d * c.s + r * mid) + (low ? 0.3 : 0.92);
-            cuts.push_back(c);
-        }
-        const auto fits = [&](const Cut& a, const Cut& c) {
-            if ((a.hi - a.lo) * k < 1.2 || (c.hi - c.lo) * k < 1.2) return false;
-            for (const double f : {0.0, 0.5, 1.0}) // (not over a street, but over one in a tunnel it is right)
-                if (const V2d x = b.c + b.d * (a.s + (c.s - a.s) * f) + r * ((a.lo + a.hi + c.lo + c.hi) / 4);
-                    street_gap(x, low) < (a.hi - a.lo + c.hi - c.lo) / 4 - 0.4) return false;
-            return true;
-        };
-        bool any = false;
-        for (int i = 0; i < n; ++i) {
-            const Cut &a = cuts[static_cast<std::size_t>(i)], &c = cuts[static_cast<std::size_t>(i) + 1];
-            V2d m;
-            const V2d mid = b.c + b.d * ((a.s + c.s) / 2) + r * ((a.lo + a.hi + c.lo + c.hi) / 4);
-            if (!fits(a, c) || !tile_order.count(tile_at(mid))) continue;
-            auto* mesh = mesh_for(mid, m);
-            if (!mesh) continue;
-            const auto at = [&](const Cut& q, double v, double up) {
-                const V2d w = (b.c + b.d * q.s + r * v - m) * k;
-                return decor::V3{w.x, w.y, q.z + up};
-            };
-            decor::quad(*mesh, at(a, a.hi, 0), at(c, c.hi, 0), at(c, c.lo, 0), at(a, a.lo, 0), decor::kConcrete);
-            decor::quad(*mesh, at(a, a.hi, -2.4), at(c, c.hi, -2.4), at(c, c.hi, 0), at(a, a.hi, 0), decor::kConcrete);
-            decor::quad(*mesh, at(c, c.lo, -2.4), at(a, a.lo, -2.4), at(a, a.lo, 0), at(c, c.lo, 0), decor::kConcrete);
-            if (i == 0 || !fits(cuts[static_cast<std::size_t>(i) - 1], a)) decor::quad(*mesh, at(a, a.lo, -2.4), at(a, a.hi, -2.4), at(a, a.hi, 0), at(a, a.lo, 0), decor::kConcrete);
-            if (i + 1 == n || !fits(c, cuts[static_cast<std::size_t>(i) + 2])) decor::quad(*mesh, at(c, c.hi, -2.4), at(c, c.lo, -2.4), at(c, c.lo, 0), at(c, c.hi, 0), decor::kConcrete);
-            const double e0 = 0.38 / k, e1 = 0.52 / k;
-            const auto line = low ? decor::kWhite : decor::kYellow;
-            decor::quad(*mesh, at(a, a.hi - e0, 0.012), at(c, c.hi - e0, 0.012), at(c, c.hi - e1, 0.012), at(a, a.hi - e1, 0.012), line);
-            decor::quad(*mesh, at(a, a.lo + e1, 0.012), at(c, c.lo + e1, 0.012), at(c, c.lo + e0, 0.012), at(a, a.lo + e0, 0.012), line);
-            any = true;
-            // its roof, over the middle of it
-            const double wide = (std::min)(a.hi - a.lo, c.hi - c.lo) * k;
-            const bool roofed = tag(t, "covered") == "yes" || tag(t, "shelter") == "yes" || (!low && b.l * k > 70);
-            if (!roofed || wide < 3.2 || (n > 4 && std::abs(i * 2 - n + 1) > n * 0.55)) continue;
-            const V2d w = (mid - m) * k, dir = norm(b.d * (c.s - a.s) + r * ((c.lo + c.hi - a.lo - a.hi) / 2));
-            const double z = (a.z + c.z) / 2, hl = (c.s - a.s) * k / 2 + 0.02, hr = (std::min)(wide / 2 - 0.3, 3.2);
-            decor::block(*mesh, {w.x, w.y, z + 3.3}, dir, hl, hr, z + 3.5, decor::kGreen);
-            decor::block(*mesh, {w.x, w.y, z - 0.1}, dir, 0.11, 0.11, z + 3.35, decor::kDark);
-        }
-        return any;
-    };
-    std::set<std::int64_t> of_rel; // (the outlines of those drawn as a relation)
-    std::vector<std::int64_t> rel_ids;
-    for (const auto& [id, q] : w.rels)
-        if (tag(q.tags, "railway") == "platform") rel_ids.push_back(id);
-    std::sort(rel_ids.begin(), rel_ids.end());
-    for (const auto id : rel_ids) {
-        const auto& q = w.rels.at(id);
-        std::vector<std::vector<std::int64_t>> open;
-        for (const auto& m : q.members)
-            if (const auto it = w.ways.find(m.ref); m.type == 'w' && m.role != "inner" && it != w.ways.end() && it->second.nodes.size() > 1) open.push_back(it->second.nodes), of_rel.insert(m.ref);
-        if (deep(q.tags)) continue;
-        while (!open.empty()) { // (a ring in pieces, each on from the end of another)
-            auto ring = std::move(open.back());
-            open.pop_back();
-            for (bool more = true; more && ring.front() != ring.back();) {
-                more = false;
-                for (auto it = open.begin(); it != open.end(); ++it) {
-                    if (it->back() == ring.back()) std::reverse(it->begin(), it->end());
-                    if (it->front() != ring.back()) continue;
-                    ring.insert(ring.end(), it->begin() + 1, it->end());
-                    open.erase(it);
-                    more = true;
-                    break;
-                }
-            }
-            if (ring.size() < 4 || ring.front() != ring.back()) continue;
-            OWay o;
-            o.nodes = ring;
-            auto p = points(o);
-            if (p.size() < 4) continue;
-            p.pop_back();
-            n_plat += bent(p, q.tags, tag(q.tags, "tram") == "yes" || tag(q.tags, "light_rail") == "yes" || tag(q.tags, "bus") == "yes");
-        }
-    }
-    for (const OWay* o : ways) {
-        if (of_rel.count(o->id)) continue;
-        const auto& t = o->tags;
-        if (tag(t, "railway") != "platform" && !(tag(t, "public_transport") == "platform" && tag(t, "train") == "yes")) continue;
-        if (deep(t)) continue;
-        auto p = points(*o);
-        if (p.size() < 2) continue;
-        const bool low = tag(t, "tram") == "yes" || tag(t, "light_rail") == "yes" || tag(t, "bus") == "yes";
-        std::vector<std::pair<Turned, bool>> slabs;
-        if (closed(*o) && p.size() > 3) {
-            p.pop_back();
-            slabs.push_back({box_of(p), true});
-            double full = 0;
-            for (std::size_t i = 0; i < p.size(); ++i) full += cross(p[i], p[(i + 1) % p.size()]);
-            if (bent(p, t, low)) ++n_plat, slabs.clear();
-            else if (std::fabs(full) * 0.5 < slabs[0].first.l * slabs[0].first.w * 0.72) slabs.clear(); // (its box would lie on the tracks)
-        } else
-            for (std::size_t i = 0; i + 1 < p.size(); ++i)
-                if (const double l = len(p[i + 1] - p[i]); l > 2) slabs.push_back({Turned{(p[i] + p[i + 1]) * 0.5, (p[i + 1] - p[i]) * (1 / l), l + 0.3, 2.6}, true});
-        for (auto [b, any] : slabs) {
-            const double k = scale_at(tile_at(b.c));
-            if (low)
-                for (double s = -b.l / 2; s <= b.l / 2; s += 6) b.w = (std::min)(b.w, 2 * (std::max)(0.0, street_gap(b.c + b.d * s, true)));
-            if (b.w * k < 1.2 || b.l * k < 3 || !tile_order.count(tile_at(b.c))) continue;
-            bool on = false;
-            for (double s = -b.l / 2; s <= b.l / 2 && !on; s += 6) on = low ? street_gap(b.c + b.d * s, true) < b.w / 2 - 0.3 : road_gap(b.c + b.d * s) < b.w / 2;
-            if (on) continue;
-            V2d m;
-            auto* mesh = mesh_for(b.c, m);
-            if (!mesh) continue;
-            const double top = low ? 0.3 : 0.92;
-            const int cuts = (std::max)(1, static_cast<int>(b.l * k / 25));
-            for (int i = 0; i < cuts; ++i) { // (each part level, by the ground under it)
-                const V2d c = b.c + b.d * (b.l * ((i + 0.5) / cuts - 0.5)), at = (c - m) * k;
-                const double z = terrain(c), hl = b.l * k / cuts / 2 + 0.02, hw = b.w * k / 2;
-                decor::block(*mesh, {at.x, at.y, z - 1.5}, b.d, hl, hw, z + top, decor::kConcrete);
-                for (const int s : {-1, 1}) {
-                    const V2d e = at + right_of(b.d) * (s * (hw - 0.45));
-                    decor::block(*mesh, {e.x, e.y, z + top - 0.05}, b.d, hl, 0.07, z + top + 0.012, low ? decor::kWhite : decor::kYellow);
-                }
-                const bool roofed = tag(t, "covered") == "yes" || tag(t, "shelter") == "yes" || (!low && b.l * k > 70 && hw > 1.6);
-                if (!roofed || (cuts > 2 && std::abs(i * 2 - cuts + 1) > cuts * 0.55)) continue;
-                const double hr = (std::min)(hw - 0.3, 3.2);
-                decor::block(*mesh, {at.x, at.y, z + top + 3.3}, b.d, hl, hr, z + top + 3.5, decor::kGreen);
-                for (const double s : {-0.5, 0.5}) {
-                    const V2d e = at + b.d * (hl * s);
-                    decor::block(*mesh, {e.x, e.y, z + top}, b.d, 0.11, 0.11, z + top + 3.35, decor::kDark);
-                    const V2d f = at + b.d * (hl * s) + right_of(b.d) * 0.6;
-                    if (s > 0 && hw > 1.5) decor::block(*mesh, {f.x, f.y, z + top + 0.4}, b.d, 0.9, 0.22, z + top + 0.47, decor::kWood);
-                }
-            }
-            ++n_plat;
-        }
+        if (am == "post_box" || am == "telephone") corner_told.push_back({id, fr.to_plane(n->lat, n->lon), n->tags}); // (add_corner_things puts them, as each country has them)
     }
 
     // ---- past the edge ----
@@ -700,7 +571,7 @@ void Gen::plan_decor() {
                 }
         for (auto& [k, v] : far_marks) // (what is seen from farther away goes to the last tile before it)
             if (TileKey own; !out.count(k) && owner(k, 10, own)) out[k] = {own, 99};
-        Dem high((opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir) / "dem", opt.own_ground);
+        Dem high((opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir) / "dem", opt.own_ground, dem ? dem->world() : opt.world_ground);
         for (const auto& [k, v] : out) {
             const V2d o = fr.tile_origin(k.first, k.second);
             for (const double x : {0.0, 1.0})
@@ -836,6 +707,7 @@ void Gen::plan_decor() {
                         if (std::any_of(a.holes.begin(), a.holes.end(), [&](const auto& h) { return h.size() > 2 && ring_has(h, p); })) continue;
                         what = a.what, rank = a.rank;
                     }
+                if (rank < 0) what = far_look(land_at(p), what);
                 if (rank < 4 && !coast.empty() && in_sea(p)) what = decor::kSea;
                 return what;
             };
@@ -879,7 +751,7 @@ void Gen::plan_decor() {
                     for (int x = 0; x < N; ++x) {
                         const V2d c = o + V2d{span * (x + 0.5) / N, span * (y + 0.5) / N};
                         auto what = wet[y][x] && wet[y][x + 1] && wet[y + 1][x] && wet[y + 1][x + 1] ? decor::kSea : cover_of(c);
-                        decor::ground(m, v[y][x], v[y][x + 1], v[y + 1][x + 1], v[y + 1][x], what);
+                        far_ground(m, {v[y][x], v[y][x + 1], v[y + 1][x + 1], v[y + 1][x]}, what, away < 3 ? 5 : 3, [&](double s, double t) { return cover_of(o + V2d{span * (x + s) / N, span * (y + t) / N}); });
                     }
                 // its buildings: beside the map all of them, farther on the big ones
                 int n = 0;
@@ -915,7 +787,15 @@ void Gen::plan_decor() {
                     }
                 }
                 a_town += n;
-                if (opt.trees) { // woods, and trees here and there between the houses
+                const auto drawn = [&](V2d p) { // as high as the faces above
+                    const double fx = (std::clamp)((p.x - o.x) / span * N, 0.0, N - 1e-6), fy = (std::clamp)((p.y - o.y) / span * N, 0.0, N - 1e-6);
+                    const int x = static_cast<int>(fx), y = static_cast<int>(fy);
+                    const double u = fx - x, w_ = fy - y, a = v[y][x].z, b = v[y][x + 1].z, c = v[y + 1][x + 1].z, d = v[y + 1][x].z;
+                    return u >= w_ ? a + (b - a) * u + (c - b) * w_ : a + (c - d) * u + (d - a) * w_;
+                };
+                const int known = opt.trees && !told_->leaves.empty() ? far_woods(m, told_->leaves, k, mid, sc, away, [&](V2d p) { return cover_of(p) == decor::kSea; }, level, drawn) : -1;
+                if (known >= 0) a_wood += known;
+                else if (opt.trees) { // woods, and trees here and there between the houses
                     const double step = away == 1 ? (many ? 15 : 20) : away == 2 ? (many ? 22 : 30) : (many ? 32 : 46);
                     int planted = 0;
                     for (double y = step / 2; y < span; y += step)
@@ -981,12 +861,15 @@ void Gen::plan_decor() {
         decor::draw(m, q, {}, {0, 1});
         (void)decor::write(sco_dir, q.stem(), std::move(m), false);
     }
-    log::info("routegen: decoration: " + std::to_string(n_bridges) + " bridges, " + std::to_string(n_marks) + " landmarks, " + std::to_string(n_plat) + " platforms; past the edge " + std::to_string(n_far) +
+    log::info("routegen: decoration: " + std::to_string(n_bridges) + " bridges, " + std::to_string(n_marks) + " landmarks; past the edge " + std::to_string(n_far) +
               " pieces, " + std::to_string(n_town) + " buildings, " + std::to_string(n_wood) + " trees; " + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
+    far_got.reset();
 }
 
 void Gen::add_decor(map::MapTileData& t) {
     const TileKey k{t.grid_x, t.grid_y};
+    add_stations(t);
+    add_fuel(t);
     if (const auto it = decor_whole.find(k); it != decor_whole.end())
         for (const auto& stem : it->second) {
             {
@@ -998,6 +881,7 @@ void Gen::add_decor(map::MapTileData& t) {
     if (const auto it = decor_marks.find(k); it != decor_marks.end())
         for (const auto& s : it->second) {
             if (s.area >= 0 && static_cast<std::size_t>(s.area) < area_out.size() && area_out[static_cast<std::size_t>(s.area)]) continue; // (known since add_houses)
+            if (s.area >= 0 && static_cast<std::size_t>(s.area) < area_spired.size() && area_spired[static_cast<std::size_t>(s.area)]) continue; // (a church has its own)
             const Beside by = beside(s.p);
             const auto f = sco_dir / (s.m.stem() + ".sco");
             if (by.gap < 0 && by.walk) put(t, f, s.p, by.z + (by.side > 0 ? 0.25 : 0.1), s.heading, {}, 0, true);

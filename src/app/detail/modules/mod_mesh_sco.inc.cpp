@@ -255,7 +255,7 @@
             auto s = line;
             while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back();
             if (s.empty() || s.front() == '#') continue;
-            std::filesystem::path p(s);
+            std::filesystem::path p = omsi::text_path(s);
             if (p.is_relative()) p = cfg.omsi_root / p;
             mesh_edit.tex_list.push_back(p);
         }
@@ -291,7 +291,7 @@
         const auto cfgp = cfg.global.root / "f4_mesh_textures.cfg";
         {
             std::ofstream out(cfgp, std::ios::app);
-            if (out) out << stored.generic_string() << "\n";
+            if (out) out << omsi::path_utf8(stored.generic_wstring()) << "\n";
         }
         mesh_edit.tex_list.push_back(abs);
         mesh_edit.tex_sel = static_cast<int>(mesh_edit.tex_list.size()) - 1;
@@ -941,7 +941,7 @@
                 {
                     std::error_code tec;
                     if (!tpath.empty() && (tpath.is_relative() || !std::filesystem::exists(tpath, tec)))
-                        if (const auto r = gfx::dx12::resolve_texture_path(sp->sli_path, m.texture_path.string(),
+                        if (const auto r = gfx::dx12::resolve_texture_path(sp->sli_path, omsi::path_utf8(m.texture_path),
                                                                            cfg.omsi_root))
                             tpath = *r;
                 }
@@ -2307,8 +2307,8 @@
         mesh_edit.session_bake_dir = dir;
         std::filesystem::create_directories(dir / "model", ec);
         std::filesystem::create_directories(dir / "texture", ec);
-        const auto o3d_path = dir / "model" / (stem + ".o3d");
-        const auto sco_path = dir / (stem + ".sco");
+        const auto o3d_path = dir / "model" / omsi::text_path(stem + ".o3d");
+        const auto sco_path = dir / omsi::text_path(stem + ".sco");
         HWND owner = glfwGetWin32Window(window);
         if (std::filesystem::exists(o3d_path, ec) || std::filesystem::exists(sco_path, ec)) {
             const int ans = omsi::ui::dark::message_box(owner, omsi::ui::i18n::tr_litw(L"El .sco/.o3d ya existe. ¿Sobrescribir?"), L"Bake .sco",
@@ -2330,7 +2330,7 @@
             const auto tex = mesh_tex_path_at(sl.tex);
             std::string tex_ref = "white.bmp";
             if (!tex.empty()) {
-                tex_ref = tex.filename().string();
+                tex_ref = omsi::path_text(tex.filename());
                 std::filesystem::copy_file(tex, dir / "texture" / tex.filename(),
                                            std::filesystem::copy_options::overwrite_existing, ec);
             }
@@ -2657,7 +2657,7 @@
                 ti = mesh_edit.slots[static_cast<std::size_t>(si)].tex;
             }
             const auto tex = mesh_tex_path_at(ti);
-            if (!tex.empty()) m.texture = tex.filename().string();
+            if (!tex.empty()) m.texture = omsi::path_text(tex.filename());
             const auto idx = static_cast<std::uint16_t>(out.materials.size());
             out.materials.push_back(m);
             out_mat[si] = idx;
@@ -8614,10 +8614,9 @@
         if (ec) return {};
         std::filesystem::create_directories(dir, ec);
         if (ec) return {};
-        const std::string stem = std::filesystem::path(texture).stem().string();
-        char name[192]{};
-        std::snprintf(name, sizeof(name), "%s_v2_w%.1f.sli", stem.c_str(), static_cast<double>(w));
-        const auto out = dir / name;
+        char name[48]{};
+        std::snprintf(name, sizeof(name), "_v2_w%.1f.sli", static_cast<double>(w));
+        const auto out = dir / omsi::text_path(texture).stem().concat(name);
         if (std::filesystem::exists(out, ec)) return out;
         spline::SplineDefinition d{};
         spline::ProfilePoint a{};
@@ -8804,7 +8803,7 @@
             localtime_s(&tm, &tt);
             char ts[32]{};
             std::strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &tm);
-            const auto bak = std::filesystem::path(sco_path_edit.sco_path.string() + "." + ts + ".bak");
+            const auto bak = std::filesystem::path(sco_path_edit.sco_path).concat(std::string(".") + ts + ".bak");
             std::filesystem::copy_file(sco_path_edit.sco_path, bak,
                                        std::filesystem::copy_options::overwrite_existing, ec);
         }
@@ -10272,6 +10271,7 @@
             ImGui::End();
         }
         draw_relief_window();
+        draw_sco_texture(); // (mod_sco_texture)
         if (edit_mode == EditMode::Mesh) draw_tex_pick_window();
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         float y_off = 12.f;

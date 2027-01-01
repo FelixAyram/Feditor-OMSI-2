@@ -8,6 +8,8 @@
 #include <system_error>
 
 #include "routegen/fronts.hpp"
+#include "routegen/rooftop.hpp"
+#include "routegen/tall_fronts.hpp"
 
 namespace omsi::routegen {
 
@@ -78,6 +80,15 @@ constexpr Taste kTastes[] = {
     {"netherlands", tBrick, tStock, tTiles, 0.40, 0.40, 0.60, 0.50, 0.20, 0.10},
     {"germany", tCement, tRender, tTiles, 0.30, 0.80, 0.50, 0.70, 0.50, 0.30},
     {"usa", tBrick, tRender, tTilesDark, 0.10, 0.90, 0.15, 0.95, 0.80, 0.30},
+    {"alpine", tRender, tCement, tTilesDark, 0.35, 0.80, 0.35, 0.90, 0.30, 0.15},
+    {"austria", tRender, tCement, tTiles, 0.40, 0.80, 0.55, 0.75, 0.40, 0.25},
+    {"japan", tCement, tRender, tTilesDark, 0.95, 0.35, 0.30, 0.10, 0.30, 0.35},
+    {"seasia", tRender, tCement, tTiles, 0.55, 1.20, 0.10, 0.15, 0.10, 0.35},
+    {"africa", tRender, tCement, tSheet, 1.85, 0.00, 0.10, 0.10, 0.00, 0.20}, // (a wall one cannot look over, a gate of iron sheet)
+    {"south_asia", tRender, tBrick, tTiles, 1.50, 0.00, 0.05, 0.10, 0.00, 0.40},
+    {"gulf", tRender, tMould, tTiles, 2.00, 0.00, 0.05, 0.10, 0.00, 0.30},
+    {"maghreb", tRender, tCement, tTiles, 1.80, 0.00, 0.10, 0.10, 0.00, 0.25},
+    {"tropics", tRender, tCement, tSheet, 0.60, 0.80, 0.30, 0.70, 0.05, 0.20},
     {"", tRender, tCement, tTiles, 0.45, 1.10, 0.20, 0.50, 0.30, 0.25},
 };
 const Taste& taste_of(const CityLook& l) {
@@ -98,6 +109,7 @@ struct Pen {
     std::uint16_t trim = 0, iron = 0;
     double shift = 0; // where along the sheets this house begins
     int n = 0;        // triangles so far
+    int things = -1;  // the sheet of rooftop.inc.cpp, once something of it is drawn
 };
 double apart(P3 a, P3 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
 
@@ -251,6 +263,7 @@ Wall looks(const House& h, std::size_t i) { return i < h.sides.size() ? h.sides[
 double out_of_sight(const House& h, std::size_t i) { return i < h.hidden.size() ? h.hidden[i] : 0.0; }
 Side wall_of(const House& h, std::size_t i) { return side_of(h.poly[i], h.poly[(i + 1) % h.poly.size()], h.base, h.base); }
 std::size_t main_wall(const House& h) { // the longest one on a street
+    if (h.alike > 0) return 0; // (one of a series: as its neighbours', though it stands on a corner)
     std::size_t best = 0;
     double most = -1;
     for (std::size_t i = 0; i < h.poly.size(); ++i)
@@ -292,7 +305,26 @@ std::vector<Plane> planes_of(const House& h, const HouseShape& s) {
         else add(back, e.f.n * -1.0, k);
         return f;
     }
+    if (s.roof == HouseShape::skillion) { // falls to where the map says, else to the back or the side that is nearer
+        const V2d to = h.told.direction >= 0 ? dir_of_heading(static_cast<double>(h.told.direction)) : e.s1 - e.s0 < (e.t1 - e.t0) * 0.8 ? e.f.u : e.f.n * -1.0;
+        V2d low = h.poly[0];
+        for (const V2d p : h.poly)
+            if (dot(p, to) > dot(low, to)) low = p;
+        add(low, to, k);
+        return f;
+    }
     const bool simple = convex(h.poly);
+    if (s.roof == HouseShape::pyramid && simple) { // all its sides meet over the middle; the nearest is as steep as the roof
+        V2d c{};
+        for (const V2d p : h.poly) c = c + p * (1.0 / static_cast<double>(h.poly.size()));
+        double least = 1e9;
+        for (std::size_t i = 0; i < h.poly.size(); ++i)
+            if (const Side w = wall_of(h, i); w.len >= 0.8) least = (std::min)(least, dot(w.a - c, w.n));
+        for (std::size_t i = 0; i < h.poly.size() && least > 0.5; ++i)
+            if (const Side w = wall_of(h, i); w.len >= 0.8) add(w.a, w.n, k * least / dot(w.a - c, w.n));
+        if (f.size() > 2) return f;
+        f.clear();
+    }
     const bool turned = s.roof == HouseShape::gable && s.across; // its gable to the street
     const V2d u = turned ? e.f.n : e.f.u;
     int before = 0, behind = 0;
@@ -305,6 +337,12 @@ std::vector<Plane> planes_of(const House& h, const HouseShape& s) {
         add(w.a, w.n, s.roof == HouseShape::mansard ? kSteep : k);
         ++(c > 0 ? before : behind);
     }
+    if (s.roof == HouseShape::half_hip && before && behind) { // a gable with its top cut back: its end planes begin half way up
+        const double deep = e.t1 - e.t0, wide = e.s1 - e.s0;
+        const bool along = wide >= deep;
+        for (Plane& q : f)
+            if (std::fabs(dot(norm(q.g), along ? e.f.u : e.f.n)) > 0.7) q.c += k * (std::min)(deep, wide) * 0.28;
+    }
     if (s.roof == HouseShape::mansard) {
         if (f.empty()) add(front, e.f.n, kSteep), add(back, e.f.n * -1.0, kSteep);
         f.push_back(Plane{kMansard, V2d{0, 0}});
@@ -313,7 +351,7 @@ std::vector<Plane> planes_of(const House& h, const HouseShape& s) {
     if (before == 0 || behind == 0) { // (no such outline: over the box round it)
         f.clear();
         if (!turned) add(front, e.f.n, k), add(back, e.f.n * -1.0, k);
-        if (turned || s.roof == HouseShape::hip) add(left, e.f.u * -1.0, k), add(right, e.f.u, k);
+        if (turned || s.roof == HouseShape::hip || s.roof == HouseShape::pyramid) add(left, e.f.u * -1.0, k), add(right, e.f.u, k);
     }
     return f;
 }
@@ -366,8 +404,12 @@ Cover cover_of(Pen& pen, const House& h, const CityLook& l, const HouseShape& s,
     Cover o;
     o.mat = pen.trim;
     const int tone = tone_of(h.roof);
-    if (s.roof == HouseShape::sheet) {
+    if (s.roof == HouseShape::sheet || like.cover == tSheet) {
         o.trim = tSheet;
+        return o;
+    }
+    if (s.roof == HouseShape::skillion && s.slope < 12) {
+        o.trim = tZinc;
         return o;
     }
     if (s.roof == HouseShape::mansard) o.trim = roll(h.seed, 21) < 0.62 ? tZinc : tSlate;
@@ -385,7 +427,7 @@ Cover cover_of(Pen& pen, const House& h, const CityLook& l, const HouseShape& s,
         if (off >= least || off > 150) continue;
         least = off;
         o.trim = -1, o.wide = q.width_m, o.tall = q.height_m;
-        o.mat = material_index(pen.m, look_texture(l, std::string("techo_") + static_cast<char>('a' + q.sheet)));
+        o.mat = material_index(pen.m, look_texture(q.from < 0 ? l : all_looks()[static_cast<std::size_t>(q.from)], std::string("techo_") + static_cast<char>('a' + q.sheet)));
     }
     return o;
 }
@@ -434,9 +476,9 @@ struct HouseJob {
     const Taste& like;
     std::vector<Side> wall;
     int stone = tRender;
+    int most = 150; // triangles it may take
 };
-constexpr int kMost = 150; // triangles a house
-bool room(const HouseJob& j, int n) { return j.pen.n + n <= kMost; }
+bool room(const HouseJob& j, int n) { return j.pen.n + n <= j.most; }
 bool shown(const HouseJob& j, std::size_t i) { return looks(j.h, i) == Wall::front && out_of_sight(j.h, i) < 0.5; }
 double wall_top(const House& h) { return h.height + (h.gable || h.kind == Built::drawn ? 0.0 : kParapet); }
 // how high the k-th storey begins (fronts.cpp and art.cpp build them so)
@@ -450,6 +492,16 @@ double storey(const House& h, int k) {
     return (h.kind == Built::drawn ? h.height : top) / n * k;
 }
 
+// (house_wood.inc.cpp)
+std::vector<V2d> roofed_over(const HouseJob& j);
+void roof_rim(HouseJob& j, const std::vector<Plane>& f, const std::vector<V2d>& wide);
+bool wooden(const House& h, const CityLook& l, const HouseShape& s);
+void wooden_balcony(HouseJob& j, const std::vector<Plane>& f);
+void wooden_storey(HouseJob& j, const std::vector<Plane>& f);
+void plank(Pen& pen, P3 a, P3 b, P3 c, P3 d, int band, double at);
+int wood_material(Pen& pen);
+Uv on_boards(double run, double up);
+
 // ---- roofs ----
 double slope_in(const std::vector<Plane>& f, const Side& w) { // how steeply it rises from a wall's middle inwards
     const V2d q = spot_of(w, w.len * 0.5, 0);
@@ -460,18 +512,21 @@ void roof(HouseJob& j, const std::vector<Plane>& f, const Cover& cover) {
     const double z1 = h.base + h.height;
     Cover lead; // (what is all but level)
     lead.mat = j.pen.trim, lead.trim = tZinc;
-    for (const Part& q : parts_of(h.poly, f)) {
+    const std::vector<V2d> wide = roofed_over(j); // (the outline, or beyond it)
+    const bool beyond = area_of(wide) > area_of(h.poly) + 0.01, wood = wooden(h, j.l, j.s);
+    for (const Part& q : parts_of(wide, f)) {
         const Plane& w = f[q.plane];
         const double k = len(w.g);
         const V2d up = k > 1e-6 ? norm(w.g) : V2d{0, 1}, run = right_of(up);
         const double along = k > 1e-6 ? std::sqrt(1 + k * k) / k : 0.0;
-        double all = 0;
-        for (const V2d p : q.p) all = (std::max)(all, over(w, p) * along);
+        double all = 0, low = 0;
+        for (const V2d p : q.p) low = beyond ? (std::min)(low, over(w, p)) : 0.0; // (under the wall's top, out there)
+        for (const V2d p : q.p) all = (std::max)(all, (over(w, p) - low) * along);
         std::vector<P3> v;
         std::vector<Uv> uv;
         for (const V2d p : q.p) {
             v.push_back(P3{p.x, p.y, z1 + over(w, p)});
-            uv.push_back(k > 1e-6 ? on_cover(j.pen, cover, dot(p, run), over(w, p) * along, all) : on_cover(j.pen, lead, dot(p, run), 1.0 + std::fabs(dot(p - q.p[0], up)) * 0.2, 9));
+            uv.push_back(k > 1e-6 ? on_cover(j.pen, cover, dot(p, run), (over(w, p) - low) * along, all) : on_cover(j.pen, lead, dot(p, run), 1.0 + std::fabs(dot(p - q.p[0], up)) * 0.2, 9));
         }
         face(j.pen, v, uv, k > 1e-6 ? cover.mat : lead.mat);
     }
@@ -496,14 +551,15 @@ void roof(HouseJob& j, const std::vector<Plane>& f, const Cover& cover) {
             std::vector<Uv> uv;
             const auto put = [&](double s, double z) {
                 v.push_back(at(w, s, 0, h.height + z));
-                uv.push_back(drawn ? Uv{0.01 + 0.025 * s / w.len, 0.4 - 0.3 * z / most} : Uv{j.pen.shift + s / kWide, row_of(tCement, z / (std::max)(most, 1.2) * 1.2)});
+                uv.push_back(wood ? on_boards(s, z) : drawn ? Uv{0.01 + 0.025 * s / w.len, 0.4 - 0.3 * z / most} : Uv{j.pen.shift + s / kWide, row_of(tCement, z / (std::max)(most, 1.2) * 1.2)});
             };
             put(s0, 0), put(s1, 0);
             if (h1 > 0.004) put(s1, h1);
             if (h0 > 0.004) put(s0, h0);
-            face(j.pen, v, uv, drawn ? h.facade : static_cast<int>(j.pen.trim));
+            face(j.pen, v, uv, wood ? wood_material(j.pen) : drawn ? h.facade : static_cast<int>(j.pen.trim));
         }
     }
+    if (beyond) return roof_rim(j, f, wide);
     for (std::size_t i = 0; i < h.poly.size(); ++i) {
         if (!eave[i]) continue;
         const double k = slope_in(f, j.wall[i]), out = k > 0.9 ? 0.22 : 0.32;
@@ -598,7 +654,7 @@ std::vector<Opening> doors_on(const HouseJob& j, std::size_t i) {
     const double l = j.wall[i].len;
     for (const Opening& q : j.a.openings)
         if (q.wall == static_cast<int>(i) && q.s1 - q.s0 > 0.5 && q.s0 > -0.2 && q.s1 < l + 0.2) o.push_back(q);
-    if (j.h.kind != Built::drawn || l < 1.8 || (j.h.plain_mask >> (i % 31) & 1)) return o;
+    if (j.h.kind != Built::drawn || j.h.tall >= 0 || l < 1.8 || (j.h.plain_mask >> (i % 31) & 1)) return o;
     const int bays = (std::max)(1, static_cast<int>(l / 3.5 + 0.5)), first = static_cast<int>((j.h.seed >> (i % 8)) % 4);
     const double w = l / bays;
     for (int b = 0; b < bays; ++b) {
@@ -907,10 +963,11 @@ void grounds(HouseJob& j) {
     const std::vector<Yard> yards = yards_of(j);
     // one fence for all of it
     const double chance = roll(h.seed, 81);
-    enum { rails, hedge, low, open } fence = chance < j.l.railing ? rails : roll(h.seed, 82) < j.like.hedge ? hedge : roll(h.seed, 83) < 0.6 ? low : open;
+    enum { rails, hedge, low, open } fence = chance < j.l.railing ? rails : roll(h.seed, 82) < j.like.hedge ? hedge : roll(h.seed, 83) < (j.like.wall > 1.4 ? 0.96 : 0.6) ? low : open; // (behind walls: hardly anybody without one)
     const double foot = j.like.wall * (0.85 + 0.35 * roll(h.seed, 84)), rail = j.like.rail * (0.9 + 0.2 * roll(h.seed, 85)), tall = 0.9 + 0.5 * roll(h.seed, 86);
     const int iron = j.l.id.rfind("usa", 0) == 0 ? iPickets : roll(h.seed, 87) < 0.65 ? iSpears : iBars;
     const bool lawn = roll(h.seed, 88) < j.like.lawn;
+    const bool walled_in = static_cast<bool>(j.a.wall); // (a high wall instead, which somebody else draws)
     bool gate_done = false;
     for (std::size_t c = 0; c < h.poly.size(); ++c) {
         const std::size_t i = (main_wall(h) + c) % h.poly.size();
@@ -978,6 +1035,13 @@ void grounds(HouseJob& j) {
         const double thick = fence == hedge ? 0.62 : 0.18;
         double from = y.joined_a && fence != open ? thick : 0.0; // (at a corner the one fence runs up to the other)
         const double first = from;
+        if (walled_in) {
+            std::vector<std::pair<double, double>> open_;
+            for (const Span& g : gaps)
+                if (g.a < f.len) open_.push_back({g.a, g.b});
+            j.a.wall(V2d{fa.x, fa.y}, V2d{fb.x, fb.y}, fa.z, fb.z, open_);
+            gaps.clear();
+        }
         for (const Span& g : gaps) {
             if (g.a - from > 0.12 && room(j, 14)) {
                 const int ends = (from > first + 0.01 || !y.joined_a ? kLeft : 0) | kRight;
@@ -996,7 +1060,7 @@ void grounds(HouseJob& j) {
             from = (std::max)(from, (std::min)(g.b, f.len));
         }
         // a letter box by the gate
-        if (path && roll(h.seed, 91) < j.like.post && room(j, 18)) {
+        if (path && !walled_in && roll(h.seed, 91) < j.like.post && room(j, 18)) {
             const double q = on_fence(door + 0.5) + 0.1, z = fence == rails || fence == low ? (std::max)(foot, 0.5) : 0.85;
             if (q + 0.3 < f.len && !meet(mouths, door + 0.5, door + 1.0)) {
                 if (z > foot || fence == hedge || fence == open) block(j.pen, f, q + 0.08, q + 0.18, -0.2, -0.1, -0.05, z, kFront | kBack | kLeft | kRight, 0, pBlack);
@@ -1005,8 +1069,10 @@ void grounds(HouseJob& j) {
         }
         // towards the neighbours; what stands between two gardens is the one's whose left it is
         const double wall = fence == rails || fence == low ? (std::max)(foot, 0.5) : 0.55 + 0.3 * roll(h.seed, 93), back = fence == hedge ? 0.63 : 0.19;
-        const bool walled = fence != open || roll(h.seed, 94) < 0.35;
+        const bool walled = !walled_in && (fence != open || roll(h.seed, 94) < 0.35);
         const P3 wa = ground(0, 0, 0), wb = ground(w.len, 0, 0);
+        if (walled_in && !y.joined_a) j.a.wall(V2d{wa.x, wa.y}, V2d{fa.x, fa.y}, wa.z, fa.z, {});
+        if (walled_in && !y.joined_b && !y.next_b) j.a.wall(V2d{fb.x, fb.y}, V2d{wb.x, wb.y}, fb.z, wb.z, {});
         if (walled && !y.joined_a && room(j, 10)) {
             const Side d = side_of(V2d{fa.x, fa.y}, V2d{wa.x, wa.y}, fa.z, wa.z);
             if (d.len > back + 0.3) block(j.pen, d, back, d.len, 0.01, 0.13, -0.35, wall, kFront | kBack | kTop | kLeft, j.stone);
@@ -1202,10 +1268,9 @@ std::uint16_t to565(double r, double g, double b) {
     const auto q = [](double v, int n) { return static_cast<int>((std::clamp)(v, 0.0, 255.0) * n / 255.0 + 0.5); };
     return static_cast<std::uint16_t>(q(r, 31) << 11 | q(g, 63) << 5 | q(b, 31));
 }
-// The ironwork with its alpha (DXT5) and its mipmaps: each of them as thick to the eye as the first, or a railing would
-// be gone thirty metres off.
+bool save_cut(const fs::path& p, int w, int h, std::vector<float> f, const std::vector<Cell>& thin);
 bool write_iron(const fs::path& p) {
-    int w = kIronW, h = kIronH;
+    const int w = kIronW, h = kIronH;
     std::vector<float> f(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -1216,6 +1281,14 @@ bool write_iron(const fs::path& p) {
             const double g = (grain(x, y, 51) - 0.5) * 10;
             q[0] = static_cast<float>(c.r + g), q[1] = static_cast<float>(c.g + g), q[2] = static_cast<float>(c.b + g), q[3] = static_cast<float>(a);
         }
+    std::vector<Cell> bands;
+    for (int k = 0; k < kIrons; ++k) bands.push_back(Cell{0, k * kIronBand, kIronW, kIronBand});
+    return save_cut(p, w, h, std::move(f), bands);
+}
+// A picture (r, g, b 0..255, alpha 0..1) as DXT5 with its mipmaps: in each of them the thin parts are as thick to the eye as
+// in the first, or a railing would be gone thirty metres off.
+bool save_cut(const fs::path& p, int w, int h, std::vector<float> f, const std::vector<Cell>& thin) {
+    const int w0 = w, h0 = h;
     int levels = 1;
     while ((w | h) >> levels) ++levels;
     std::uint32_t hd[32]{};
@@ -1225,15 +1298,15 @@ bool write_iron(const fs::path& p) {
     hd[19] = 32, hd[20] = 4, hd[21] = 0x35545844; // "DXT5"
     hd[27] = 0x401008;
     std::vector<std::uint8_t> out;
-    double seen[kIrons]{}; // the share of each band that is iron
+    std::vector<double> seen(thin.size()); // the share of each that is iron
     for (int level = 0;; ++level) {
-        for (int k = 0; k < kIrons && h >= 32; ++k) {
-            const int y0 = k * kIronBand * h / kIronH, y1 = (k + 1) * kIronBand * h / kIronH;
+        for (std::size_t k = 0; k < thin.size() && h >= 32; ++k) {
+            const int y0 = thin[k].y * h / h0, y1 = (thin[k].y + thin[k].h) * h / h0, x0 = thin[k].x * w / w0, x1 = (thin[k].x + thin[k].w) * w / w0;
             const auto share = [&](double by) {
                 int n = 0;
                 for (int y = y0; y < y1; ++y)
-                    for (int x = 0; x < w; ++x) n += f[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4 + 3] * by >= 0.5;
-                return static_cast<double>(n) / ((std::max)(1, y1 - y0) * w);
+                    for (int x = x0; x < x1; ++x) n += f[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4 + 3] * by >= 0.5;
+                return static_cast<double>(n) / ((std::max)(1, y1 - y0) * (std::max)(1, x1 - x0));
             };
             if (level == 0) {
                 seen[k] = share(1);
@@ -1245,7 +1318,7 @@ bool write_iron(const fs::path& p) {
                 (share(m) < seen[k] ? lo : hi) = m;
             }
             for (int y = y0; y < y1; ++y)
-                for (int x = 0; x < w; ++x) {
+                for (int x = x0; x < x1; ++x) {
                     float& a = f[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4 + 3];
                     a = (std::min)(1.f, a * static_cast<float>(hi));
                 }
@@ -1296,7 +1369,36 @@ bool write_iron(const fs::path& p) {
     o.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
     return static_cast<bool>(o);
 }
+#include "routegen/house_wood.inc.cpp"
+#include "rooftop.inc.cpp"
 } // namespace
+
+bool write_wood_textures(const fs::path& dir) {
+    static std::mutex one;
+    std::lock_guard<std::mutex> lk(one);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    bool ok = true;
+    const auto make = [&](const std::string& name, int w, int h, const auto& dot) { // (whole or not at all)
+        if (fs::exists(dir / name, ec)) return;
+        Image im;
+        im.w = w, im.h = h;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const Dot c = dot(x, y);
+                for (const double v : {c.b, c.g, c.r}) im.bgr.push_back(static_cast<std::uint8_t>((std::clamp)(v, 0.0, 255.0)));
+            }
+        const fs::path part = dir / (name + ".part");
+        std::error_code e2;
+        if (save_dds(part, im)) fs::rename(part, dir / name, e2);
+        else e2 = std::make_error_code(std::errc::io_error);
+        if (e2) ok = false, fs::remove(part, ec);
+    };
+    make(kWoodTexture, kWoodW, kWoodH, [](int x, int y) { return wood_dot(x, y); });
+    make(kWoodFront, kFrontW, kFrontH, [](int x, int y) { return front_dot(x, y, false); });
+    make(front_night(kWoodFront), kFrontW, kFrontH, [](int x, int y) { return front_dot(x, y, true); });
+    return ok;
+}
 
 bool write_shape_textures(const fs::path& dir) {
     static std::mutex one;
@@ -1325,6 +1427,8 @@ bool write_shape_textures(const fs::path& dir) {
         return save_dds(p, im);
     });
     make(kIronTexture, [](const fs::path& p) { return write_iron(p); });
+    make(kThingsTexture, [](const fs::path& p) { return write_things(p); });
+    make(kThingsNight, [](const fs::path& p) { return write_things_night(p); });
     return ok;
 }
 
@@ -1336,25 +1440,34 @@ double setback_of(const CityLook& l, unsigned street_seed) {
 HouseShape plan_shape(House& h, const CityLook& l) {
     HouseShape o;
     const double area = h.poly.size() < 3 ? 0.0 : area_of(h.poly);
-    if (area < 20 || h.kind == Built::shed) { // (its outline must run counter-clockwise)
+    const RoofTold& said = h.told; // (what the map says is so; only what it leaves open goes by chance)
+    if (area < 20 || h.tall >= 0 || (h.kind == Built::shed && !said.pitched()) || said.shape == RoofTold::flat || said.shape == RoofTold::dome) { // (its outline must run counter-clockwise)
         h.gable = false;
         return o;
     }
     const Extent e = extent_of(h);
     const double wide = e.s1 - e.s0, deep = e.t1 - e.t0, full = area / (std::max)(1.0, wide * deep);
-    const bool told = h.gable; // (the map says so)
+    const bool told = said.pitched();
     h.gable = false;
     int party = 0;
     for (std::size_t i = 0; i < h.poly.size(); ++i) party += looks(h, i) == Wall::party && wall_of(h, i).len > 3;
     const double steep = l.slope < 1 ? 30.0 : static_cast<double>(l.slope);
-    if (!told && h.floors >= 3 && deep > 7 && wide > 4 && area < 1600 && roll(h.seed, 3) < l.mansard) {
+    if (told ? said.shape == RoofTold::mansard && h.floors >= 2 : h.floors >= 3 && deep > 7 && wide > 4 && area < 1600 && roll(h.seed, 3) < l.mansard) {
         o.roof = HouseShape::mansard, o.slope = 72.f;
-        h.height = storey(h, h.floors - 1), --h.floors;
-    } else if (h.floors <= (std::max)(3, l.storeys_hi) && deep > 3.5 && wide > 3 && (std::min)(deep, wide) < 17 && full > 0.62 && (told || roll(h.seed, 4) < l.pitched)) {
-        const bool detached = party == 0 && full > 0.9;
+        if (!told) h.height = storey(h, h.floors - 1), --h.floors; // (the map counts the storeys under it)
+    } else if (told) {
+        if (deep < 3 || wide < 3 || full < 0.5) return o;
+        o.roof = said.shape == RoofTold::gable ? HouseShape::gable : said.shape == RoofTold::half_hip ? HouseShape::half_hip : said.shape == RoofTold::pyramid ? HouseShape::pyramid : said.shape == RoofTold::skillion ? HouseShape::skillion : HouseShape::hip;
+        if (o.roof == HouseShape::gable && party == 0) { // its ridge along the longer side, unless the map has it otherwise
+            o.across = (deep > wide * 1.08) != (said.across == 1);
+            if (said.direction >= 0) o.across = std::fabs(dot(dir_of_heading(static_cast<double>(said.direction)), e.f.u)) > 0.7;
+        }
+        o.slope = static_cast<float>(o.roof == HouseShape::skillion ? 9.0 : (std::clamp)(steep < 18 ? steep + 10 : steep + 5 * (roll(h.seed, 6) - 0.5), 16.0, 50.0));
+    } else if (h.floors <= (std::max)(3, l.storeys_hi) && deep > 3.5 && wide > 3 && (std::min)(deep, wide) < 17 && full > 0.62 && roll(h.seed, 4) < l.pitched) {
+        const bool detached = party == 0 && full > 0.9, alps = l.wood > 0.5f; // (there no hips, and the gable looks to the street)
         const double kind = roll(h.seed, 5);
-        o.roof = steep < 18 && !told ? HouseShape::sheet : detached && kind < 0.45 ? HouseShape::hip : HouseShape::gable;
-        o.across = o.roof == HouseShape::gable && detached && kind > 0.8 && wide < deep * 1.15;
+        o.roof = steep < 18 ? HouseShape::sheet : detached && kind < 0.45 && !alps ? HouseShape::hip : HouseShape::gable;
+        o.across = o.roof == HouseShape::gable && detached && kind > (alps ? 0.3 : 0.8) && wide < deep * (alps ? 1.5 : 1.15);
         // (a row's roofs are alike, a house by itself is as it is)
         const double some = steep + (party > 0 ? 2.0 : 7.0) * (roll(h.seed, 6) - 0.5);
         o.slope = static_cast<float>(o.roof == HouseShape::sheet ? (std::clamp)(some, 4.0, 16.0) : (std::clamp)(steep < 18 ? some + 14 : some, 14.0, 55.0));
@@ -1368,10 +1481,11 @@ HouseShape plan_shape(House& h, const CityLook& l) {
         return z;
     };
     double z = rise();
-    const double most = o.roof == HouseShape::sheet ? 1.15 : o.roof == HouseShape::mansard ? 9.0 : 4.6;
-    if (z > most) o.slope = static_cast<float>(std::atan(std::tan(o.slope * 0.017453292519943295) * most / z) * 57.29577951308232), z = rise();
+    const bool high = said.height > 0.3f && o.roof != HouseShape::mansard; // (it is as high as the map says)
+    const double most = high ? (std::clamp)(static_cast<double>(said.height), 0.3, 8.9) : o.roof == HouseShape::sheet ? 1.15 : o.roof == HouseShape::mansard ? 9.0 : o.roof == HouseShape::skillion ? 2.4 : 4.6;
+    if (z > most || (high && z > 0.01)) o.slope = static_cast<float>(std::atan(std::tan(o.slope * 0.017453292519943295) * most / z) * 57.29577951308232), z = rise();
     if (z < 0.1 || z > 9) { // (an outline no roof of ours fits)
-        if (o.roof == HouseShape::mansard) h.height += kMansard, ++h.floors;
+        if (o.roof == HouseShape::mansard && !told) h.height += kMansard, ++h.floors;
         return HouseShape{};
     }
     o.mine = true, o.rise = static_cast<float>(z);
@@ -1386,7 +1500,9 @@ int add_shape(o3d::WritableMesh& m, const House& h, const CityLook& l, const Hou
     pen.shift = std::floor(roll(h.seed, 7) * 16) / 16;
     const Taste& like = taste_of(l);
     HouseJob j{pen, h, l, s, a, like, {}, roll(h.seed, 8) < 0.7 ? like.stone : like.other};
-    for (std::size_t i = 0; i < h.poly.size(); ++i) j.wall.push_back(wall_of(h, i));
+    double round = 0;
+    for (std::size_t i = 0; i < h.poly.size(); ++i) j.wall.push_back(wall_of(h, i)), round += j.wall.back().len;
+    if (a.fittings) j.most = trim_budget(h.floors, round);
     std::vector<Plane> f;
     if (s.mine && h.roofed) {
         f = planes_of(h, s);
@@ -1394,13 +1510,34 @@ int add_shape(o3d::WritableMesh& m, const House& h, const CityLook& l, const Hou
         roof(j, f, cover);
         if (s.roof == HouseShape::mansard) cornices(j, f), dormers(j, f);
     }
+    if (h.tall >= 0) { // (its balconies and bays are on its picture)
+        grounds(j), cornices(j, f);
+        if (!a.fittings || !h.roofed) return pen.n;
+        j.most = pen.n + 1000;
+        parapet(j), rooftop(j);
+        return pen.n;
+    }
     chimneys(j, f);
-    grounds(j);
+    House lone = h;
+    if (h.alike > 0) lone.seed = h.own; // (houses alike, each garden its own)
+    HouseJob yard{pen, lone, l, s, a, like, j.wall, j.stone};
+    grounds(yard);
     if (s.roof != HouseShape::mansard) cornices(j, f);
+    if (l.wood > 0 && h.roofed && wooden(h, l, s)) wooden_storey(j, f);
     bay_window(j);
-    balconies(j);
+    if (l.wood > 0 && s.mine) wooden_balcony(j, f);
+    else if (!tall_front(j)) balconies(j);
     doorsteps(j);
     if (s.roof != HouseShape::mansard) dormers(j, f);
+    if (!a.fittings) return pen.n;
+    units(j);
+    if (!h.roofed) return pen.n;
+    j.most = pen.n + 30;
+    if (s.mine) return on_slopes(j, f), pen.n;
+    j.most = pen.n + 1000; // (what stands on a flat roof has a budget of its own)
+    parapet(j);
+    if (h.told.shape == RoofTold::dome) dome(j);
+    else rooftop(j);
     return pen.n;
 }
 

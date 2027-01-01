@@ -6,6 +6,7 @@
 
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/gpu_slow.hpp"
@@ -54,7 +55,38 @@
 
 namespace omsi::gfx::dx12 {
 
+
 std::recursive_mutex g_o3d_upload_mutex; // serialize access to the shared texture upload list
+
+// A tree, a bush or a hedge, by the name of its file (or of a folder that holds nothing else).
+static bool plant_named(const std::filesystem::path& file) {
+    const auto low = [](std::wstring s) {
+        for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+        return s;
+    };
+    const std::wstring name = low(file.stem().wstring());
+    // (names that only look like one: Baumarkt, Bushaltestelle, street, Palmenallee's sign...)
+    for (const wchar_t* no : {L"baumarkt", L"baumasch", L"baumat", L"schild", L"sign", L"topf", L"stamm", L"gitter", L"grate", L"maceta", L"alcorque"})
+        if (name.find(no) != std::wstring::npos) return false;
+    for (const wchar_t* yes : {L"baum", L"b\u00e4um", L"baeum", L"arbol", L"\u00e1rbol", L"strauch", L"str\u00e4uch", L"hecke", L"hedge", L"busch", L"b\u00fcsch",
+                               L"arbust", L"gebuesch", L"palme", L"conifer", L"foliage", L"shrub", L"ligustr"})
+        if (name.find(yes) != std::wstring::npos) return true;
+    const auto letter = [](wchar_t c) { return std::iswalpha(c) != 0; };
+    for (const wchar_t* word : {L"tree", L"bush", L"palm", L"birke", L"eiche", L"linde", L"ahorn", L"kastanie", L"platane", L"tanne", L"fichte", L"kiefer", L"weide"}) {
+        const std::wstring w = word; // (as a word of its own, a plural at most: "street", "bushalt" are none)
+        for (std::size_t p = name.find(w); p != std::wstring::npos; p = name.find(w, p + 1)) {
+            std::size_t e = p + w.size();
+            while (e < name.size() && (name[e] == L's' || name[e] == L'e' || name[e] == L'n')) ++e;
+            if ((p == 0 || !letter(name[p - 1])) && (e >= name.size() || !letter(name[e]))) return true;
+        }
+    }
+    const std::wstring dir = low(file.parent_path().filename().wstring()), up = low(file.parent_path().parent_path().filename().wstring());
+    for (const std::wstring& d : {dir, up})
+        if (d == L"trees" || d == L"b\u00e4ume" || d == L"baeume" || d == L"arboles" || d == L"\u00e1rboles") return true;
+    return false;
+}
+
+
 
 namespace {
 
@@ -497,7 +529,8 @@ static void true_mirror_normals(std::vector<omsi::o3d::Vertex>& vs, std::vector<
 }
 
 bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMeshEntry* cfg_mesh,
-                                       const std::vector<omsi::o3d::Vertex>* vertex_override) {
+                                       const std::vector<omsi::o3d::Vertex>* vertex_override,
+                                       const std::filesystem::path& texture_owner) {
     auto& d = *impl_;
     const auto& mesh = source.mesh();
 
@@ -706,7 +739,12 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             }
             if (cfg_mat->texcoord_trans_x_var) pending.batch.texcoord_trans_x_var = *cfg_mat->texcoord_trans_x_var;
             if (cfg_mat->texcoord_trans_y_var) pending.batch.texcoord_trans_y_var = *cfg_mat->texcoord_trans_y_var;
-            if (cfg_mat->alpha_scale_var) pending.batch.alpha_scale_var = *cfg_mat->alpha_scale_var;
+            if (cfg_mat->alpha_scale_var) {
+                pending.batch.alpha_scale_var = *cfg_mat->alpha_scale_var;
+                std::string v = pending.batch.alpha_scale_var;
+                std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                pending.batch.rain_film = v.rfind("rain_window", 0) == 0 && v.find("wetness") != std::string::npos;
+            }
             if (cfg_mat->use_text_texture) {
                 pending.batch.is_text_texture = true;
                 pending.batch.text_texture_index = *cfg_mat->use_text_texture;
@@ -714,7 +752,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                     pending.batch.alpha_mode = MatlAlphaMode::alpha_test;
                 static int tt_bind_log = 0;
                 if (tt_bind_log < 8) {
-                    omsi::log::info("useTextTexture mesh=" + source.path().filename().string() +
+                    omsi::log::info("useTextTexture mesh=" + omsi::path_utf8(source.path().filename()) +
                                     " slot=" + std::to_string(material_id) + " occ=" +
                                     std::to_string(tex_occurrence(material_id, embedded_texture)) +
                                     " o3d=\"" + std::string(embedded_texture) + "\" cfg=\"" +
@@ -811,30 +849,49 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             pending.texture_path = resolve_texture_path(base_file, texture_name);
         else if (material_id < materials.size() && !materials[material_id].texture.empty())
             pending.texture_path = resolve_texture_path(base_file, materials[material_id].texture);
+        // Nowhere by the .o3d: where its .sco is, as the catalogue's thumbnail looks too. Its other maps then as well.
+        bool by_sco = false;
+        if (!pending.texture_path && !texture_owner.empty()) {
+            const std::string_view cfg_name = cfg_mat ? std::string_view(cfg_mat->diffuse_texture) : std::string_view();
+            const bool cfg_same = !cfg_name.empty() && cfg_name.find("xxxxxxxxxx") == std::string_view::npos &&
+                                  (embedded_texture.empty() || tex_key(cfg_name) == tex_key(embedded_texture));
+            for (const std::string_view name : {texture_name, cfg_same ? cfg_name : std::string_view()}) {
+                if (name.empty()) continue;
+                if (auto hit = resolve_object_texture(base_file, texture_owner, name)) {
+                    pending.texture_path = std::move(hit);
+                    texture_name = name;
+                    by_sco = true;
+                    break;
+                }
+            }
+        }
+        const auto find_map = [&](std::string_view name) {
+            return by_sco ? resolve_object_texture(base_file, texture_owner, name) : resolve_texture_path(base_file, name);
+        };
         if (cfg_mesh) // (for the log; it was resolved a second time)
             pending.resolved_path =
-                (!texture_name.empty() && pending.texture_path) ? pending.texture_path->string() : "(none)";
+                (!texture_name.empty() && pending.texture_path) ? omsi::path_utf8(*pending.texture_path) : "(none)";
         if (pending.texture_path) {
             pending.batch.wet_ok = wet_texture_name(*pending.texture_path);
             pending.batch.relief_key = relief_key_hash(relief_texture_key(*pending.texture_path));
         }
 
         if (pending.batch.has_envmap && cfg_mat && cfg_mat->envmap_texture)
-            pending.envmap_path = resolve_texture_path(base_file, *cfg_mat->envmap_texture);
+            pending.envmap_path = find_map(*cfg_mat->envmap_texture);
         if (cfg_mat && cfg_mat->nightmap_texture)
-            pending.nightmap_path = resolve_texture_path(base_file, *cfg_mat->nightmap_texture);
+            pending.nightmap_path = find_map(*cfg_mat->nightmap_texture);
         // [matl_transmap]: Omsi.exe's material setter (0x7fd9b0) switches gMatlTransMapOn for it; per the OMSI SDK
         // the transmap's alpha is the transparency and the texture's own alpha stays the reflection mask.
         // Bound as a texture of its own (slot+3 = t5), so the base alpha still masks the envmap per texel
         // and a [matl_change] / CTC paint swap of t0 keeps the transparency.
         if (cfg_mat && cfg_mat->transmap_texture && !cfg_mat->transmap_texture->empty() && pending.texture_path &&
             !pending.batch.is_text_texture && !cfg_mat->script_transmap)
-            pending.transmap_path = resolve_texture_path(base_file, *cfg_mat->transmap_texture);
+            pending.transmap_path = find_map(*cfg_mat->transmap_texture);
         // [matl_envmap_mask]: the alpha of that file is the share that is mirrored (Omsi.exe; the texture's own was
         // taken for it). In the transmap's place when there is none.
         else if (cfg_mat && pending.batch.has_envmap && !cfg_mat->transmap_texture && cfg_mat->envmap_mask_texture &&
                  !cfg_mat->envmap_mask_texture->empty() && pending.texture_path && !pending.batch.is_text_texture) {
-            pending.transmap_path = resolve_texture_path(base_file, *cfg_mat->envmap_mask_texture);
+            pending.transmap_path = find_map(*cfg_mat->envmap_mask_texture);
             if (pending.transmap_path) {
                 pending.batch.env_mask_file = true;
                 pending.batch.env_alpha_mask = false;
@@ -857,7 +914,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             }
         }
         if (!pending.nightmap_path && lm_mat) {
-            pending.nightmap_path = resolve_texture_path(base_file, *lm_mat->lightmap_texture);
+            pending.nightmap_path = find_map(*lm_mat->lightmap_texture);
             if (pending.nightmap_path) pending.batch.lightmap_mode = true;
             if (pending.nightmap_path && lm_mat->lightmap_var) {
                 pending.batch.lightmap_var = *lm_mat->lightmap_var;
@@ -915,7 +972,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         if (omsi::o3d::o3d_needs_vertex_decrypt(mesh)) {
             static std::mutex log_mu;
             static std::unordered_set<std::string> logged;
-            const auto fn = source.path().filename().string();
+            const auto fn = omsi::path_utf8(source.path().filename());
             bool first = false;
             {
                 std::lock_guard<std::mutex> lk(log_mu);
@@ -947,6 +1004,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         std::wstring at = source.path().wstring();
         for (wchar_t& c : at) c = c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
         chunk.vehicle_mesh = at.find(L"\\vehicles\\") != std::wstring::npos;
+        chunk.scenery_mesh = !chunk.vehicle_mesh && at.find(L"\\sceneryobjects\\") != std::wstring::npos;
+        chunk.plant_mesh = chunk.scenery_mesh && plant_named(source.path());
     }
     if (cfg_mesh) {
         chunk.meta.mesh_file = cfg_mesh->mesh_file; chunk.content_mesh = -1;
@@ -957,7 +1016,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
         for (const int li : cfg_mesh->illumination_interior)
             if (li >= 0) chunk.interior = true; // (-1 -1 -1 -1: the body - no lamp lights it)
     } else {
-        chunk.meta.mesh_file = source.path().filename().string(); chunk.content_mesh = -1;
+        chunk.meta.mesh_file = omsi::path_utf8(source.path().filename()); chunk.content_mesh = -1;
     }
     chunk.pick_positions.reserve(gpu_verts.size());
     if (!gpu_verts.empty()) {
@@ -1007,10 +1066,10 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     for (const auto& pending : pending_batches) {
         if (!pending.texture_path || pending.batch.is_text_texture) continue;
         const std::string key =
-            pending.texture_path->string() +
-            (pending.envmap_path ? ("#env#" + pending.envmap_path->string()) : "#env#white") +
-            (pending.nightmap_path ? ("#night#" + pending.nightmap_path->string()) : std::string{}) +
-            (pending.transmap_path ? ("#trans#" + pending.transmap_path->string()) : std::string{});
+            omsi::path_utf8(*pending.texture_path) +
+            (pending.envmap_path ? ("#env#" + omsi::path_utf8(*pending.envmap_path)) : "#env#white") +
+            (pending.nightmap_path ? ("#night#" + omsi::path_utf8(*pending.nightmap_path)) : std::string{}) +
+            (pending.transmap_path ? ("#trans#" + omsi::path_utf8(*pending.transmap_path)) : std::string{});
         if (d.texture_cache.find(key) == d.texture_cache.end()) {
             needs_tex_upload = true;
             break;
@@ -1034,7 +1093,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     bool last_deferred = false; // (load_into_slot left it for pump_late_textures: over this frame's budget)
     auto load_into_slot = [&](std::uint32_t slot, const std::filesystem::path& path) -> bool {
         last_deferred = false;
-        const std::string key = path.string();
+        const std::string key = omsi::path_utf8(path);
         const D3D12_CPU_DESCRIPTOR_HANDLE dst_cpu = offset_cpu_handle(
             d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
         const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu =
@@ -1086,10 +1145,10 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
 
         const std::string key =
             pending.texture_path
-                ? (pending.texture_path->string() +
-                   (pending.envmap_path ? ("#env#" + pending.envmap_path->string()) : "#env#white") +
-                   (pending.nightmap_path ? ("#night#" + pending.nightmap_path->string()) : std::string{}) +
-                   (pending.transmap_path ? ("#trans#" + pending.transmap_path->string()) : std::string{}))
+                ? (omsi::path_utf8(*pending.texture_path) +
+                   (pending.envmap_path ? ("#env#" + omsi::path_utf8(*pending.envmap_path)) : "#env#white") +
+                   (pending.nightmap_path ? ("#night#" + omsi::path_utf8(*pending.nightmap_path)) : std::string{}) +
+                   (pending.transmap_path ? ("#trans#" + omsi::path_utf8(*pending.transmap_path)) : std::string{}))
                 : std::string{};
 
         // Reuse existing descriptor pair — do not burn new SRV slots per instance.
@@ -1137,7 +1196,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
                     //  for good; it is loaded into this slot by pump_late_textures)
                     d.late_textures.push_back({base_slot, *pending.texture_path});
                 } else {
-                    omsi::log::warn("texture unreadable: " + pending.texture_path->string());
+                    omsi::log::warn("texture unreadable: " + omsi::path_utf8(*pending.texture_path));
                 }
             }
         } else {
@@ -1198,7 +1257,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
             // (really unreadable: white = opaque, as Omsi.exe samples a texture stage whose file failed -
             //  not the main texture's alpha, which is only the reflection mask here)
             if (!load_or_defer(base_slot + 3, *pending.transmap_path))
-                omsi::log::warn("transmap unreadable (drawn opaque): " + pending.transmap_path->string());
+                omsi::log::warn("transmap unreadable (drawn opaque): " + omsi::path_utf8(*pending.transmap_path));
             batch.has_transmap = true;
         } else if (script) {
             wait_into(base_slot + 3, true); // (see-through: nothing lit before the script's first picture)
@@ -1417,7 +1476,7 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
         d.late_textures.pop_front();
         std::string key;
         try {
-            key = lt.path.string();
+            key = omsi::path_utf8(lt.path);
         } catch (...) { // (a name the code page cannot spell)
             continue;
         }
@@ -1478,7 +1537,7 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
 bool HelloO3dRenderer::texture_file_resident(const std::filesystem::path& path) const {
     if (!impl_) return true;
     try {
-        return impl_->texture_slot_cache.count(path.string()) > 0;
+        return impl_->texture_slot_cache.count(omsi::path_utf8(path)) > 0;
     } catch (...) { // (a name the code page cannot spell: nobody loads it)
         return true;
     }
@@ -1527,11 +1586,12 @@ void HelloO3dRenderer::flush_proc_uploads() {
 }
 
 bool HelloO3dRenderer::append_o3d(const MappedO3D& source, const ModelCfgMeshEntry* cfg_mesh,
-                                   const std::vector<omsi::o3d::Vertex>* vertex_override) {
+                                   const std::vector<omsi::o3d::Vertex>* vertex_override,
+                                   const std::filesystem::path& texture_owner) {
     if (impl_) scene_dirty_look(*impl_, "append_o3d"); // (the chunks appended are read as new)
     if (!impl_ || !source.valid()) return false;
     try {
-        return upload_mesh_gpu(source, cfg_mesh, vertex_override);
+        return upload_mesh_gpu(source, cfg_mesh, vertex_override, texture_owner);
     } catch (const std::exception& ex) {
         std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
         if (impl_ && impl_->upload_command_list) (void)impl_->upload_command_list->Close();
@@ -1573,7 +1633,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
 
     for (const auto& texture_path : paths) {
         if (texture_path.empty()) continue;
-        const std::string key = texture_path.string() + "#env#white";
+        const std::string key = omsi::path_utf8(texture_path) + "#env#white";
         if (d.texture_cache.find(key) != d.texture_cache.end()) continue;
         if (d.srv_next + 2u > kSrvDescriptorCount) continue;
         if (bool gone = false; textures_may_wait(d) && !texture_goes_up_now(texture_path, hwnd_, gone)) continue; // (asked for: next time)
@@ -1598,7 +1658,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
                 offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride,
                                   kCbvDescriptorCount + slot + 1),
                 white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            d.texture_slot_cache[texture_path.string()] = slot;
+            d.texture_slot_cache[omsi::path_utf8(texture_path)] = slot;
             d.texture_cache[key] = dst_gpu;
             texture_detail::note_on_card(texture_path);
         } catch (...) {
@@ -1644,6 +1704,57 @@ void set_proc_batch_alpha(MaterialDrawBatch& batch, std::uint8_t alpha_mode, int
 
 } // namespace
 
+// A .x part with a [matl_transmap]: the table of four an .o3d material has (texture, env map, no night map, transmap).
+// Without it the Ruede shelters showed their panes alone: the walls' own alpha, 0, is how much they mirror.
+bool HelloO3dRenderer::bind_proc_maps(MaterialDrawBatch& batch, const std::filesystem::path& texture_path,
+                                      std::uint8_t alpha_mode, const ProcMaterialMaps& maps) {
+    if (!impl_ || texture_path.empty() || maps.transmap_path.empty()) return false;
+    auto& d = *impl_;
+    const bool env = !maps.envmap_path.empty() && maps.envmap_strength > 0.f;
+    // (the very key of upload_mesh_gpu: the same material of an .o3d shares the table)
+    const std::string key = omsi::path_utf8(texture_path) + (env ? "#env#" + omsi::path_utf8(maps.envmap_path) : std::string("#env#white")) +
+                            "#trans#" + omsi::path_utf8(maps.transmap_path);
+    D3D12_GPU_DESCRIPTOR_HANDLE table{};
+    std::uint32_t own = ~0u;
+    if (const auto it = d.texture_cache.find(key); it != d.texture_cache.end()) {
+        table = it->second;
+    } else {
+        if (d.srv_next + 4u > kSrvDescriptorCount) return false;
+        own = d.srv_next;
+        d.srv_next += 4;
+        const auto show = [&](const std::uint32_t slot, const std::uint32_t from) {
+            omsi_gl_copy_descriptors(d.device, 1, srv_cpu_of(d, slot), srv_cpu_of(d, from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        };
+        // (what is not on the card yet comes through pump_late_textures; until then the stand-in, or white)
+        const auto fill = [&](const std::uint32_t slot, const std::filesystem::path& path) {
+            if (const auto it2 = d.texture_slot_cache.find(omsi::path_utf8(path)); it2 != d.texture_slot_cache.end()) {
+                show(slot, it2->second);
+                return;
+            }
+            show(slot, d.stand_in_slot);
+            d.late_textures.push_back({slot, path});
+        };
+        fill(own, texture_path);
+        if (env) fill(own + 1u, maps.envmap_path);
+        else show(own + 1u, 0u);
+        show(own + 2u, 0u);
+        fill(own + 3u, maps.transmap_path);
+        table = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, own);
+        d.texture_cache[key] = table;
+    }
+    set_proc_batch_alpha(batch, alpha_mode, -1);
+    batch.wet_ok = wet_texture_name(texture_path);
+    batch.relief_key = relief_key_hash(relief_texture_key(texture_path));
+    batch.srv_gpu = table;
+    if (own != ~0u) batch.srv_slot = own;
+    batch.has_texture = true;
+    batch.has_transmap = true;
+    batch.env_alpha_mask = true;
+    batch.has_envmap = env;
+    if (env) batch.envmap_strength = maps.envmap_strength;
+    return true;
+}
+
 void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch& batch,
                                            const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
                                            int text_texture_index, const float* solid_rgba) {
@@ -1674,7 +1785,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
         batch.has_texture = true;
         batch.srv_slot = slot;
     } else if (!texture_path.empty()) {
-        const std::string key = texture_path.string() + "#env#white";
+        const std::string key = omsi::path_utf8(texture_path) + "#env#white";
         if (const auto it = d.texture_cache.find(key); it != d.texture_cache.end()) {
             batch.srv_gpu = it->second;
             batch.has_texture = true;
@@ -1686,7 +1797,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
             const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
             try {
                 // (one written anew is loaded here and now: a grey tile at every stroke of the brush otherwise)
-                const bool now = !d.load_now.empty() && d.load_now.erase(texture_path.string()) > 0;
+                const bool now = !d.load_now.empty() && d.load_now.erase(omsi::path_utf8(texture_path)) > 0;
                 bool over_budget = false, gone = false;
                 if (!now && textures_may_wait(d)) {
                     over_budget = !texture_goes_up_now(texture_path, hwnd_, gone) && !gone;
@@ -1697,7 +1808,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                 const auto tex_t0 = std::chrono::steady_clock::now();
                 if (gone) {
                     static int s_said = 0;
-                    if (s_said++ < 60) omsi::log::warn("texture unreadable: " + texture_path.string());
+                    if (s_said++ < 60) omsi::log::warn("texture unreadable: " + omsi::path_utf8(texture_path));
                     if (d.srv_next == slot + 2u) d.srv_next = slot; // (the pair is not used)
                     batch.srv_gpu = white_srv_gpu;
                     batch.has_texture = true;
@@ -1738,7 +1849,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                         batch.srv_gpu = dst_gpu;
                         batch.has_texture = true;
                         batch.srv_slot = slot;
-                        d.texture_slot_cache[texture_path.string()] = slot;
+                        d.texture_slot_cache[omsi::path_utf8(texture_path)] = slot;
                         d.texture_cache[key] = dst_gpu;
                         texture_detail::note_on_card(texture_path);
                     } else {
@@ -1906,7 +2017,7 @@ bool HelloO3dRenderer::append_textured_mesh_merged(const omsi::o3d::Vertex* vert
         // the batch is built once, so it was never requested again: white props as soon as the camera got close.
         // Fall back to the sub's solid colour instead (failures are not cached, so a later upload retries).
         if (!sub.texture_path.empty() && sub.has_solid) {
-            const std::string albedo_key = sub.texture_path.string() + "#env#white";
+            const std::string albedo_key = omsi::path_utf8(sub.texture_path) + "#env#white";
             if (d.texture_cache.find(albedo_key) == d.texture_cache.end()) {
                 const std::string keep_mesh_file = chunk.meta.mesh_file; // the solid path renames it
                 bind_proc_texture(chunk, batch, std::filesystem::path(), sub.alpha_mode, sub.text_texture_index,
@@ -1980,11 +2091,11 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     std::snprintf(tint_suffix, sizeof(tint_suffix), "|%02x%02x%02x%02x", static_cast<unsigned>(tint_px[0]),
                   static_cast<unsigned>(tint_px[1]), static_cast<unsigned>(tint_px[2]),
                   static_cast<unsigned>(tint_px[3]));
-    const std::string key = "__pbr|" + (mask_in_albedo ? mask_file.string() : sub.texture_path.string()) + "|" +
-                            sub.normal_path.string() + "|" + sub.detail_path.string() + "|" +
-                            sub.detail_normal_path.string() + "|" + std::to_string(sub.detail_scale) + "x" +
+    const std::string key = "__pbr|" + (mask_in_albedo ? omsi::path_utf8(mask_file) : omsi::path_utf8(sub.texture_path)) + "|" +
+                            omsi::path_utf8(sub.normal_path) + "|" + omsi::path_utf8(sub.detail_path) + "|" +
+                            omsi::path_utf8(sub.detail_normal_path) + "|" + std::to_string(sub.detail_scale) + "x" +
                             std::to_string(sub.detail_scale_y) +
-                            (opacity_at_t7 ? "|om:" + mask_file.string() : std::string()) + tint_suffix;
+                            (opacity_at_t7 ? "|om:" + omsi::path_utf8(mask_file) : std::string()) + tint_suffix;
     float flags = 0.f;
     if (!sub.normal_path.empty()) flags += 1.f;
     if (!sub.detail_path.empty()) flags += 2.f;
@@ -2026,7 +2137,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
             omsi_gl_copy_descriptors(d.device, 1, dst, white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
-        if (const auto it = d.texture_slot_cache.find(p.string()); it != d.texture_slot_cache.end()) {
+        if (const auto it = d.texture_slot_cache.find(omsi::path_utf8(p)); it != d.texture_slot_cache.end()) {
             omsi_gl_copy_descriptors(d.device, 1, dst, cpu_at(it->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
@@ -2044,7 +2155,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
                 d.texture_by_slot[s] = tex.resource;
                 if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                 d.texture_slot_files[s] = p;
-                d.texture_slot_cache[p.string()] = s;
+                d.texture_slot_cache[omsi::path_utf8(p)] = s;
                 ok = true;
             }
         } catch (...) {
@@ -2071,7 +2182,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
                 d.texture_by_slot[slot] = tex.resource;
                 if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                 d.texture_slot_files[slot] = mask_file;
-                d.texture_slot_cache[mask_file.string()] = slot;
+                d.texture_slot_cache[omsi::path_utf8(mask_file)] = slot;
                 mask_ok = true;
             }
         } catch (...) {
@@ -2097,7 +2208,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
                 d.texture_by_slot[slot + 5u] = tex.resource;
                 if (tex.upload_staging) d.texture_upload_scratch.push_back(tex.upload_staging);
                 d.texture_slot_files[slot + 5u] = mask_file;
-                d.texture_slot_cache[mask_file.string()] = slot + 5u;
+                d.texture_slot_cache[omsi::path_utf8(mask_file)] = slot + 5u;
                 om_ok = true;
             }
         } catch (...) {
@@ -2156,7 +2267,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
                                             const std::uint32_t* indices, std::uint32_t index_count,
                                             const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
                                             int text_texture_index, const float* solid_rgba,
-                                            const float* emissive_rgb) {
+                                            const float* emissive_rgb, const ProcMaterialMaps* maps) {
     if (impl_) scene_dirty_look(*impl_, "append_textured_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
@@ -2167,7 +2278,13 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
     prepare_mesh_cpu(vertices, vertex_count, indices, index_count, bmin, bmax, chunk.pick_positions,
                      chunk.pick_indices);
     chunk.meta.visible = true;
-    chunk.meta.mesh_file = texture_path.empty() ? "__proc_mesh__" : texture_path.filename().string(); chunk.content_mesh = -1;
+    chunk.meta.mesh_file = texture_path.empty() ? "__proc_mesh__" : omsi::path_utf8(texture_path.filename()); chunk.content_mesh = -1;
+    if (!texture_path.empty()) { // (a part of an .x: all that is known of it here is its picture)
+        std::wstring at = texture_path.wstring();
+        for (wchar_t& c : at) c = c == L'/' ? L'\\' : static_cast<wchar_t>(std::towlower(c));
+        chunk.scenery_mesh = at.find(L"\\sceneryobjects\\") != std::wstring::npos;
+        chunk.plant_mesh = chunk.scenery_mesh && plant_named(texture_path);
+    }
     for (int a = 0; a < 3; ++a) {
         chunk.meta.bbox_min[a] = bmin[a];
         chunk.meta.bbox_max[a] = bmax[a];
@@ -2195,7 +2312,8 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
     MaterialDrawBatch batch{};
     batch.index_start = 0;
     batch.index_count = index_count;
-    bind_proc_texture(chunk, batch, texture_path, alpha_mode, text_texture_index, solid_rgba);
+    if (!maps || text_texture_index >= 0 || !bind_proc_maps(batch, texture_path, alpha_mode, *maps))
+        bind_proc_texture(chunk, batch, texture_path, alpha_mode, text_texture_index, solid_rgba);
     if (emissive_rgb) { // (a .x Material's emissiveColor, packed as the .o3d path does)
         auto q = [](float v) {
             if (!(v > 0.f)) return 0u;
@@ -2217,7 +2335,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
 
 bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi::o3d::Vertex* vertices,
                                              std::uint32_t vertex_count, const std::uint32_t* indices,
-                                             std::uint32_t index_count, int ring_max) {
+                                             std::uint32_t index_count, int ring_max, bool alone) {
     if (impl_ && chunk_index < impl_->mesh_chunks.size()) scene_dirty_chunk(*impl_, chunk_index, "set_chunk_detail_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
@@ -2265,6 +2383,7 @@ bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi
     chunk.gl_detail = omsi::gfx::gl::mirror::make_mesh(vertices, vertex_buffer_size, indices, index_buffer_size);
     chunk.detail_ready = true;
     chunk.detail_ring_max = ring_max;
+    chunk.detail_alone = alone;
     chunk.detail_active = false; // decided per frame from the camera ring
     if (std::find(d.detail_chunks.begin(), d.detail_chunks.end(), chunk_index) == d.detail_chunks.end())
         d.detail_chunks.push_back(chunk_index);
@@ -2339,18 +2458,18 @@ bool HelloO3dRenderer::load_model_cfg(const ModelCfgDocument& cfg) {
             const auto o3d_path = model_dir / mesh_entry.mesh_file;
             std::error_code ec;
             if (!std::filesystem::exists(o3d_path, ec)) {
-                omsi::log::warn("model.cfg mesh missing: " + o3d_path.string());
+                omsi::log::warn("model.cfg mesh missing: " + omsi::path_utf8(o3d_path));
                 ++mesh_index;
                 continue;
             }
             auto mapped = omsi::o3d::load_mapped(o3d_path);
             if (!mapped) {
-                omsi::log::warn("model.cfg mesh load failed: " + o3d_path.string());
+                omsi::log::warn("model.cfg mesh load failed: " + omsi::path_utf8(o3d_path));
                 ++mesh_index;
                 continue;
             }
             if (!upload_mesh_gpu(*mapped, &mesh_entry)) {
-                omsi::log::warn("model.cfg mesh upload failed: " + o3d_path.string());
+                omsi::log::warn("model.cfg mesh upload failed: " + omsi::path_utf8(o3d_path));
                 ++mesh_index;
                 continue;
             }

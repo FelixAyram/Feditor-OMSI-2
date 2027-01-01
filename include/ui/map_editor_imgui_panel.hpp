@@ -173,6 +173,9 @@ void set_options_controls_section(std::function<void()> draw);
 void draw_object_thumb(const std::filesystem::path& sco, const std::filesystem::path& omsi_root);
 // An object to be turned round with the mouse, w x h pixels.
 void draw_object_3d(const std::filesystem::path& sco, const std::filesystem::path& omsi_root, float w, float h);
+// A picture made in memory (RGBA, 1600 x 1200 at most) from x0, y0 to x1, y1 of the screen. place: whose it is (0..3), each
+// keeps its last one; px null: that one again.
+void draw_memory_picture(int place, const std::uint32_t* px, int w, int h, float x0, float y0, float x1, float y1);
 void set_thumb_texture_provider(std::function<std::uint64_t(const std::filesystem::path&)> fn);
 // A texture file's small preview (decoded on a worker the first time it is asked for). id 0 while loading.
 struct TexturePreview {
@@ -182,6 +185,11 @@ struct TexturePreview {
 };
 // px: its longer side at most (each size is a texture of its own; there is room for some 128 at a time)
 [[nodiscard]] TexturePreview texture_preview(const std::filesystem::path& tex, int px = 128);
+// A vehicle's picture (.bus, .ovh), 400 x 225: taken from its model the first time it is asked for, then kept. id 0
+// meanwhile. To be called every frame it is on the screen.
+[[nodiscard]] TexturePreview vehicle_photo(const std::filesystem::path& file, const std::filesystem::path& omsi_root);
+// A picture of the phone's jobs that comes with the editor: assets/ui/trabajos/<name>.jpg
+[[nodiscard]] TexturePreview job_photo(const char* name);
 // Test captures: draw no editor UI at all while set.
 void set_hide_all_ui(bool hide);
 // "Hide UI editor" off again; true: it was on

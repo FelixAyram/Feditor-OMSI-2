@@ -315,7 +315,7 @@
         static const char* s_test = std::getenv("FEDITOR_PHONE");
         if (s_test) {
             static const double s_t0 = now;
-            if (now - s_t0 > 6.0) story_phone_set(true), s.app = std::strchr(s_test, '+') ? static_cast<int>((now - s_t0 - 6.0) / 4.0) % 14 : std::atoi(s_test);
+            if (now - s_t0 > 6.0) story_phone_set(true), s.app = std::strchr(s_test, '+') ? static_cast<int>((now - s_t0 - 6.0) / 4.0) % 15 : std::atoi(s_test);
         }
         // (test: FEDITOR_STORY_TOUR=<step>[+], on foot: 1 buys the first home and goes there, 2 sleeps, 3 the service
         // station, 4 takes the first line and goes to its stop; with +, one after the other every 8 s)
@@ -357,6 +357,8 @@
             case 4: case 5: case 8: case 9: return s.on;
             case 6: return true;
             case 13: return play_shared.on;
+            case 15: return tow.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1));
+            case 14: return refuse.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1)); // (without the story: for the fun of it)
             default: return false;
             }
         };
@@ -375,6 +377,8 @@
             case 11: return i18n::tr_lit("Ajustes");
             case 12: return i18n::tr_lit("Avisos");
             case 13: return i18n::tr_lit("Modos");
+            case 14: return i18n::tr_lit("Recolección");
+            case 15: return i18n::tr_lit("Grúa");
             default: return "";
             }
         };
@@ -479,7 +483,7 @@
         grad(dl, sa, sb, dim(kWalls[u.wall][0]), dim(kWalls[u.wall][1]), in_round);
 
         // --- the home screen
-        const int apps[] = {1, 2, 3, 7, 6, 11, 5, 4, 9, 8, 12, 13};
+        const int apps[] = {1, 2, 3, 7, 14, 15, 6, 11, 5, 4, 9, 8, 12, 13};
         const auto icon = [&](ImDrawList* d, int a, ImVec2 p, float side) {
             const std::pair<ImU32, ImU32> c = a == 1    ? std::pair(IM_COL32(255, 178, 62, 255), IM_COL32(238, 122, 34, 255))
                                               : a == 2  ? std::pair(IM_COL32(246, 98, 84, 255), IM_COL32(206, 50, 58, 255))
@@ -492,6 +496,8 @@
                                               : a == 9  ? std::pair(IM_COL32(124, 138, 246, 255), IM_COL32(74, 80, 202, 255))
                                               : a == 11 ? std::pair(IM_COL32(158, 162, 172, 255), IM_COL32(96, 100, 112, 255))
                                               : a == 12 ? std::pair(IM_COL32(252, 210, 76, 255), IM_COL32(232, 166, 24, 255))
+                                              : a == 15 ? std::pair(IM_COL32(255, 196, 40, 255), IM_COL32(214, 118, 10, 255))
+                                              : a == 14 ? std::pair(IM_COL32(120, 196, 84, 255), IM_COL32(52, 134, 62, 255))
                                                         : std::pair(IM_COL32(62, 68, 84, 255), IM_COL32(28, 31, 40, 255));
             grad(d, p, ImVec2(p.x + side, p.y + side), c.first, c.second, side * 0.27f);
             const ImVec2 m(p.x + side * 0.5f, p.y + side * 0.5f);
@@ -512,6 +518,9 @@
             case 8: box(-2.5f, -2.3f, 2.5f, 2.3f, white, 0.6f), d->AddTriangleFilled(P(-0.9f, -1.2f), P(-0.9f, 1.2f), P(1.3f, 0.f), low); break;
             case 9: dot(0.f, -1.1f, 1.3f, white), d->PathArcTo(P(0.f, 2.9f), 2.4f * q, 3.1416f, 6.2832f), d->PathFillConvex(white); break;
             case 11: stroke(-2.3f, -1.5f, 2.3f, -1.5f, 0.45f, white), stroke(-2.3f, 0.f, 2.3f, 0.f, 0.45f, white), stroke(-2.3f, 1.5f, 2.3f, 1.5f, 0.45f, white), dot(1.f, -1.5f, 0.75f, white), dot(-1.f, 0.f, 0.75f, white), dot(0.5f, 1.5f, 0.75f, white); break;
+            // (a hook)
+            case 15: box(-0.5f, -3.f, 0.5f, -1.4f, white, 0.25f), dot(0.f, -1.1f, 0.75f, white), stroke(0.f, -1.f, 0.f, 0.5f, 0.6f, white), d->PathArcTo(P(-0.7f, 1.1f), 1.35f * q, -0.7f, 3.3f), d->PathStroke(white, 0, 0.7f * q), dot(0.f, -1.1f, 0.3f, low); break;
+            case 14: d->AddQuadFilled(P(-1.9f, -1.2f), P(1.9f, -1.2f), P(1.4f, 2.5f), P(-1.4f, 2.5f), white), box(-2.3f, -2.3f, 2.3f, -1.4f, white, 0.35f), box(-0.7f, -3.f, 0.7f, -2.2f, white, 0.3f), stroke(-0.6f, -0.1f, -0.45f, 1.5f, 0.35f, low), stroke(0.6f, -0.1f, 0.45f, 1.5f, 0.35f, low); break;
             case 12: dot(0.f, -0.7f, 1.6f, white), box(-1.6f, -0.7f, 1.6f, 1.1f, white, 0.f), box(-2.3f, 0.9f, 2.3f, 1.6f, white, 0.35f), dot(0.f, 2.2f, 0.55f, white); break;
             default: box(-2.4f, -2.4f, -0.3f, -0.3f, white, 0.5f), box(0.3f, -2.4f, 2.4f, -0.3f, white, 0.5f), box(-2.4f, 0.3f, -0.3f, 2.4f, white, 0.5f), box(0.3f, 0.3f, 2.4f, 2.4f, IM_COL32(80, 214, 130, 255), 0.5f); break;
             }
@@ -693,6 +702,30 @@
                     ImGui::PopID();
                     return go;
                 };
+                // a picture over the whole width, in the shape of a wide photograph
+                const auto banner = [&](const ui::TexturePreview& pv, float tall = 0.44f) {
+                    const float rw = ImGui::GetContentRegionAvail().x;
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    story_picture(ImGui::GetWindowDrawList(), p, ImVec2(p.x + rw, p.y + rw * tall), pv, fs * 0.7f, ImGui::GetStyle().Alpha);
+                    ImGui::Dummy(ImVec2(rw, rw * tall));
+                };
+                // a row with a vehicle's picture on its left
+                const auto car_row = [&](const char* id, const std::string& t, const std::string& under, const std::string& file, bool on) {
+                    const float rh = fs * 4.f, rw = ImGui::GetContentRegionAvail().x, pw = rh * 1.6f, al = ImGui::GetStyle().Alpha;
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    ImDrawList* d = ImGui::GetWindowDrawList();
+                    if (ImGui::IsRectVisible(p, ImVec2(p.x + rw, p.y + rh))) {
+                        d->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), fade(card, al), fs * 0.8f);
+                        story_picture(d, ImVec2(p.x + fs * 0.3f, p.y + fs * 0.3f), ImVec2(p.x + pw, p.y + rh - fs * 0.3f), story_car_photo(file), fs * 0.6f, al);
+                        if (on) d->AddRect(p, ImVec2(p.x + rw, p.y + rh), fade(accent, al), fs * 0.8f, 0, 2.f);
+                        put(d, strong, fs * 0.95f, ImVec2(p.x + pw + fs * 0.6f, p.y + fs * (under.empty() ? 1.4f : 0.8f)), rw - pw - fs, ink, t);
+                        if (!under.empty()) put(d, plain, fs * 0.82f, ImVec2(p.x + pw + fs * 0.6f, p.y + fs * 2.2f), rw - pw - fs, faint, under);
+                    }
+                    ImGui::PushID(id);
+                    const bool go = hit("##row", p, ImVec2(rw, rh), fs * 0.8f);
+                    ImGui::PopID();
+                    return go;
+                };
                 const auto toggle = [&](const char* t, bool& v) {
                     const float rh = fs * 2.5f, rw = ImGui::GetContentRegionAvail().x;
                     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -774,7 +807,8 @@
                     const bool was = s.available;
                     if (toggle(i18n::tr_lit("Avisarme de pedidos"), s.available) && !was) s.next_offer = now + 4.0;
                     const char* why = nullptr;
-                    if (s.line_at == 3 || duty.active) why = i18n::tr_lit("Estás haciendo un recorrido de línea.");
+                    if (refuse.at || tow.at) why = i18n::tr_lit("Primero terminá el trabajo que tenés.");
+                    else if (s.line_at == 3 || duty.active) why = i18n::tr_lit("Estás haciendo un recorrido de línea.");
                     else if (kind < 0) why = i18n::tr_lit("Subite a un vehículo tuyo o alquilado para aceptar.");
                     else if (kind == 4) why = i18n::tr_lit("Con un colectivo se trabaja en las líneas: app Colectivos.");
                     else if (!mine) why = i18n::tr_lit("Este vehículo no es tuyo: compralo o alquilalo en Vehículos.");
@@ -790,6 +824,7 @@
                         const bool can = !why && (o.kind != 0 || kind == 1 || kind == 2) && (o.kind != 1 || kind <= 2);
                         ImGui::PushID(o.who.c_str());
                         card_in("##order");
+                        banner(story_job_photo(o.kind, o.thing), 0.36f);
                         const float rw = ImGui::GetContentRegionAvail().x;
                         const ImVec2 p = ImGui::GetCursorScreenPos();
                         put(ImGui::GetWindowDrawList(), strong, fs * 1.05f, p, rw * 0.72f, ink, story_thing(o.kind, o.thing));
@@ -837,6 +872,7 @@
                             const auto& l = s.lines[i];
                             ImGui::PushID(static_cast<int>(i));
                             card_in("##line");
+                            if (!l.bus.empty()) banner(story_car_photo(l.bus));
                             const int leaves = static_cast<int>(l.pick.departure_s / 60.0);
                             std::snprintf(b, sizeof(b), "%s %s   %02d:%02d", i18n::tr_lit("Línea"), l.pick.number.c_str(), leaves / 60 % 24, leaves % 60);
                             const float rw = ImGui::GetContentRegionAvail().x;
@@ -853,7 +889,7 @@
                                 wrap(l.bus_name, true);
                                 tinted(troubles ? warn : good, std::string(i18n::tr_lit("Estado")) + ": " + how);
                             }
-                            const bool busy = s.job != StoryJob::None && s.job != StoryJob::Offer;
+                            const bool busy = refuse.at || tow.at || (s.job != StoryJob::None && s.job != StoryJob::Offer);
                             int take = 0;
                             if (main_button(i18n::tr_lit("Aceptar"), !busy && !l.bus.empty(), deep)) take = 1;
                             if (own_bus && main_button(i18n::tr_lit("Con mi colectivo"), !busy, deep)) take = 2;
@@ -915,12 +951,27 @@
                         if (duty_ui.ways.size() > 8) search();
                         for (std::size_t i = 0; i < duty_ui.ways.size(); ++i) {
                             const auto& q = duty_ui.ways[i];
-                            if (!wanted(q.first + " " + q.second)) continue;
+                            if (!wanted(q.from + " " + q.to)) continue;
+                            const bool all = u.find[0] != 0;
+                            if (!all && q.main) head(("→ " + omsi::text::on_screen(q.to)).c_str());
+                            if (!all && !q.main && duty_ui.unfolded != q.group) { // (its branches and variants: one row that opens them)
+                                if (!duty_ui.ways[i - 1].main) continue;
+                                int n = 0;
+                                for (const auto& w : duty_ui.ways) n += w.group == q.group && !w.main;
+                                std::snprintf(b, sizeof(b), i18n::tr_lit("Ramales y variantes: %d"), n);
+                                const std::string t = b;
+                                ImGui::PushID(2000 + q.group);
+                                if (row("##v", t, "")) duty_ui.unfolded = q.group;
+                                ImGui::PopID();
+                                continue;
+                            }
+                            std::snprintf(b, sizeof(b), i18n::tr_lit("%d viajes"), q.trips);
+                            const std::string many = b;
                             ImGui::PushID(static_cast<int>(i));
-                            const bool go = row("##w", q.second, "", q.first.empty() ? std::string(" ") : std::string(i18n::tr_lit("Desde")) + " " + q.first);
+                            const bool go = row("##w", q.to, many, q.from.empty() ? std::string(" ") : std::string(i18n::tr_lit("Desde")) + " " + q.from);
                             ImGui::PopID();
                             if (go) {
-                                duty_ui.from = q.first, duty_ui.to = q.second;
+                                duty_ui.from = q.from, duty_ui.to = q.to;
                                 duty_pick_time();
                                 next(2);
                                 break;
@@ -965,7 +1016,7 @@
                             s.app = 0;
                         }
                         head(i18n::tr_lit("Con qué colectivo"));
-                        if (have && row("##cur", i18n::tr_lit("El que tengo"), "", story_u8(std::filesystem::u8path(omsi_bus->bus_file).stem()), false, u.bus.empty())) u.bus.clear();
+                        if (have && car_row("##cur", i18n::tr_lit("El que tengo"), story_u8(std::filesystem::u8path(omsi_bus->bus_file).stem()), story_rel(omsi_bus->bus_file), u.bus.empty())) u.bus.clear();
                         if (s.scan.valid()) wrap(i18n::tr_lit("Leyendo los vehículos…"), true);
                         search();
                         int n = 0;
@@ -975,7 +1026,7 @@
                                 wrap(i18n::tr_lit("Hay más: escribí parte del nombre en el buscador."), true);
                                 break;
                             }
-                            if (row(q.file.c_str(), q.name, "", {}, false, story_same(u.bus, q.file))) u.bus = q.file;
+                            if (car_row(q.file.c_str(), q.name, {}, q.file, story_same(u.bus, q.file))) u.bus = q.file;
                         }
                     } else {
                         u.step = 0;
@@ -994,6 +1045,7 @@
                             if (!q) return;
                             ImGui::PushID(f.c_str());
                             card_in("##veh");
+                            banner(story_car_photo(f));
                             wrap(c ? c->name : f);
                             tinted(rented ? warn : good, rented ? i18n::tr_lit("Alquilado") : i18n::tr_lit("Mío"));
                             wrap(story_troubles(*q), true);
@@ -1072,7 +1124,7 @@
                     for (const auto& c : s.cars)
                         if (c.kind == s.show_kind && wanted(c.name + " " + c.file)) s_rows.push_back(&c);
                     if (s_rows.empty() && !s.scan.valid()) wrap(i18n::tr_lit("No hay ninguno de este tipo."), true);
-                    const float rh = fs * 5.2f;
+                    const float ph = std::floor(ImGui::GetContentRegionAvail().x * 0.46f), rh = ph + fs * 4.9f; // (its picture, and what is under it)
                     std::string took;
                     ImGuiListClipper clip;
                     clip.Begin(static_cast<int>(s_rows.size()), rh + ImGui::GetStyle().ItemSpacing.y);
@@ -1084,15 +1136,16 @@
                             const ImVec2 p = ImGui::GetCursorScreenPos();
                             ImDrawList* d = ImGui::GetWindowDrawList();
                             d->AddRectFilled(p, ImVec2(p.x + rw, p.y + rh), fade(card, al), fs * 0.8f);
+                            story_picture(d, ImVec2(p.x + fs * 0.3f, p.y + fs * 0.3f), ImVec2(p.x + rw - fs * 0.3f, p.y + ph), story_car_photo(c.file), fs * 0.6f, al);
                             float tx = p.x + fs * 0.8f;
                             if (c.own) { // (ours)
                                 const char* t = i18n::tr_lit("Nuevo");
                                 const float tw = strong->CalcTextSizeA(fs * 0.75f, FLT_MAX, 0.f, t).x + fs * 0.8f;
-                                d->AddRectFilled(ImVec2(tx, p.y + fs * 0.65f), ImVec2(tx + tw, p.y + fs * 1.75f), fade(deep, al), fs * 0.5f);
-                                put(d, strong, fs * 0.75f, ImVec2(tx, p.y + fs * 0.72f), tw, white, t, 0.5f);
+                                d->AddRectFilled(ImVec2(tx, p.y + ph + fs * 0.45f), ImVec2(tx + tw, p.y + ph + fs * 1.55f), fade(deep, al), fs * 0.5f);
+                                put(d, strong, fs * 0.75f, ImVec2(tx, p.y + ph + fs * 0.52f), tw, white, t, 0.5f);
                                 tx += tw + fs * 0.4f;
                             }
-                            put(d, strong, fs, ImVec2(tx, p.y + fs * 0.6f), p.x + rw - fs * 0.6f - tx, ink, c.name);
+                            put(d, strong, fs, ImVec2(tx, p.y + ph + fs * 0.4f), p.x + rw - fs * 0.6f - tx, ink, c.name);
                             const bool have = story_owns(c.file) || story_same(s.rented, c.file);
                             std::string left;
                             bool ok = false;
@@ -1111,7 +1164,7 @@
                             } else {
                                 ok = can;
                             }
-                            put(d, plain, fs * 0.95f, ImVec2(p.x + fs * 0.8f, p.y + fs * 3.1f), rw * 0.5f, buy && s.money < c.price ? bad : faint, left);
+                            put(d, plain, fs * 0.95f, ImVec2(p.x + fs * 0.8f, p.y + ph + fs * 2.85f), rw * 0.5f, buy && s.money < c.price ? bad : faint, left);
                             const float bw = rw * 0.42f;
                             ImGui::SetCursorScreenPos(ImVec2(p.x + rw - bw - fs * 0.6f, p.y + rh - fs * 2.6f));
                             if (main_button(verb, ok, deep, bw)) took = c.file;
@@ -1350,7 +1403,7 @@
                     bar(s.kind * 0.01f, accent);
                     wrap(i18n::tr_lit("Sube al dejar pasar a la gente y ayudarla. Da más propinas y más ofertas de colectivos."), true);
                     card_out();
-                    for (int c : {3, 0, 1, 2}) {
+                    for (int c : {3, 0, 1, 2, 4, 5}) {
                         const auto& q = s.cat[c];
                         const int t = story_tier(c), next[4] = {250, 900, 2200, 2200};
                         const double mean = q.jobs ? q.stars / q.jobs : 0.0, needs[4] = {3.2, 4.0, 4.4, 4.4};
@@ -1451,6 +1504,62 @@
                         tinted(tone == 1 ? good : tone == 2 ? bad : ink, t);
                         card_out();
                         ImGui::PopID();
+                    }
+                    break;
+                }
+                case 15: { // the breakdown truck
+                    card_in("##tow");
+                    banner(story_car_photo(tow_file));
+                    wrap(i18n::tr_lit("Manejá una grúa: te llaman, vas hasta el auto que quedó en la calle, lo enganchás y lo llevás al taller."));
+                    wrap(i18n::tr_lit("Pará adelante del auto con la cola hacia su trompa: el cable lo arrima y lo levanta. Cuanto más lejos, más paga; los golpes descuentan."), true);
+                    if (s.on) {
+                        std::snprintf(b, sizeof(b), "%s x%.2f   %s", i18n::tr_lit("Pago"), kStoryPay[story_tier(5)], story_tier_name(story_tier(5)));
+                        wrap(b, true);
+                    }
+                    card_out();
+                    if (tow.at == 1 || tow.at == 2) {
+                        if (main_button(i18n::tr_lit("Terminar el turno"), tow.at == 2, IM_COL32(196, 58, 48, 255))) tow_end(now);
+                    } else {
+                        const char* why = tow_why(driving);
+                        if (main_button(i18n::tr_lit("Pedir la grúa"), !why && !pending_bus_spawn, deep)) {
+                            tow_begin(now);
+                            story_phone_set(false);
+                        }
+                        if (why) wrap(why, true);
+                    }
+                    break;
+                }
+                case 14: { // the refuse lorry
+                    card_in("##refuse");
+                    banner(story_job_photo(4, 0));
+                    wrap(i18n::tr_lit("Manejá un camión recolector y vaciá los tachos y contenedores de la calle."));
+                    wrap(i18n::tr_lit("También hay bolsas sueltas: agarralas y lanzalas adentro del camión. De más lejos y seguidas, pagan más."), true);
+                    if (s.on) {
+                        std::snprintf(b, sizeof(b), "%s x%.2f   %s", i18n::tr_lit("Pago"), kStoryPay[story_tier(4)], story_tier_name(story_tier(4)));
+                        wrap(b, true);
+                    }
+                    card_out();
+                    head(i18n::tr_lit("Qué camión"));
+                    int which = refuse.side ? 1 : 0;
+                    ImGui::BeginDisabled(refuse.at != 0);
+                    segments(which, {i18n::tr_lit("Carga trasera"), i18n::tr_lit("Carga lateral")});
+                    ImGui::EndDisabled();
+                    if (!refuse.at) refuse.side = which == 1;
+                    if (refuse.side) wrap(i18n::tr_lit("Para los contenedores grandes: parás con uno al costado derecho y el brazo hace el resto. Vas solo, sin bajarte."), true);
+                    if (!refuse.side) head(i18n::tr_lit("Quién lleva los tachos"));
+                    int who = refuse.by_hand ? 1 : 0;
+                    if (!refuse.side) segments(who, {i18n::tr_lit("Compañeros"), i18n::tr_lit("Yo")});
+                    if ((who == 1) != refuse.by_hand) refuse.by_hand = who == 1, refuse.crew_t = now;
+                    if (!refuse.side) wrap(refuse.by_hand ? i18n::tr_lit("Parás, te bajás y los empujás vos hasta el camión.") : i18n::tr_lit("Vos manejás. Van en el estribo y se bajan cuando parás."), true);
+                    if (refuse.at == 1 || refuse.at == 2) {
+                        if (main_button(i18n::tr_lit("Terminar el recorrido"), refuse.at == 2, IM_COL32(196, 58, 48, 255))) refuse_end(now, refuse.bins < refuse.goal / 2);
+                    } else {
+                        const char* why = refuse_why(driving);
+                        if (main_button(i18n::tr_lit("Pedir el camión"), !why && !pending_bus_spawn, deep)) {
+                            refuse_begin(now);
+                            story_phone_set(false);
+                        }
+                        if (why) wrap(why, true);
                     }
                     break;
                 }

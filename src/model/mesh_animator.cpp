@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/model/mesh_animator.hpp"
 
 #include "omsi/logger.hpp"
@@ -539,7 +540,7 @@ void MeshAnimator::init(const ModelCfgDocument& cfg) {
         }
         if (!need_o3d) continue;
 
-        const auto o3d_path = model_dir / mesh.mesh_file;
+        const auto o3d_path = model_dir / omsi::text_path(mesh.mesh_file);
         auto mapped = omsi::o3d::load_mapped(o3d_path);
         if (!mapped || !mapped->valid()) {
             ++o3d_fail;

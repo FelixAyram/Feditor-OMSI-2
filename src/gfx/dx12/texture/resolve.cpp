@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/texture/internal.hpp"
@@ -247,10 +248,41 @@ struct Answers {
 // [PERF] The answer per (folder + extension of the base file, texture name, season), and for the game's own folder per
 // (root, name, season). The two apart: a worker asked with the root and the main thread, creating the object
 // (upload_mesh_gpu), without it - two questions for one answer, and the second one went to the disk after all.
+// The name as the West reads its bytes, where Windows' own page is another ("Stra\xDF" "e.bmp" is two Chinese signs in a
+// Chinese one). "": it is the same.
+std::string western_name(std::string_view name) {
+    std::string b(name);
+    if (GetACP() == 1252 || std::all_of(b.begin(), b.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; })) return {};
+    if (omsi::is_valid_utf8(b)) { // (a .cfg's, read with Windows' page already: back to its bytes)
+        if (GetACP() == CP_UTF8) return {};
+        const std::wstring w = omsi::utf8_to_wide(b);
+        BOOL bad = FALSE;
+        const int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, &bad);
+        if (n <= 0 || bad) return {};
+        b.resize(static_cast<std::size_t>(n));
+        WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.data(), static_cast<int>(w.size()), b.data(), n, nullptr, nullptr);
+    }
+    std::wstring w(b.size(), L'\0');
+    w.resize(static_cast<std::size_t>((std::max)(0, MultiByteToWideChar(1252, 0, b.data(), static_cast<int>(b.size()), w.data(), static_cast<int>(w.size())))));
+    return omsi::wide_to_utf8(w);
+}
+
+std::optional<std::filesystem::path> resolve_texture_path_named(const std::filesystem::path& base_file_path,
+                                                                std::string_view texture_name,
+                                                                const std::filesystem::path& omsi_root,
+                                                                bool use_season);
 std::optional<std::filesystem::path> resolve_texture_path_impl(const std::filesystem::path& base_file_path,
                                                                std::string_view texture_name,
                                                                const std::filesystem::path& omsi_root,
                                                                bool use_season) {
+    if (auto hit = resolve_texture_path_named(base_file_path, texture_name, omsi_root, use_season)) return hit;
+    if (const auto west = western_name(texture_name); !west.empty()) return resolve_texture_path_named(base_file_path, west, omsi_root, use_season);
+    return std::nullopt;
+}
+std::optional<std::filesystem::path> resolve_texture_path_named(const std::filesystem::path& base_file_path,
+                                                                std::string_view texture_name,
+                                                                const std::filesystem::path& omsi_root,
+                                                                bool use_season) {
     if (texture_name.empty() || base_file_path.empty()) return std::nullopt;
     if (omsi::vfs::active()) {
         if (auto hit = resolve_near(base_file_path, texture_name, use_season)) return hit;
@@ -290,7 +322,7 @@ std::optional<std::filesystem::path> resolve_texture_path_impl(const std::filesy
 std::optional<std::filesystem::path> resolve_near(const std::filesystem::path& base_file_path, std::string_view texture_name,
                                                   const bool use_season) {
     {
-        const std::filesystem::path abs{std::string(texture_name)};
+        const std::filesystem::path abs = omsi::text_path(texture_name);
         if (abs.is_absolute() && texture_detail::listed_exists(abs)) return abs.lexically_normal();
     }
 
@@ -360,6 +392,16 @@ std::optional<std::filesystem::path> resolve_texture_path_day(const std::filesys
                                                               const std::filesystem::path& omsi_root) {
     // Catalog thumbs / fixed previews: base texture\ only (no season, no night).
     return resolve_texture_path_impl(base_file_path, texture_name, omsi_root, false);
+}
+
+std::optional<std::filesystem::path> resolve_object_texture(const std::filesystem::path& mesh, const std::filesystem::path& sco,
+                                                            std::string_view texture_name) {
+    if (auto hit = resolve_texture_path(mesh, texture_name)) return hit;
+    if (sco.empty() || texture_name.empty()) return std::nullopt;
+    if (auto hit = resolve_texture_path(sco, texture_name)) return hit;
+    auto beside = (sco.parent_path() / texture_detail::texture_path_from_name(texture_name)).lexically_normal();
+    if (beside.has_filename() && texture_detail::listed_exists(beside)) return beside;
+    return std::nullopt;
 }
 
 } // namespace omsi::gfx::dx12

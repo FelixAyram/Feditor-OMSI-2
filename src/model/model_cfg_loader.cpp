@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/model_cfg.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -512,8 +513,8 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
     auto scan_cti = [&](ModelCfgCtcPack& pack) {
         if (pack.folder.empty()) return;
         std::error_code ec;
-        std::filesystem::path ctc_dir = vehicle_root / pack.folder;
-        if (!std::filesystem::is_directory(ctc_dir, ec)) ctc_dir = model_dir / pack.folder;
+        std::filesystem::path ctc_dir = vehicle_root / omsi::text_path(pack.folder);
+        if (!std::filesystem::is_directory(ctc_dir, ec)) ctc_dir = model_dir / omsi::text_path(pack.folder);
         if (!std::filesystem::is_directory(ctc_dir, ec)) return;
         for (const auto& entry : std::filesystem::directory_iterator(ctc_dir, ec)) {
             if (!entry.is_regular_file(ec)) continue;

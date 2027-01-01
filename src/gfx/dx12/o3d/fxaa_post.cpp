@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
@@ -49,9 +50,9 @@ struct SmaaInclude : public ID3DInclude {
         const auto path = dir / pFileName;
         FILE* f = nullptr;
 #if defined(_MSC_VER)
-        if (fopen_s(&f, path.string().c_str(), "rb") != 0 || !f) return E_FAIL;
+        if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return E_FAIL;
 #else
-        f = fopen(path.string().c_str(), "rb");
+        f = fopen(omsi::path_utf8(path).c_str(), "rb");
         if (!f) return E_FAIL;
 #endif
         fseek(f, 0, SEEK_END);

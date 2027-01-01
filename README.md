@@ -8,7 +8,7 @@
 
 [![release](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=release&color=D9A650)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![downloads](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=downloads&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![license](https://img.shields.io/badge/license-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
 
-**English** · [Español](README.es.md)
+**English** · [Español](README.es.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Čeština](README.cs.md) · [Magyar](README.hu.md) · [Nederlands](README.nl.md) · [Română](README.ro.md) · [Türkçe](README.tr.md) · [Українська](README.uk.md) · [Lëtzebuergesch](README.lb.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 ### [Download for Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
@@ -37,11 +37,38 @@ move a road and drive over it a second later.
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.47](#new-in-147) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.48](#new-in-148) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.48
+
+**A whole city in a few clicks.** Choose a place or a bus line and Feditor builds its streets, buildings, stations, shops and transport from open data, for OMSI 2 and for Proton Bus Simulator.
+
+| ![Adrogué station, Buenos Aires, generated](docs/assets/screens/148-adrogue-estacion.jpg) | ![Adrogué level crossing, generated](docs/assets/screens/148-adrogue-paso-a-nivel.jpg) |
+|---|---|
+| ![The Blackpool seafront with its tramway, generated](docs/assets/screens/148-blackpool-costa.jpg) | ![A Buenos Aires avenue with its traffic lights, generated](docs/assets/screens/148-patricios-semaforos.jpg) |
+
+- **Underground railways:** new maps have their tunnels, stations, stairs and people on the platform, with trains running through.
+- **Railway stations:** platforms with roofs and name boards, a station building, level crossings and pedestrian subways.
+- **Shops, corners and filling stations:** shop windows and awnings by trade, tables, kiosks and letterboxes; filling stations with pumps, a lit canopy and a price board, without brands.
+- **Streets:** wide avenues are no longer drawn narrow; traffic lights, stops and street lamps follow the country, and tram poles no longer stand in the middle of a junction.
+- **Ground:** relief outside Europe too, retaining walls, fences and slopes.
+- **Carry on later:** if making a map is cut short, you can go on with it the next time you open Feditor. When you extend a map, drag to tick several areas, or tick them all with a button.
+- **Assistant (Tools menu):** write "put trees on both sides of this street" or "fill this block with houses", see the change on the map and apply it. It works without internet, in English, Spanish, Portuguese and German.
+- **Connect an AI (MCP):** an AI program of your own can look at the map and propose changes. It is off until you switch it on, only works inside your PC, and every change waits for your "Apply" unless you allow otherwise. One Ctrl+Z takes it back.
+- **Buses between Proton Bus and OMSI, both ways:** in the Proton Bus window, "Buses" tab. The screens and some buttons of each bus do not pass. Ask the author before you share somebody else's bus.
+- **Vehicle pack (optional):** now 37 unbranded vehicles, with refuse lorries, ambulances, patrol cars, taxis and a tow truck, plus an underground train, a train, a trolleybus and a bus-tram. The L key turns the headlights on.
+- **Rain and snow on the glass:** drops and snow on the bus windows, wipers that clear them, panes that mist over, and puddles that reflect the street.
+- **Driving:** the bus no longer sinks into holes that are not there nor jumps while the map loads, and routes are listed by direction, with the branches apart.
+- **Traffic:** cars no longer vanish in front of you, they respect the tail of articulated buses, and the editor halts less when there are many.
+- **Spline creator:** model a street or a track while you look at the result, with a WASD camera, undo and redo. Textures of an object can be changed and seen before saving.
+- **Signs in other alphabets:** texts that do not fit the language of Windows are saved whole.
+- **Vulkan on more cards:** Feditor finds by itself the version your card accepts and remembers it.
+
+With the vehicle pack installed, Feditor copies its vehicles into the folders of your OMSI 2. It does not replace anything of yours. Maps made with earlier versions have to be updated or generated again to show the changes.
 
 ## New in 1.47
 
@@ -715,7 +742,7 @@ Tip: before editing a map you care about, copy its folder in `OMSI 2\maps`.
 - **OMSI 2 installed** (Steam or another edition) is always required: no OMSI 2 files are included.
 - **Graphics backends** — Feditor picks one by itself and falls back if it fails:
   **DirectX 12** (any DirectX 11-class GPU: NVIDIA GTX 400+, AMD HD 7000 / RX, Intel HD 4400+) →
-  **Vulkan** (vkd3d-proton, Vulkan 1.3 drivers) → **OpenGL 3.3+** → **WARP** (software, no GPU needed).
+  **Vulkan** (vkd3d-proton, Vulkan 1.1 drivers or newer) → **OpenGL 3.3+** → **WARP** (software, no GPU needed).
   Force one with `--gfx d3d12|vulkan|opengl|warp` or the **Graphics** combo in the launcher.
 - **Laptop mode** turns on with ≤ 2 cores or ≤ 4.5 GB of RAM (or `FEDITOR_PERF=laptop`): no shadows,
   256 px textures, view radius up to 300 m, the 3D drawn at 75 % resolution with a sharp UI. Change anything
@@ -868,6 +895,7 @@ Donating is optional and unlocks nothing: everyone gets the same editor. Thank y
 Thank you for keeping Feditor going:
 
 - **Hristofor**
+- **Felix's mum** ❤️ — 100 USD, Christmas 2026
 
 ## Contact and suggestions
 

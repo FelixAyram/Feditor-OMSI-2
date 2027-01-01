@@ -36,4 +36,5 @@ Cambios: sin insignias ni letras de matrícula, puertas cortadas y con canto, ge
 | `furgo_a` | [shvan 92](https://sketchfab.com/3d-models/09d718c9cf72401b8534d265a06a803f) |
 | `furgo_b` | [lct 3000 07](https://sketchfab.com/3d-models/3be03b6a43aa41898c9ca806b8787052) |
 | `furgo_c` | [miner w4 70](https://sketchfab.com/3d-models/e9dd83b45ce841ac85da3feaa02b9274) |
+| `grua_a` | [lightbody 90 md tow truck](https://sketchfab.com/3d-models/5cba208001c64e8ea164f89e4dde91e7) |
 | `furgo_d` | [shvan traveller 92](https://sketchfab.com/3d-models/c5134fcf8d2944b4b8800ec46fa02e17) |

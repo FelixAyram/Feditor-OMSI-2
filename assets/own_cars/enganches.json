@@ -1,0 +1,99 @@
+{
+ "recolector_a": {
+  "toma": "peine (eje serv_brazo, altura serv_peine)",
+  "punto_en_reposo": [
+   0,
+   -4.66,
+   0.98
+  ],
+  "z_del_borde": ".98 + .30 * serv_peine",
+  "lugares_x": {
+   "tacho_240": [
+    -0.42,
+    0.42
+   ],
+   "contenedor_1100": [
+    0
+   ]
+  },
+  "eje_del_volteo": [
+   0,
+   -4.5,
+   1.2
+  ],
+  "grados": 150,
+  "tachos": [
+   "tacho_240",
+   "contenedor_1100"
+  ],
+  "rumbo_del_tacho": "igual al del camion",
+  "ayudantes": [
+   [
+    -0.98,
+    -4.56,
+    0.46
+   ],
+   [
+    0.98,
+    -4.56,
+    0.46
+   ]
+  ]
+ },
+ "recolector_b": {
+  "toma": "dos pinzas a los pernos de los costados",
+  "punto_en_reposo": [
+   1.1,
+   1.8,
+   1.1
+  ],
+  "x_con_brazo": "1.10 + 2.0 * serv_brazo_sale",
+  "z_con_brazo": "1.10 + 2.25 * serv_brazo_sube",
+  "eje_del_volteo": [
+   0.4,
+   1.8,
+   1.1
+  ],
+  "grados": 150,
+  "tachos": [
+   "contenedor_3200"
+  ],
+  "rumbo_del_tacho": "su cara +y mira al camion: el rumbo del camion menos 90 grados"
+ },
+ "tacho_240": {
+  "punto": [
+   0,
+   0.365,
+   0.98
+  ],
+  "capacidad_l": 240
+ },
+ "contenedor_1100": {
+  "punto": [
+   0,
+   0.535,
+   1.18
+  ],
+  "capacidad_l": 1100
+ },
+ "contenedor_3200": {
+  "pernos": [
+   [
+    -0.98,
+    0,
+    1.1
+   ],
+   [
+    0.98,
+    0,
+    1.1
+   ]
+  ],
+  "punto": [
+   0,
+   0,
+   1.1
+  ],
+  "capacidad_l": 3200
+ }
+}

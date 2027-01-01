@@ -26,8 +26,25 @@ enum Mark : int {
     board_no_entry,
     board_places, // where it goes: a green plate with text
     board_last,
-    rail_panel = 40
+    rail_panel = 40,
+    board_walk = 50,      // people cross here: a blue square, its white triangle
+    board_walk_diamond,   // the same as the Americas and Oceania have it, yellow on its point
+    board_walk_house,     // as Japan and Korea have it
+    board_way_up,         // a street of one way begins: blue, its arrow ahead
+    board_way_disc,       // the same in Brazil: a red ring
+    board_way_across,     // its arrow along the street that is crossed: black, text on the arrow; "<" first: to the left
+    board_way_across_white,
+    board_ring,           // a roundabout, anticlockwise
+    board_no_entry_plate, // as North America has it, with its words
+    board_no_entry_arrow, // as Brazil has it
+    board_stop_point,     // Japan's: red, on its point
+    board_give_yellow,    // give way, yellow inside
+    board_keep_plate,     // North America's keep right
+    board_chevrons        // round a roundabout's island: to the right; text: K white on black, B on blue, R red on white
 };
+struct Image;
+// The same picture straight into an image, over what it has there. wide, tall: its size in metres; mirror: left and right changed.
+bool paint_board(Image& im, int x, int y, int w, int h, int what, const std::string& text, double wide, double tall, bool mirror = false);
 // a .tga of it; back: its outline alone, grey. False when it cannot be written.
 bool write_mark(const std::filesystem::path& file, int what, const std::string& text, double wide, double tall, bool back = false);
 // "" when nothing in it can be drawn; the file name a mark goes by

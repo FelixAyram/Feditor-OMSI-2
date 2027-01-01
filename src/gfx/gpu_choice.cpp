@@ -126,6 +126,7 @@ void card_failed(Known& k, const std::string& driver, const std::string& card) {
     tell(k, "DirectX 12 (" + card + ")");
 }
 void backend_failed(Known& k, const std::string& name) {
+    if (name == "vulkan" && backend::vulkan_older()) return; // (not Vulkan itself yet)
     if (std::find(k.failed.begin(), k.failed.end(), name) == k.failed.end()) k.failed.push_back(name);
     tell(k, name == "vulkan" ? "Vulkan" : name == "opengl" ? "OpenGL" : name);
 }
@@ -274,6 +275,7 @@ void backend_chosen(const std::string& name) {
     change([&](Known& k) {
         k.died = 0;
         if (name == "d3d12" || name == "auto") k.none = false, k.bad.clear();
+        if ((name == "auto" || name == "vulkan") && std::erase(k.failed, "vulkan")) backend::vulkan_forget();
         if (name == "auto") k.failed.clear();
         else std::erase(k.failed, name);
     });

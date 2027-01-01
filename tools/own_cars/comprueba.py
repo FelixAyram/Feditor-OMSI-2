@@ -10,6 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 ACA = os.path.dirname(os.path.abspath(__file__)); D = os.environ.get("COCHES_D") or os.path.abspath(os.path.join(ACA, "..", "..", "assets", "own_cars"))
+SERVICIO = "ambulancia_a patrullero_a patrullero_b recolector_a recolector_b grua_a taxi_b".split()
 CERCA, PARTE = 0.0005, 0.004                                  # medio milimetro; mas de 4 vertices de cada mil iguales: copia
 MARCAS = "alfa audi bmw chevrolet citroen dacia fiat ford honda hyundai jeep kia lada lancia mazda mercedes benz mitsubishi nissan opel peugeot porsche renault seat skoda subaru suzuki tesla toyota volkswagen volvo golf corsa clio palio hilux trabant wartburg ferrari lamborghini vw gm mb".split()
 
@@ -74,9 +75,9 @@ def movimientos(C):
 
 def catalogo():
     C = []
-    for l in open(os.path.join(D, "catalogo.txt"), encoding="utf-8").read().splitlines()[1:]:
+    for l in [l for f in ("catalogo.txt", "catalogo_servicio.txt") for l in open(os.path.join(D, f), encoding="utf-8").read().splitlines()[1:]]:
         p = l.split()
-        if p[0] == "coche": q = [float(x) for x in p[3:]]; C.append(dict(a=p[1][:-4], ancho=q[0], largo=q[1], alto=q[2], tris=q[-4:], asiento=[], puerta=[]))
+        if p[0] == "coche": q = [float(x) for x in p[3:]]; C.append(dict(a=p[1][:-4], ancho=q[0], largo=q[1], clase=p[2], alto=q[2], tris=q[-4:], asiento=[], puerta=[]))
         elif p[0] in ("asiento", "puerta"): C[-1][p[0]].append([float(x) for x in p[1:]])
     return C
 
@@ -85,13 +86,15 @@ if __name__ == "__main__":
     C = catalogo(); hay = {os.path.relpath(os.path.join(d, f), D).replace(os.sep, "/") for d, _, fs in os.walk(D) for f in fs}; peso = sum(os.path.getsize(os.path.join(D, f)) for f in hay); lista = {l.split(" ", 3)[3]: int(l.split()[2]) for l in open(os.path.join(D, "version.txt")) if l.startswith("+")}; lista = {k.strip(): v for k, v in lista.items()}
     assert set(lista) == hay - {"version.txt"} and all(os.path.getsize(os.path.join(D, k)) == v for k, v in lista.items()), "version.txt no coincide: volver a correr genera.py"
     for f in sorted(hay):
-        if f.endswith((".cfg", ".ovh", ".sco", ".cti", "catalogo.txt", "creditos.txt")):
+        if f.endswith((".cfg", ".ovh", ".sco", ".cti", "catalogo.txt", "catalogo_servicio.txt", "creditos.txt")):
             t = open(os.path.join(D, f), encoding="cp1252").read(); mal = set(re.findall(r"[a-z]+", (t + " " + f).lower())) & set(MARCAS); assert not mal, (f, mal)
             for m in re.findall(r"^(\w+\.(?:o3d|wav))\s*$", t, re.M): assert any(m == h.split("/")[-1] for h in hay), (f, "falta", m)
-            if f.startswith("model/"): var = set(re.findall(r"^(coche_\w+)\s*$", t, re.M)) - {"coche_pintura", "coche_gente"}; decl = set(open(os.path.join(D, "script/coche_varlist.txt")).read().split()); assert var <= decl, (f, var - decl)
+            if f.startswith("model/"): var = set(re.findall(r"^(coche_\w+|serv_[a-zA-Z_]+)\s*$", t, re.M)) - {"coche_pintura", "coche_gente", "serv_camion", "serv_recolectores", "serv_ambulancias", "serv_patrulleros", "serv_taxis"}; decl = {v for q in ("coche", "serv") for v in open(os.path.join(D, f"script/{q}_varlist.txt")).read().split()}; assert var <= decl, (f, var - decl)
     for c in C:
-        assert all(x <= y for x, y in zip(c["tris"], (13000, 3200, 900, 300))), c
-    movimientos(C); assert peso < 1.05e6 * len(C), peso; print(f"{len(C)} coches, {len(hay)} archivos, {peso / 1e6:.1f} MB: nombres, archivos, puertas, volante, ruedas y gente bien")
+        assert all(x <= y for x, y in zip(c["tris"], (13000, 3250, 1960, 340) if c["a"] in SERVICIO else (13000, 3200, 900, 300))), c
+    # (al peso, 2 MB mas: los rotulos, las balizas, las sirenas y los cuatro tachos)
+    # (los camiones son de otra hechura: los controla arma_servicio.py --control)
+    movimientos([c for c in C if c["clase"] != "recolector"]); assert peso < 1.45e6 * len(C) + 3e6, peso; print(f"{len(C)} coches, {len(hay)} archivos, {peso / 1e6:.1f} MB: nombres, archivos, puertas, volante, ruedas y gente bien")
     if len(sys.argv) > 2:
         import medir
         if not os.path.isfile(sys.argv[2]): sys.exit("primero: python medir.py <Vehicles> " + sys.argv[2])

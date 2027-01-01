@@ -711,7 +711,7 @@ void HelloO3dRenderer::set_scene_lights(const SceneLight* lights, int count, flo
     // cell. (Was: the nearest 32, each looped by every pixel - lamps further off never lit the street.)
     constexpr int kMaxXLights = 512;
     constexpr int kGrid = 48;
-    constexpr std::size_t kBlob = kMirCbOffset - 272; // (the last 96 bytes: the wet road's mirror)
+    constexpr std::size_t kBlob = kBusCbOffset - 272; // (after it: the bus's boxes and the wet road's mirror)
     constexpr std::size_t kLightOff = 16;
     constexpr std::size_t kCellOff = kLightOff + static_cast<std::size_t>(kMaxXLights) * 32;
     constexpr std::size_t kIdxOff = kCellOff + static_cast<std::size_t>(kGrid * kGrid) * 4;

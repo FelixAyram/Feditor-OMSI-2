@@ -1,8 +1,10 @@
 #include "routegen/art.hpp"
+#include "routegen/ground_art.hpp"
 #include "routegen/signs.hpp"
 #include "routegen/fronts.hpp"
 #include "routegen/house_shapes.hpp"
 #include "routegen/street_look.hpp"
+#include "routegen/tall_fronts.hpp"
 
 #include "routegen/spline_pack.hpp"
 
@@ -139,7 +141,7 @@ const std::uint8_t* glyph(char c) {
                               kO[7] = {14, 17, 17, 17, 17, 17, 14}, kL[7] = {16, 16, 16, 16, 16, 16, 31}, kM[7] = {17, 27, 21, 21, 17, 17, 17},
                               kE[7] = {31, 16, 16, 30, 16, 16, 31}, kT[7] = {31, 4, 4, 4, 4, 4, 4}, kR[7] = {30, 17, 17, 30, 20, 18, 17},
                               kP[7] = {30, 17, 17, 30, 16, 16, 16}, kA[7] = {14, 17, 17, 31, 17, 17, 17}, kN[7] = {17, 25, 25, 21, 19, 19, 17},
-                              kI[7] = {14, 4, 4, 4, 4, 4, 14}, kY[7] = {17, 17, 10, 4, 4, 4, 4};
+                              kI[7] = {14, 4, 4, 4, 4, 4, 14}, kY[7] = {17, 17, 10, 4, 4, 4, 4}, kD[7] = {30, 17, 17, 17, 17, 17, 30}, kH[7] = {17, 17, 17, 31, 17, 17, 17};
     switch (c) {
         case 'B': return kB;
         case 'U': return kU;
@@ -155,6 +157,8 @@ const std::uint8_t* glyph(char c) {
         case 'N': return kN;
         case 'I': return kI;
         case 'Y': return kY;
+        case 'D': return kD;
+        case 'H': return kH;
         default: return nullptr;
     }
 }
@@ -164,6 +168,8 @@ bool ink(std::string_view word, double u, double v) {
     if (x < 0 || y < 0 || x >= n || y >= 7) return false;
     const auto i = static_cast<std::size_t>(x / 6);
     const int cx = static_cast<int>(x - static_cast<double>(i) * 6);
+    if (const auto brush = road_strokes(word[i]); !brush.empty()) // (street_look.hpp)
+        return std::any_of(brush.begin(), brush.end(), [&](const BrushStroke& s) { return seg_dist({(x - static_cast<double>(i) * 6) * 2, y / 0.7 * 1.3}, {s.x0, s.y0 * 1.3}, {s.x1, s.y1 * 1.3}) < 0.55; }); // (they are drawn out along the street)
     const auto* g = glyph(word[i]);
     return g && cx < 5 && (g[static_cast<int>(y)] >> (4 - cx) & 1);
 }
@@ -835,7 +841,7 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     });
     static const char* const kinds[] = {"f4_pasto_seco.bmp", "f4_estacionamiento.bmp", "f4_cantero.bmp", "f4_sendero.bmp",
                                         "f4_hojarasca.bmp",  "f4_piedras.bmp",         "f4_arena.bmp",   "f4_arena_mojada.bmp"};
-    for (int k = 0; k < 8; ++k) jobs.push_back([&, k] { return ground_kind(k).save(to / kinds[k]); });
+    for (int k = 0; k < 8; ++k) jobs.push_back([&, k] { return k == 5 ? save_ground_picture(to / kinds[k], Cover::stones, {128, 122, 111}) : ground_kind(k).save(to / kinds[k]); });
     if (pal.ref > 0 || st) { // (measured, or as they are in this place: the streets have variants)
         for (int k = 1; k < kTones; ++k)
             jobs.push_back([&, k] {
@@ -969,7 +975,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         for (int k = 0; k < 6; ++k) t.rect(0, static_cast<int>(k * 4.0 * py), W, static_cast<int>(k * 4.0 * py) + (std::max)(2, static_cast<int>(0.03 * py)), {84, 82, 78}, 0.7f);
     // the words lie the way each lane drives
     const auto word = [&](double cx, bool against, double y0, std::string_view s) {
-        const double tall = 2.4, wide = (std::min)(0.78 * c.lane_dm * 0.1, 0.62 * static_cast<double>(s.size()));
+        const double tall = 2.4, wide = (std::min)(0.78 * c.lane_dm * 0.1, (!s.empty() && s.front() < ' ' ? 1.15 : 0.62) * static_cast<double>(s.size()));
         for (int y = static_cast<int>(y0 * py); y < static_cast<int>((y0 + tall) * py); ++y)
             for (int xx = X(cx - wide / 2); xx < X(cx + wide / 2); ++xx) {
                 const double u = (xx / px - rh - (cx - wide / 2)) / wide, v = 1 - (y / py - y0) / tall;
@@ -1216,6 +1222,29 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     return all_ok;
 }
 
+const char* rail_deck_file(int rims) {
+    static constexpr const char* kFile[4] = {"f4_via_puente.sli", "f4_via_puente_i.sli", "f4_via_puente_d.sli", "f4_via_puente_id.sli"};
+    return kFile[rims & 3];
+}
+
+// A railway's deck seen along it, once round it: to a free side (1 left, 2 right) it reaches out over its girder, with a
+// path a hand higher than the track's bed and a parapet; to the other it meets the next track's as a plain slab.
+template <class F> static void deck_with_rims(int rims, F&& strip) {
+    using P = std::array<float, 2>;
+    const std::vector<P> rim{{2.15f, -0.95f}, {2.55f, -0.5f}, {3.42f, -0.3f}, {3.5f, -0.22f}, {3.5f, 1.0f}, {3.28f, 1.0f}, {3.28f, 0.1f}, {2.42f, 0.1f}, {2.42f, -0.04f}}, plain{{2.7f, -0.95f}, {2.7f, -0.04f}};
+    std::vector<P> v; // clockwise: up the left side, over, and down the right one
+    for (const auto& p : rims & 1 ? rim : plain) v.push_back({-p[0], p[1]});
+    const auto& r = rims & 2 ? rim : plain;
+    v.insert(v.end(), r.rbegin(), r.rend());
+    v.push_back(v.front());
+    float u = 0;
+    for (std::size_t i = 0; i + 1 < v.size(); ++i) {
+        const float l = std::hypot(v[i + 1][0] - v[i][0], v[i + 1][1] - v[i][1]) * 0.25f;
+        strip(v[i][0], v[i][1], u, v[i + 1][0], v[i + 1][1], u + l);
+        u += l;
+    }
+}
+
 bool write_rails(const fs::path& dir) {
     std::error_code ec;
     fs::create_directories(dir / "texture", ec);
@@ -1243,7 +1272,8 @@ bool write_rails(const fs::path& dir) {
     }
     bool ok = true;
     write_concrete(dir / "texture");
-    for (int kind = 0; kind < 4; ++kind) { // on its bed, in a street, on a deck, in a paving of its own
+    for (int form = 0; form < 7; ++form) { // on its bed, in a street, on a deck, in a paving of its own; a deck with its parapet left, right, on both sides
+        const int kind = form < 4 ? form : 2, rims = form < 4 ? 0 : form - 3;
         const bool street = kind == 1 || kind == 3;
         spline::SplineDefinition d;
         d.textures = {"f4_via.bmp", "f4_riel.bmp", "f4_hormigon.bmp"};
@@ -1261,7 +1291,8 @@ bool write_rails(const fs::path& dir) {
             strip(0, -1.7f, 0.f, 0.06f, 1.7f, 0.f, 0.94f, v);
             strip(0, 1.7f, 0.f, 0.94f, 2.3f, -0.5f, 1.f, v);
         }
-        if (kind == 2) { // 0.9 m of concrete, wide enough to meet the next track's
+        if (kind == 2 && rims) deck_with_rims(rims, [&](float x0, float z0, float u0, float x1, float z1, float u1) { strip(2, x0, z0, u0, x1, z1, u1, 0.25f); });
+        else if (kind == 2) { // 0.9 m of concrete, wide enough to meet the next track's
             const float hw = 2.7f, up = -0.04f, bot = -0.95f;
             strip(2, -hw, bot, 0.f, -hw, up, 0.23f, 0.25f);
             strip(2, -hw, up, 0.f, hw, up, 1.35f, 0.25f);
@@ -1286,7 +1317,7 @@ bool write_rails(const fs::path& dir) {
         p.width = 2.6f;
         p.direction = 2;
         d.paths.push_back(p);
-        ok = spline::write_sli(d, dir / (kind == 2 ? "f4_via_puente.sli" : kind == 3 ? "f4_tranvia_losa.sli" : street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
+        ok = spline::write_sli(d, dir / (kind == 2 ? rail_deck_file(rims) : kind == 3 ? "f4_tranvia_losa.sli" : street ? "f4_tranvia.sli" : "f4_via.sli")) && ok;
     }
     { // a monorail's beam: 0.85 m by 1.5, the train astride it, the current rails along its sides
         spline::SplineDefinition d;
@@ -1309,37 +1340,6 @@ bool write_rails(const fs::path& dir) {
         ok = spline::write_sli(d, dir / "f4_monorriel.sli") && ok;
     }
     return ok;
-}
-
-bool write_pillar_sco(const fs::path& dir) {
-    write_concrete(dir / "texture");
-    o3d::WritableMesh m;
-    o3d::Material mt{};
-    for (float& d : mt.fixed.diffuse) d = 1.f;
-    mt.fixed.power = 5.f;
-    mt.texture = "f4_hormigon.bmp";
-    m.materials.push_back(mt);
-    constexpr int N = 12;
-    constexpr float r = 0.65f, down = 16.f;
-    for (int i = 0; i <= N; ++i)
-        for (int k = 0; k < 2; ++k) {
-            const float a = static_cast<float>(i) * 6.2831853f / N;
-            o3d::Vertex v{};
-            v.position[0] = r * std::cos(a);
-            v.position[1] = r * std::sin(a);
-            v.position[2] = k ? 0.f : -down;
-            v.normal[0] = std::cos(a);
-            v.normal[1] = std::sin(a);
-            v.uv[0] = static_cast<float>(i) / N;
-            v.uv[1] = k ? 0.f : down * 0.25f;
-            m.vertices.push_back(v);
-        }
-    for (std::uint32_t i = 0; i < N; ++i) {
-        const std::uint32_t a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-        m.triangles.push_back({a, c, d, 0});
-        m.triangles.push_back({a, d, b, 0});
-    }
-    return write_house_sco(dir, "pilar", std::move(m));
 }
 
 std::string station_stem(int dm, int metres) { return "parada_metrobus_" + std::to_string(dm) + "_" + std::to_string(metres); }
@@ -2117,8 +2117,9 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     const int floors = (std::max)(1, h.floors);
     const double fh = h.height / floors;
     const bool photos = h.kind != Built::drawn && area > 0 && h.sides.size() == p.size() && p.size() == h.poly.size();
-    if (photos) add_front_walls(m, h, p, sorted_out ? h.hidden : std::vector<float>{});
-    for (std::size_t i = 0; i < p.size() && !photos; ++i) {
+    if (h.tall >= 0) add_tall_walls(m, h, p, sorted_out ? h.hidden : std::vector<float>{}, mask);
+    else if (photos) add_front_walls(m, h, p, sorted_out ? h.hidden : std::vector<float>{});
+    for (std::size_t i = 0; i < p.size() && !photos && h.tall < 0; ++i) {
         const V2d a = p[i], b = p[(i + 1) % p.size()];
         const double l = len(b - a);
         const V2d n = right_of(norm(b - a)); // (outwards for a counter-clockwise outline)
@@ -2258,9 +2259,11 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     for (const auto& t : mesh.materials) { // (the photographed fronts have their windows lit at night)
         if (emit_opaque_materials && !t.texture.empty()) {
             o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n0\n\n";
+        } else if (t.texture == kThingsTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n[matl_nightmap]\n" << kThingsNight << "\n\n";
         } else if (const std::string night = front_night(t.texture); !night.empty()) {
             o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
-        } else if (t.texture == kIronTexture) {
+        } else if (is_cut_out(t.texture) || t.texture == kIronTexture) {
             o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
         }
     }

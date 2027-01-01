@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <optional>
 #include <sstream>
@@ -68,6 +69,18 @@ constexpr Row kRows[] = {
     {"spain", {"nueve_panes", "nueve_panes", "panes_64", "hormigon_vereda", "ladrillo_vereda", "granito_paris"}, {"pave_paris", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_it", "desague", "ES"},
     {"hongkong", {"kostka_behaton", "losas_hormigon", "panes_64", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_londres", "desague", "HK"},
     {"portugal", {"calcada", "calcada", "calcada", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"pave_paris", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_piedra", "tapa_it", "desague", "PT"},
+    // (world_looks.inc.cpp's)
+    {"china", {"kostka_behaton", "placas_35", "losas_hormigon", "hormigon_vereda", "ladrillo_vereda", "placas_50"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_pl", "desague", "CN"},
+    {"japan", {"placas_35", "losas_hormigon", "asfalto_vereda", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "JP"},
+    {"korea", {"kostka_behaton", "ladrillo_vereda", "placas_35", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_it", "desague", "KR"},
+    {"seasia", {"losas_hormigon", "kostka_mixta", "placas_35", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "VN"},
+    {"south_asia", {"hormigon_vereda", "kostka_behaton", "losas_hormigon", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"adoquin_ba", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "IN"},
+    {"gulf", {"kostka_behaton", "kostka_mixta", "losas_hormigon", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "AE"},
+    {"maghreb", {"nueve_panes", "losas_hormigon", "panes_64", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"pave_paris", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "MA"},
+    {"africa", {"hormigon_vereda", "hormigon_vereda", "losas_hormigon", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"adoquin_ba", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "KE"},
+    {"tropics", {"hormigon_vereda", "hormigon_vereda", "losas_hormigon", "hormigon_vereda", "ladrillo_vereda", "losas_hormigon"}, {"adoquin_ba", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_hormigon", "tapa_it", "desague", "JM"},
+    {"alpine", {"asfalto_vereda", "asfalto_vereda", "asfalto_vereda", "losas_hormigon", "ladrillo_vereda", "granito_paris"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_pl", "desague", "AT"},
+    {"austria", {"asfalto_vereda", "asfalto_vereda", "asfalto_vereda", "losas_hormigon", "ladrillo_vereda", "granito_paris"}, {"kostka_granitowa", "bloque_hormigon", "ladrillo_calle", "kocie_lby"}, "cordon_granito", "tapa_pl", "desague", "AT"},
 };
 const Row& row_of(const std::string& look) {
     for (const Row& r : kRows)
@@ -75,9 +88,13 @@ const Row& row_of(const std::string& look) {
     return kRows[0];
 }
 
+#include "routegen/world_streets.inc.cpp"
+} // namespace
+
 // The lines. Their periods go into 24 m, the length of a street's picture (12 m of setts: write_road looks after it).
-RoadPaint paint_of(const std::string& cc) {
+RoadPaint paint_of(const std::string& whose) {
     RoadPaint p;
+    const std::string cc = paints_like(whose);
     const auto one = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* c) { return cc == c; }); };
     if (one({"GB", "IE", "AU", "NZ", "ZA"})) {
         p.dash = 2, p.gap = 4, p.mid_dash = 4, p.mid_gap = 2, p.quiet_mid = 0, p.main_mid = 2, p.edge_rank = 3;
@@ -107,9 +124,12 @@ RoadPaint paint_of(const std::string& cc) {
         p.dash = 2, p.gap = 4, p.bus_near = "ONIBUS", p.bus_far = "", p.bus_yellow = false, p.bus_red = false, p.bike_red = true;
     } else if (cc == "MX") {
         p.dash = 3, p.gap = 5;
+    } else {
+        world_paint(cc, p);
     }
     return p;
 }
+
 
 bool contains_ci(std::string text, std::string_view needle) {
     for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -254,6 +274,59 @@ bool has_longitudinal_marking(const fs::path& file) {
     cache.try_emplace(file, marked);
     return marked;
 }
+
+
+std::span<const BrushStroke> road_strokes(char c) { return c > 0 && c < kBrushes ? kBrush[static_cast<std::size_t>(c)] : std::span<const BrushStroke>{}; }
+
+bool yellow_middle(const std::string& of, double lon) {
+    std::string cc = of;
+    for (char& c : cc) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
+    if (among(cc, "JP KR CN KP TW TH VN PH")) return true;
+    return lon < -30.0 && !among(cc, "GP MQ GF PM BL MF GL FK PF"); // (the Americas, but where France, Denmark or Britain paints)
+}
+
+std::string stop_word(const std::string& of) {
+    std::string cc = of;
+    for (char& c : cc) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
+    if (among(cc, "AR BO BR CL CO CU DO EC PE PR PY UY VE")) return "PARE";
+    if (among(cc, "MX GT HN SV NI CR PA")) return "ALTO";
+    if (cc == "TR") return "DUR";
+    if (among(cc, "MY BN")) return "BERHENTI";
+    if (cc == "JP") return "\xE6\xAD\xA2\xE3\x81\xBE\xE3\x82\x8C"; // tomare
+    if (among(cc, "KR KP")) return "\xEC\xA0\x95\xEC\xA7\x80";    // jeongji
+    if (among(cc, "CN TW MO")) return "\xE5\x81\x9C";                // ting
+    if (cc == "TH") return "\xE0\xB8\xAB\xE0\xB8\xA2\xE0\xB8\xB8\xE0\xB8\x94"; // yut
+    if (among(cc, "SA AE QA KW BH OM YE EG JO SY IQ LY SD")) return "\xD9\x82\xD9\x81"; // qif
+    return "STOP";
+}
+
+std::string road_word(const std::string& cc) {
+    const std::string w = stop_word(cc);
+    if (w == stop_word("JP")) return {bTo, bMa, bRe};
+    if (w == stop_word("KR")) return {bJeong, bJi};
+    if (w == stop_word("CN")) return {bTing};
+    return std::all_of(w.begin(), w.end(), [](char c) { return c >= 'A' && c <= 'Z'; }) ? w : "STOP";
+}
+
+std::vector<std::vector<V2d>> road_quads(const std::string& word, double lane) {
+    std::vector<std::vector<V2d>> out;
+    const int n = static_cast<int>(word.size());
+    if (!n) return out;
+    const bool down = n > 2; // (Japan's three stand one over the other, the first the farthest)
+    const double wide = (std::min)(lane * 0.78, n == 2 ? 2.2 : 1.5) / (down ? 1 : n) - (n == 2 ? 0.15 : 0.0), tall = down ? 1.45 : 2.3, pen = 0.085;
+    for (int i = 0; i < n; ++i) {
+        const double cx = down ? 0.0 : (i - (n - 1) * 0.5) * (wide + 0.15), cy = down ? ((n - 1) * 0.5 - i) * (tall + 0.25) : 0.0;
+        for (const BrushStroke& s : road_strokes(word[static_cast<std::size_t>(i)])) {
+            const V2d a{cx + (s.x0 / 10 - 0.5) * wide, cy + (0.5 - s.y0 / 10) * tall}, b{cx + (s.x1 / 10 - 0.5) * wide, cy + (0.5 - s.y1 / 10) * tall};
+            const V2d u = norm(b - a) * (pen * 0.8), r = right_of(norm(b - a)) * pen;
+            out.push_back({a - u + r, b + u + r, b + u - r, a - u - r});
+        }
+    }
+    return out;
+}
+
+namespace {
+
 
 fs::path folder(const std::string& id) {
     CityLook l;
@@ -478,6 +551,8 @@ void street_guess(const StreetStyle& st, const Tags& t, const std::string& name,
     const int d = static_cast<int>((h ^ (h >> 15)) % 10);
     // main roads are laid anew more often than side streets
     int tone = c.rank >= 3 ? 1 : c.rank == 2 ? (d < 3 ? 1 : 0) : c.rank == 1 ? (d < 6 ? 0 : 2) : d < 4 ? 0 : d < 7 ? 2 : d < 9 ? 3 : 5;
+    if (st.paint.worn > 0) tone = c.rank >= 3 ? 0 : c.rank == 2 ? (d < 6 ? 0 : 2) : c.rank == 1 ? (d < 3 ? 0 : d < 8 ? 2 : 3) : d < 2 ? 0 : d < 5 ? 2 : d < 8 ? 3 : 5;
+    if (st.paint.worn < 0) tone = c.rank >= 2 ? 1 : c.rank == 1 ? (d < 5 ? 1 : 0) : d < 6 ? 0 : d < 8 ? 1 : 2;
     const std::string& s = tag(t, "smoothness");
     if (s == "excellent") tone = 1;
     else if (s == "bad" || s == "very_bad" || s == "horrible") tone = 3;

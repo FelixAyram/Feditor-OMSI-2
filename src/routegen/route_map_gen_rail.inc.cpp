@@ -24,10 +24,23 @@ std::vector<Edge> Gen::rail_chains() {
         if (!tag(w.tags, "railway").empty())
             for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i)
                 if (const auto s = edit_seg(w.nodes[i], w.nodes[i + 1]); own_rails.count(s)) way.emplace(s, &w);
+    if (metro_on) { // where it goes under the ground, too
+        std::map<std::int64_t, int> on; // 1: in the open, 2: in a tunnel
+        for (const auto& [s, w] : way)
+            for (const auto n : {s.first, s.second}) on[n] |= under_ground(w->tags) ? 2 : 1;
+        for (const auto& [n, k] : on)
+            if (k == 3) cut.insert(n);
+    }
     const auto at = [&](std::int64_t n) {
         const auto& q = osm.nodes.at(n);
         return fr.to_plane(q.lat, q.lon);
     };
+    for (const auto& r : routes) // (a monorail where it goes under the ground: each part with its own height)
+        if (r.rail)
+            for (const auto n : track_breaks(r.nodes, [&](std::int64_t a, std::int64_t b) {
+                     const auto w = way.find(edit_seg(a, b));
+                     return w == way.end() ? -1 : is_monorail(w->second->tags) && !raised_monorail(w->second->tags) ? 1 : 0;
+                 })) cut.insert(n);
     std::map<EditSeg, std::pair<int, std::int64_t>> laid; // step -> its stretch, the node it is entered by there
     for (auto& r : routes) {
         if (!r.rail) continue;
@@ -96,14 +109,16 @@ std::vector<Edge> Gen::rail_chains() {
     }
     if (out.empty()) return out;
     // their heights: the ground smoothed over 120 m, a street's where they cross it on the level, over the streets under their
-    // bridges, and up and down to there by 2.5 in a hundred
-    std::map<EditSeg, char> bridge;
+    // bridges, and up and down to there as steep as such a line goes (deck_profile)
+    std::map<EditSeg, int> bridge; // DeckPoint::deck
     for (const auto& [s, w] : way) {
-        const auto& b = tag(w->tags, "bridge");
-        if (raised_monorail(w->tags) || (!b.empty() && b != "no") || std::atoi(tag(w->tags, "layer").c_str()) > 0) bridge[s] = 1;
+        const auto &b = tag(w->tags, "bridge"), &rw = tag(w->tags, "railway");
+        if (!b.empty() && b != "no") bridge[s] = b == "viaduct" || rw == "light_rail" || rw == "subway" ? 3 : 2;
+        else if (raised_monorail(w->tags) || std::atoi(tag(w->tags, "layer").c_str()) > 0) bridge[s] = 1;
     }
     std::vector<std::pair<V2d, V2d>> decks;
-    for (const auto& [s, one] : bridge) decks.push_back({at(s.first), at(s.second)});
+    std::vector<int> deck_kind;
+    for (const auto& [s, kind] : bridge) decks.push_back({at(s.first), at(s.second)}), deck_kind.push_back(kind);
     std::map<std::pair<int, int>, std::vector<std::size_t>> deck_at;
     for (std::size_t i = 0; i < decks.size(); ++i)
         for (double q = 0, l = len(decks[i].second - decks[i].first); q <= l + 20; q += 20) {
@@ -112,27 +127,35 @@ std::vector<Edge> Gen::rail_chains() {
         }
     const auto on_bridge = [&](V2d p) {
         const auto c = cell(p);
+        int kind = 0;
         for (int x = -1; x <= 1; ++x)
             for (int y = -1; y <= 1; ++y)
                 if (const auto it = deck_at.find({c.first + x, c.second + y}); it != deck_at.end())
                     for (const auto i : it->second) {
                         const auto& [a, b] = decks[i];
                         const double l2 = (std::max)(dot(b - a, b - a), 1e-6), t = (std::clamp)(dot(p - a, b - a) / l2, 0.0, 1.0);
-                        if (len(p - a - (b - a) * t) < 3) return true;
+                        if (len(p - a - (b - a) * t) < 3) kind = (std::max)(kind, deck_kind[i]);
                     }
-        return false;
+        return kind;
     };
     rail_z.clear(), rail_z_at.clear();
     constexpr double kStep = 5;
     struct Run { // one track: its points, how far it is lifted for its bridges
         std::vector<RailZ> v;
-        std::vector<double> z, up, fix;
+        std::vector<double> z, fix;
         double step = 0;
+        bool mono = false;
     };
     std::vector<Run> runs;
+    std::vector<DeckRun> lines; // the same ones, for level_decks
     for (const auto& e : out) {
         const int n = (std::max)(1, static_cast<int>(std::lround(e.length / kStep)));
-        std::vector<RailZ> v;
+        Run r;
+        DeckRun line;
+        auto& v = r.v;
+        const auto& rw = tag(e.tags, "railway");
+        r.mono = raised_monorail(e.tags); // (monorail_profiles: only the ground is wanted here)
+        if (rw == "light_rail" || rw == "tram" || rw == "narrow_gauge") line.slope = 0.04;
         double run = 0;
         std::size_t k = 0;
         for (int i = 0; i <= n; ++i) {
@@ -141,36 +164,18 @@ std::vector<Edge> Gen::rail_chains() {
             const double l = len(e.pts[k + 1] - e.pts[k]);
             RailZ q;
             q.p = e.pts[k] + (e.pts[k + 1] - e.pts[k]) * (l > 0 ? (std::clamp)((want - run) / l, 0.0, 1.0) : 0.0);
-            q.deck = on_bridge(q.p);
+            const int kind = on_bridge(q.p);
+            q.deck = kind > 0;
             q.z = natural(q.p);
             v.push_back(q);
+            DeckPoint d{q.z, -1e9, r.mono ? 0 : kind};
+            if (d.deck)
+                if (const Beside by = beside(q.p); by.side <= 0) d.over = by.z + 5.9;
+            line.p.push_back(q.p), line.at.push_back(d);
         }
-        const double step = e.length / n;
-        const int near_ = static_cast<int>(60 / step), far_ = static_cast<int>(200 / step);
-        std::vector<double> z(v.size()), up(v.size(), 0.0), fix(v.size(), 0.0);
-        for (int i = 0; i <= n; ++i) {
-            double s = 0, w = 0;
-            for (int j = (std::max)(0, i - near_); j <= (std::min)(n, i + near_); ++j) {
-                const double f = 1.0 - std::abs(j - i) / (near_ + 1.0);
-                s += v[static_cast<std::size_t>(j)].z * f, w += f;
-            }
-            z[static_cast<std::size_t>(i)] = s / w;
-        }
-        for (int i = 0; i <= n; ++i) {
-            const auto x = static_cast<std::size_t>(i);
-            const Beside by = beside(v[x].p);
-            if (by.side > 0) continue;
-            if (v[x].deck) up[x] = (std::max)(0.0, by.z + 5.9 - z[x]);
-        }
-        for (int i = 0; i <= n; ++i)
-            for (int j = (std::max)(0, i - far_ * 2); j <= (std::min)(n, i + far_ * 2); ++j)
-                if (up[static_cast<std::size_t>(j)] > 0) fix[static_cast<std::size_t>(i)] = (std::max)(fix[static_cast<std::size_t>(i)], up[static_cast<std::size_t>(j)] - 0.025 * std::abs(j - i) * step);
-        runs.push_back({std::move(v), std::move(z), std::move(up), std::move(fix), step});
+        r.step = line.step = e.length / n;
+        runs.push_back(std::move(r)), lines.push_back(std::move(line));
     }
-    std::vector<MonoRun> mono;
-    for (std::size_t i = 0; i < runs.size(); ++i)
-        if (raised_monorail(out[i].tags)) std::fill(runs[i].fix.begin(), runs[i].fix.end(), 0.0), mono.push_back({&runs[i].v, &runs[i].z, runs[i].step});
-    monorail_profiles(mono);
     // Where a track ends on another (a switch) the two are one: the one that is lifted for a bridge lifts the other, going down
     // along it by the same slope. (Each on its own, there was a step of metres in the middle of a viaduct.)
     std::vector<LiftJoin> joins;
@@ -185,6 +190,24 @@ std::vector<Edge> Gen::rail_chains() {
                     joins.push_back({a, at_, b, i, t});
                     break;
                 }
+    level_decks(lines);
+    { // (one that ends up on another's bridge: that one goes on from its banks)
+        bool any = false;
+        for (const auto& j : joins) {
+            const auto &a = lines[j.run], &b = lines[j.other];
+            if (!a.at[j.at].deck || !b.at[j.i].deck || !b.at[j.i + 1].deck) continue;
+            double h = b.is.z[j.i] + (b.is.z[j.i + 1] - b.is.z[j.i]) * j.f;
+            if (const double s = (static_cast<double>(j.i) + j.f) * b.step; s < 1 || s > b.step * static_cast<double>(b.at.size() - 1) - 1) h = (std::max)(h, a.is.z[j.at]); // (both end there)
+            double& q = j.at == 0 ? lines[j.run].ends.a : lines[j.run].ends.b;
+            q = std::isnan(q) ? h : (std::max)(q, h), any = true;
+        }
+        if (any) level_decks(lines);
+    }
+    for (std::size_t i = 0; i < runs.size(); ++i) runs[i].z = std::move(lines[i].is.z), runs[i].fix = std::move(lines[i].is.lift);
+    std::vector<MonoRun> mono;
+    for (auto& r : runs)
+        if (r.mono) mono.push_back({&r.v, &r.z, r.step});
+    monorail_profiles(mono);
     {
         std::vector<std::vector<double>> lifts;
         std::vector<double> steps;
@@ -192,7 +215,10 @@ std::vector<Edge> Gen::rail_chains() {
         share_lifts(lifts, steps, joins);
         for (std::size_t i = 0; i < runs.size(); ++i) runs[i].fix = std::move(lifts[i]);
     }
-    for (auto& [v, z, up, fix, step] : runs) {
+    for (auto& r : runs) {
+        auto &v = r.v;
+        auto &z = r.z, &fix = r.fix;
+        const double step = r.step;
         const int n = static_cast<int>(v.size()) - 1;
         for (std::size_t i = 0; i < z.size(); ++i) z[i] += fix[i];
         // on the level across a street: its height there, let go over 50 m
@@ -216,14 +242,17 @@ std::vector<Edge> Gen::rail_chains() {
     // (what is left between them, the crossings on the level: let go over 60 m of the one that ends)
     for (const auto& j : joins) {
         auto &a = runs[j.run], &b = runs[j.other];
-        const double d = b.v[j.i].z + (b.v[j.i + 1].z - b.v[j.i].z) * j.f - a.v[j.at].z;
+        const bool beam = a.mono || b.mono; // (it goes down to where it goes under the ground, not that part up to it, and as such a train can)
+        if (beam && !a.mono && is_monorail(out[j.run].tags)) continue;
+        const double d = b.v[j.i].z + (b.v[j.i + 1].z - b.v[j.i].z) * j.f - a.v[j.at].z, reach = beam ? (std::clamp)(std::fabs(d) * 30, 60.0, 250.0) : 60.0;
         for (std::size_t i = 0; i < a.v.size(); ++i) {
-            const double out_ = std::fabs(static_cast<double>(i) - static_cast<double>(j.at)) * a.step / (std::min)(60.0, a.step * static_cast<double>(a.v.size() - 1));
+            const double out_ = std::fabs(static_cast<double>(i) - static_cast<double>(j.at)) * a.step / (std::min)(reach, a.step * static_cast<double>(a.v.size() - 1));
             if (out_ < 1) a.v[i].z += d * (1 - out_) * (1 - out_) * (1 + 2 * out_);
         }
     }
-    for (auto& r : runs) {
-        auto& v = r.v;
+    for (std::size_t k = 0; k < runs.size(); ++k) {
+        if (k < own_chains && metro_on && under_ground(out[k].tags)) continue; // (its height is sink_metro's)
+        auto& v = runs[k].v;
         for (std::size_t i = 0; i < v.size(); ++i) {
             v[i].next = i + 1 < v.size() ? static_cast<int>(rail_z.size() + 1) : -1;
             rail_z_at[cell(v[i].p)].push_back(static_cast<int>(rail_z.size()));
@@ -381,7 +410,15 @@ void Gen::place_rail_stops() {
             RailStop st;
             st.name = q.name.empty() ? std::string(tr_lit("Estación")) + " " + std::to_string(r.rail_at.size() + 1) : q.name;
             st.s = (std::clamp)(s1 >= 0 ? s1 - 4 : q.s + 45, 12.0, total - 6);
-            if (c == 0 && st.s < 60) st.s = (std::min)(total - 6, 60.0); // (a whole train stands behind it)
+            {
+                const auto spot_ = place(q.s);
+                const std::size_t leg = std::get<0>(spot_);
+                const double q0 = std::get<1>(spot_);
+                const auto& on = tracks[r.rail_way[leg].first];
+                const double by = on.deep ? metro_halt(on, r.rail_way[leg].second, q0) : 1e9;
+                if (by < 1e8) st.deep = true, st.s = (std::clamp)(q.s + by, 1.0, total - 1);
+                else if (c == 0 && st.s < 60) st.s = (std::min)(total - 6, 60.0); // (a whole train stands behind it)
+            }
             const auto [k, in, at] = place(st.s);
             st.at = at, st.leg = k, st.in = in;
             st.wait = std::get<2>(place(s1 >= 0 ? (s0 + s1) / 2 : q.s));
@@ -408,23 +445,26 @@ void Gen::add_rail_stops(map::MapTileData& t) {
             const std::string nm = game_name(s.name);
             put(t, gen / "bus_stop.sco", s.at.p, s.at.z, heading_of(s.at.d), {nm, "20", "0", "20", "30", "", ""}, 0, true, s.id);
         }
-        const V2d p = s.wait.p + right_of(s.wait.d) * s.side;
+        if (s.deep) continue; // (they wait on its platform, add_metro)
+        const V2d p = wait_at(s.wait.p, s.wait.d, s.side), q = wait_at(s.wait.p + s.wait.d * 14.0, s.wait.d, s.side);
         TileKey k;
         fr.tile_of(p, k.first, k.second);
         if (k != TileKey{t.grid_x, t.grid_y}) continue;
-        // (the platforms of plan_decor stand 0.92 over the ground)
-        put(t, gen / "people_standing_small.sco", p, s.plat ? terrain(p) + 0.92 : terrain(p), heading_of(s.wait.d), {}, 0, true);
-        put(t, gen / "people_standing_small.sco", p + s.wait.d * 14.0, s.plat ? terrain(p + s.wait.d * 14.0) + 0.92 : terrain(p + s.wait.d * 14.0), heading_of(s.wait.d), {}, 0, true);
+        // (on the platform there is, however high: plan_stations)
+        put(t, gen / "people_standing_small.sco", p, stand_z(p), heading_of(s.wait.d), {}, 0, true);
+        put(t, gen / "people_standing_small.sco", q, stand_z(q), heading_of(s.wait.d), {}, 0, true);
     }
 }
 
-// Where the trams of the city halt: the sign with its name, beside the track. (The platforms are plan_decor's.)
+// Where the trams of the city halt: the sign with its name, beside the track. (The platforms are plan_stations'.)
 void Gen::add_tram_stops(map::MapTileData& t) {
     double turn = 0;
     const auto own = listed(ObjectKind::stop_sign, 0, turn);
     const auto sign = own.empty() ? opt.omsi_root / "Sceneryobjects" / "Streetobjects_RUE" / "Busstop_Name_Timetable_1.sco" : own;
     std::error_code ec;
-    if (tracks.empty() || !fs::exists(sign, ec)) return;
+    const auto kit = surface().empty() ? nullptr : stop_kit(t, !own.empty()); // the country's own (null: that one)
+    if (kit) kit->forms = tram_forms(std::move(kit->forms));
+    if (surface().empty() || (!kit && !fs::exists(sign, ec))) return;
     const double first = left_hand ? -1.0 : 1.0;
     std::vector<V2d> put_at;
     std::vector<std::int64_t> ids;
@@ -440,7 +480,7 @@ void Gen::add_tram_stops(map::MapTileData& t) {
         if (std::any_of(rail_stops.begin(), rail_stops.end(), [&](const RailStop& s) { return len(s.wait.p - at) < 60; })) continue; // (a line's own)
         const Rail* on = nullptr;
         double best = 8, s0 = 0;
-        for (const auto& r : tracks) {
+        for (const auto& r : surface()) {
             if (tag(r.e.tags, "railway") != "tram" && tag(r.e.tags, "railway") != "light_rail") continue;
             for (double s = 0; s <= r.e.length; s += 2)
                 if (const double d = len(spot(r.e, s).p - at); d < best) best = d, on = &r, s0 = s;
@@ -448,7 +488,7 @@ void Gen::add_tram_stops(map::MapTileData& t) {
         if (!on) continue;
         const Spot q = spot(on->e, s0);
         const auto track_near = [&](V2d p) {
-            for (const auto& r : tracks)
+            for (const auto& r : surface())
                 for (double s = 0; s <= r.e.length; s += 2)
                     if (const V2d v = spot(r.e, s).p; std::fabs(v.x - p.x) < 1.8 && std::fabs(v.y - p.y) < 1.8 && len(v - p) < 1.8) return true;
             return false;
@@ -461,13 +501,16 @@ void Gen::add_tram_stops(map::MapTileData& t) {
                 fr.tile_of(p, pk.first, pk.second);
                 if (pk != k) break;
                 const Beside by = beside(p);
-                if ((by.gap < 0.3 && !by.walk) || by.side < 0.3 || track_near(p)) continue;
+                const bool on_plat = off < 3.6 && plat_gap(p) < -0.35; // the one beside it (which counts as somebody's ground, and is where it belongs)
+                if ((!on_plat && ((by.gap < 0.3 && !by.walk) || by.side < 0.3)) || track_near(p)) continue;
                 done = true;
                 if (std::any_of(put_at.begin(), put_at.end(), [&](V2d o) { return len(o - p) < 12; })) break; // (one sign for both ways' nodes)
-                put(t, sign, p, by.walk && by.gap < 0.3 ? by.z + 0.25 : terrain(p), heading_of(q.d) + (side == first ? 0.0 : 180.0) + turn, {game_name(tag(n.tags, "name"))}, 0, true);
+                if (const double z = on_plat ? stand_z(p) : by.walk && by.gap < 0.3 ? by.z + 0.25 : terrain(p), way = heading_of(q.d) + (side == first ? 0.0 : 180.0); kit) lone_post(*kit, tag(n.tags, "name"), n.tags, p, z, way);
+                else put(t, sign, p, z, way + turn, {game_name(tag(n.tags, "name"))}, 0, true);
                 put_at.push_back(p);
             }
     }
+    if (kit) finish_stops(t, *kit, "t_");
 }
 
 // The trips of each line's ways, from station to station, there and back; the ones one may drive.
@@ -478,7 +521,7 @@ void Gen::write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, c
         V2d a, b;
     };
     std::map<std::string, std::vector<Way>> lines;
-    std::map<std::string, bool> trams;
+    std::map<std::string, bool> trams, metros;
     for (const auto& r : routes) {
         if (!r.rail || r.rail_at.size() < 2) continue;
         const std::string line = file_stem(r.v.ref.empty() ? "Tren" : r.v.ref, 16);
@@ -541,6 +584,7 @@ void Gen::write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, c
             d.busstops.push_back(std::move(b));
         }
         trams[line] = tag(tracks[r.rail_way[0].first].e.tags, "railway") == "tram";
+        metros[line] = !opt.metro_train.empty() && metro_kind(tracks[r.rail_way[0].first].e.tags);
         lines[line].push_back({nm, pf.minutes, rail_stops[static_cast<std::size_t>(r.rail_at.front())].at.p, rail_stops[static_cast<std::size_t>(r.rail_at.back())].at.p});
         d.tracks.push_back(std::move(tr));
         d.trips.push_back(std::move(tp));
@@ -560,7 +604,7 @@ void Gen::write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, c
             for (int b = 0; b < trains; ++b) {
                 tt::Tour t;
                 t.number = std::to_string(l.tours.size() + 1);
-                t.depot_name = trams[line] ? kTramGroup : kTrainGroup;
+                t.depot_name = metros[line] ? kMetroGroup : trams[line] ? kTramGroup : kTrainGroup;
                 for (double at = from + b * every; at < to; at += trains * every) {
                     t.trips.push_back({ways[i].trip, 0, static_cast<float>(std::floor(at))});
                     if (pair) t.trips.push_back({ways[i + 1].trip, 0, static_cast<float>(std::floor(at + ways[i].minutes + 6))});
@@ -574,9 +618,23 @@ void Gen::write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, c
 }
 
 // openOMSI's list of what the map's tracks are.
-void Gen::write_rail_rules() const {
+void Gen::write_rail_rules(bool add) const {
     if (tracks.empty()) return;
-    std::ofstream f(map_dir / "openomsi-rail.cfg", std::ios::binary | std::ios::trunc);
-    for (const auto& [file, cls, street] : {std::tuple{"f4_via.sli", "train", "no"}, std::tuple{"f4_via_puente.sli", "train", "no"}, std::tuple{"f4_monorriel.sli", "train", "no"}, std::tuple{"f4_tranvia.sli", "tram", "yes"}, std::tuple{"f4_tranvia_losa.sli", "tram", "yes"}})
-        f << "[track]\r\nfile = " << file << "\r\nclass = " << cls << "\r\nstreet = " << street << "\r\nthird_rail = no\r\ntunnel = no\r\n\r\n";
+    const fs::path cfg = map_dir / "openomsi-rail.cfg";
+    std::string was;
+    if (add) { // (a map without one stays so: nobody knows what its other tracks are)
+        std::ifstream in(cfg, std::ios::binary);
+        if (!in) return;
+        was.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    std::ofstream f(cfg, std::ios::binary | (add ? std::ios::app : std::ios::trunc));
+    if (!was.empty() && was.back() != '\n') f << "\r\n\r\n";
+    const auto listed_ = [&](const std::string& file) { return was.find(file) != std::string::npos; };
+    for (const auto& [file, cls, street] : {std::tuple{"f4_via.sli", "train", "no"}, std::tuple{rail_deck_file(0), "train", "no"}, std::tuple{rail_deck_file(1), "train", "no"}, std::tuple{rail_deck_file(2), "train", "no"}, std::tuple{rail_deck_file(3), "train", "no"}, std::tuple{"f4_monorriel.sli", "train", "no"}, std::tuple{"f4_tranvia.sli", "tram", "yes"}, std::tuple{"f4_tranvia_losa.sli", "tram", "yes"}})
+        if (!listed_(file)) f << "[track]\r\nfile = " << file << "\r\nclass = " << cls << "\r\nstreet = " << street << "\r\nthird_rail = no\r\ntunnel = no\r\n\r\n";
+    std::map<std::string, bool> under; // (a monorail has no third rail)
+    for (const auto& r : tracks)
+        for (const auto& s : r.sections) under[metro::section_file(s)] = !s.mono;
+    for (const auto& [file, third] : under)
+        if (!listed_(file)) f << "[track]\r\nfile = " << file << "\r\nclass = train\r\nstreet = no\r\nthird_rail = " << (third ? "yes" : "no") << "\r\ntunnel = yes\r\n\r\n";
 }

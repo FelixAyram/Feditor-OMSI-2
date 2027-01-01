@@ -73,8 +73,11 @@ private:
 };
 
 // The ways of a line of the index, the most used first, out of its agency's file, fetched when it is not here yet. s: how
-// far it is, its error, and to stop it. Blocking.
+// far it is, its error, and to stop it. Blocking. A line its file names but tells no stops of comes from OpenStreetMap
+// (osm_id: not official).
 [[nodiscard]] std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const std::filesystem::path& cache, const std::shared_ptr<Sweep>& s);
+// Where a file's stops are, its middle and its edges (n == s: it has none).
+[[nodiscard]] CityHit where_of(const std::filesystem::path& zip);
 // The country Windows is set to, "AR".
 [[nodiscard]] std::string home_country();
 

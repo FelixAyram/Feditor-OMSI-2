@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
@@ -101,7 +102,7 @@ bool Dx12Renderer::create_srv_heap() {
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE Dx12Renderer::load_texture_srv(const std::filesystem::path& path) {
-    const auto key = path.string();
+    const auto key = omsi::path_utf8(path);
     if (const auto it = texture_srv_cache_.find(key); it != texture_srv_cache_.end()) return it->second;
     if (srv_next_ >= kMaxSrvDescriptors) return {};
 

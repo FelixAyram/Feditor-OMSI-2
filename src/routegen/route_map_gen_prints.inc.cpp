@@ -6,7 +6,7 @@
 int Gen::city_at(V2d p) const {
     double la = 0, lo = 0;
     fr.to_latlon(p, la, lo);
-    return static_cast<int>(&look_of("", la, lo) - all_looks().data());
+    return static_cast<int>(&look_of(land, la, lo, land_up) - all_looks().data());
 }
 
 // The towns whose houses stand wall to wall along the sidewalk, and whose outlines are drawn from photos (Latin America).
@@ -42,6 +42,7 @@ void Gen::fetch_houses() {
                         for (int y = -2; y <= 2; ++y) seen.insert({c.first + x, c.second + y});
                 }
             }
+    fetch_shops(boxes);
     const fs::path cache = opt.cache_dir.empty() ? opt.omsi_root / ".feditor" / "osm" : opt.cache_dir;
     double centre_la = 0, centre_lo = 0;
     fr.to_latlon({0, 0}, centre_la, centre_lo);
@@ -63,7 +64,7 @@ void Gen::fetch_houses() {
             std::vector<Footprint> atlas; // (at the same time, from another server)
             std::string why_atlas;
             auto far_away = std::async(std::launch::async, [&] { return load_atlas(boxes, cache, quit, atlas, why_atlas); });
-            a.ok = load_footprints(boxes, cache, quit, more, a.why) || !a.prints.empty();
+            a.ok = load_footprints(boxes, cache, quit, more, a.why, &a.parts) || !a.prints.empty();
             const bool world = far_away.get();
             // (of the world's, those where nobody has measured one)
             const auto square = [](double la, double lo) { return std::pair{static_cast<int>(std::floor(la * 2000)), static_cast<int>(std::floor(lo * 2000))}; };
@@ -394,9 +395,17 @@ struct LineUp {
         return o;
     }
 
+    // Each wall that stands on a sidewalk or in a street drawn in by itself, straight back as far as it takes (6 m at the
+    // most): what is beside a street that bends keeps the rest of its shape. Nothing to draw in: as it was.
+    [[nodiscard]] Outline drawn_back(Outline r) const {
+        if (r.size() < 3) return r;
+        if (area(r) < 0) std::reverse(r.begin(), r.end());
+        return pull_walls(r, [&](V2d p) { return paved(p); });
+    }
+
     // An outline as it can stand there: cut back from the streets it reaches into, as the front of a house is. Empty: it
     // stands in one.
-    [[nodiscard]] Outline fit(Outline r) const {
+    [[nodiscard]] Outline fit(Outline r, double keep = 0.55) const {
         const double whole = std::fabs(area(r));
         for (int n = 0; n < 4; ++n) { // (the street it reaches furthest into first)
             const V2d c = middle_of(r);
@@ -429,7 +438,7 @@ struct LineUp {
                 for (const V2d p : in) line = (std::max)(line, dot(away, p) + 0.3);
             }
             r = clean(past(r, away, line), 0.05, 2);
-            if (r.empty() || std::fabs(area(r)) < (std::max)(whole * 0.55, 6.0)) return {};
+            if (r.empty() || std::fabs(area(r)) < (std::max)(whole * keep, 6.0)) return {};
         }
         if (!simple(r)) return {};
         const auto s = samples(r, 160);
@@ -701,6 +710,8 @@ void Gen::real_houses() {
         return o;
     };
     std::vector<Print> v(a.prints.size());
+    std::unordered_set<std::uint64_t> pieced; // (what its parts are mapped of stands where it is, as they do)
+    for (const auto& f : a.parts) pieced.insert(f.parent);
     parallel(static_cast<int>(v.size()), workers(), job, [&](int k) {
         const Footprint& f = a.prints[static_cast<std::size_t>(k)];
         Print& q = v[static_cast<std::size_t>(k)];
@@ -737,7 +748,8 @@ void Gen::real_houses() {
     for (std::size_t k = 0; k < v.size(); ++k) {
         const Footprint& f = a.prints[k];
         Told t{f.height, v[k].estimate, f.floors, false, 0};
-        t.exact = f.surveyed;
+        t.exact = f.surveyed || pieced.count(f.key);
+        if (v[k].on >= 0 && pieced.count(f.key)) told[static_cast<std::size_t>(v[k].on)].exact = true;
         if (f.skin && opt.real_skins && !v[k].p.empty()) t.skins.push_back(f.skin), t.skinned = LineUp::area(v[k].p);
         if (v[k].on >= 0) {
             Told& on = told[static_cast<std::size_t>(v[k].on)];
@@ -752,6 +764,7 @@ void Gen::real_houses() {
         b.p = std::move(v[k].p);
         b.kind = 0;
         print_tags.push_back({{"building", f.kind.empty() ? "yes" : f.kind}, {"overture", f.group.empty() ? "yes" : f.group}});
+        print_tags.back().insert(print_tags.back().end(), f.roof_tags.begin(), f.roof_tags.end());
         b.tags = &print_tags.back();
         b.id = -(std::int64_t{1} << 62) + static_cast<std::int64_t>(f.key >> 4); // (nothing of the map has that)
         areas.push_back(std::move(b));
@@ -877,6 +890,7 @@ void Gen::real_houses() {
             for (int y = c0.second; y <= c1.second; ++y)
                 if (auto& at = area_grid[{x, y}]; std::find(at.begin(), at.end(), static_cast<int>(i)) == at.end()) at.push_back(static_cast<int>(i));
     }
+    join_parts(a.parts);
     char line[400];
     std::snprintf(line, sizeof(line), "routegen: outlines: %d houses more than OpenStreetMap has (Overture: %d there), %d brought up to their street, left out: %d in a street, %d on another; heights: %d measured, %d estimated by Google, %d not known%s; %.1f s",
                   more, static_cast<int>(a.prints.size()), brought, in_street, on_other, measured, guessed, unknown, a.why_low.empty() ? "" : (" (" + a.why_low + ")").c_str(),

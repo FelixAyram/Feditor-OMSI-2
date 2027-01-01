@@ -162,8 +162,8 @@
             const auto map = etg_map(tf.grid_x, tf.grid_y);
             const auto n = map.filename().string();
             f[n] = etg_file(map, false);
-            f[n + ".terrain"] = etg_file(map.string() + ".terrain", false);
-            if (const auto h = etg_file(map.string() + ".water", false)) f[n + ".water"] = h;
+            f[n + ".terrain"] = etg_file(std::filesystem::path(map).concat(".terrain"), false);
+            if (const auto h = etg_file(std::filesystem::path(map).concat(".water"), false)) f[n + ".water"] = h;
             for (int l = 1; l <= etg_layers(); ++l)
                 if (const auto h = etg_file(editor::ground_layer_mask_path(map, l), true)) f[n + "." + std::to_string(l) + ".dds"] = h;
         }

@@ -88,6 +88,8 @@ void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
     d.lite_making.reset(); // (its thread finishes for nobody)
     d.lite_simple.reset();
     d.lite_simple_making.reset();
+    d.bus_twins.reset();
+    d.bus_twins_making.reset();
     d.root_signature.Reset();
     d.axis_root_signature.Reset();
 }
@@ -177,6 +179,65 @@ void make_lite_psos(ID3D12Device* device, ID3D12RootSignature* root, std::string
             out->done.store(true, std::memory_order_release);
         }).detach();
     } catch (...) { // (no thread to be had: the full shaders for all)
+    }
+}
+
+// What the driven bus touches (Impl::BusTwins): the whole shaders with bus_brush_hlsl.inc put in
+const char* const kBusBrushHlsl =
+#include "gfx/dx12/o3d/bus_brush_hlsl.inc"
+    ;
+std::string bus_source(std::string s, const char* before, const char* at, const char* with) {
+    const std::size_t p = s.find(before), q = p == std::string::npos ? p : s.find(at, p);
+    if (q == std::string::npos) return {};
+    s.insert(q + std::strlen(at), with);
+    s.insert(p, kBusBrushHlsl);
+    return s;
+}
+std::string bus_ps(const std::string& src, const bool simple) {
+    const std::string s = bus_source(src, "float4 ps_main(VSOut pin)", "albedo.a < 0.98);\n", "    gone = gone || InBus(pin.worldPos);\n");
+    const std::string t = !s.empty() ? s : bus_source(src, "float4 ps_main(VSOut pin)", "gOpacity > 0.995) gone = true;\n", "    gone = gone || InBus(pin.worldPos);\n");
+    return t.empty() || !simple ? t : "#define SIMPLE_PS 1\n#define SIMPLE_ENV 1\n" + t;
+}
+std::string bus_vs(const std::string& src) {
+    return bus_source(src, "VSOut vs_core(", "    o.worldPos = mul(float4(lp, 1.0f), inst.world).xyz;\n",
+                      "    const float3 bent = BusBend(o.worldPos, inst.world[3].xyz);\n"
+                      "    o.pos = mul(float4(lp_draw + WorldToLocalDir(bent - o.worldPos, inst.world), 1.0f), inst.wvp);\n"
+                      "    o.worldPos = bent;\n");
+}
+void make_bus_twins(ID3D12Device* device, ID3D12RootSignature* root, std::string scene_src, std::string opaque_src, std::string alpha_src,
+                    std::vector<LiteBase> bases, const bool simple, const std::shared_ptr<HelloO3dRenderer::Impl::BusTwins>& out) {
+    try {
+        std::thread([dev = ComPtr<ID3D12Device>(device), rs = ComPtr<ID3D12RootSignature>(root), scene_src = std::move(scene_src),
+                     opaque_src = std::move(opaque_src), alpha_src = std::move(alpha_src), bases = std::move(bases), simple, out]() mutable {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            try {
+                const std::string src[3] = {bus_ps(opaque_src, simple), bus_ps(alpha_src, simple), bus_vs(scene_src)};
+                for (const auto& s : src)
+                    if (s.empty()) throw std::runtime_error("the place for them is not in the source");
+                const auto solid = compile_shader(src[0].c_str(), "ps_main", "ps_5_1"), see = compile_shader(src[1].c_str(), "ps_main", "ps_5_1"),
+                           bend = compile_shader(src[2].c_str(), "vs_main", "vs_5_1");
+                for (auto& b : bases) {
+                    HelloO3dRenderer::Impl::BusTwins::Row row;
+                    row.base = b.made;
+                    const auto& ps = b.alpha ? see : solid;
+                    b.desc.pRootSignature = rs.Get();
+                    b.desc.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
+                    b.desc.VS = {b.vs->GetBufferPointer(), b.vs->GetBufferSize()};
+                    if (FAILED(dev->CreateGraphicsPipelineState(&b.desc, IID_PPV_ARGS(row.cut.GetAddressOf())))) continue;
+                    if (b.kinds != 0) { // (0: a text over its board, no plant)
+                        b.desc.VS = {bend->GetBufferPointer(), bend->GetBufferSize()};
+                        (void)dev->CreateGraphicsPipelineState(&b.desc, IID_PPV_ARGS(row.bend.GetAddressOf()));
+                    }
+                    out->rows.push_back(std::move(row));
+                }
+            } catch (const std::exception& ex) { // (things go through the bus, as before)
+                out->rows.clear();
+                omsi::log::warn(std::string("BUS_BRUSH: ") + ex.what());
+            }
+            omsi::log::info("BUS_BRUSH ready pipelines=" + std::to_string(out->rows.size()));
+            out->done.store(true, std::memory_order_release);
+        }).detach();
+    } catch (...) {
     }
 }
 } // namespace
@@ -387,6 +448,7 @@ bool HelloO3dRenderer::create_pipeline() {
     throw_hr(d.device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(d.pipeline_state.GetAddressOf())), "CreatePSO");
     // (the lite twins, see LitePsos: noted as each pipeline is made, all of them built at the end)
     std::vector<LiteBase> lite;
+    LiteBase text_base; // (for the bus's twins only)
     constexpr unsigned kPlainKind = 1u << Lite::Plain, kSolidKind = 1u << Lite::Solid, kTreeKind = 1u << Lite::Tree, kCrownKind = 1u << Lite::Crown;
     // (glowing materials, glass and paint; the ones without live reflections only where there are none)
     const bool sky_kinds = !d.gfx.live_reflections;
@@ -522,6 +584,10 @@ bool HelloO3dRenderer::create_pipeline() {
             gt.VS = {vs_text->GetBufferPointer(), vs_text->GetBufferSize()};
             throw_hr(d.device->CreateGraphicsPipelineState(&gt, IID_PPV_ARGS(d.pipeline_state_text_cull.GetAddressOf())),
                      "CreateTextPSO");
+            text_base.made = d.pipeline_state_text_cull;
+            text_base.desc = gt;
+            text_base.vs = vs_text;
+            text_base.alpha = true;
         }
         g.VS = {vs_spline->GetBufferPointer(), vs_spline->GetBufferSize()};
         throw_hr(d.device->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(d.pipeline_state_ghost_spline.GetAddressOf())),
@@ -758,6 +824,17 @@ bool HelloO3dRenderer::create_pipeline() {
         wf_pso.RasterizerState.DepthBiasClamp = 0.f;
         throw_hr(d.device->CreateGraphicsPipelineState(&wf_pso, IID_PPV_ARGS(d.pipeline_state_wireframe.GetAddressOf())),
                  "CreateWireframePSO");
+    }
+    static const bool s_brush = std::getenv("FEDITOR_NO_BUS_BRUSH") == nullptr;
+    if (s_brush && !gl_) {
+        std::vector<LiteBase> by_bus;
+        for (const auto& b : lite)
+            if (b.vs == vs) by_bus.push_back(b); // (the ground's layers have their own vertex shaders: they are not cut)
+        by_bus.push_back(text_base);
+        const char* const e = std::getenv("FEDITOR_SIMPLE_SHADERS");
+        d.bus_twins_making = std::make_shared<Impl::BusTwins>();
+        make_bus_twins(d.device.Get(), d.root_signature.Get(), scene_src, ps_src, ps_alpha_src, std::move(by_bus),
+                       e && *e ? *e != '0' : d.gfx.simple_shading, d.bus_twins_making);
     }
     static const bool s_lite = [] { // (OMSI_LITE_SHADERS=0: the full pixel shaders for every draw)
         const char* e = std::getenv("OMSI_LITE_SHADERS");

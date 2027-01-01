@@ -444,6 +444,8 @@ bool launch_installer() {
             L" { Start-Sleep -Milliseconds 200; [System.Windows.Forms.Application]::DoEvents() }\r\n"
             L"$l.Text='" + widen(omsi::ui::i18n::tr_lit("Instalando la version nueva...")) + L"'\r\n"
             L"$root=[System.IO.Path]::GetFullPath($dir).TrimEnd('\\') + '\\'\r\n"
+            // (what an update before this one had to set aside)
+            L"Get-ChildItem -LiteralPath $dir -Filter '*.feditor_viejo' -Force -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue\r\n"
             L"$z=[System.IO.Compression.ZipFile]::OpenRead($zip)\r\n"
             L"try { $n=$z.Entries.Count; $i=0\r\n"
             L" foreach ($e in $z.Entries) { $i++\r\n"
@@ -454,7 +456,10 @@ bool launch_installer() {
             // (the editor hides its DLLs / docs: an overwrite of a hidden file is refused)
             L"  if ([System.IO.File]::Exists($t)) { [System.IO.File]::SetAttributes($t, 'Normal') }\r\n"
             L"  for ($r=0; $r -lt 20; $r++) { try { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $t, $true); break }"
-            L" catch { if ($r -eq 19) { throw }; Start-Sleep -Milliseconds 250 } }\r\n"
+            // (in use: an AI's program may have a Feditor of its own running, "--mcp"; what runs cannot be written over, but
+            //  it can change its name)
+            L" catch { if ($r -eq 19) { throw }; if ($r -eq 4) { try { [System.IO.File]::Move($t, $t + '.' + $PID + '.feditor_viejo') } catch { } };"
+            L" Start-Sleep -Milliseconds 250 } }\r\n"
             L"  if (($i % 8) -eq 0 -or $i -eq $n) { $bi.Width=[int](410*$i/$n); $l.Text=('" +
             widen(omsi::ui::i18n::tr_lit("Instalando la version nueva...")) +
             L" {0}/{1}' -f $i,$n); [System.Windows.Forms.Application]::DoEvents() } }\r\n"

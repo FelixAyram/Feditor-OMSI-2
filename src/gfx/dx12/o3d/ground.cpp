@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 
@@ -225,7 +226,7 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
             } else {
                 throw_hr(d.upload_command_list->Close(), "terrain tex close empty");
                 omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-                omsi::log::warn("terrain texture load failed: " + texture_path.string());
+                omsi::log::warn("terrain texture load failed: " + omsi::path_utf8(texture_path));
             }
             }
         } catch (const std::exception& ex) {
@@ -234,23 +235,23 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
             } catch (...) {
             }
             omsi::log::warn(std::string("terrain texture exception: ") + ex.what() + " path=" +
-                            texture_path.string());
+                            omsi::path_utf8(texture_path));
         } catch (...) {
             try {
                 d.upload_command_list->Close();
             } catch (...) {
             }
-            omsi::log::warn("terrain texture exception path=" + texture_path.string());
+            omsi::log::warn("terrain texture exception path=" + omsi::path_utf8(texture_path));
         }
     } else if (!texture_path.empty()) {
-        omsi::log::warn("terrain texture skipped (no SRV slots): " + texture_path.string());
+        omsi::log::warn("terrain texture skipped (no SRV slots): " + omsi::path_utf8(texture_path));
     }
 
     chunk.opaque_batches.push_back(batch);
     d.has_ground_plane = true;
     omsi::log::info("terrain gpu verts=" + std::to_string(vertex_count) + " indices=" + std::to_string(index_count) +
                     " textured=" + std::to_string(batch.has_texture ? 1 : 0) +
-                    " path=" + texture_path.string());
+                    " path=" + omsi::path_utf8(texture_path));
     return true;
 }
 

@@ -48,7 +48,7 @@ void parse_numbered_file_list(const cfg::CfgDocument& doc, const char* section_k
             continue;
         }
         for (int i = 1; i <= count && static_cast<std::size_t>(i) < block.size(); ++i) {
-            if (!block[static_cast<std::size_t>(i)].empty()) out_paths.emplace_back(block[static_cast<std::size_t>(i)]);
+            if (!block[static_cast<std::size_t>(i)].empty()) out_paths.emplace_back(omsi::text_path(block[static_cast<std::size_t>(i)]));
         }
     }
 }
@@ -56,7 +56,7 @@ void parse_numbered_file_list(const cfg::CfgDocument& doc, const char* section_k
 void parse_single_line_path(const cfg::CfgDocument& doc, const char* section_key, std::filesystem::path& out) {
     const auto it = doc.find(section_key);
     if (it == doc.end() || it->second.empty() || it->second[0].empty()) return;
-    out = it->second[0][0];
+    out = omsi::text_path(it->second[0][0]);
 }
 
 } // namespace
@@ -73,7 +73,7 @@ std::vector<std::filesystem::path> train_cars(const std::filesystem::path& path)
         l.resize((std::min)(l.size(), l.find('\t')));
         while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
         if (l.size() < 5) continue; // (0 or 1: turned round)
-        if (const auto e = l.substr(l.size() - 4); _stricmp(e.c_str(), ".bus") == 0 || _stricmp(e.c_str(), ".ovh") == 0) v.push_back(root / l);
+        if (const auto e = l.substr(l.size() - 4); _stricmp(e.c_str(), ".bus") == 0 || _stricmp(e.c_str(), ".ovh") == 0) v.push_back(root / omsi::text_path(l));
     }
     return v;
 }

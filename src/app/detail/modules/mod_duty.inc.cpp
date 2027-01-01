@@ -13,7 +13,8 @@
         bool chosen = false;         // ... y si hay una (vacía: fuera de servicio)
         std::string day, from, to;   // su día (.ttl) y su recorrido
         std::vector<std::string> days;                          // los días de la línea elegida
-        std::vector<std::pair<std::string, std::string>> ways;  // sus recorridos ese día: primera parada y destino
+        std::vector<omsi::duty::Way> ways;                      // sus recorridos ese día, por sentido: el más usado primero
+        int unfolded = -1;                                      // de qué sentido se ven los ramales y variantes (celular)
         std::vector<int> times;                                 // los viajes de ese recorrido, por hora
         char q_line[64] = {};        // buscador de líneas
         char q_trip[64] = {};        // buscador de recorridos y destinos (paso 2)
@@ -347,11 +348,20 @@
     auto duty_pick_day = [&]() { // the routes of the line that day; the one chosen stays if it still runs
         duty_ui.ways.clear();
         for (const auto& c : duty_ui.list)
-            if (c.number == duty_ui.line && c.line == duty_ui.day) duty_ui.ways.emplace_back(c.from, c.terminus);
-        std::sort(duty_ui.ways.begin(), duty_ui.ways.end(), [&](const auto& a, const auto& b) { return a.second != b.second ? duty_less(a.second, b.second) : duty_less(a.first, b.first); });
-        duty_ui.ways.erase(std::unique(duty_ui.ways.begin(), duty_ui.ways.end()), duty_ui.ways.end());
-        if (!duty_ui.ways.empty() && std::find(duty_ui.ways.begin(), duty_ui.ways.end(), std::pair(duty_ui.from, duty_ui.to)) == duty_ui.ways.end())
-            duty_ui.from = duty_ui.ways.front().first, duty_ui.to = duty_ui.ways.front().second;
+            if (c.number == duty_ui.line && c.line == duty_ui.day) {
+                auto it = std::find_if(duty_ui.ways.begin(), duty_ui.ways.end(), [&](const auto& w) { return w.from == c.from && w.to == c.terminus; });
+                if (it == duty_ui.ways.end()) {
+                    it = duty_ui.ways.insert(it, omsi::duty::Way{});
+                    it->from = c.from, it->to = c.terminus;
+                }
+                ++it->trips;
+                if (c.stop_count > static_cast<int>(it->stops.size())) it->stops = omsi::duty::stop_names(c.trip_index);
+            }
+        duty_ui.unfolded = -1;
+        std::sort(duty_ui.ways.begin(), duty_ui.ways.end(), [&](const auto& a, const auto& b) { return a.to != b.to ? duty_less(a.to, b.to) : duty_less(a.from, b.from); });
+        omsi::duty::sort_ways(duty_ui.ways);
+        if (!duty_ui.ways.empty() && std::none_of(duty_ui.ways.begin(), duty_ui.ways.end(), [&](const auto& w) { return w.from == duty_ui.from && w.to == duty_ui.to; }))
+            duty_ui.from = duty_ui.ways.front().from, duty_ui.to = duty_ui.ways.front().to;
         duty_pick_time();
     };
     auto duty_pick_line = [&]() {
@@ -375,11 +385,18 @@
 
     auto duty_draw = [&]() {
         if (!omsi::duty::panel_open()) return;
+        static std::string fitted; // (the height fits again when a line is picked: its button to start was left out below)
+        static float fitted_w = 0.f;
+        if (const std::string now = duty_ui.chosen ? duty_ui.line : std::string(); now != fitted) {
+            if (!now.empty() && fitted_w > 1.f) ImGui::SetNextWindowSize(ImVec2(fitted_w, 0.f));
+            fitted = now;
+        }
         if (!ImGui::Begin((std::string(omsi::ui::i18n::tr_lit("Elegir línea")) + "###duty_panel").c_str(), &omsi::duty::panel_open(),
                           ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
+        fitted_w = ImGui::GetWindowWidth();
         if (duty_ui.list.empty() && omsi::tt::global_tt_man().ensure_loaded(cfg.global.root)) duty_refresh(); // (la primera vez que se abre)
         if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar lista"))) duty_refresh();
         ImGui::SameLine();
@@ -399,7 +416,7 @@
             return low(hay).find(low(needle)) != std::string::npos;
         };
         const auto line_text = [](const std::string& s) { return s.empty() ? omsi::ui::i18n::tr_lit("Fuera de servicio") : s.c_str(); };
-        const auto way_text = [](const std::pair<std::string, std::string>& w) { return w.first.empty() ? w.second : w.first + " → " + w.second; };
+        const auto way_text = [](const std::string& from, const std::string& to) { return from.empty() ? to : from + " → " + to; };
         const auto time_text = [](const omsi::duty::Choice& c) {
             char hm[8] = "--:--";
             const int sec = static_cast<int>(c.departure_s);
@@ -439,11 +456,47 @@
                 ImGui::SetNextItemWidth(260.f);
                 ImGui::InputTextWithHint("##duty_qtrip", omsi::ui::i18n::tr_lit("buscar recorrido o destino"), duty_ui.q_trip, sizeof duty_ui.q_trip);
             }
-            const std::pair<std::string, std::string> way(duty_ui.from, duty_ui.to);
-            step(omsi::ui::i18n::tr_lit("Recorrido"), way_text(way), static_cast<int>(duty_ui.ways.size()),
-                 [&](int i) { const std::string s = way_text(duty_ui.ways[at(i)]); return contains_ci(s, duty_ui.q_trip) ? s : std::string(); },
-                 [&](int i) { return duty_ui.ways[at(i)] == way; },
-                 [&](std::size_t i) { duty_ui.from = duty_ui.ways[i].first, duty_ui.to = duty_ui.ways[i].second, duty_pick_time(); });
+            // by direction: the route most trips run, its branches and variants folded under it
+            ImGui::SetNextItemWidth(420.f);
+            if (ImGui::BeginCombo(omsi::ui::i18n::tr_lit("Recorrido"), omsi::text::on_screen(way_text(duty_ui.from, duty_ui.to)).c_str(), ImGuiComboFlags_HeightLarge)) {
+                int taken = -1;
+                const auto& ways = duty_ui.ways;
+                const auto entry = [&](std::size_t i) {
+                    const auto& w = ways[i];
+                    char n[48];
+                    std::snprintf(n, sizeof n, omsi::ui::i18n::tr_lit("%d viajes"), w.trips);
+                    const bool on = w.from == duty_ui.from && w.to == duty_ui.to;
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable((omsi::text::on_screen(way_text(w.from, w.to)) + "  ·  " + n).c_str(), on)) taken = static_cast<int>(i);
+                    if (on && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY(0.5f);
+                    ImGui::PopID();
+                };
+                for (std::size_t a = 0, b = 0; a < ways.size(); a = b) {
+                    b = a + 1;
+                    while (b < ways.size() && ways[b].group == ways[a].group) ++b;
+                    if (duty_ui.q_trip[0]) { // (searched: all that match)
+                        for (std::size_t i = a; i < b; ++i)
+                            if (contains_ci(way_text(ways[i].from, ways[i].to), duty_ui.q_trip)) entry(i);
+                        continue;
+                    }
+                    ImGui::PushID(ways[a].group);
+                    ImGui::SeparatorText(("→ " + omsi::text::on_screen(ways[a].to)).c_str());
+                    ImGui::PopID();
+                    entry(a);
+                    if (b - a < 2) continue;
+                    bool inside = false;
+                    for (std::size_t i = a + 1; i < b; ++i) inside = inside || (ways[i].from == duty_ui.from && ways[i].to == duty_ui.to);
+                    char n[96];
+                    std::snprintf(n, sizeof n, omsi::ui::i18n::tr_lit("Ramales y variantes: %d"), static_cast<int>(b - a - 1));
+                    if (ImGui::IsWindowAppearing()) ImGui::SetNextItemOpen(inside);
+                    if (ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::intptr_t>(ways[a].group + 1)), ImGuiTreeNodeFlags_SpanAvailWidth, "%s", n)) {
+                        for (std::size_t i = a + 1; i < b; ++i) entry(i);
+                        ImGui::TreePop();
+                    }
+                }
+                ImGui::EndCombo();
+                if (taken >= 0) duty_ui.from = ways[at(taken)].from, duty_ui.to = ways[at(taken)].to, duty_pick_time();
+            }
             step(omsi::ui::i18n::tr_lit("Hora de salida"), duty_ui.pick >= 0 && duty_ui.pick < static_cast<int>(duty_ui.list.size()) ? time_text(duty_ui.list[at(duty_ui.pick)]) : std::string(none),
                  static_cast<int>(duty_ui.times.size()), [&](int i) { return time_text(duty_ui.list[at(duty_ui.times[at(i)])]); },
                  [&](int i) { return duty_ui.times[at(i)] == duty_ui.pick; }, [&](std::size_t i) { duty_ui.pick = duty_ui.times[i]; });

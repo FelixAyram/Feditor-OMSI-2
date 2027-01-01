@@ -61,7 +61,8 @@ inline constexpr std::uint32_t kSwTexCount = 10;
 inline constexpr std::uint32_t kSwTexDay = 0, kSwTexDusk = 1, kSwTexNight = 2;
 inline constexpr std::uint32_t kSwTexCloudFirst = 3; // cloud_type 1..4 -> 3..6
 inline constexpr std::uint32_t kSwTexWaterBase = 7, kSwTexWaterBump = 8, kSwTexWaterEnv = 9;
-inline constexpr std::uint32_t kSwPrecipMax = 3000;  // particles (quads) per frame
+inline constexpr std::uint32_t kSwPrecipMax = 60000; // raindrops in a downpour (each a faint streak, see kPrecipBody)
+inline constexpr std::uint32_t kSwSnowMax = 24000;    // flakes in a heavy snowfall
 
 inline constexpr char kSwCbHlsl[] = R"(
 cbuffer SwCB : register(b0) {

@@ -68,6 +68,8 @@ bool ObjectList::empty() const {
     return std::all_of(of.begin(), of.end(), [](const auto& v) { return v.empty(); });
 }
 
+int object_kind(const std::string& path, bool tree) { return kind_of(path, tree); }
+
 int usual_face(ObjectKind k) {
     switch (k) {
     case ObjectKind::house: return 0;

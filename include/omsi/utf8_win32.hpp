@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -42,6 +43,13 @@ namespace omsi {
     return true;
 }
 
+// The page of the game's 8-bit texts here: Windows' own, and the western one where Windows is set to UTF-8 ("use Unicode
+// UTF-8 for worldwide language support"): those texts are not UTF-8, every letter of theirs came out as a question mark.
+[[nodiscard]] inline UINT text_page() {
+    const UINT p = GetACP();
+    return p == CP_UTF8 ? 1252u : p;
+}
+
 // UTF-8 (source / logs / map cfg) → UTF-16 for Win32 controls. Falls back to system ACP.
 [[nodiscard]] inline std::wstring utf8_to_wide(const std::string& s) {
     if (s.empty()) return {};
@@ -53,7 +61,8 @@ namespace omsi {
         return out;
     };
     if (auto w = convert(CP_UTF8, MB_ERR_INVALID_CHARS, s); !w.empty()) return w;
-    if (auto w = convert(CP_ACP, 0, s); !w.empty()) return w;
+    if (auto w = convert(text_page(), MB_ERR_INVALID_CHARS, s); !w.empty()) return w;
+    if (auto w = convert(1252, 0, s); !w.empty()) return w; // (western letters in a Chinese Windows)
     return std::wstring(s.begin(), s.end());
 }
 
@@ -105,12 +114,21 @@ namespace omsi {
 // Windows-1252 / ACP bytes (typical OMSI ANSI cfg) → UTF-8 for /utf-8 builds and std::filesystem.
 [[nodiscard]] inline std::string acp_to_utf8(const std::string& acp) {
     if (acp.empty()) return {};
-    const int wlen =
-        MultiByteToWideChar(CP_ACP, 0, acp.c_str(), static_cast<int>(acp.size()), nullptr, 0);
-    if (wlen <= 0) return acp;
-    std::wstring w(static_cast<std::size_t>(wlen), L'\0');
-    MultiByteToWideChar(CP_ACP, 0, acp.c_str(), static_cast<int>(acp.size()), w.data(), wlen);
-    return wide_to_utf8(w);
+    const auto read = [](const char* p, std::size_t size, UINT page, DWORD flags) {
+        const int n = MultiByteToWideChar(page, flags, p, static_cast<int>(size), nullptr, 0);
+        std::wstring w(static_cast<std::size_t>((std::max)(0, n)), L'\0');
+        if (n > 0) MultiByteToWideChar(page, flags, p, static_cast<int>(size), w.data(), n);
+        return w;
+    };
+    std::wstring w = read(acp.data(), acp.size(), text_page(), MB_ERR_INVALID_CHARS);
+    if (w.empty()) // something in it is no text of this page: line by line, those in the western one
+        for (std::size_t i = 0; i < acp.size();) {
+            const std::size_t end = (std::min)(acp.find('\n', i), acp.size() - 1) + 1;
+            const std::wstring own = read(acp.data() + i, end - i, text_page(), MB_ERR_INVALID_CHARS);
+            w += own.empty() ? read(acp.data() + i, end - i, 1252, 0) : own;
+            i = end;
+        }
+    return w.empty() ? acp : wide_to_utf8(w);
 }
 
 // OMSI UTF-16 maps sometimes store UTF-8 bytes as separate U+00XX codepoints (e.g. C3+B1 instead of U+00F1).

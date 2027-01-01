@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "editor/terrain_restamp.hpp"
 
 #include "editor/editor_ground.hpp"
@@ -28,7 +29,15 @@ struct ScoHoleMeta {
     f4f23ma::f32 half = 14.f;
     // [absheight] + [terrainhole] with the OMSI editor outline cache (see load_hole_outline).
     std::shared_ptr<const HoleOutline> outline;
+    bool pit = false; // [feditor_pit]: one looks down into it
 };
+
+bool says_pit(const std::filesystem::path& sco_path) {
+    std::ifstream in(sco_path, std::ios::binary);
+    for (std::string l; std::getline(in, l);)
+        if (l.rfind("[feditor_pit]", 0) == 0) return true;
+    return false;
+}
 
 // The OMSI editor caches the outline of a [terrainhole] mesh next to it as "<mesh>.hole":
 //   [date] <stamp>, then per ring: [hole] <count> followed by count * (x, y, z) lines,
@@ -88,7 +97,7 @@ std::shared_ptr<const HoleOutline> find_terrain_hole_outline(const sco::SceneryO
     if (sco.terrain_hole_mesh.empty() || !sco::skip_terrain_add(sco)) return nullptr;
     const auto dir = sco_path.parent_path();
     // Same lookup order as [mesh] in sco_loader: next to the .sco, then model/.
-    for (auto hole : {dir / sco.terrain_hole_mesh, dir / "model" / sco.terrain_hole_mesh}) {
+    for (auto hole : {dir / omsi::text_path(sco.terrain_hole_mesh), dir / "model" / omsi::text_path(sco.terrain_hole_mesh)}) {
         hole += ".hole";
         std::error_code ec;
         if (!std::filesystem::exists(hole, ec)) continue;
@@ -105,14 +114,14 @@ std::unordered_map<std::string, ScoHoleMeta>& sco_meta_cache() {
 
 ScoHoleMeta sco_hole_meta(const std::filesystem::path& sco_path) {
     if (sco_path.empty()) return {false, 14.f};
-    const std::string key = sco_path.lexically_normal().string();
+    const std::string key = omsi::path_utf8(sco_path.lexically_normal());
     {
         std::lock_guard<std::mutex> lk(g_sco_meta_mu);
         const auto& cache = sco_meta_cache();
         if (const auto it = cache.find(key); it != cache.end()) return it->second;
     }
     // Probe outside the lock: filesystem calls can be slow on HDD / network shares.
-    const auto a = std::filesystem::path(sco_path.string() + ".hole");
+    const auto a = std::filesystem::path(sco_path).concat(".hole");
     const auto b = sco_path.parent_path() / (sco_path.stem().wstring() + L".hole");
     std::error_code ec1, ec2;
     const bool has_hole = std::filesystem::exists(a, ec1) || std::filesystem::exists(b, ec2);
@@ -121,6 +130,7 @@ ScoHoleMeta sco_hole_meta(const std::filesystem::path& sco_path) {
         if (has_hole && sco->has_boundingbox)
             meta.half = (std::max)(0.5f, 0.5f * (std::max)(sco->bbox_w, sco->bbox_l));
         meta.outline = find_terrain_hole_outline(*sco, sco_path);
+        meta.pit = meta.outline && says_pit(sco_path);
     }
     std::lock_guard<std::mutex> lk(g_sco_meta_mu);
     sco_meta_cache().emplace(key, meta);
@@ -156,6 +166,7 @@ void TerrainRestampContext::prepare_impl() const {
         p.rot_z = o.rot_z;
         p.has_hole = meta.has_hole;
         p.half = meta.half;
+        p.pit = meta.pit;
         p.overlap_radius = meta.has_hole ? (std::max)(14.f, meta.half * 1.5f) : 14.f;
         if (meta.outline) {
             // Object space -> world with the same yaw as sco_object_base_matrix (RotationZ(-yaw), row
@@ -299,6 +310,7 @@ TerrainRestampResult TerrainRestampContext::stamp_tile(const std::vector<float>&
         }
         for (const auto& ring : o.outline) {
             TerrainHoleRing hr;
+            hr.open = o.pit;
             hr.x.reserve(ring.size());
             hr.y.reserve(ring.size());
             hr.z.reserve(ring.size());

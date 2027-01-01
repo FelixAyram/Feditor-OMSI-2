@@ -254,7 +254,7 @@
     // the bus's own .bus path (the u8 text bus_file holds)
     auto bus_ed_path = [&](const std::string& bus_file) -> std::filesystem::path {
         return omsi::is_valid_utf8(bus_file) ? std::filesystem::path(omsi::utf8_to_wide(bus_file))
-                                             : std::filesystem::path(bus_file);
+                                             : omsi::text_path(bus_file);
     };
 
     auto bus_ed_load_extra = [&]() {

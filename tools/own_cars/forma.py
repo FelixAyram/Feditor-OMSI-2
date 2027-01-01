@@ -5,7 +5,8 @@ import numpy as np
 V = lambda *a: np.array(a if len(a) > 1 else a[0], float)
 PINTURA, PIEZAS, VIDRIO, GENTE = range(4)
 LUCES = 4
-TEXTURA = ("coche_pintura.dds", "coche_piezas.dds", "coche_vidrio.dds", "coche_gente.dds", "coche_luces.dds")
+INTERIOR, RELOJES, SERV, BALIZA, CAJA = 5, 6, 7, 8, 9                                                                       # (los dos primeros, solo en el auto del jugador; los otros, de servicio: rotulos y equipo, balizas, pintura de camion)
+TEXTURA = ("coche_pintura.dds", "coche_piezas.dds", "coche_vidrio.dds", "coche_gente.dds", "coche_luces.dds", "coche_interior.dds", "coche_relojes.dds", "serv_piezas.dds", "serv_baliza.dds", "serv_camion.dds")
 # las losas de coche_piezas.dds (4 x 4): por material del original; de la 8 en adelante, las ruedas dibujadas, 4 x 4 por losa
 LOSA = dict(RB1c_Tire_1k=1, RO1a_Tire=2, UCB_BOTTOM_LT=3, UCB_BOTTOM_GT=4, UCB_Interior_Trim=4, UCB_BOTTOM=5, UCB_Interiors_1=6, UCB_Interiors_2=7)
 # la paleta: 8 x 8 celdas; las de dibujo (faros...) se usan enteras, las lisas en su centro
@@ -153,7 +154,7 @@ def o3d(ruta, malla, trasparente=False):
     with open(ruta, "wb") as f:
         f.write(struct.pack("<HBBI", 0x1984, 4, 0, 0xFFFFFFFF) + b"\x17" + struct.pack("<I", len(v)) + v.tobytes() + b"\x49" + struct.pack("<I", len(t)) + t.tobytes() + b"\x26" + struct.pack("<H", len(usados)))
         for m in usados:
-            b = {PINTURA: 0.35, PIEZAS: 0.12, VIDRIO: 0.5, GENTE: 0.04, LUCES: 0.4}[m]; n = TEXTURA[m].encode(); f.write(struct.pack("<11f", 1, 1, 1, 1, b, b, b, 0, 0, 0, 40.0 if m != GENTE else 8.0) + bytes([len(n)]) + n)
+            b = {PINTURA: 0.35, PIEZAS: 0.12, VIDRIO: 0.5, GENTE: 0.04, LUCES: 0.4, INTERIOR: 0.12, RELOJES: 0.3, SERV: 0.12, BALIZA: 0.4, CAJA: 0.3}[m]; n = TEXTURA[m].encode(); f.write(struct.pack("<11f", 1, 1, 1, 1, b, b, b, 0, 0, 0, 40.0 if m != GENTE else 8.0) + bytes([len(n)]) + n)
         f.write(b"\x79" + struct.pack("<16f", 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1))
     return len(v), len(t), [TEXTURA[m] for m in usados]
 

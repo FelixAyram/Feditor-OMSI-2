@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feditor OMSI 2: ingyenes OMSI 2 térképszerkesztő (nyílt forráskódú, DirectX 12)</title>
+<meta name="description" content="A Feditor egy ingyenes, nyílt forráskódú OMSI 2 térképszerkesztő. Szerkeszd a .map csempéket, .sli spline-okat és .sco objektumokat, és vezess egy buszt a térképen egyszerre, mesterséges intelligencia által vezérelt forgalommal. Windows, DirectX 12, Vulkan vagy OpenGL, 18 nyelven.">
+<meta name="keywords" content="OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor">
+<meta name="author" content="Felix Ayram">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="de" href="https://felixayram.github.io/Feditor-OMSI-2/de/">
+<link rel="alternate" hreflang="fr" href="https://felixayram.github.io/Feditor-OMSI-2/fr/">
+<link rel="alternate" hreflang="pt" href="https://felixayram.github.io/Feditor-OMSI-2/pt/">
+<link rel="alternate" hreflang="ru" href="https://felixayram.github.io/Feditor-OMSI-2/ru/">
+<link rel="alternate" hreflang="zh" href="https://felixayram.github.io/Feditor-OMSI-2/zh/">
+<link rel="alternate" hreflang="it" href="https://felixayram.github.io/Feditor-OMSI-2/it/">
+<link rel="alternate" hreflang="pl" href="https://felixayram.github.io/Feditor-OMSI-2/pl/">
+<link rel="alternate" hreflang="cs" href="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<link rel="alternate" hreflang="hu" href="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<link rel="alternate" hreflang="nl" href="https://felixayram.github.io/Feditor-OMSI-2/nl/">
+<link rel="alternate" hreflang="ro" href="https://felixayram.github.io/Feditor-OMSI-2/ro/">
+<link rel="alternate" hreflang="tr" href="https://felixayram.github.io/Feditor-OMSI-2/tr/">
+<link rel="alternate" hreflang="uk" href="https://felixayram.github.io/Feditor-OMSI-2/uk/">
+<link rel="alternate" hreflang="lb" href="https://felixayram.github.io/Feditor-OMSI-2/lb/">
+<link rel="alternate" hreflang="ja" href="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<link rel="alternate" hreflang="ko" href="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" type="application/atom+xml" title="Feditor" href="../feed.xml">
+<link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Feditor OMSI 2">
+<meta property="og:title" content="Feditor: ingyenes OMSI 2 térképszerkesztő">
+<meta property="og:description" content="Szerkeszd meg az OMSI 2 térképet, és vezess át rajta egy buszt egyszerre. Ingyenes és nyílt forráskódú.">
+<meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<meta property="og:locale" content="hu_HU">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:locale:alternate" content="it_IT">
+<meta property="og:locale:alternate" content="pl_PL">
+<meta property="og:locale:alternate" content="cs_CZ">
+<meta property="og:locale:alternate" content="nl_NL">
+<meta property="og:locale:alternate" content="ro_RO">
+<meta property="og:locale:alternate" content="tr_TR">
+<meta property="og:locale:alternate" content="uk_UA">
+<meta property="og:locale:alternate" content="lb_LU">
+<meta property="og:locale:alternate" content="ja_JP">
+<meta property="og:locale:alternate" content="ko_KR">
+<meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Feditor: ingyenes OMSI 2 térképszerkesztő">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Feditor: ingyenes OMSI 2 térképszerkesztő">
+<meta name="twitter:description" content="Szerkeszd meg az OMSI 2 térképet, és vezess át rajta egy buszt egyszerre. Ingyenes és nyílt forráskódú.">
+<meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta name="twitter:image:alt" content="Feditor: ingyenes OMSI 2 térképszerkesztő">
+<meta name="theme-color" content="#14100c">
+<link rel="icon" href="/Feditor-OMSI-2/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/Feditor-OMSI-2/assets/logo.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/Feditor-OMSI-2/icon-192.png">
+<link rel="apple-touch-icon" href="/Feditor-OMSI-2/apple-touch-icon.png">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body class="home">
+<header><div class="wrap"> <a class="brand" href="./">Feditor</a> <nav><a href="#features">Jellemzők</a><a href="#performance">Teljesítmény</a><a href="#requirements">Követelmények</a><a href="#guides">Útmutatók</a><a href="#download">Letöltés</a><a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a><a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a></nav>
+<details class="lang"><summary aria-label="Magyar">Magyar</summary><ul><li><a href="../" hreflang="es" lang="es">Español</a></li><li><a href="../en/" hreflang="en" lang="en">English</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="../pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="../ru/" hreflang="ru" lang="ru">Русский</a></li><li><a href="../zh/" hreflang="zh" lang="zh-CN">中文</a></li><li><a href="../it/" hreflang="it" lang="it">Italiano</a></li><li><a href="../pl/" hreflang="pl" lang="pl">Polski</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="./" hreflang="hu" lang="hu" aria-current="page">Magyar</a></li><li><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></li><li><a href="../ro/" hreflang="ro" lang="ro">Română</a></li><li><a href="../tr/" hreflang="tr" lang="tr">Türkçe</a></li><li><a href="../uk/" hreflang="uk" lang="uk">Українська</a></li><li><a href="../lb/" hreflang="lb" lang="lb">Lëtzebuergesch</a></li><li><a href="../ja/" hreflang="ja" lang="ja">日本語</a></li><li><a href="../ko/" hreflang="ko" lang="ko">한국어</a></li></ul></details>
+</div></header>
+
+<main class="wrap">
+<section class="hero">
+<h1><span>Szerkessz egy OMSI 2 térképet.</span> <span>Hajts át rajta egy busszal.</span> <span>Egy időben.</span></h1>
+<p class="lead">A Feditor egy ingyenes, nyílt forráskódú térképszerkesztő az OMSI 2-höz. Mozgasd át az utat, majd egy másodperccel később hajts át rajta, miközben a forgalom számítógéppel van vezérelve körülötted.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Letöltés Windowsra</a><a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">Forráskód</a></div>
+<p class="fact">Ingyenes, hirdetések és fiók nélkül. Windows 10 vagy 11 operációs rendszer és az OMSI 2 saját példánya szükséges hozzá.</p>
+<figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="A Feditor ablak: egy OMSI 2 város 3D nézetben a körülötte lévő szerkesztőpanelekkel" fetchpriority="high" decoding="async"></a></figure>
+</section>
+
+<section id="maps">
+<h2>Néhány kattintással térképpé alakíthatja a buszjáratot</h2>
+<p>Válaszd ki az országot, és keresd meg a buszjáratot szám, társaság vagy környék szerint. A Feditor a teljes útvonalat teljes képernyőn mutatja, kiválaszthatod az utcákat, sávokat, házakat és a buszt, és az egy OMSI 2 térképpé alakul, amelyet szerkeszthetsz és vezethetsz.</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="A teljes képernyős útvonal előnézete: a vonal mindkét iránya a térkép csempéin" loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="A vonalkeresés: egy kiválasztott ország és a megtalált vonalak, cégről cégre" loading="lazy" decoding="async"></a><figcaption><strong>1. Keresd meg a buszjáratot.</strong> Válaszd ki az országot, és írj be egy számot, egy céget vagy egy környéket. A járatokat a világ minden tájáról származó közlekedési vállalatok hivatalos GTFS adataiból származnak.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="Az előzetesben kiválasztott utca a sávjaival, kerékpársávjával és házaival" loading="lazy" decoding="async"></a><figcaption><strong>2. Módosítsd az útvonalat.</strong> Adj hozzá utcákat, hagyd ki őket, vagy hosszabbítsd meg őket a csempe széléig, válts sávot és kerékpársávot, és döntsd el, hol vannak házak.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="A létrehozott térkép egy utcája 3D-s nézetben" loading="lazy" decoding="async"></a><figcaption><strong>3. Létrehozás és vezetés.</strong> Az utcák, kereszteződések, közlekedési lámpák, házak, fák, megállók és menetrendek a háttérben épülnek fel, a valós indulási időkkel, ahol a város közzéteszi azokat.</figcaption></figure></div>
+<p class="dim">A menetrend ugyanolyan friss, mint a közzétett fájl, és néhány kereszteződésen esetleg javításra szorulhat. A generált térképeket Feditorban és openOMSI-ban teszteltük, nem magában az OMSI 2-ben.</p>
+</section>
+
+<section id="features">
+<h2>Teszteld az utcát építés közben</h2>
+<p>Válassz ki egy buszt az OMSI 2 mappádból, és vezesd meg nyitott szerkesztővel. Megjelennek a busz vezetőfülkéjének kamerái, működő tükrök, nappali és éjszakai képe, valamint a módosított kereszteződést használó mesterséges intelligenciával rendelkező autók és menetrend szerinti buszok.</p>
+<figure class="wide"><a href="../assets/screens/drive-while-editing.jpg"><img src="../assets/screens/drive-while-editing.jpg" width="1600" height="900" alt="Egy kék busz halad a szerkesztőben kiválasztott úton, a többi sávban mesterséges intelligencia által vezérelt autók vannak." loading="lazy" decoding="async"></a></figure>
+</section>
+
+<section id="new">
+<h2>Újdonságok az 1.48-as verzióban</h2><figure class="wide"><a href="../assets/screens/gente-subiendo.jpg"><img src="../assets/screens/gente-subiendo.jpg" width="1600" height="900" alt="Emberek szállnak fel a 115-ös buszra" loading="lazy" decoding="async"></a></figure>
+<ul><li><strong>Egy egész város néhány kattintással.</strong> Utcák, épületek, vasútállomások, metróvonalak, üzletek és benzinkutak nyílt adatokból, OMSI 2-höz és Proton Bus Simulatorhoz.</li><li><strong>Mondd el a szerkesztőnek, mit szeretnél.</strong> Írd le, hogy „tegyél fákat az utca mindkét oldalára”, nézd meg a változtatást, és alkalmazd. Csatlakoztathatsz egy saját mesterséges intelligenciát is az MCP-n keresztül; ez alapértelmezés szerint ki van kapcsolva.</li><li><strong>A Proton Bus és az OMSI játékok között konvertált buszmodellek.</strong> Mindkét irányban konvertálva vannak. Kérd meg a szerző engedélyét, mielőtt más által készített buszmodellt publikálnál.</li><li><strong>Eső az üvegen és még több jármű.</strong> Cseppek, hó, bepárásodó ablaktörlők és ablakok; és egy opcionális csomag 37 márkajelzés nélküli járművel, egy metróval, egy vonattal, egy trolibusszal és egy buszvillamossal.</li></ul>
+<ul><li><strong>A szövegek megmaradnak.</strong> A sok szöveggel rendelkező objektumok, a hozzájuk csatolt táblák és a fák adatai mostantól nem vesznek el a térkép mentésekor.</li><li><strong>Vezetés gomb és egy új telefon.</strong> Játssz gyalog, autóval, munkával vagy busszal.</li><li><strong>Vonatok vezetéshez.</strong> Illessz be egy OpenStreetMap vasúti útvonalat, és a Feditor elkészíti a térképet a vágányokkal, állomásokkal és menetrenddel.</li><li><strong>Egyéb ábécék.</strong> Az utca- és megállónevek már nem „???” betűvel jelennek meg az új térképeken.</li></ul>
+<h3>Valami új: a pályád átkerülhet az OMSI 2-ről a Proton Busra, és a Proton Busról az OMSI-ra.</h3><p>A Feditor mindkét irányba konvertálja a térképeket. Az OMSI-ból a Protonba kerülnek az utcák, házak, fák, buszvonalak, buszmegállók, emberek, minitérkép és forgalom. A Protonból az OMSI-ba kerülnek az utcák és a házak, a domborzat szerkeszthető tereppé válik, az autó- és buszutak pedig lekerekített íveket kapnak.</p><p class="dim">A térkép továbbra is a szerzőjéé: a konverzió közzétételéhez az ő engedélye szükséges. A védett objektumokat nem másoljuk, az egyszerű objektumok veszik át a helyüket.</p>
+<ul><li>Az új térképek az egyes országok által mért talajmagasságokat és épületek méretét használják, ahol ezeket közzéteszik: Hongkong, Németország, Hollandia, Franciaország, Japán és más országok.</li><li><strong>Épületek a valódi homlokzatukkal.</strong> Japánban önállóan töltődnek le a lefényképezett textúráikkal együtt; más országok esetében a CityGML fájlt hagyjuk a mappájában. Buenos Aires és São Paulo mostantól az egyes épületek mért magasságát használja.</li><li>Keress egy buszjáratot, amilyen egy másik évben volt, még akkor is, ha már nem közlekedik.</li><li>Emberek, akik gyalogolnak, beszállnak a parkoló autókba és a járdán várakoznak. Te döntöd el, hogy hányan.</li><li>A mesterséges intelligenciával működő autók lelassítanak egy kanyar előtt, és elsőbbséget adnak, ha elakadnak egy kereszteződésben.</li><li>A busz baleset után javítható, a kormánykeréknek pedig saját módja van erő-visszacsatolással.</li><li>Egy világító „megállást kérek” tábla a buszon belül, és a gumiabroncsok hangja a felület, a sebesség és a nyomás függvényében változik.</li><li>A minitérkép a kereszteződések feletti sávokat is mutatja.</li><li>Két pálya összekapcsolása már nem keveri össze őket, ha azonos a nevük. Az új utcák követik a terep vonalát, a nézet a letöltött terepet követi, és a textúrakeresés is áttekinthetőbb.</li><li>Válaszd ki a térkép díszítésének mennyiségét: függőhidak, kábelhidak, boltív- és vashidak, peronok, tornyok, emlékművek és egy a szélén túlnyúló tájkép.</li><li>Válassz egyet a telepített vonatok vagy villamosok közül, és az egész nap közlekedni fog a térkép síneken. Emellett további vonatvonalakat is találsz az Egyesült Királyságban, és új angol házakat is.</li><li>Frissítsd a már létrehozott térképet a saját mappádban a módosítások elvesztése nélkül. Ha az OpenStreetMap nem válaszol, a térkép a számítógépeden tárolt, a régióról készült fájlból készült.</li><li>Válaszd ki, hogy az egyes térképek mely tárgyakból épülnek fel, keresd meg a város telephelyeit, és ha a szerkesztő váratlanul bezárul, a következő megnyitáskor visszaállíthatod a módosításokat.</li><li>Az új térképeken valódi fekvőrendőrök és kiemelt kereszteződések, olasz buszmegállók festett BUS felirattal az úton, valamint kempingek sátrakkal és lakókocsikkal.</li><li>Aki leparkol, kiszáll és elsétál. Valaki más jön a járdáról, beszáll egy parkoló autóba és elhajt.</li><li>Az új térképeken a szolgálat elhagyja a telephelyet, üresen fut a terminálig, majd a befejezéskor visszaindul.</li><li>Amikor két autó frontálisan ütközik, az egyik behúzódik egy résbe, vagy tolat, amíg a másik el nem halad mellette. Motorkerékpárok és kerékpárok is.</li><li>Válassz ki egy vonalat a térképen, és vezesd navigátorral, fel- és leszálló emberekkel, valamint vonallal és úti céllal ellátott táblákkal. Akár kormánykerékkel vagy joystickkal is.</li><li>Homokos strandok, sátrak és napernyők, zöldebb terek és erdők a generált térképeken</li><li>Több FPS: FSR 1, FSR 3.1, FPS-korlát és egy skála, amely automatikusan csökken, hogy 30 vagy 60 legyen</li><li>Válasszon ablakot, szegély nélküli teljes képernyőt vagy saját felbontást</li><li>Mindig a térképek képeivel kezdd</li><li>Húzz saját vonalat a térképen, ha senki sem teszi közzé</li><li>Simábban kialakított utcák, vasút alatti aluljárók és szigetekkel ellátott csomópontok</li><li>Több objektum egyszerre, beleértve egy másik térképed objektumait is</li><li>Visszavonás, újraindítás és mentés, több száz lépésben ellenőrizve</li><li>Kísérleti DLSS NVIDIA RTX kártyákhoz, saját kezűleg hozzáadott fájlokkal</li></ul>
+<div class="duo"><figure><a href="../assets/screens/bus-126.jpg"><img src="../assets/screens/bus-126.jpg" width="1600" height="900" alt="Egy 126-os vonalú busz egy generált utcában" loading="lazy" decoding="async"></a></figure><figure><video src="../assets/video/goma-3d.mp4" poster="../assets/video/goma-3d.jpg" width="1280" height="720" style="width:100%;height:auto" controls preload="none"></video><figcaption>A gumiabroncs egy járdaszegélynek és egy kátyúnak ütközve, 120 és 60 psi nyomáson. Feditor fizikájával készült rekonstrukció.</figcaption></figure></div>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="A Feditor térképböngésző a következővel indul:" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="Egy generált csomópont Innsbruckban és annak szigetein" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair"><div><h3>Minden lehetőség egy ablakban</h3><p>A grafika, a távolság, a vizuális segédeszközök, a kezelőfelület, a hangok és a forgalom mostantól a Beállítások alatt található. Egyetlen minőségi gombbal, a Nagyon alacsonytól az Ultra-ig, mindent egyszerre módosíthatsz, és utólag is módosíthatod az egyes beállításokat.</p><ul><li>MSAA x2, x4 vagy x8, FXAA és SMAA</li><li>Finomító menet, amely simítja az éleket, amikor a kamera megáll</li><li>Renderelési méretarány 50 és 200% között</li><li>Kontakt árnyékok, fényárnyék és öt képstílus</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="A Grafika oldalon található Beállítások ablak a minőségi előbeállításokkal és az élsimítási beállításokkal" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair flip"><div><h3>Keressen bármilyen tárgyat vagy utat gépelés közben</h3><p>A keresés csak az .sco és .sli kiterjesztésű fájlokat keresi, és a háttérben fut, így a gépelés nem fagy le a szerkesztőben. Írja be a név egy részét, és látni fogja az egyező fájlokat és az adott nevű mappákat. A leggyakrabban használt mappák jelennek meg először.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="A keresőmező egy beírt szóval és az egyező mappák, objektumok és spline-ok listájával" loading="lazy" decoding="async"></a></figure></div>
+</section>
+
+<section>
+<h2>Jobb fény, déltől estig</h2>
+<p>A betöltött térkép széle mostantól beleolvad az égbe, ahelyett, hogy éles vonalként végződne. Az utcai lámpák világítanak, a tárgyak árnyékot vetnek a földre, az utak pedig átáznak és visszaverődnek, amikor esik az eső.</p>
+<div class="trio"><figure><a href="../assets/screens/city-day.jpg"><img src="../assets/screens/city-day.jpg" width="1600" height="900" alt="Városi utca nappali fényben 3D nézetben" loading="lazy" decoding="async"></a><figcaption>Nap</figcaption></figure><figure><a href="../assets/screens/city-sunset.jpg"><img src="../assets/screens/city-sunset.jpg" width="1600" height="900" alt="Ugyanaz a város naplementekor" loading="lazy" decoding="async"></a><figcaption>Naplemente</figcaption></figure><figure><a href="../assets/screens/night-lights.jpg"><img src="../assets/screens/night-lights.jpg" width="1600" height="900" alt="Az éjszakai város kivilágított utcai lámpákkal és ablakokkal" loading="lazy" decoding="async"></a><figcaption>Éjszaka</figcaption></figure></div>
+</section>
+
+<section id="performance">
+<h2>Milyen gyorsan fut</h2>
+<p>1.36-os verzióval mérve egy Core i3-12100F processzorral és Radeon RX 570 videokártyával szerelt PC-n, 1600×900 felbontásban, VSync nélkül, egy busz vezetése közben az X10 Berlinben.</p>
+<ul><li><strong>Felskálázás nélkül</strong>: átlagosan 107 fps, a leglassabb 1%-ban pedig 69 fps.</li><li><strong>67%-os FSR 1-gyel</strong>: átlagosan 147 fps, a leglassabb 1%-ban pedig 82.</li></ul>
+<p>Egyetlen minőségi gomb, a Nagyon alacsonytól az Ultra-ig, azt is megváltoztatja, hogy milyen messzire lát, és hány csempe töltődik be.</p>
+<p class="dim">Ez egy PC és egy teszt. Az eredmények a térképtől, a grafikus kártyától és a forgalom mennyiségétől függenek. 2 magos vagy 4 GB RAM-mal rendelkező PC-ken a laptop mód magától bekapcsol.</p>
+</section>
+
+<section id="accessibility">
+<h2>Több ember számára készült</h2>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="A nyelvek listája a Beállítások ablakban" loading="lazy" decoding="async"></a></figure><h3>18 nyelven</h3><p>A szerkesztő beszél spanyolul, angolul, németül, franciául, portugálul, oroszul, kínaiul, olaszul, lengyelül, ukránul, csehül, törökül, magyarul, románul, hollandul, luxemburgiul, japánul és koreaiul.</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="A 3D nézet bekapcsolt színvak szűrővel" loading="lazy" decoding="async"></a></figure><h3>Színvak szűrők</h3><p>Három szűrő – deuteranópia, protanópia és tritanópia – változtatja meg a 3D nézet színeit, hogy a sávok, nyilak és kijelölések könnyebben megkülönböztethetők legyenek. Az erősséget te állítod be. A kezelőfelület szövege akár 140%-kal is növekedhet.</p></div></div>
+</section>
+
+<section id="tools">
+<h2>A többi eszköz</h2>
+<div class="tools">
+<div><figure><a href="../assets/screens/spline-edit.jpg"><img src="../assets/screens/spline-edit.jpg" width="1600" height="900" alt="Egy, a szerkesztőben kiválasztott útspline görbe a nyilaival és geometriai értékeivel" loading="lazy" decoding="async"></a></figure><h3>Utak szerkesztése</h3><p>Spline-görbék mozgatása, forgatása és láncolása kütyükkel. Állítsa be a lejtést, a dőlést és a ferdülést mindkét végén, a sávokat felülre rajzolva.</p></div>
+<div><figure><a href="../assets/screens/spline-creator.jpg"><img src="../assets/screens/spline-creator.jpg" width="1440" height="860" alt="A spline-készítő 2D keresztmetszettel és 3D előnézettel" loading="lazy" decoding="async"></a></figure><h3>Hozd létre a saját utaidat</h3><p>Rajzold meg a keresztmetszetet 2D-ben, és lásd az utat 3D-ben. Mentsd el új .sli fájlként.</p></div>
+<div><figure><a href="../assets/screens/merge-maps.jpg"><img src="../assets/screens/merge-maps.jpg" width="1456" height="819" alt="Két térkép csempeként látható az egyesítési képernyőn" loading="lazy" decoding="async"></a></figure><h3>Két térkép egyesítése</h3><p>Húzd és forgasd el a második térképet, válaszd ki a hídlapokat, és párosítsd a magasságokat. Az eredetiek érintetlenek maradnak.</p></div>
+<div><figure><a href="../assets/screens/bus-editor-gizmos.jpg"><img src="../assets/screens/bus-editor-gizmos.jpg" width="1920" height="1032" alt="Egy busz, amelynek ütköződobozát, tengelyeit, kameráit és lámpáit 3D-ben jelölték" loading="lazy" decoding="async"></a></figure><h3>Hangolj egy buszt</h3><p>Mozgasd a kamerákat, lámpákat és tengelyeket 3D-ben, miközben a busz fut, majd mentsd el a .bus fájlba egy biztonsági mentéssel.</p></div>
+<div><figure><a href="../assets/screens/google-3d.jpg"><img src="../assets/screens/google-3d.jpg" width="1594" height="858" alt="A Google 3D épületek a térkép spline-jaihoz igazítva" loading="lazy" decoding="async"></a></figure><h3>Kövesd nyomon a valódi helyet</h3><p>Mutasd a Google-ból származó 3D épületeket és terepet a csempén referenciaként. Semmi sincs a térképen feltüntetve.</p></div>
+<div><figure><a href="../assets/screens/cab-mirrors-traffic.jpg"><img src="../assets/screens/cab-mirrors-traffic.jpg" width="1600" height="870" alt="Kilátás a vezetőülésből forgalomban, a bal oldali tükör a mögötte lévő utcát mutatja" loading="lazy" decoding="async"></a></figure><h3>Nézze meg a vezetőfülkéből</h3><p>Használd az egyes buszok vezetőfülkéjének kameráit, működő tükrökkel és az egérrel elfordítható fejjel.</p></div>
+</div>
+<ul class="also"><li>Szerkeszd ugyanazt a térképet barátaiddal LAN-on vagy interneten keresztül</li><li>Járd be a térképet és szerkeszd gyalogosan (F7)</li><li>Csúcspontokhoz, élekhez és lapokhoz illesztés Ctrl+Alt billentyűkombinációval</li><li>Utcakép a szerkesztőben</li><li>Csomagold be a térképet, mindennel együtt, amit használ, egy .zip fájlba</li><li>DirectX 12, Vulkan vagy OpenGL, az Ön számára kiválasztva</li><li>Egy sötét startup fehér ablakok nélkül</li><li>Automatikus frissítések, amelyek először rákérdeznek</li></ul>
+</section>
+
+<section id="download"><div class="get">
+<h2>Töltse le és indítsa el</h2>
+<ol><li>Letöltés <code>Feditor-&lt;version&gt;.zip</code> a Releases oldalról. Nincs szükséged „Forráskódra”.</li><li>Csomagold ki egy saját mappádba, például a <code>C:\Games\Feditor</code>.</li><li>Futtassa a programot <code>omsi_f4_viewer.exe</code>, válassza ki az OMSI 2 mappáját, és nyisson meg egy térképet.</li></ol>
+<p>Nincs semmi más telepítendő. Ha a Windows SmartScreen figyelmeztetést jelenít meg, válassza <strong>a További információ → Futtatás mégis lehetőséget</strong>: a program nincs fizetős tanúsítvánnyal aláírva. Másolja le a térképmappát a szerkesztés előtt.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Letöltés Windowsra</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Szereted a Feditort? <a href="https://github.com/FelixAyram/Feditor-OMSI-2">Egy csillag a GitHubon</a> segít másoknak megtalálni.</p>
+</div></section>
+
+<section id="faq" class="faq">
+<h2>Kérdések</h2>
+<details><summary>Ingyenes a Feditor?</summary><p>Igen — ingyenes, nyílt forráskódú (AGPL-3.0), hirdetések nélkül, fiók nélkül, fizetős kiadás nélkül.</p></details>
+<details><summary>Szükségem van az OMSI 2-re?</summary><p>Igen, a Feditor olvassa az OMSI 2 telepítését.</p></details>
+<details><summary>A szerkesztett térképek továbbra is működnek az OMSI 2-ben?</summary><p><code>.map</code> Igen: az eredeti OMSI 2 formátumokat ( , <code>.sli</code>, <code>.sco</code>, ) menti <code>global.cfg</code>.</p></details>
+<details><summary>Ez helyettesíti a stock editort?</summary><p>Kiegészíti azt: mindkettőt használhatod ugyanazon a térképen.</p></details>
+<details><summary>Vajon a régi laptopomon fog működni?</summary><p>Valószínűleg: a laptop mód magától bekapcsol a 2 magos / 4 GB-os PC-ken. Lásd: <a href="#requirements">Rendszerkövetelmények</a>.</p></details>
+<details><summary>Linuxon vagy Macen fut?</summary><p>Nem hivatalosan (csak Windows). Linuxon működhet Proton/Wine + VKD3D-vel, de nem támogatott.</p></details>
+<details><summary>Vannak benne vírusok?</summary><p>Nem. A teljes forráskód a GitHubon található, és a zip fájl abból készült. A víruskereső szoftverek óvakodnak az új, aláíratlan bináris fájloktól.</p></details>
+</section>
+
+<div class="more"><section>
+<h2 id="requirements">Rendszerkövetelmények</h2>
+<div class="req-hl"> <strong>A Feditor szerény PC-ken fut. Egy</strong> <strong>2 magos laptopra, 4 GB RAM-mal</strong> és integrált grafikával (AMD A6-9220C / Radeon R5) tervezték és szimulálták . Ilyen PC-ken magától bekapcsolja <strong>a laptop módot</strong>: nincsenek árnyékok, 256 px-es textúrák, akár 300 m-es látószög és 75%-os 3D felbontás éles felhasználói felülettel. </div>
+<table class="req">
+  <thead><tr><th></th><th>Minimum (laptop mód)</th><th>Ajánlott</th><th>Ideális esetben</th></tr></thead>
+  <tbody>
+    <tr><td>Operációs rendszer</td><td>Windows 10 64 bites</td><td>Windows 10 / 11 64 bites</td><td>Windows 11 64 bites</td></tr>
+    <tr><td>CPU</td><td>2 mag, 1,6 GHz (AMD A6, Celeron, Pentium)</td><td>4 mag (Ryzen 3 / Core i3 8. generáció)</td><td>6+ mag (Ryzen 5 / Core i5)</td></tr>
+    <tr><td>RAM</td><td>4 GB</td><td>8 GB</td><td>16 GB</td></tr>
+    <tr><td>GPU</td><td>Integrált, DirectX 11-es osztályú vagy OpenGL 3.3 (Radeon R5, Intel HD 4400+)</td><td>Vega 8–11 / Iris Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 vagy jobb</td></tr>
+    <tr><td>Lemez</td><td>350 MB + az Ön OMSI 2 kártyája</td><td>SSD</td><td>SSD</td></tr>
+    <tr><td>Képernyő</td><td>1366×768</td><td>1920×1080</td><td>1920 × 1080 vagy nagyobb</td></tr>
+    <tr><td>Várható teljesítmény</td><td>~60 képkocka/másodperc, 300 m-es látószög, árnyékok nélkül</td><td>60 képkocka/másodperc árnyékokkal, 1–2 km</td><td>60+ képkocka/másodperc, minden bekapcsolva</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>OMSI <strong>2</strong> telepítés (Steam vagy más). Nem tartalmaz OMSI fájlokat.</li>
+  <li>Grafikus háttérprogramok, automatikusan kiválasztva: <strong>DirectX 12</strong> → <strong>Vulkan</strong> → <strong>OpenGL 3.3+</strong> → <strong>WARP</strong> (szoftveres). Kényszerítéshez használd a <strong>Grafika</strong> listában az indítóban, vagy ezzel a lehetőséggel: <code>--gfx d3d12|vulkan|opengl|warp</code>.</li>
+  <li>A minimális specifikációs számok egy szimulációból származnak (a Vega 11 2 magra korlátozódik), nem egy valódi A6-ból.</li>
+</ul>
+</section>
+<section>
+<h2>Miért a Feditor?</h2>
+<table>
+  <thead><tr><th></th><th>Feditor</th><th>OMSI 2 szerkesztő gyárilag</th></tr></thead>
+  <tbody>
+    <tr><td>Ár</td><td><strong>Ingyenes</strong></td><td>A játékkal együtt érkezik</td></tr>
+    <tr><td>Grafikák</td><td>DirectX 12, Vulkan vagy OpenGL; kaszkádos árnyékok, SMAA, köd, égbolt és napszak</td><td>DirectX 9</td></tr>
+    <tr><td>Teljesítmény</td><td>Többszálú streamelés, 60 fps célsebesség</td><td>Egyszálú</td></tr>
+    <tr><td>Co-op</td><td><strong>Igen</strong>: többen szerkesztik ugyanazt a térképet egyszerre</td><td>Nem</td></tr>
+    <tr><td>Sétálj a térképen</td><td>Igen, és gyalogosan is szerkeszthetsz</td><td>Nem</td></tr>
+    <tr><td>Vezetés közben buszozzon</td><td><strong>Igen</strong>: openOMSI szimuláció, vezetőülés kamerái, tükrök</td><td>Csak a játékban</td></tr>
+    <tr><td>AI forgalom szerkesztés közben</td><td><strong>Igen</strong>: autók, parkoló autók, menetrend szerinti buszok</td><td>Nem</td></tr>
+    <tr><td>Térkép becsomagolása .zip fájlba</td><td>Igen</td><td>Nem</td></tr>
+    <tr><td>Nyílt forráskódú</td><td>Igen (AGPL-3.0)</td><td>Nem</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="guides"><h2>Útmutatók</h2><ul><li><a href="../en/install.html">A Feditor telepítése</a>: követelmények, első indítás és gyakori hibák.</li><li><a href="../en/edit-omsi-2-map.html">OMSI 2 térkép szerkesztése lépésről lépésre</a>: objektumok, spline-ok, belépési pontok és parkolók.</li><li><a href="../en/coop.html">Építs térképet a barátaiddal</a>: hozz létre egy szobát és hívd meg őket, porttovábbítás nélkül.</li><li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.hu.md">Teljes dokumentáció</a></li></ul></section>
+</div><section><h2>További képernyőképek</h2><div class="thumbs"><figure><a href="../assets/screens/map-browser.jpg"><img src="../assets/screens/map-browser.jpg" width="1456" height="819" alt="Térképböngésző minden telepített térképpel" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/object-selection.jpg"><img src="../assets/screens/object-selection.jpg" width="1600" height="841" alt="Egy épület kijelölve a szerkesztőben" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-picker.jpg"><img src="../assets/screens/bus-picker.jpg" width="1600" height="900" alt="Buszválasztó 3D előnézettel és újrafestésekkel" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-edit-mode.jpg"><img src="../assets/screens/bus-edit-mode.jpg" width="1600" height="900" alt="Busz szerkesztési mód: kamerák, ütköződoboz és felfüggesztés" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-camera-edit.jpg"><img src="../assets/screens/bus-camera-edit.jpg" width="1600" height="900" alt="Vezető kameráján keresztül nézve szerkesztés közben" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/timetable-tracks.jpg"><img src="../assets/screens/timetable-tracks.jpg" width="1600" height="841" alt="Sávok és menetrend panel" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/night-city.jpg"><img src="../assets/screens/night-city.jpg" width="1600" height="900" alt="A busz éjszaka egy kivilágított benzinkút mellett" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cab-night.jpg"><img src="../assets/screens/cab-night.jpg" width="1600" height="900" alt="A vezetőfülke éjszaka" loading="lazy" decoding="async"></a></figure></div></section>
+<div class="more"><section>
+<h2 id="story">A Feditor mögött álló történet</h2>
+<div class="story">
+<p><strong>Felix</strong> vagyok , <strong>Argentínából</strong>.</p>
+<p>Az OMSI életem nagy részében velem volt. A nehéz pillanatokban, amikor beültem a vezetőfülkébe, és éjszaka, esőben vezettem egy útvonalat a szélvédőn, minden megállónál megálltam, kitisztítottam a fejem és fellélegeztem. Sosem volt „csak egy játék” számomra: egy hely, ahová visszatérhettem.</p>
+<p>És miközben vezettem, mindig ugyanazt akartam: <strong>saját pályákat építeni</strong>. A városom utcáit, a vonalakat, amiket kívülről ismerek. De az OMSI-hoz nehéz pályákat készíteni: a hivatalos szerkesztő régi, lassú, és nem lehet kipróbálni, amit építettél, anélkül, hogy bezárnád és megnyitnád a játékot. Sokan, akiknek nagyszerű ötleteik vannak, feladják, mielőtt befejeznék az első utcájukat.</p>
+<p><strong>A Feditor az én módom arra, hogy visszaadjam azt, amit az OMSI adott nekem</strong>: egy eszközt, amellyel a térképek készítése könnyebbé, gyorsabbá és szórakoztatóbbá válik bárki számára. Ha ez segít még egy embernek befejezni az álmai térképét, megérte.</p>
+</div>
+</section>
+<section>
+<h2 id="thanks">Köszönet és inspiráció</h2>
+<ul class="thanks">
+  <li><a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a> <strong>mmiki26</strong> -tól: egy modern térképszerkesztő az OMSI 2-höz és <strong>a legnagyobb inspirációm</strong>. Teljesen csodálom a mögötte lévő munkát. Ha OMSI 2 térképszerkesztőket keresel, nézd meg a nEditor-t is (a Feditor egy független projekt, nem kapcsolódik hozzá).</li>
+  <li><a href="https://www.omnibussimulator.de/" rel="noopener"><strong>MR Software</strong></a> (Marcel Kuhnt és Rüdiger Hülsmann) az OMSI létrehozásáért és azért, hogy ennyi éven át nyitva tartották a modok számára.</li>
+  <li><a href="https://github.com/openOMSI-org/openOMSI" rel="noopener"><strong>Az openOMSI</strong></a>, a Feditor által a buszok vezetésére és a forgalom lebonyolítására használt járműszimuláció.</li>
+  <li>A Blender és eszközközösség: <a href="https://github.com/space928/Blender-O3D-IO-Public" rel="noopener">Blender-O3D-IO</a> (space928), <a href="https://github.com/Road-hog123/Blender-OMSI-Exporter" rel="noopener">Blender-OMSI-Exporter</a> (Road-hog123), MichauSto O3D Model Exporter és <a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a> (pietr26).</li>
+  <li>Az OMSI közösség minden pályakészítője, moddere, átfestője és tesztelője: ti tartjátok életben az OMSI-t.</li>
+</ul>
+</section>
+<section>
+<h2 id="contact">Kapcsolat és javaslatok</h2>
+<p>Ötletek, javaslatok, hiányzó funkciók, vagy csak hogy üdvözöljem: mindent elolvastam. A szerkesztőben is ott van, a ... alatt.<strong>Súgó → Javaslatok és kapcsolat</strong>.</p>
+<div class="contact">
+  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord<span>Csatlakozz a Feditor szerverhez</span></a>
+  <a href="mailto:felixayram33@gmail.com">E-mail<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">Hiba jelentése<span>GitHub problémák</span></a>
+</div>
+<h2 id="donate">Feditor támogatás</h2>
+<p>A Feditor ingyenes, és az is marad. Az adományozás opcionális, és semmit sem old fel.</p>
+<div class="contact">
+  <a href="https://cafecito.app/feditor" rel="noopener">Cafecito<span>Argentína, pesóban</span></a>
+  <a href="https://ko-fi.com/feditor" rel="noopener">Ko-fi<span>Bármely más ország</span></a>
+  <a href="https://www.paypal.com/paypalme/FeditorOMSI" rel="noopener">PayPal<span>Bármely más ország</span></a>
+  <a href="https://app.binance.com/uni-qr/Um8uXgfH" rel="noopener">Binance<span>Az alkalmazásban</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.hu.md#support-feditor" rel="noopener">USDT<span>Cím, BNB Smart Chain (BEP20) hálózat</span></a>
+</div>
+</section>
+</div>
+</main>
+
+<footer><div class="wrap">
+<p>A Feditor egy GNU AGPL-3.0 licenc alatt álló szabad szoftver. Az OMSI és az OMSI 2 az MR Software / Aerosoft védjegyei. A Feditor egy független közösségi projekt, amely nem áll kapcsolatban velük, és nem is támogatja őket. Az openOMSI egy különálló projekt.</p>
+<p><a href="https://github.com/FelixAyram">@FelixAyram</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">Kiadások</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">Problémák</a> · <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a></p>
+</div></footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Feditor OMSI 2",
+  "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
+  "description": "A Feditor egy ingyenes, nyílt forráskódú OMSI 2 térképszerkesztő. Szerkeszd a .map csempéket, .sli spline-okat és .sco objektumokat, és vezess egy buszt a térképen egyszerre, mesterséges intelligencia által vezérelt forgalommal. Windows, DirectX 12, Vulkan vagy OpenGL, 18 nyelven.",
+  "url": "https://felixayram.github.io/Feditor-OMSI-2/hu/",
+  "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
+  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
+  "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
+  "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
+  "applicationCategory": "DesignApplication",
+  "applicationSubCategory": "Map editor",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "1.48",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "isAccessibleForFree": true,
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},
+  "author": {"@type": "Person", "name": "Felix Ayram", "url": "https://github.com/FelixAyram"},
+  "sameAs": ["https://github.com/FelixAyram/Feditor-OMSI-2"],
+  "keywords": "OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+{"@type": "Question", "name": "Ingyenes a Feditor?", "acceptedAnswer": {"@type": "Answer", "text": "Igen — ingyenes, nyílt forráskódú (AGPL-3.0), hirdetések nélkül, fiók nélkül, fizetős kiadás nélkül."}},
+{"@type": "Question", "name": "Szükségem van az OMSI 2-re?", "acceptedAnswer": {"@type": "Answer", "text": "Igen, a Feditor olvassa az OMSI 2 telepítését."}},
+{"@type": "Question", "name": "A szerkesztett térképek továbbra is működnek az OMSI 2-ben?", "acceptedAnswer": {"@type": "Answer", "text": "Igen: az eredeti OMSI 2 formátumokat (.map, .sli, .sco, global.cfg) menti."}},
+{"@type": "Question", "name": "Ez helyettesíti a stock editort?", "acceptedAnswer": {"@type": "Answer", "text": "Kiegészíti azt: mindkettőt használhatod ugyanazon a térképen."}},
+{"@type": "Question", "name": "Vajon a régi laptopomon fog működni?", "acceptedAnswer": {"@type": "Answer", "text": "Valószínűleg: a laptop mód magától bekapcsol a 2 magos / 4 GB-os PC-ken. Lásd a Rendszerkövetelményeket."}},
+{"@type": "Question", "name": "Linuxon vagy Macen fut?", "acceptedAnswer": {"@type": "Answer", "text": "Nem hivatalosan (csak Windows). Linuxon működhet Proton/Wine + VKD3D-vel, de nem támogatott."}},
+{"@type": "Question", "name": "Vannak benne vírusok?", "acceptedAnswer": {"@type": "Answer", "text": "Nem. A teljes forráskód a GitHubon található, és a zip fájl abból készült. A víruskereső szoftverek óvakodnak az új, aláíratlan bináris fájloktól."}}
+  ]
+}
+</script>
+</body>
+</html>

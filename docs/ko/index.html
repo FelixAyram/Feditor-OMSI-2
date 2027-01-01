@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="google-site-verification" content="_cTkTItu7Si0RsCekziqVrLXtm7klqIt7kRZKYPOr30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Feditor OMSI 2: 무료 OMSI 2 맵 편집기(오픈 소스, DirectX 12)</title>
+<meta name="description" content="Feditor는 무료 오픈 소스 OMSI 2 맵 편집기입니다. .map 타일, .sli 스플라인, .sco 오브젝트를 편집하고 AI 교통 시스템과 함께 버스를 운전하며 맵을 탐색할 수 있습니다. Windows, DirectX 12, Vulkan 또는 OpenGL을 지원하며 18개 언어를 지원합니다.">
+<meta name="keywords" content="OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor">
+<meta name="author" content="Felix Ayram">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="alternate" hreflang="es" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" hreflang="en" href="https://felixayram.github.io/Feditor-OMSI-2/en/">
+<link rel="alternate" hreflang="de" href="https://felixayram.github.io/Feditor-OMSI-2/de/">
+<link rel="alternate" hreflang="fr" href="https://felixayram.github.io/Feditor-OMSI-2/fr/">
+<link rel="alternate" hreflang="pt" href="https://felixayram.github.io/Feditor-OMSI-2/pt/">
+<link rel="alternate" hreflang="ru" href="https://felixayram.github.io/Feditor-OMSI-2/ru/">
+<link rel="alternate" hreflang="zh" href="https://felixayram.github.io/Feditor-OMSI-2/zh/">
+<link rel="alternate" hreflang="it" href="https://felixayram.github.io/Feditor-OMSI-2/it/">
+<link rel="alternate" hreflang="pl" href="https://felixayram.github.io/Feditor-OMSI-2/pl/">
+<link rel="alternate" hreflang="cs" href="https://felixayram.github.io/Feditor-OMSI-2/cs/">
+<link rel="alternate" hreflang="hu" href="https://felixayram.github.io/Feditor-OMSI-2/hu/">
+<link rel="alternate" hreflang="nl" href="https://felixayram.github.io/Feditor-OMSI-2/nl/">
+<link rel="alternate" hreflang="ro" href="https://felixayram.github.io/Feditor-OMSI-2/ro/">
+<link rel="alternate" hreflang="tr" href="https://felixayram.github.io/Feditor-OMSI-2/tr/">
+<link rel="alternate" hreflang="uk" href="https://felixayram.github.io/Feditor-OMSI-2/uk/">
+<link rel="alternate" hreflang="lb" href="https://felixayram.github.io/Feditor-OMSI-2/lb/">
+<link rel="alternate" hreflang="ja" href="https://felixayram.github.io/Feditor-OMSI-2/ja/">
+<link rel="alternate" hreflang="ko" href="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<link rel="alternate" hreflang="x-default" href="https://felixayram.github.io/Feditor-OMSI-2/">
+<link rel="alternate" type="application/atom+xml" title="Feditor" href="../feed.xml">
+<link rel="canonical" href="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Feditor OMSI 2">
+<meta property="og:title" content="Feditor: 무료 OMSI 2 맵 편집기">
+<meta property="og:description" content="OMSI 2 맵을 편집하면서 동시에 버스를 운전해 보세요. 무료 오픈 소스 프로그램입니다.">
+<meta property="og:url" content="https://felixayram.github.io/Feditor-OMSI-2/ko/">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:locale:alternate" content="es_ES">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta property="og:locale:alternate" content="pt_BR">
+<meta property="og:locale:alternate" content="ru_RU">
+<meta property="og:locale:alternate" content="zh_CN">
+<meta property="og:locale:alternate" content="it_IT">
+<meta property="og:locale:alternate" content="pl_PL">
+<meta property="og:locale:alternate" content="cs_CZ">
+<meta property="og:locale:alternate" content="hu_HU">
+<meta property="og:locale:alternate" content="nl_NL">
+<meta property="og:locale:alternate" content="ro_RO">
+<meta property="og:locale:alternate" content="tr_TR">
+<meta property="og:locale:alternate" content="uk_UA">
+<meta property="og:locale:alternate" content="lb_LU">
+<meta property="og:locale:alternate" content="ja_JP">
+<meta property="og:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Feditor: 무료 OMSI 2 맵 편집기">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Feditor: 무료 OMSI 2 맵 편집기">
+<meta name="twitter:description" content="OMSI 2 맵을 편집하면서 동시에 버스를 운전해 보세요. 무료 오픈 소스 프로그램입니다.">
+<meta name="twitter:image" content="https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg">
+<meta name="twitter:image:alt" content="Feditor: 무료 OMSI 2 맵 편집기">
+<meta name="theme-color" content="#14100c">
+<link rel="icon" href="/Feditor-OMSI-2/favicon.ico" sizes="any">
+<link rel="icon" type="image/svg+xml" href="/Feditor-OMSI-2/assets/logo.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="/Feditor-OMSI-2/icon-192.png">
+<link rel="apple-touch-icon" href="/Feditor-OMSI-2/apple-touch-icon.png">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body class="home">
+<header><div class="wrap"> <a class="brand" href="./">Feditor</a> <nav><a href="#features">기능</a><a href="#performance">성능</a><a href="#requirements">요구 사항</a><a href="#guides">가이드</a><a href="#download">다운로드</a><a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a><a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a></nav>
+<details class="lang"><summary aria-label="한국어">한국어</summary><ul><li><a href="../" hreflang="es" lang="es">Español</a></li><li><a href="../en/" hreflang="en" lang="en">English</a></li><li><a href="../de/" hreflang="de" lang="de">Deutsch</a></li><li><a href="../fr/" hreflang="fr" lang="fr">Français</a></li><li><a href="../pt/" hreflang="pt" lang="pt-BR">Português</a></li><li><a href="../ru/" hreflang="ru" lang="ru">Русский</a></li><li><a href="../zh/" hreflang="zh" lang="zh-CN">中文</a></li><li><a href="../it/" hreflang="it" lang="it">Italiano</a></li><li><a href="../pl/" hreflang="pl" lang="pl">Polski</a></li><li><a href="../cs/" hreflang="cs" lang="cs">Čeština</a></li><li><a href="../hu/" hreflang="hu" lang="hu">Magyar</a></li><li><a href="../nl/" hreflang="nl" lang="nl">Nederlands</a></li><li><a href="../ro/" hreflang="ro" lang="ro">Română</a></li><li><a href="../tr/" hreflang="tr" lang="tr">Türkçe</a></li><li><a href="../uk/" hreflang="uk" lang="uk">Українська</a></li><li><a href="../lb/" hreflang="lb" lang="lb">Lëtzebuergesch</a></li><li><a href="../ja/" hreflang="ja" lang="ja">日本語</a></li><li><a href="./" hreflang="ko" lang="ko" aria-current="page">한국어</a></li></ul></details>
+</div></header>
+
+<main class="wrap">
+<section class="hero">
+<h1><span>OMSI 2 맵을 편집하세요.</span> <span>버스로 그곳을 통과시켜 보세요.</span> <span>동시에.</span></h1>
+<p class="lead">Feditor는 OMSI 2용 무료 오픈 소스 지도 편집기입니다. 도로를 옮긴 다음, 컴퓨터가 제어하는 차량들이 주변에 있는 가운데 그 위를 운전해 보세요.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Windows용 다운로드</a><a class="btn btn-alt" href="https://github.com/FelixAyram/Feditor-OMSI-2">소스 코드</a></div>
+<p class="fact">무료, 광고 없음, 계정 필요 없음. Windows 10 또는 11과 OMSI 2 사본이 필요합니다.</p>
+<figure id="screenshots"><a href="../assets/screens/hero.jpg"><img src="../assets/screens/hero.jpg" width="1600" height="900" alt="Feditor 창: OMSI 2의 도시가 3D 보기로 표시되고 그 주변에 편집 패널이 있습니다." fetchpriority="high" decoding="async"></a></figure>
+</section>
+
+<section id="maps">
+<h2>몇 번의 클릭만으로 버스 노선을 지도로 바꿔보세요.</h2>
+<p>국가를 선택하고 번호, 회사 또는 지역별로 버스 노선을 검색하세요. Feditor는 전체 경로를 전체 화면으로 보여주며, 거리, 골목, 집, 버스를 선택하면 편집 및 운전이 가능한 OMSI 2 지도로 변환됩니다.</p>
+<figure class="wide"><a href="../assets/screens/route-preview-en.jpg"><img src="../assets/screens/route-preview-en.jpg" width="1600" height="900" alt="전체 화면 경로 미리보기: 지도 타일 위에 선의 양방향을 모두 보여줍니다." loading="lazy" decoding="async"></a></figure>
+<div class="trio"><figure><a href="../assets/screens/buscador-lineas.jpg"><img src="../assets/screens/buscador-lineas.jpg" width="1600" height="900" alt="라인 검색: 국가를 선택하고 기업별로 찾은 라인 정보" loading="lazy" decoding="async"></a><figcaption><strong>1. 버스 노선을 검색하세요.</strong> 국가를 선택하고 번호, 회사 또는 지역을 입력하세요. 노선 정보는 전 세계 교통 회사의 공식 GTFS 데이터에서 제공됩니다.</figcaption></figure><figure><a href="../assets/screens/route-street-en.jpg"><img src="../assets/screens/route-street-en.jpg" width="1600" height="900" alt="미리보기에서 선택된 거리, 골목길, 자전거 도로, 그리고 집들이 보인다." loading="lazy" decoding="async"></a><figcaption><strong>2. 경로를 조정하세요.</strong> 도로를 추가하거나, 삭제하거나, 타일 가장자리까지 연장하고, 차선과 자전거 도로를 변경하고, 주택 위치를 결정하세요.</figcaption></figure><figure><a href="../assets/screens/route-map-1.jpg"><img src="../assets/screens/route-map-1.jpg" width="1600" height="900" alt="생성된 지도의 3D 보기 화면 속 거리" loading="lazy" decoding="async"></a><figcaption><strong>3. 생성 및 실행.</strong> 거리, 교차로, 신호등, 주택, 가로수, 정류장 및 시간표는 도시에서 발표하는 실제 출발 시간을 기준으로 배경에서 구축됩니다.</figcaption></figure></div>
+<p class="dim">시간표는 게시된 파일만큼 최신 정보이며, 일부 교차로는 수정이 필요할 수 있습니다. 생성된 지도는 OMSI 2 자체 내에서가 아니라 Feditor와 openOMSI에서 테스트했습니다.</p>
+</section>
+
+<section id="features">
+<h2>도로를 건설하는 동안 도로를 테스트하세요</h2>
+<p>OMSI 2 폴더에서 아무 버스나 선택하고 에디터를 열어 운전해 보세요. 운전석 카메라 시점, 작동하는 사이드미러, 주야간 모드, AI 차량, 그리고 방금 이동한 분기점을 이용하는 시간표 버스를 확인할 수 있습니다.</p>
+<figure class="wide"><a href="../assets/screens/drive-while-editing.jpg"><img src="../assets/screens/drive-while-editing.jpg" width="1600" height="900" alt="에디터에서 선택한 도로를 파란색 버스가 달리고 있고, 다른 차선에는 AI 차량들이 있습니다." loading="lazy" decoding="async"></a></figure>
+</section>
+
+<section id="new">
+<h2>버전 1.48의 새로운 기능</h2><figure class="wide"><a href="../assets/screens/gente-subiendo.jpg"><img src="../assets/screens/gente-subiendo.jpg" width="1600" height="900" alt="115번 버스에 탑승하는 사람들" loading="lazy" decoding="async"></a></figure>
+<ul><li><strong>단 몇 번의 클릭으로 도시 전체를 구현해 보세요.</strong> 거리, 건물, 기차역, 지하철 노선, 상점, 주유소 등 모든 것이 오픈 데이터 기반으로 제공되어 OMSI 2와 Proton Bus Simulator에서 사용 가능합니다.</li><li><strong>편집자에게 원하는 내용을 알려주세요.</strong> "이 거리 양쪽에 나무를 심어주세요"라고 입력하고 변경 사항을 확인한 후 적용하세요. MCP를 통해 직접 만든 AI를 연결할 수도 있습니다. 기본적으로는 비활성화되어 있습니다.</li><li><strong>Proton Bus와 OMSI 게임 간 버스 모델 변환 파일입니다.</strong> 양방향 변환이 가능합니다. 다른 사람이 만든 버스 모델을 게시하기 전에 원작자에게 허가를 받으세요.</li><li><strong>유리창에</strong> 떨어지는 빗방울과 더 많은 차량들. 물방울, 눈, 와이퍼, 김 서린 창문; 그리고 37개의 브랜드 없는 차량, 지하철, 기차, 트롤리버스, 버스트램이 포함된 옵션 팩도 제공됩니다.</li></ul>
+<ul><li><strong>입력한 텍스트는 그대로 유지됩니다.</strong> 텍스트가 많은 개체, 부착된 표지판, 나무 등의 데이터는 지도를 저장해도 더 이상 손실되지 않습니다.</li><li><strong>운전 버튼과 새 휴대폰.</strong> 걸어서, 차로, 일을 하면서, 버스를 타고도 게임을 즐길 수 있습니다.</li><li><strong>기차를 운전해 보세요.</strong> OpenStreetMap의 철도 노선을 붙여넣으면 Feditor가 선로, 역, 시간표가 포함된 지도를 만들어 줍니다.</li><li><strong>다른 알파벳.</strong> 새 지도에서는 거리 및 정류장 이름이 더 이상 "???"로 표시되지 않습니다.</li></ul>
+<h3>새로운 기능: 지도에서 OMSI 2에서 프로톤 버스로, 그리고 프로톤 버스에서 OMSI로 이동할 수 있습니다.</h3><p>Feditor는 양방향으로 지도를 변환합니다. OMSI에서 Proton으로 변환할 때는 거리, 집, 나무, 버스 노선, 버스 정류장, 사람, 미니맵, 교통 정보가 모두 포함됩니다. 반대로 Proton에서 OMSI로 변환할 때는 거리와 집은 포함되지만, 지형은 편집 가능한 지형으로 바뀌고 자동차와 버스 경로는 곡선으로 처리됩니다.</p><p class="dim">지도는 여전히 원작자의 소유이며, 변환본을 게시하려면 원작자의 허가가 필요합니다. 보호된 개체는 복사할 수 없으며, 일반 개체가 그 자리를 대신합니다.</p>
+<ul><li>새로운 지도는 홍콩, 독일, 네덜란드, 프랑스, 일본 등 각국이 측정하여 공개한 지표면 높이와 건물 높이를 사용합니다.</li><li><strong>실제 정면 모습을 담은 건물 이미지입니다.</strong> 일본에서는 사진으로 촬영한 텍스처 파일과 함께 별도로 다운로드할 수 있으며, 다른 국가에서는 CityGML 파일을 해당 폴더에 그대로 두세요. 부에노스아이레스와 상파울루에서는 이제 각 건물의 실제 측정 높이를 사용합니다.</li><li>지금은 운행하지 않는 버스 노선이라도, 다른 해의 버스 노선 정보를 찾아보세요.</li><li>걷는 사람, 주차된 차에 타는 사람, 인도에서 기다리는 사람. 인원수는 여러분이 정하세요.</li><li>AI 차량은 회전 전에 속도를 줄이고 교차로에서 정체될 때 양보합니다.</li><li>버스는 충돌 후에도 수리가 가능하며, 핸들에는 포스 피드백 기능이 있는 자체 모드가 있습니다.</li><li>버스 내부에 불이 켜진 "정차 요청" 표지판과, 노면 상태, 속도, 공기압에 따라 소리가 나는 타이어가 있습니다.</li><li>미니맵에는 교차로 위의 차선도 표시됩니다.</li><li>두 지도를 합칠 때 이름이 같은 지도가 섞이는 문제가 더 이상 발생하지 않습니다. 새로운 거리는 지형을 따라 생성되고, 시점은 다운로드한 지형을 따라가며, 텍스처 검색 기능도 더욱 깔끔해졌습니다.</li><li>지도에 얼마나 많은 장식을 추가할지 선택하세요: 현수교, 케이블 현수교, 아치교, 철교, 플랫폼, 첨탑, 기념물, 그리고 지도 가장자리 너머까지 펼쳐지는 풍경까지.</li><li>설치된 기차나 트램 중 하나를 선택하면 지도상의 선로에서 하루 종일 운행됩니다. 또한, 영국에 더 많은 노선과 새로운 영국식 주택이 추가되었습니다.</li><li>이미 생성한 지도를 별도의 폴더에 저장하고 변경 사항을 잃지 않고 업데이트하세요. OpenStreetMap에서 응답이 없으면 지도는 사용자의 PC에 저장된 해당 지역 파일에서 생성됩니다.</li><li>각 지도를 구성하는 데 사용할 오브젝트를 선택하고, 도시의 창고를 찾고, 편집기가 예기치 않게 종료되더라도 다시 열면 변경 사항을 복원할 수 있습니다.</li><li>새로운 지도에는 실제 과속 방지턱과 솟아오른 교차로, 도로에 'BUS'라고 쓰인 이탈리아 버스 정류장, 텐트와 카라반이 있는 캠핑장이 표시되어 있습니다.</li><li>주차를 한 사람은 차에서 내려 걸어갑니다. 또 다른 누군가는 인도에서 나와 주차된 차에 올라타고 운전해서 떠납니다.</li><li>새로운 맵에서는 임무 차량이 차고지를 출발하여 빈 차량으로 터미널까지 이동한 후 임무가 끝나면 다시 차고지로 돌아갑니다.</li><li>두 차량이 정면충돌할 경우, 한쪽은 틈으로 비켜서거나 후진하여 다른 쪽이 지나갈 때까지 기다립니다. 오토바이와 자전거도 마찬가지입니다.</li><li>지도에서 원하는 노선을 선택하고 내비게이션, 승하차하는 사람들, 노선과 목적지를 표시하는 표지판과 함께 해당 노선을 따라 운전하세요. 핸들이나 조이스틱을 사용해도 됩니다.</li><li>생성된 지도에는 모래사장, 텐트와 파라솔이 있는 해변, 더 푸르른 광장과 숲이 나타납니다.</li><li>더 높은 FPS: FSR 1, FSR 3.1, FPS 제한 및 30 또는 60을 유지하기 위해 자체적으로 낮추는 스케일</li><li>창 모드, 테두리 없는 전체 화면 모드 또는 원하는 해상도 모드를 선택하세요.</li><li>언제나 지도 사진부터 시작합니다.</li><li>아무도 공개하지 않은 지도상의 선을 직접 그려보세요.</li><li>더욱 매끄럽게 조성된 도로, 철도 아래 지하도 및 섬이 있는 교차로</li><li>여러 개체를 동시에 볼 수 있으며, 다른 지도에 있는 개체도 볼 수 있습니다.</li><li>실행 취소, 다시 실행 및 저장, 수백 단계에 걸쳐 검증 완료</li><li>NVIDIA RTX 카드용 실험적인 DLSS 기능입니다. 사용자가 직접 파일을 추가해야 합니다.</li></ul>
+<div class="duo"><figure><a href="../assets/screens/bus-126.jpg"><img src="../assets/screens/bus-126.jpg" width="1600" height="900" alt="생성된 거리를 달리는 126번 버스" loading="lazy" decoding="async"></a></figure><figure><video src="../assets/video/goma-3d.mp4" poster="../assets/video/goma-3d.jpg" width="1280" height="720" style="width:100%;height:auto" controls preload="none"></video><figcaption>타이어가 연석과 움푹 패인 곳에 부딪혔을 때의 충격 (공기압 120psi와 60psi). Feditor의 물리 엔진을 이용하여 재구성한 이미지입니다.</figcaption></figure></div>
+<div class="duo"><figure><a href="../assets/screens/explorador-mapas.jpg"><img src="../assets/screens/explorador-mapas.jpg" width="1600" height="900" alt="지도 탐색기 Feditor는 다음으로 시작합니다." loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cruce-innsbruck.jpg"><img src="../assets/screens/cruce-innsbruck.jpg" width="1600" height="900" alt="인스브루크에 있는 인공 교차로와 그 섬들" loading="lazy" decoding="async"></a></figure></div>
+<div class="pair"><div><h3>모든 옵션을 한 창에서 확인하세요</h3><p>그래픽, 거리, 시각 보조 장치, 인터페이스, 사운드 및 교통 정보는 이제 설정에서 확인할 수 있습니다. '매우 낮음'부터 '최고'까지 하나의 품질 버튼으로 모든 설정을 한 번에 변경할 수 있으며, 이후에도 각 옵션을 개별적으로 조정할 수 있습니다.</p><ul><li>MSAA x2, x4 또는 x8, FXAA 및 SMAA</li><li>카메라가 멈췄을 때 가장자리를 매끄럽게 하는 정제 과정입니다.</li><li>50%에서 200%까지 렌더링 배율을 조정하세요.</li><li>콘택트 섀도우, 빛 번짐 및 5가지 사진 스타일</li></ul></div><figure><a href="../assets/screens/settings.jpg"><img src="../assets/screens/settings.jpg" width="1600" height="900" alt="그래픽 페이지의 설정 창에는 품질 사전 설정과 앤티앨리어싱 옵션이 있습니다." loading="lazy" decoding="async"></a></figure></div>
+<div class="pair flip"><div><h3>입력하는 동안 사물이나 도로를 찾아보세요</h3><p>이 검색 기능은 .sco 및 .sli 파일만 검색하며 백그라운드에서 실행되므로 입력 중에도 편집기가 멈추지 않습니다. 이름의 일부를 입력하면 일치하는 파일과 해당 이름을 가진 폴더가 표시됩니다. 가장 자주 사용하는 폴더가 먼저 나타납니다.</p></div><figure><a href="../assets/screens/search.jpg"><img src="../assets/screens/search.jpg" width="1600" height="900" alt="검색 상자에 단어를 입력하면 해당 단어와 일치하는 폴더, 객체 및 스플라인 목록이 표시됩니다." loading="lazy" decoding="async"></a></figure></div>
+</section>
+
+<section>
+<h2>낮부터 밤까지 더 나은 조명</h2>
+<p>불러온 지도의 가장자리가 이제 날카로운 선으로 끝나지 않고 하늘과 자연스럽게 이어집니다. 가로등이 빛나고, 물체는 접촉 그림자를 드리우며 땅에 놓여 있고, 비가 내리면 도로가 젖어 빛을 반사합니다.</p>
+<div class="trio"><figure><a href="../assets/screens/city-day.jpg"><img src="../assets/screens/city-day.jpg" width="1600" height="900" alt="낮에 보이는 도시 거리의 3D 모습" loading="lazy" decoding="async"></a><figcaption>일</figcaption></figure><figure><a href="../assets/screens/city-sunset.jpg"><img src="../assets/screens/city-sunset.jpg" width="1600" height="900" alt="같은 도시의 일몰 풍경" loading="lazy" decoding="async"></a><figcaption>일몰</figcaption></figure><figure><a href="../assets/screens/night-lights.jpg"><img src="../assets/screens/night-lights.jpg" width="1600" height="900" alt="가로등 불빛과 창문으로 환하게 빛나는 밤의 도시" loading="lazy" decoding="async"></a><figcaption>밤</figcaption></figure></div>
+</section>
+
+<section id="performance">
+<h2>얼마나 빨리 달리는가</h2>
+<p>Core i3-12100F 프로세서와 Radeon RX 570 그래픽 카드가 장착된 PC에서 버전 1.36을 사용하여 1600×900 해상도, VSync 비활성화, X10 Berlin 환경에서 버스 구동으로 측정했습니다.</p>
+<ul><li><strong>업스케일링 없이 실행</strong> 시 평균 107fps, 가장 느린 1%에서는 69fps입니다.</li><li><strong>FSR 1이 67%일 때</strong> 평균 147fps, 가장 느린 1%에서는 82fps입니다.</li></ul>
+<p>'매우 낮음'부터 '최고'까지 선택할 수 있는 하나의 품질 버튼은 화면 표시 범위와 로드되는 타일 개수도 변경합니다.</p>
+<p class="dim">이 결과는 PC 한 대와 한 번의 테스트 결과입니다. 실제 수치는 지도, 그래픽 카드, 교통량에 따라 달라질 수 있습니다. 2코어 또는 4GB RAM을 탑재한 PC에서는 노트북 모드가 자동으로 활성화됩니다.</p>
+</section>
+
+<section id="accessibility">
+<h2>더 많은 사람들을 위해 만들어졌습니다</h2>
+<div class="duo"><div><figure><a href="../assets/screens/languages.jpg"><img src="../assets/screens/languages.jpg" width="1600" height="900" alt="설정 창의 언어 목록" loading="lazy" decoding="async"></a></figure><h3>18개 언어</h3><p>편집자는 스페인어, 영어, 독일어, 프랑스어, 포르투갈어, 러시아어, 중국어, 이탈리아어, 폴란드어, 우크라이나어, 체코어, 터키어, 헝가리어, 루마니아어, 네덜란드어, 룩셈부르크어, 일본어 및 한국어를 구사합니다.</p></div><div><figure><a href="../assets/screens/colorblind.jpg"><img src="../assets/screens/colorblind.jpg" width="1600" height="900" alt="색맹 필터가 켜진 3D 보기" loading="lazy" decoding="async"></a></figure><h3>색맹 필터</h3><p>적갈색, 적갈색, 삼색맹에 대한 세 가지 필터는 3D 보기의 색상을 변경하여 차선, 화살표 및 선택 영역을 더 쉽게 구분할 수 있도록 합니다. 필터 강도는 사용자가 설정할 수 있습니다. 인터페이스 텍스트 크기도 최대 140%까지 확대할 수 있습니다.</p></div></div>
+</section>
+
+<section id="tools">
+<h2>다른 도구들</h2>
+<div class="tools">
+<div><figure><a href="../assets/screens/spline-edit.jpg"><img src="../assets/screens/spline-edit.jpg" width="1600" height="900" alt="편집기에서 화살표와 형상 값을 포함하여 선택된 도로 스플라인" loading="lazy" decoding="async"></a></figure><h3>도로 편집</h3><p>기즈모를 사용하여 스플라인을 이동, 회전 및 연결할 수 있습니다. 차선이 위에 그려진 상태에서 각 끝단의 경사, 뱅킹 및 비틀림을 설정하세요.</p></div>
+<div><figure><a href="../assets/screens/spline-creator.jpg"><img src="../assets/screens/spline-creator.jpg" width="1440" height="860" alt="2D 단면과 3D 미리보기를 제공하는 스플라인 생성기" loading="lazy" decoding="async"></a></figure><h3>나만의 길을 만들어 보세요</h3><p>단면도를 2D로 그리고 도로를 3D로 확인하세요. 새 .sli 파일로 저장하세요.</p></div>
+<div><figure><a href="../assets/screens/merge-maps.jpg"><img src="../assets/screens/merge-maps.jpg" width="1456" height="819" alt="병합 화면에서 타일 형태로 표시되는 두 개의 지도" loading="lazy" decoding="async"></a></figure><h3>두 개의 지도를 병합합니다</h3><p>두 번째 지도를 드래그하여 회전시키고, 다리 타일을 선택한 다음 높이를 맞추세요. 원본 지도는 그대로 유지됩니다.</p></div>
+<div><figure><a href="../assets/screens/bus-editor-gizmos.jpg"><img src="../assets/screens/bus-editor-gizmos.jpg" width="1920" height="1032" alt="충돌 박스, 차축, 카메라 및 조명이 3D로 표시된 버스" loading="lazy" decoding="async"></a></figure><h3>버스를 조율하세요</h3><p>버스가 운행 중일 때 카메라, 조명, 차축을 3D로 이동시킨 다음, 백업과 함께 .bus 파일에 저장합니다.</p></div>
+<div><figure><a href="../assets/screens/google-3d.jpg"><img src="../assets/screens/google-3d.jpg" width="1594" height="858" alt="구글 지도의 스플라인에 맞춰 정렬된 3D 건물" loading="lazy" decoding="async"></a></figure><h3>실제 장소를 추적하세요</h3><p>구글 지도에서 가져온 3D 건물과 지형 이미지를 타일 위에 참고용으로 표시합니다. 지도에는 아무것도 기록되지 않습니다.</p></div>
+<div><figure><a href="../assets/screens/cab-mirrors-traffic.jpg"><img src="../assets/screens/cab-mirrors-traffic.jpg" width="1600" height="870" alt="교통 상황에서 운전석에 앉아 왼쪽 사이드미러를 통해 뒤쪽 도로를 보는 모습" loading="lazy" decoding="async"></a></figure><h3>운전석에서 보세요</h3><p>각 버스의 운전석 카메라를 사용하세요. 거울도 작동하고 마우스로 고개를 돌릴 수 있습니다.</p></div>
+</div>
+<ul class="also"><li>LAN이나 인터넷을 통해 친구들과 함께 같은 지도를 편집하세요.</li><li>지도를 걸어 다니며 직접 편집하세요(F7).</li><li>Ctrl+Alt 키를 눌러 정점, 모서리 및 면에 스냅합니다.</li><li>편집기 내부의 스트리트 뷰</li><li>지도와 지도에 사용되는 모든 파일을 .zip 파일로 압축하세요.</li><li>DirectX 12, Vulkan 또는 OpenGL 중 하나가 자동으로 선택됩니다.</li><li>흰색 창이 없는 어두운 스타트업</li><li>먼저 동의를 구하는 자동 업데이트</li></ul>
+</section>
+
+<section id="download"><div class="get">
+<h2>다운로드하고 시작하세요</h2>
+<ol><li>릴리스 페이지에서 다운로드하세요 <code>Feditor-&lt;version&gt;.zip</code>. "소스 코드"는 필요하지 않습니다.</li><li>압축을 풀어 원하는 폴더에 저장하세요. 예를 들어, <code>C:\Games\Feditor</code>.</li><li>실행 후 <code>omsi_f4_viewer.exe</code>OMSI 2 폴더를 선택하고 맵을 여세요.</li></ol>
+<p>추가로 설치할 것이 없습니다. Windows SmartScreen에서 경고 메시지가 표시되면 ' <strong>자세히 보기 → 그래도 실행'을</strong> 선택하세요 . 이 프로그램은 유료 인증서로 서명되지 않았습니다. 지도 폴더를 편집하기 전에 복사해 두세요.</p>
+<div class="btns"><a class="btn btn-main" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest">Windows용 다운로드</a><a class="btn btn-alt" href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a></div>
+<p class="dim">Feditor가 마음에 드시나요? <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub에서 별표를 눌러주시면</a> 다른 사람들이 Feditor를 쉽게 찾을 수 있습니다.</p>
+</div></section>
+
+<section id="faq" class="faq">
+<h2>질문</h2>
+<details><summary>Feditor는 무료인가요?</summary><p>네, 무료 오픈 소스(AGPL-3.0)이며, 광고나 계정 등록, 유료 버전이 없습니다.</p></details>
+<details><summary>OMSI 2가 필요한가요?</summary><p>네, Feditor는 OMSI 2 설치 파일을 읽습니다.</p></details>
+<details><summary>수정된 맵은 OMSI 2에서도 여전히 작동하나요?</summary><p>예: 원래 OMSI 2 형식(<code>.map</code>, <code>.sli</code>, <code>.sco</code>, <code>global.cfg</code>)을 저장합니다.</p></details>
+<details><summary>기본 제공되는 편집기를 대체하는 건가요?</summary><p>서로 보완적인 관계입니다. 같은 지도에서 두 기능을 모두 사용할 수 있습니다.</p></details>
+<details><summary>제 오래된 노트북에서도 작동할까요?</summary><p>아마도: 2코어/4GB PC에서는 노트북 모드가 자동으로 켜집니다. <a href="#requirements">시스템 요구 사항을</a> 참조하세요.</p></details>
+<details><summary>리눅스나 맥에서 실행되나요?</summary><p>공식적으로는 지원되지 않습니다(Windows 전용). Linux에서는 Proton/Wine + VKD3D를 사용하면 작동할 수 있지만, 지원되지 않습니다.</p></details>
+<details><summary>바이러스가 있나요?</summary><p>아니요. 전체 소스 코드는 GitHub에 있으며, 압축 파일은 해당 소스 코드를 기반으로 생성됩니다. 안티바이러스 소프트웨어는 서명되지 않은 새로운 바이너리 파일을 경계합니다.</p></details>
+</section>
+
+<div class="more"><section>
+<h2 id="requirements">시스템 요구 사항</h2>
+<div class="req-hl"> <strong>Feditor는 사양이 낮은 PC에서도 실행됩니다.</strong> <strong>4GB RAM과 내장 그래픽(AMD A6-9220C / Radeon R5)을 탑재한 듀얼 코어 노트북을</strong> 기준으로 설계 및 시뮬레이션되었습니다 . 이러한 사양의 PC에서는 자동으로 <strong>노트북 모드가</strong> 활성화되어 그림자가 사라지고, 텍스처는 256픽셀로 표시되며, 시야각은 최대 300m이고, 3D는 75% 해상도로 실행되지만 사용자 인터페이스는 선명하게 유지됩니다. </div>
+<table class="req">
+  <thead><tr><th></th><th>최소 (랩톱 모드)</th><th>추천</th><th>이상적인</th></tr></thead>
+  <tbody>
+    <tr><td>OS</td><td>윈도우 10 64비트</td><td>윈도우 10/11 64비트</td><td>Windows 11 64비트</td></tr>
+    <tr><td>CPU</td><td>2코어, 1.6GHz (AMD A6, 셀러론, 펜티엄)</td><td>4코어 (라이젠 3 / 코어 i3 8세대)</td><td>6개 이상의 코어(라이젠 5 / 코어 i5)</td></tr>
+    <tr><td>램</td><td>4GB</td><td>8GB</td><td>16GB</td></tr>
+    <tr><td>GPU</td><td>내장 그래픽, DirectX 11급 또는 OpenGL 3.3 (Radeon R5, Intel HD 4400 이상)</td><td>Vega 8–11 / Iris Xe / GTX 750 Ti</td><td>GTX 1060 / RX 570 이상</td></tr>
+    <tr><td>디스크</td><td>350MB + OMSI 2</td><td>SSD</td><td>SSD</td></tr>
+    <tr><td>화면</td><td>1366×768</td><td>1920×1080</td><td>1920×1080 이상</td></tr>
+    <tr><td>예상 성능</td><td>초당 약 60프레임, 시야각 300m, 그림자 없음</td><td>그림자 포함 시 초당 60프레임, 1~2km</td><td>프레임 속도 60fps 이상, 모든 설정 켜짐</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>OMSI <strong>2</strong> 설치 파일(Steam 또는 기타 버전). OMSI 파일은 포함되어 있지 않습니다.</li>
+  <li>그래픽 백엔드는 자동으로 선택됩니다: <strong>DirectX 12</strong> → <strong>Vulkan</strong> → <strong>OpenGL 3.3 이상</strong> → <strong>WARP</strong> (소프트웨어). 특정 백엔드를 강제로 선택하려면 다음을 사용하십시오.<strong>그래픽</strong>런처의 목록 또는 다음 옵션을 사용하세요 <code>--gfx d3d12|vulkan|opengl|warp</code>.</li>
+  <li>최소 사양 수치는 실제 A6 프로세서가 아닌 시뮬레이션(Vega 11은 2개의 코어로 제한됨)에서 나온 것입니다.</li>
+</ul>
+</section>
+<section>
+<h2>Feditor를 사용하는 이유</h2>
+<table>
+  <thead><tr><th></th><th>Feditor</th><th>스톡 OMSI 2 에디터</th></tr></thead>
+  <tbody>
+    <tr><td>가격</td><td><strong>무료</strong></td><td>게임에 포함되어 있습니다.</td></tr>
+    <tr><td>그래픽</td><td>DirectX 12, Vulkan 또는 OpenGL 지원; 계단식 그림자, SMAA, 안개, 하늘 및 시간대 효과</td><td>DirectX 9</td></tr>
+    <tr><td>성능</td><td>멀티스레드 스트리밍, 60fps 목표</td><td>단일 스레드</td></tr>
+    <tr><td>협동조합</td><td><strong>예</strong>: 여러 사람이 동시에 같은 지도를 편집할 수 있습니다.</td><td>아니요</td></tr>
+    <tr><td>지도를 따라 걸으세요</td><td>네, 그리고 걸어서 편집도 합니다.</td><td>아니요</td></tr>
+    <tr><td>편집하면서 버스를 운전하세요</td><td><strong>예</strong>: openOMSI 시뮬레이션, 운전석 카메라, 백미러</td><td>오직 게임 속에서만</td></tr>
+    <tr><td>편집 중 AI 트래픽</td><td><strong>네</strong>: 자동차, 주차된 차량, 시간표 버스</td><td>아니요</td></tr>
+    <tr><td>지도를 .zip 파일로 압축하세요</td><td>예</td><td>아니요</td></tr>
+    <tr><td>오픈 소스</td><td>예 (AGPL-3.0)</td><td>아니요</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="guides"><h2>가이드</h2><ul><li><a href="../en/install.html">Feditor 설치</a>: 요구 사항, 첫 실행 및 일반적인 오류</li><li><a href="../en/edit-omsi-2-map.html">OMSI 2 맵을 단계별로 편집하는 방법</a>: 오브젝트, 스플라인, 진입점 및 주차장 편집.</li><li><a href="../en/coop.html">친구들과 함께 맵을 만들어 보세요</a>. 방을 만들고 초대하면 됩니다. 포트 포워딩은 필요 없습니다.</li><li><a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.ko.md">전체 문서</a></li></ul></section>
+</div><section><h2>더 많은 스크린샷</h2><div class="thumbs"><figure><a href="../assets/screens/map-browser.jpg"><img src="../assets/screens/map-browser.jpg" width="1456" height="819" alt="설치된 모든 지도를 볼 수 있는 지도 브라우저" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/object-selection.jpg"><img src="../assets/screens/object-selection.jpg" width="1600" height="841" alt="에디터에서 선택된 건물" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-picker.jpg"><img src="../assets/screens/bus-picker.jpg" width="1600" height="900" alt="3D 미리보기 및 도색 변경 기능을 갖춘 버스 선택 도구" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-edit-mode.jpg"><img src="../assets/screens/bus-edit-mode.jpg" width="1600" height="900" alt="버스 편집 모드: 카메라, 충돌 영역 및 서스펜션" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/bus-camera-edit.jpg"><img src="../assets/screens/bus-camera-edit.jpg" width="1600" height="900" alt="편집하는 동안 운전석 카메라 시점으로 보고 있습니다." loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/timetable-tracks.jpg"><img src="../assets/screens/timetable-tracks.jpg" width="1600" height="841" alt="선로 및 시간표 패널" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/night-city.jpg"><img src="../assets/screens/night-city.jpg" width="1600" height="900" alt="밤에 불이 켜진 주유소 옆을 지나가는 버스" loading="lazy" decoding="async"></a></figure><figure><a href="../assets/screens/cab-night.jpg"><img src="../assets/screens/cab-night.jpg" width="1600" height="900" alt="밤에 운전석" loading="lazy" decoding="async"></a></figure></div></section>
+<div class="more"><section>
+<h2 id="story">Feditor의 탄생 이야기</h2>
+<div class="story">
+<p>저는 <strong>아르헨티나</strong> 출신의 <strong>펠릭스</strong> 입니다.</p>
+<p>OMSI는 제 인생의 큰 부분을 함께해 왔습니다. 힘든 순간에 운전석에 앉아 빗방울이 앞유리에 떨어지는 밤길을 달리며 모든 정류장에 멈추는 그 순간이 제게 머리를 맑게 하고 숨을 돌릴 수 있는 유일한 방법이었습니다. 저에게 OMSI는 단순한 게임이 아니었습니다. 언제든 다시 돌아올 수 있는 곳이었습니다.</p>
+<p>운전하는 동안 늘 똑같은 생각을 했어요 . <strong>나만의 지도를 만들고</strong> 싶었죠 . 제가 사는 도시의 거리, 제가 속속들이 아는 그 길들을요. 하지만 OMSI용 지도를 만드는 건 쉽지 않아요. 공식 에디터는 오래되고 느리고, 만든 걸 확인하려면 에디터를 끄고 게임을 다시 켜야 하거든요. 좋은 아이디어를 가진 많은 사람들이 첫 번째 거리도 완성하기 전에 포기하죠.</p>
+<p><strong>Feditor는 OMSI가 제게 준 것에 대한 보답으로 만든 것입니다</strong>. 누구나 더 쉽고, 빠르고, 재미있게 지도를 만들 수 있도록 돕는 도구죠. 단 한 사람이라도 꿈꿔왔던 지도를 완성하는 데 도움이 된다면, 그것만으로도 충분히 가치 있는 일입니다.</p>
+</div>
+</section>
+<section>
+<h2 id="thanks">감사합니다. 그리고 영감을 주셔서 감사합니다</h2>
+<ul class="thanks">
+  <li><a href="https://neditor.eu/en" rel="noopener"></a><strong>mmiki26</strong> 님이 만든 <a href="https://neditor.eu/en" rel="noopener"><strong>nEditor</strong></a> 는 OMSI 2를 위한 최신 맵 에디터이며, <strong>제게 가장 큰 영감을 준 프로그램입니다</strong>. 제작진의 노고에 깊은 감명을 받았습니다. OMSI 2 맵 에디터를 찾고 계신다면 nEditor도 한번 사용해 보세요 (Feditor는 nEditor와는 별개의 독립적인 프로젝트입니다).</li>
+  <li><a href="https://www.omnibussimulator.de/" rel="noopener"><strong>MR Software</strong></a> (마르셀 쿤트와 뤼디거 휠스만)는 OMSI를 개발하고 오랜 기간 동안 모딩을 위해 오픈소스로 유지해 준 공로를 인정받았습니다.</li>
+  <li><a href="https://github.com/openOMSI-org/openOMSI" rel="noopener"><strong>openOMSI</strong></a> 는 Feditor에서 버스를 운행하고 교통 흐름을 관리하는 데 사용하는 차량 시뮬레이션 소프트웨어입니다.</li>
+  <li>Blender 및 툴 커뮤니티: <a href="https://github.com/space928/Blender-O3D-IO-Public" rel="noopener">Blender-O3D-IO</a> (space928), <a href="https://github.com/Road-hog123/Blender-OMSI-Exporter" rel="noopener">Blender-OMSI-Exporter</a> (Road-hog123), MichauSto의 O3D 모델 익스포터 및 <a href="https://github.com/pietr26/OMSI-Tools" rel="noopener">OMSI-Tools</a> (pietr26).</li>
+  <li>OMSI 커뮤니티의 모든 맵 제작자, 모더, 리페인터, 테스터 여러분, 여러분 덕분에 OMSI가 살아 숨 쉬고 있습니다.</li>
+</ul>
+</section>
+<section>
+<h2 id="contact">문의 및 제안</h2>
+<p>아이디어, 제안, 부족한 기능 또는 단순히 인사하고 싶으시다면 무엇이든 좋습니다. 모든 내용을 꼼꼼히 읽어보고 있습니다. 에디터에서도 확인하실 수 있습니다.<strong>도움말 → 제안 및 연락</strong>.</p>
+<div class="contact">
+  <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord<span>Feditor 서버에 접속하세요</span></a>
+  <a href="mailto:felixayram33@gmail.com">이메일<span>felixayram33@gmail.com</span></a>
+  <a href="https://www.instagram.com/feeliix.exe/" rel="noopener">Instagram<span>@feeliix.exe</span></a>
+  <a href="https://www.linkedin.com/in/felix-ayram-597a9642b/" rel="noopener">LinkedIn<span>Felix Ayram</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues" rel="noopener">버그를 신고하세요<span>GitHub 이슈</span></a>
+</div>
+<h2 id="donate">Feditor 지원</h2>
+<p>Feditor는 무료이며 앞으로도 무료로 제공될 것입니다. 기부는 선택 사항이며 기부한다고 해서 어떤 기능도 추가되지 않습니다.</p>
+<div class="contact">
+  <a href="https://cafecito.app/feditor" rel="noopener">Cafecito<span>아르헨티나, 페소</span></a>
+  <a href="https://ko-fi.com/feditor" rel="noopener">Ko-fi<span>다른 모든 국가</span></a>
+  <a href="https://www.paypal.com/paypalme/FeditorOMSI" rel="noopener">PayPal<span>다른 모든 국가</span></a>
+  <a href="https://app.binance.com/uni-qr/Um8uXgfH" rel="noopener">Binance<span>앱에서</span></a>
+  <a href="https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.ko.md#support-feditor" rel="noopener">USDT<span>주소, BNB 스마트 체인(BEP20) 네트워크</span></a>
+</div>
+</section>
+</div>
+</main>
+
+<footer><div class="wrap">
+<p>Feditor는 GNU AGPL-3.0 라이선스에 따라 배포되는 자유 소프트웨어입니다. OMSI 및 OMSI 2는 MR Software/Aerosoft의 상표입니다. Feditor는 MR Software/Aerosoft와 제휴 관계가 없거나 승인받지 않은 독립적인 커뮤니티 프로젝트입니다. openOMSI는 별개의 프로젝트입니다.</p>
+<p><a href="https://github.com/FelixAyram">@FelixAyram</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2">GitHub</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/releases">릴리스</a> · <a href="https://github.com/FelixAyram/Feditor-OMSI-2/issues">이슈</a> · <a href="https://discord.gg/9TWQfXzUXG" rel="noopener">Discord</a> · <a href="https://github.com/openOMSI-org/openOMSI" rel="noopener">openOMSI</a></p>
+</div></footer>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Feditor OMSI 2",
+  "alternateName": ["Feditor", "OMSI 2 map editor", "OMSI editor", "Editor de mapas OMSI 2", "OMSI 2 Karteneditor"],
+  "description": "Feditor는 무료 오픈 소스 OMSI 2 맵 편집기입니다. .map 타일, .sli 스플라인, .sco 오브젝트를 편집하고 AI 교통 시스템과 함께 버스를 운전하며 맵을 탐색할 수 있습니다. Windows, DirectX 12, Vulkan 또는 OpenGL을 지원하며 18개 언어를 지원합니다.",
+  "url": "https://felixayram.github.io/Feditor-OMSI-2/ko/",
+  "image": "https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg",
+  "screenshot": ["https://felixayram.github.io/Feditor-OMSI-2/assets/screens/hero.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/drive-while-editing.jpg", "https://felixayram.github.io/Feditor-OMSI-2/assets/screens/spline-edit.jpg"],
+  "downloadUrl": "https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest",
+  "codeRepository": "https://github.com/FelixAyram/Feditor-OMSI-2",
+  "applicationCategory": "DesignApplication",
+  "applicationSubCategory": "Map editor",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "1.48",
+  "inLanguage": ["es", "en", "de", "fr", "pt", "ru", "zh", "it", "pl", "uk", "cs", "tr", "hu", "ro", "nl", "lb", "ja", "ko"],
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "isAccessibleForFree": true,
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR", "availability": "https://schema.org/InStock"},
+  "author": {"@type": "Person", "name": "Felix Ayram", "url": "https://github.com/FelixAyram"},
+  "sameAs": ["https://github.com/FelixAyram/Feditor-OMSI-2"],
+  "keywords": "OMSI 2 map editor, OMSI editor, free OMSI 2 editor, OMSI 2 editor download, OMSI map editor free, OMSI 2 Karteneditor, openOMSI, open source OMSI editor, OMSI 2 modding tools, Feditor"
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+{"@type": "Question", "name": "Feditor는 무료인가요?", "acceptedAnswer": {"@type": "Answer", "text": "네, 무료 오픈 소스(AGPL-3.0)이며, 광고나 계정 등록, 유료 버전이 없습니다."}},
+{"@type": "Question", "name": "OMSI 2가 필요한가요?", "acceptedAnswer": {"@type": "Answer", "text": "네, Feditor는 OMSI 2 설치 파일을 읽습니다."}},
+{"@type": "Question", "name": "수정된 맵은 OMSI 2에서도 여전히 작동하나요?", "acceptedAnswer": {"@type": "Answer", "text": "예, 원본 OMSI 2 형식(.map, .sli, .sco, global.cfg)을 저장합니다."}},
+{"@type": "Question", "name": "기본 제공되는 편집기를 대체하는 건가요?", "acceptedAnswer": {"@type": "Answer", "text": "서로 보완적인 관계입니다. 같은 지도에서 두 기능을 모두 사용할 수 있습니다."}},
+{"@type": "Question", "name": "제 오래된 노트북에서도 작동할까요?", "acceptedAnswer": {"@type": "Answer", "text": "아마도: 2코어/4GB PC에서는 노트북 모드가 자동으로 켜질 것입니다. 시스템 요구 사항을 참조하십시오."}},
+{"@type": "Question", "name": "리눅스나 맥에서 실행되나요?", "acceptedAnswer": {"@type": "Answer", "text": "공식적으로는 지원되지 않습니다(Windows 전용). Linux에서는 Proton/Wine + VKD3D를 사용하면 작동할 수 있지만, 지원되지 않습니다."}},
+{"@type": "Question", "name": "바이러스가 있나요?", "acceptedAnswer": {"@type": "Answer", "text": "아니요. 전체 소스 코드는 GitHub에 있으며, 압축 파일은 해당 소스 코드를 기반으로 생성됩니다. 안티바이러스 소프트웨어는 서명되지 않은 새로운 바이너리 파일을 경계합니다."}}
+  ]
+}
+</script>
+</body>
+</html>

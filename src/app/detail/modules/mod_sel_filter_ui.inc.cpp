@@ -155,7 +155,7 @@
                                 const std::size_t ph =
                                     std::hash<std::string>{}(row.path) ^
                                     (static_cast<std::size_t>(row.kind) * 0x9e3779b97f4a7c15ull);
-                                const std::filesystem::path fp(row.path);
+                                const std::filesystem::path fp = omsi::text_path(row.path);
                                 char lab[320]{};
                                 std::snprintf(lab, sizeof(lab), "%s  %s  (%d)##sf_p_%llx",
                                               row.kind == 0 ? "SCO" : "SLI", fp.filename().string().c_str(),

@@ -698,6 +698,9 @@ fn drive(b: &mut OoBus, st: &mut Drive, a: &Analog, dt: f32) {
     }
     b.analog = Some((thr, brk, steer.unwrap_or(b.axes.steering)));
     b.pad_clutch = a.clutch;
+    if let Some(w) = b.car.as_mut().and_then(|c| c.works.as_mut()) {
+        w.pedals = !a.stick && a.steering.is_some();
+    }
     st.on = true;
 }
 
@@ -724,9 +727,10 @@ fn feel(b: &OoBus, st: &mut Drive, dt: f32) -> FfInput {
         vib_period: v.var("FF_Vib_Period").unwrap_or(0.0),
         street_cond: v.host.street_cond,
         surface: v.rigid.as_ref().and_then(|r| r.wheels.first()).map(|w| w.surface),
-        engine_rpm: omsi_sim::startup::engine_rpm(v).unwrap_or(0.0),
+        engine_rpm: b.car.as_ref().map_or_else(|| omsi_sim::startup::engine_rpm(v).unwrap_or(0.0), |c| c.rpm),
         engine_load: v.physics.controls.throttle.clamp(0.0, 1.0),
         micro: 0.0,
+        rack: v.rigid.as_ref().zip(b.car.as_ref().and_then(|c| c.works.as_ref())).and_then(|(rb, w)| w.rim(rb)),
         dt,
     }
 }
@@ -862,6 +866,12 @@ pub extern "C" fn oo_ctl_action(bus: *mut OoBus, action: *const c_char, pressed:
     let mut g = lock(&DRIVE);
     let st = g.get_or_insert_with(Drive::default);
     let done = with_bus(bus, true, |b| {
+        // (a car with a box of its own: its gates and paddles, neutral when a lever leaves the gate)
+        if let Some(w) = b.car.as_mut().and_then(|c| c.works.as_mut()) {
+            if w.is_lever(&low) {
+                return repeat != 0 || w.lever_key(&low, down, true);
+            }
+        }
         if repeat != 0 {
             match low.as_str() {
                 "gear_up" | "gear_down" => shift(b, st, low == "gear_up"),

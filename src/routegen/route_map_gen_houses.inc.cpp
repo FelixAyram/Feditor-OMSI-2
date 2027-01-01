@@ -529,7 +529,7 @@ void Gen::load_stock() {
         };
         while (line()) {
             if (l != "[mesh]" || !line()) continue;
-            const auto m = o3d::load_mapped(dir / "model" / l); // (its name is in the user's code page, as the game reads it)
+            const auto m = o3d::load_mapped(dir / "model" / text_path(l)); // (its name is in the user's code page, as the game reads it)
             if (!m) {
                 ok = false;
                 break;
@@ -667,11 +667,12 @@ void Gen::dress_houses() {
     double la = 0, lo = 0;
     fr.to_latlon({0, 0}, la, lo);
     const bool cut_corners = la < -17 && la > -56 && lo < -53 && lo > -76; // (the "ochava": the law in the River Plate and Chile)
-    const bool spanish = lo < -30 && lo > -118 && la < 33 && !(la < 5 && la > -34 && lo > -57.5);
+    const bool spanish = lo < -30 && says_y(land); // (the words over the shops of our photographs)
     std::vector<Lot*> all;
     for (auto& [k, v] : lots)
         for (auto& l : v)
             if (l.stock < 0) all.push_back(&l);
+    find_series(all);
     std::map<std::pair<int, int>, std::vector<const Lot*>> filled; // by 40 m: the lots of our own, for their neighbours
     for (const Lot* l : all)
         if (l->out.x != 0 || l->out.y != 0) filled[cell(l->c)].push_back(l);
@@ -718,7 +719,7 @@ void Gen::dress_houses() {
                     for (double d = 0.3; d < 16; d += 1.2) {
                         const V2d o = q + out * d;
                         if (d > 1 && other(o)) break;
-                        if (beside(o).gap > 0.3) continue;
+                        if (beside(o).gap > 0.3 && !on_promenade(o, 3)) continue;
                         ++street;
                         break;
                     }
@@ -744,7 +745,7 @@ void Gen::dress_houses() {
             }
             if (at < p.size() && !crowded) s[at] = Wall::front;
         }
-        if (!ours)
+        if (!ours && l.more.empty())
             for (std::size_t k = 0; k < p.size(); ++k) {
                 if (s[k] != Wall::front) continue;
                 V2d &a = p[k], &b = p[(k + 1) % p.size()];
@@ -768,7 +769,7 @@ void Gen::dress_houses() {
                 a = a + by, b = b + by;
                 ++moved;
             }
-        if (cut_corners && l.h.kind != Built::shed && l.h.kind != Built::drawn && !l.h.gable)
+        if (cut_corners && l.more.empty() && l.h.kind != Built::shed && l.h.kind != Built::drawn && !l.h.gable)
             for (std::size_t k = 0; k < p.size() && p.size() < 40; ++k) {
                 const std::size_t before = (k + p.size() - 1) % p.size(), after = (k + 1) % p.size();
                 if (s[before] != Wall::front || s[k] != Wall::front) continue;
@@ -788,6 +789,8 @@ void Gen::dress_houses() {
         sides[static_cast<std::size_t>(i)] = std::move(s);
     });
     if (job.cancelled()) return;
+    const int twins = join_series(all, poly, sides);
+    std::map<int, unsigned> kin_look; // by series: the front its first house has
     std::map<std::pair<int, int>, std::vector<std::pair<V2d, std::vector<int>>>> seen; // by 26 m
     int with = 0, plain = 0;
     int shaped = 0;
@@ -802,16 +805,24 @@ void Gen::dress_houses() {
         if (poly[i].size() != h.poly.size()) h.plain_mask = 0;
         h.poly = std::move(poly[i]), h.sides = std::move(sides[i]);
         const CityLook& city = all_looks()[static_cast<std::size_t>(h.city)];
+        if (h.kind != Built::drawn && h.floors == 1 && all[i]->more.empty() && h.poly.size() < 31 && area_size(h.poly) < 26 &&
+            std::none_of(h.sides.begin(), h.sides.end(), [](Wall w) { return w == Wall::party; })) { // (a booth or a shed by itself: the picture of a house does not fit on it)
+            std::size_t wide = 0;
+            const auto side = [&](std::size_t k) { return len(h.poly[(k + 1) % h.poly.size()] - h.poly[k]) + (k < h.sides.size() && h.sides[k] == Wall::front ? 100.0 : 0.0); };
+            for (std::size_t k = 1; k < h.poly.size(); ++k)
+                if (side(k) > side(wide)) wide = k;
+            h.kind = Built::drawn, h.height = (std::min)(h.height, 2.7), h.plain_mask = ((1 << h.poly.size()) - 1) & ~(1 << wide);
+        }
         if (h.kind == Built::drawn) { // (blind walls towards the neighbours)
             if (all[i]->out.x == 0 && all[i]->out.y == 0)
                 for (std::size_t k = 0; k < h.sides.size() && k < 31; ++k)
                     if (h.sides[k] == Wall::party) h.plain_mask |= 1 << k;
-            all[i]->shape = plan_shape(h, city);
+            if (all[i]->more.empty()) all[i]->shape = plan_shape(h, city);
             ++plain;
             continue;
         }
         ++with;
-        if (all[i]->may_sell) { // one front in eight is a shop's, on a corner two and a half times as many
+        if (all[i]->may_sell && all[i]->kin < 0) { // one front in eight is a shop's, on a corner two and a half times as many
             int streets = 0;
             double broad = 0;
             for (std::size_t k = 0; k < h.sides.size(); ++k)
@@ -819,7 +830,7 @@ void Gen::dress_houses() {
             if (broad >= 3 && hash_of(h.seed, 5) % 1000 < (streets > 1 ? 300u : 120u)) h.kind = Built::shop;
         }
         ++kinds[static_cast<std::size_t>(h.kind)];
-        all[i]->shape = plan_shape(h, city); // (before its front is chosen: a pitched roof has no parapet)
+        if (all[i]->more.empty()) all[i]->shape = plan_shape(h, city); // (before its front is chosen: a pitched roof has no parapet)
         shaped += all[i]->shape.mine;
         ++by_look[h.city];
         h.words = spanish;
@@ -830,8 +841,10 @@ void Gen::dress_houses() {
         double least = 1e18;
         unsigned best = first;
         std::vector<int> mine;
-        for (unsigned t = 0; t < 14; ++t) {
-            h.look = first + t * 0x9E3779B9u;
+        const auto alike = kin_look.find(all[i]->kin);
+        const bool as_they = alike != kin_look.end() && (h.kind == Built::flats || h.own % 11 != 0); // (one in eleven has been done up since)
+        for (unsigned t = 0; t < (as_they ? 1u : 14u); ++t) {
+            h.look = as_they ? alike->second : first + t * 0x9E3779B9u;
             const Shown q = shown_by(h);
             double bad = q.off * 0.6; // (the nearer the one alike, the worse)
             for (int x = -1; x <= 1; ++x)
@@ -845,9 +858,10 @@ void Gen::dress_houses() {
             if (bad < 0.01) break;
         }
         h.look = best;
+        if (all[i]->kin >= 0) kin_look.emplace(all[i]->kin, best);
         if (!mine.empty()) seen[at].push_back({c, std::move(mine)});
     }
-    log::info("routegen: houses: " + std::to_string(with) + " with photographed fronts (" + std::to_string(kinds[0]) + " homes, " + std::to_string(kinds[1]) + " shops, " + std::to_string(kinds[2]) + " flats, " + std::to_string(kinds[3]) + " works), " + std::to_string(plain) + " drawn, " + std::to_string(moved.load()) + " fronts put to the sidewalk's edge, " + std::to_string(corners.load()) + " cut corners, " + std::to_string(shaped) + " roofs of their own");
+    log::info("routegen: houses: " + std::to_string(with) + " with photographed fronts (" + std::to_string(kinds[0]) + " homes, " + std::to_string(kinds[1]) + " shops, " + std::to_string(kinds[2]) + " flats, " + std::to_string(kinds[3]) + " works), " + std::to_string(plain) + " drawn, " + std::to_string(moved.load()) + " fronts put to the sidewalk's edge, " + std::to_string(corners.load()) + " cut corners, " + std::to_string(shaped) + " roofs of their own, " + std::to_string(twins) + " in series");
     std::string of;
     for (const auto& [k, n] : by_look) of += (of.empty() ? "" : ", ") + all_looks()[static_cast<std::size_t>(k)].id + " " + std::to_string(n) + (fronts_of(all_looks()[static_cast<std::size_t>(k)]).empty() && !has_fronts(sco_dir / "texture") ? " (from the like)" : "");
     if (!of.empty()) log::info("routegen: houses: looks: " + of);
@@ -900,6 +914,8 @@ void Gen::plan_houses() {
         const V2d p = fr.to_plane(n.lat, n.lon);
         shop_at[cell(p)].push_back(p);
     }
+    for (const auto& s : shops_known())
+        if (s.sure < 1) shop_at[cell(s.p)].push_back(s.p); // (Overture's: the others are among them already)
     auto keep = [&](Lot l) {
         TileKey k;
         fr.tile_of(l.c, k.first, k.second);
@@ -959,12 +975,22 @@ void Gen::plan_houses() {
         return found;
     };
     std::map<std::pair<int, int>, int> drawn_near; // by 100 m: the houses OpenStreetMap itself has
-    int n_across = 0;
+    int n_across = 0, n_back = 0;
+    std::unique_ptr<LineUp> up;
+    const auto in_street = [&](const std::vector<V2d>& p, V2d c) {
+        int on = 0;
+        for (const auto& q : p) on += road_gap(q) < -1.2;
+        return road_gap(c) < 0 || on * 3 > static_cast<int>(p.size());
+    };
     const bool listed_only = opt.objects.only_these_houses && opt.fill_houses && !mine[static_cast<std::size_t>(ObjectKind::house)].empty() && !stock.empty();
     static const std::set<std::string> kPlainOnes{"church", "cathedral", "chapel", "mosque", "synagogue", "temple", "greenhouse", "stadium", "grandstand", "train_station", "silo", "storage_tank", "ruins", "castle", "school", "hospital"};
     for (std::size_t ai = 0; ai < areas.size(); ++ai) {
         const auto& a = areas[ai];
         if (a.kind != 0) continue;
+        if (of_station.count(a.id)) { // (plan_stations has it)
+            area_out[ai] = 2;
+            continue;
+        }
         V2d c{};
         for (const auto& p : a.p) c = c + p;
         c = c * (1.0 / static_cast<double>(a.p.size()));
@@ -975,7 +1001,22 @@ void Gen::plan_houses() {
             area_out[ai] = 2;
             continue;
         }
-        const int crossed = area >= 15 ? across(a.p) : 0;
+        int crossed = area >= 15 ? across(a.p) : 0;
+        // (a wall on the sidewalk, or a little in the street: that wall goes back, the building is not lost for it. The
+        // middle of any town was full of holes where its largest buildings stand.)
+        if (area >= 40 && ai < told.size() && !told[ai].placed && (crossed == 2 || (crossed == 1 && area < 150) || (!crossed && in_street(a.p, c)))) {
+            if (!up) up = std::make_unique<LineUp>(*this);
+            std::vector<V2d> p = up->drawn_back(a.p);
+            if (p.size() >= 3 && (across(p) || in_street(p, LineUp::middle_of(p)))) p = up->fit(std::move(p), 0.4);
+            if (p.size() >= 3 && std::fabs(LineUp::area(p)) >= 0.4 * area && !across(p) && !in_street(p, LineUp::middle_of(p))) {
+                ++n_back;
+                auto& b = areas[ai];
+                b.p = std::move(p), told[ai].skins.clear();
+                c = LineUp::middle_of(b.p), area = std::fabs(LineUp::area(b.p)), crossed = 0;
+                b.lo = b.hi = b.p[0];
+                for (const V2d q : b.p) b.lo = {(std::min)(b.lo.x, q.x), (std::min)(b.lo.y, q.y)}, b.hi = {(std::max)(b.hi.x, q.x), (std::max)(b.hi.y, q.y)};
+            }
+        }
         const bool driven_in = crossed == 1 && area >= 150;
         if (crossed && !driven_in) {
             area_out[ai] = 1;
@@ -1017,6 +1058,9 @@ void Gen::plan_houses() {
         double fl = std::atof(tag(*a.tags, "building:levels").c_str());
         double hm = std::atof(tag(*a.tags, "height").c_str());
         if (hm <= 2 && fl <= 0) hm = said.height, fl = said.floors;
+        const TagOf of_it = [&](const char* k) -> const std::string& { return tag(*a.tags, k); };
+        h.told = roof_told(of_it), h.use = use_of(of_it);
+        hm = eaves_of(hm, fl, h.told);
         // its floors and its height up to the roof: measured or counted, guessed from space (that tells one storey from
         // three, not 3 m from 3.4), or the usual
         const double edge_ = local_fronts ? kParapet : 0.0;
@@ -1027,12 +1071,13 @@ void Gen::plan_houses() {
             if (area < 45) fl = (std::min)(fl, 2.0);
         }
         const bool usual = fl <= 0;
+        if (usual) fl = usual_storeys(city, area, use_of(kind, area), h.seed); // (0: a look without such a rule)
         if (usual && local_fronts && kind != "apartments") {
             const bool front = std::any_of(a.p.begin(), a.p.end(), [&](V2d p) { return road_gap(p) < 3; });
             fl = front && area > 40 && vary(h.seed, 3) < 0.25 ? 2 : 1;
             if (front && area > 60 && city.storeys_lo >= 3) fl = city.storeys_lo + static_cast<int>((h.seed >> 4) % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1))); // (the middle of a big city)
         }
-        if (usual && !local_fronts && area <= 900 && kind != "apartments" && kind != "garage" && kind != "garages" && kind != "shed" && kind != "roof" && kind != "kiosk" && kind != "hut" && kind != "service" && area > 35)
+        if (fl <= 0 && !local_fronts && area <= 900 && kind != "apartments" && kind != "garage" && kind != "garages" && kind != "shed" && kind != "roof" && kind != "kiosk" && kind != "hut" && kind != "service" && area > 35)
             fl = city.storeys_lo + static_cast<int>((h.seed >> 4) % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
         if (fl <= 0) {
             if (kind == "house" || kind == "detached" || kind == "bungalow" || kind == "semidetached_house") fl = 1 + (h.seed >> 4) % 2;
@@ -1057,9 +1102,8 @@ void Gen::plan_houses() {
         if (usual && local_fronts && area < 40 && h.floors == 1 && road_gap(c) > 12) h.height = 2.6; // (a shed behind the house)
         h.facade = static_cast<int>((h.seed >> 8) % kFacades);
         h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h.seed % 6);
-        const std::string& rf = tag(*a.tags, "roof:shape");
-        h.gable = h.poly.size() == 4 && h.floors <= 3 && (rf == "gabled" || rf == "hipped" || rf == "half-hipped"); // (plan_shape has the last word)
-        if (h.gable && (h.roof < 4 || h.roof > 7) && rf != "gabled") h.roof = 4 + static_cast<int>(h.seed % 3);
+        if (const Rgb c = colour_said(tag(*a.tags, "roof:colour")); c.r >= 0) h.roof = nearest_roof(c);
+        h.gable = h.told.pitched(); // (plan_shape has the last word)
         // what it is: its fronts follow from that
         static const std::set<std::string> kSheds{"industrial", "warehouse", "factory", "hangar", "manufacture", "depot", "works", "barn", "garages"},
             kShops{"retail", "commercial", "supermarket", "kiosk", "shop", "store"},
@@ -1085,13 +1129,21 @@ void Gen::plan_houses() {
         // (what a guess from space makes 3 m of is no factory's height)
         if (h.kind == Built::shed && area > 160) h.height = (std::max)(h.height, 5.2 + 1.6 * vary(h.seed, 30));
         h.tint = colour_said(tag(*a.tags, "building:colour"));
+        if (!kPlain.count(kind)) high_front(h, a.tags, area, photos);
+        if (h.tint.r < 0) h.tint = usual_wall(city, h.seed);
+        // (a row under one outline, a slab of an estate: the same bay over and over)
+        if (kind == "terrace" && !city.row) h.uniform = true;
+        else if (h.floors >= 4 && kind == "apartments" && (city.id == "poland" || city.flats_hi > 10))
+            if (const Twin t = twin_of(h.poly); t.wide > 24 && t.deep < 18 && t.area > 0.8 * t.wide * t.deep) h.uniform = true;
         const bool may_sell = h.kind == Built::house && untold;
         Lot l;
-        l.h = std::move(h), l.c = c, l.may_sell = may_sell, l.yard = said.yard;
+        l.h = std::move(h), l.c = c, l.may_sell = may_sell, l.yard = said.yard, l.counted = !usual;
         if (said.skinned > 0.7 * area) l.skins = said.skins; // (they are all of it)
+        compose(l, ai);
         tell("house", a.p);
         keep(std::move(l));
     }
+    if (n_back) log::info("routegen: houses: " + std::to_string(n_back) + " with a wall drawn back from the street");
     make_small_stations();
     if (!opt.fill_houses) return;
     const bool own_stock = !mine[static_cast<std::size_t>(ObjectKind::house)].empty();
@@ -1119,7 +1171,7 @@ void Gen::plan_houses() {
             tree_at[cell(p)].push_back(p);
         }
     std::map<std::pair<int, int>, std::vector<V2d>> track_at; // by 40 m: no house on a railway
-    for (const auto& t : tracks)
+    for (const auto& t : surface())
         if (!t.e.pieces.empty())
             for (double s = 0; s <= t.e.length; s += 2) {
                 const V2d p = spot(t.e, s).p;
@@ -1254,14 +1306,14 @@ void Gen::plan_houses() {
                             if (const auto it = storeys.find({dc.first + x, dc.second + y}); it != storeys.end()) sum += it->second.first, cnt += it->second.second;
                     const unsigned f = (h0 >> 16) % 12;
                     int want = e.cls.rank >= 2 ? (f < 4 ? 1 : f < 8 ? 2 : f < 10 ? 3 : 6) : e.cls.rank == 1 ? (f < 6 ? 1 : f < 10 ? 2 : 3) : (f < 8 ? 1 : 2);
-                    if (city.storeys_lo >= 3 || (!local_fronts && e.cls.rank < 2)) want = city.storeys_lo + static_cast<int>(f % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
+                    if (city.storeys_lo >= 3 || city.low_m2 > 0 || (!local_fronts && e.cls.rank < 2)) want = city.storeys_lo + static_cast<int>(f % static_cast<unsigned>((std::max)(1, city.storeys_hi - city.storeys_lo + 1)));
                     if (cnt >= 4) want = (std::clamp)(static_cast<int>(sum / cnt + (f < 3 ? -0.6 : f < 8 ? 0.4 : f < 10 ? 1.4 : e.cls.rank >= 1 ? 4.4 : 1.4)), 1, 16);
                     // one of the game's own
                     TileKey tk;
                     fr.tile_of(at, tk.first, tk.second);
                     const double k = fr.scale(tk.second);
                     bool put_one = false;
-                    if (!stock.empty() && left > (own_stock ? 3 : 8) && (h0 >> 5) % 100 < (own_stock ? 100u : photos ? (city.id == "germany" || city.id == "poland" || (opt.textures > 0 && !city.row) ? 25u : 0u) : e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
+                    if (!stock.empty() && left > (own_stock ? 3 : 8) && (h0 >> 5) % 100 < (own_stock ? 100u : photos ? (city.id == "germany" || city.id == "poland" || (opt.textures > 0 && !city.row && !city.low_m2) ? 25u : 0u) : e.cls.rank >= 2 ? 65u : e.cls.rank == 1 ? 55u : 45u)) {
                         const std::size_t ns = stock.size();
                         for (std::size_t j = 0; j < ns && !put_one; ++j) {
                             const int si = static_cast<int>(((h0 >> 9) + j * 7) % ns);
@@ -1330,9 +1382,10 @@ void Gen::plan_houses() {
                     h.roof = has_aerial(c) ? nearest_roof(color(c, 2)) : static_cast<int>(h0 % 6);
                     if (const auto it = shop_at.find(cell(c)); it != shop_at.end())
                         for (const V2d& p : it->second) sells |= len(p - c) < 7;
-                    h.city = whose;
+                    h.city = whose, h.tint = usual_wall(city, h0);
                     l.yard = set;
                     h.kind = !photos ? Built::drawn : want >= 4 || (want == 3 && (h0 >> 25) % 2) ? Built::flats : sells ? Built::shop : Built::house;
+                    if (want >= 5) high_front(h, nullptr, len(q[1] - q[0]) * len(q[2] - q[1]), photos);
                     h.plain_mask = (1 << 1) | (1 << 3); // plain party walls (0 the front, 1 and 3 the sides)
                     l.c = c;
                     l.out = norm(q[3] - q[0]);
@@ -1783,13 +1836,22 @@ void Gen::add_hk_buildings(map::MapTileData& t) {
     if (placed != 0) job.edit([&](Snapshot& snapshot) { snapshot.houses += placed; });
 }
 
-void Gen::add_houses(map::MapTileData& t) {
+void Gen::settle_houses() {
     std::call_once(lots_once, [&] {
         plan_houses();
+        std::future<bool> high = settle_high();
         dress_houses();
         hide_walls();
         fetch_skins();
+        if (!high.get())
+            for (auto& [k, v] : lots)
+                for (auto& l : v) l.h.tall = -1; // (as they were drawn before)
+        plan_shops();
     });
+}
+
+void Gen::add_houses(map::MapTileData& t) {
+    settle_houses();
     const TileKey tk{t.grid_x, t.grid_y};
     const auto mine = lots.find(tk);
     if (mine == lots.end()) return;
@@ -1855,6 +1917,11 @@ void Gen::add_houses(map::MapTileData& t) {
             else h.roofed = !opt.slim_houses || opt.keep_roofs; // (the slab under a game's building keeps its paving)
             for (auto& p : h.poly) p = (p - c) * k;
             if (l->stock < 0 && add_pierced(m, h, c, z0, k)) continue;
+            add_shops(m, *l, c, k, z0);
+            if (!l->more.empty()) {
+                add_pieces(m, *l, h, c, k);
+                continue;
+            }
             const CityLook* city = l->stock < 0 ? look_of_house(h) : nullptr;
             const bool roofed = h.roofed;
             if (city && l->shape.mine) h.roofed = false; // (add_shape makes it)
@@ -1862,8 +1929,15 @@ void Gen::add_houses(map::MapTileData& t) {
             h.roofed = roofed;
             if (!city) continue;
             Around a = around_of(*l, c, k, z0);
-            for (const auto& o : openings_of(h)) a.openings.push_back({o.kind == FrontOpening::door ? Around::Opening::door : o.kind == FrontOpening::bay ? Around::Opening::bay : Around::Opening::garage, static_cast<int>(o.wall), o.s0, o.s1});
+            for (const auto& o : openings_of(h))
+                if (!shop_over(*l, o.wall, o.s0, o.s1, k)) a.openings.push_back({o.kind == FrontOpening::door ? Around::Opening::door : o.kind == FrontOpening::bay ? Around::Opening::bay : Around::Opening::garage, static_cast<int>(o.wall), o.s0, o.s1});
+            if (std::any_of(l->shops.begin(), l->shops.end(), [](const ShopAt& s) { return s.back; })) a.street = {}; // (one walks up to it)
             a.skin = skin_of(m, h);
+            a.fittings = opt.decor > 0;
+            a.green = [this, c, k, &h](V2d q) { const int g = grows(c + q * (1.0 / k)); return g == Greenery::lawn || (g == Greenery::crown && h.floors > 3); }; // (over a low house: the tree beside it)
+            double lon = 0;
+            fr.to_latlon(l->c, a.lat, lon);
+            a.wall = yard_wall(*l, tk, c, k, z0); // (route_map_gen_edges.inc.cpp draws it)
             add_shape(m, h, *city, l->shape, a);
         }
         finish();

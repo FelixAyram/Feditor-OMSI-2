@@ -398,7 +398,7 @@ std::optional<TileWgs84Bounds> tile_wgs84_bounds(const GlobalMap& global, const 
     if (kind == MapCoordKind::GlobalTileNames) {
         const auto* metric = layout.find_grid(grid_x, grid_y);
         if (!metric) return std::nullopt;
-        const auto stem = metric->tile_path.stem().string();
+        const auto stem = omsi::path_utf8(metric->tile_path.stem());
         f4f23ma::f32 lat = 0.f;
         if (!parse_latitude_from_global_tile_name(stem, lat)) return std::nullopt;
         const double size_m = metric->size_meters;
@@ -568,11 +568,11 @@ bool editor_cfg_ends_with_ci(const std::string& s, const std::string& suf) {
 // Live map folder (strips *_actual / *_original). Prefs must survive workspace wipe of *_actual.
 std::filesystem::path editor_cfg_live_map_root(const std::filesystem::path& map_root) {
     if (map_root.empty()) return map_root;
-    const std::string name = map_root.filename().string();
+    const std::string name = omsi::path_utf8(map_root.filename());
     if (editor_cfg_ends_with_ci(name, "_actual") && name.size() > 7)
         return live_map_dir_from_folder(map_root); // (<OMSI>\.feditor\<Name>_actual -> maps\<Name>)
     if (editor_cfg_ends_with_ci(name, "_original") && name.size() > 9)
-        return map_root.parent_path() / name.substr(0, name.size() - 9);
+        return map_root.parent_path() / omsi::text_path(name.substr(0, name.size() - 9));
     return map_root;
 }
 
@@ -658,6 +658,8 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     }
     else if (key == "ui_animations") s.ui_animations = parse_cfg_bool(val, s.ui_animations);
     else if (key == "invert_zoom") s.invert_zoom = parse_cfg_bool(val, s.invert_zoom);
+    else if (key == "camera_wasd") s.camera_wasd = parse_cfg_bool(val, s.camera_wasd);
+    else if (key == "camera_turn") s.camera_turn = val == "1" ? 1 : val == "2" ? 2 : 0;
     else if (key == "ui_sounds") s.ui_sounds = parse_cfg_bool(val, s.ui_sounds);
     else if (key == "union_ball_pct") {
         try {
@@ -685,6 +687,9 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
     } else if (key == "hints_ignore") s.hints_ignore = parse_cfg_bool(val, s.hints_ignore);
     else if (key == "spline_stick_chain") s.spline_stick_chain = parse_cfg_bool(val, s.spline_stick_chain);
     else if (key == "spline_fill_chain") s.spline_fill_chain = parse_cfg_bool(val, s.spline_fill_chain);
+    else if (key == "street_auto_cross") s.street_auto_cross = parse_cfg_bool(val, s.street_auto_cross);
+    else if (key == "street_cross_follow") s.street_cross_follow = parse_cfg_bool(val, s.street_cross_follow);
+    else if (key == "street_guides") s.street_guides = parse_cfg_bool(val, s.street_guides);
     else if (key == "terrain_brush_mode") {
         try {
             s.terrain_brush_mode = std::stoi(val);
@@ -1014,6 +1019,8 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "conform_clearance_cm=" << ui.conform_clearance_cm << "\r\n";
     out << "ui_animations=" << (ui.ui_animations ? "1" : "0") << "\r\n";
     out << "invert_zoom=" << (ui.invert_zoom ? "1" : "0") << "\r\n";
+    out << "camera_wasd=" << (ui.camera_wasd ? "1" : "0") << "\r\n";
+    out << "camera_turn=" << ui.camera_turn << "\r\n";
     out << "ui_sounds=" << (ui.ui_sounds ? "1" : "0") << "\r\n";
     out << "union_ball_pct=" << ui.union_ball_screen_pct << "\r\n";
     out << "grad_circle_pct=" << ui.grad_circle_screen_pct << "\r\n";
@@ -1024,6 +1031,9 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "hints_ignore=" << (ui.hints_ignore ? "1" : "0") << "\r\n";
     out << "spline_stick_chain=" << (ui.spline_stick_chain ? "1" : "0") << "\r\n";
     out << "spline_fill_chain=" << (ui.spline_fill_chain ? "1" : "0") << "\r\n";
+    out << "street_auto_cross=" << (ui.street_auto_cross ? "1" : "0") << "\r\n";
+    out << "street_cross_follow=" << (ui.street_cross_follow ? "1" : "0") << "\r\n";
+    out << "street_guides=" << (ui.street_guides ? "1" : "0") << "\r\n";
     // Positional [ui] keeps mode/speed too, but the key=value copy is what wins on load (parsed after [ui]).
     out << "terrain_brush_mode=" << ui.terrain_brush_mode << "\r\n";
     out << "terrain_brush_speed=" << ui.terrain_brush_speed << "\r\n";
@@ -1031,7 +1041,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "enabled=" << (ui.spawn_random ? "1" : "0") << "\r\n";
     out << "mode=" << ui.spawn_random_mode << "\r\n";
     out << "fav_cat=" << ui.spawn_random_fav_cat << "\r\n";
-    out << "folder=" << ui.spawn_random_folder.string() << "\r\n";
+    out << "folder=" << omsi::path_utf8(ui.spawn_random_folder) << "\r\n";
     for (const auto& ex : ui.spawn_random_excluded) out << "exclude=" << ex << "\r\n";
     out << "tree_fixed=" << (ui.tree_fixed_size ? "1" : "0") << "\r\n";
     out << "tree_h=" << ui.tree_last_h << "\r\n";
@@ -1173,7 +1183,7 @@ EditorUiSettings parse_editor_ui_doc(const cfg::CfgDocument& doc) {
                     } catch (...) {
                     }
                 } else if (key == "folder") {
-                    s.spawn_random_folder = val;
+                    s.spawn_random_folder = omsi::text_path(val);
                 } else if (key == "exclude") {
                     if (!val.empty()) s.spawn_random_excluded.push_back(val);
                 } else if (key == "tree_fixed") {
@@ -1236,7 +1246,7 @@ EditorUiSettings parse_editor_ui_doc(const cfg::CfgDocument& doc) {
 EditorUiSettings load_editor_ui_settings(const std::filesystem::path& map_root) {
     const auto global_path = options::editor_ui_prefs_path();
     if (auto doc = cfg::load_cfg_file(global_path)) {
-        log::info("editor UI prefs loaded (global): " + global_path.string());
+        log::info("editor UI prefs loaded (global): " + omsi::path_utf8(global_path));
         return parse_editor_ui_doc(*doc);
     }
     // Migrate once from legacy per-map .omsi_f4_editor.cfg.
@@ -1245,8 +1255,8 @@ EditorUiSettings load_editor_ui_settings(const std::filesystem::path& map_root) 
         if (auto doc = cfg::load_cfg_file(legacy)) {
             auto s = parse_editor_ui_doc(*doc);
             if (write_editor_ui_cfg(global_path, s)) {
-                log::info("editor UI prefs migrated map→global: " + legacy.string() + " → " +
-                          global_path.string());
+                log::info("editor UI prefs migrated map→global: " + omsi::path_utf8(legacy) + " → " +
+                          omsi::path_utf8(global_path));
             }
             return s;
         }
@@ -1272,8 +1282,8 @@ bool save_editor_ui_settings(const std::filesystem::path& /*map_root*/, const Ed
     const std::lock_guard<std::mutex> one(mu);
     const auto path = options::editor_ui_prefs_path();
     const bool ok = write_editor_ui_cfg(path, ui);
-    if (ok) log::info("editor UI prefs saved (global): " + path.string());
-    else log::warn("editor UI prefs save failed: " + path.string());
+    if (ok) log::info("editor UI prefs saved (global): " + omsi::path_utf8(path));
+    else log::warn("editor UI prefs save failed: " + omsi::path_utf8(path));
     return ok;
 }
 
@@ -1281,7 +1291,7 @@ bool write_terrain_heights(const std::filesystem::path& map_path, const std::vec
     if (omsi::vfs::write_blocked(map_path)) return false;
     const int n = 61 * 61;
     if (static_cast<int>(heights.size()) != n) return false;
-    const auto path = std::filesystem::path(map_path.string() + ".terrain");
+    const auto path = std::filesystem::path(map_path).concat(".terrain");
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
@@ -1297,7 +1307,7 @@ bool update_global_groundtex(const std::filesystem::path& global_cfg, const std:
     auto lines = cfg::read_cfg_lines(global_cfg);
     if (lines.empty()) return false;
 
-    const std::string rel = diffuse_rel.generic_string();
+    const std::string rel = omsi::path_text(diffuse_rel.generic_wstring());
     bool in_section = false;
     bool updated = false;
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -1336,7 +1346,7 @@ bool append_global_groundtex(const std::filesystem::path& global_cfg, const std:
     if (global_cfg.empty()) return false;
     auto lines = cfg::read_cfg_lines(global_cfg);
     lines.push_back("[groundtex]");
-    lines.push_back(diffuse_rel.generic_string());
+    lines.push_back(omsi::path_text(diffuse_rel.generic_wstring()));
     lines.push_back("");
     lines.push_back("");
     lines.push_back(std::to_string(static_cast<int>(scale)));
@@ -2128,7 +2138,7 @@ GeoJobResult import_heightmap_file(const std::filesystem::path& path, const int 
     }
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        r.message = omsi::ui::i18n::tr_lit("no se pudo abrir ") + path.filename().string();
+        r.message = omsi::ui::i18n::tr_lit("no se pudo abrir ") + omsi::path_utf8(path.filename());
         return r;
     }
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -2178,7 +2188,7 @@ GeoJobResult import_heightmap_file(const std::filesystem::path& path, const int 
     float base = out_heights.front();
     for (auto& hv : out_heights) hv -= base;
     r.ok = true;
-    r.message = std::string(omsi::ui::i18n::tr_lit("DEM import ")) + path.filename().string() + " " + std::to_string(w) + "x" +
+    r.message = std::string(omsi::ui::i18n::tr_lit("DEM import ")) + omsi::path_utf8(path.filename()) + " " + std::to_string(w) + "x" +
                 std::to_string(h) + (looks_terrarium ? " (terrarium)" : " (luma→m)");
     return r;
 }

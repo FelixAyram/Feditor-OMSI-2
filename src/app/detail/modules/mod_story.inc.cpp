@@ -115,7 +115,7 @@
         std::string to_name;
         double save_t = 0.0;
         // what each kind of work thinks of them, how kind they are (0..100), and the bus company
-        StoryCat cat[4];
+        StoryCat cat[6]; // (4: the refuse lorry, 5: the breakdown truck)
         float kind = 50.f, sleep = 100.f;
         bool employed = true;
         double wage = 60.0, shift_t = 0.0; // a day; s since the first trip of this one
@@ -193,7 +193,7 @@
               << "\nestrellas=" << n(s.stars) << "\nhambre=" << n(s.hunger) << "\nenergia=" << n(s.energy) << "\nsueno=" << n(s.sleep) << "\namabilidad=" << n(s.kind)
               << "\nalquilado=" << s.rented << "\nporcentaje=" << (s.rent_share ? 1 : 0) << "\ndia=" << n(s.day_s) << "\nempresa=" << (s.employed ? 1 : 0) << "\nsueldo=" << n(s.wage)
               << "\njornada=" << n(s.shift_t) << "|" << s.shift_trips << "|" << n(s.shift_stars) << "\n";
-            for (int i = 0; i < 4; ++i) f << "categoria=" << i << "|" << s.cat[i].xp << "|" << s.cat[i].jobs << "|" << n(s.cat[i].stars) << "\n";
+            for (int i = 0; i < 6; ++i) f << "categoria=" << i << "|" << s.cat[i].xp << "|" << s.cat[i].jobs << "|" << n(s.cat[i].stars) << "\n";
             for (const auto& o : s.owned) f << "propio=" << o << "\n";
             for (const auto& q : s.vehs)
                 f << "estado=" << q.file << "|" << n(q.fuel) << "|" << n(q.engine) << "|" << n(q.brakes) << "|" << n(q.gears) << "|" << n(q.dirt) << "|" << n(q.soft) << "|" << q.wheel << "|" << n(q.km) << "|"
@@ -281,7 +281,7 @@
             else if (k == "empresa") s.employed = d != 0.0;
             else if (k == "sueldo") s.wage = (std::clamp)(d, 20.0, 5000.0);
             else if (k == "jornada") s.shift_t = d, s.shift_trips = static_cast<int>(num(1)), s.shift_stars = num(2);
-            else if (k == "categoria" && d >= 0.0 && d < 4.0) s.cat[static_cast<int>(d)] = {static_cast<int>(num(1)), static_cast<int>(num(2)), num(3)};
+            else if (k == "categoria" && d >= 0.0 && d < 6.0) s.cat[static_cast<int>(d)] = {static_cast<int>(num(1)), static_cast<int>(num(2)), num(3)};
             else if (k == "cliente" && !w[0].empty() && s.clients.size() < 24) s.clients.push_back({w[0], part(1), (std::max)(0, static_cast<int>(num(2))), static_cast<int>(part(3, 4.0))});
             else if (k == "metas") s.m_jobs = static_cast<int>(num(0)), s.m_five = static_cast<int>(num(1)), s.m_money = num(2), s.m_mask = static_cast<int>(num(3)), s.m_t = num(4);
             else if (k == "propio" && !v.empty()) s.owned.push_back(v);
@@ -312,7 +312,7 @@
         return q.xp >= 2200 && mean >= 4.4 ? 3 : q.xp >= 900 && mean >= 4.0 ? 2 : q.xp >= 250 && mean >= 3.2 ? 1 : 0;
     };
     const auto story_tier_name = [](int t) { return t == 3 ? omsi::ui::i18n::tr_lit("Black") : t == 2 ? omsi::ui::i18n::tr_lit("Confort") : t == 1 ? omsi::ui::i18n::tr_lit("Estándar") : omsi::ui::i18n::tr_lit("Inicial"); };
-    const auto story_cat_name = [](int c) { return c == 0 ? omsi::ui::i18n::tr_lit("Pasajeros") : c == 1 ? omsi::ui::i18n::tr_lit("Comida") : c == 2 ? omsi::ui::i18n::tr_lit("Paquetes") : omsi::ui::i18n::tr_lit("Colectivo"); };
+    const auto story_cat_name = [](int c) { return c == 0 ? omsi::ui::i18n::tr_lit("Pasajeros") : c == 1 ? omsi::ui::i18n::tr_lit("Comida") : c == 2 ? omsi::ui::i18n::tr_lit("Paquetes") : c == 4 ? omsi::ui::i18n::tr_lit("Recolección") : c == 5 ? omsi::ui::i18n::tr_lit("Grúa") : omsi::ui::i18n::tr_lit("Colectivo"); };
     static constexpr double kStoryPay[4] = {1.0, 1.2, 1.45, 1.9}, kStoryFar[4] = {1.0, 1.3, 1.8, 2.5};
     auto story_kind = [&](float d) { story.kind = (std::clamp)(story.kind + d, 0.f, 100.f), story.dirty = true; };
     // (what a rough moment costs: kinder customers in the higher steps, and with somebody known to be kind)
@@ -424,6 +424,7 @@
         for (int32_t i = 0, n = oo_own_cars_count(); i < n; ++i) {
             OoOwnCar q{};
             if (oo_own_cars_info(i, &q) <= 0) continue;
+            if (std::strcmp(q.kind, "recolector") == 0 || std::strcmp(q.kind, "ambulancia") == 0 || std::strcmp(q.kind, "patrullero") == 0) continue; // (not for sale)
             StoryCar c;
             c.file = std::string("Vehicles\\Feditor_Coches\\") + q.file;
             std::error_code ec;
@@ -479,8 +480,10 @@
             if (const float d = std::hypot(static_cast<float>(s.s.x) - x, static_cast<float>(s.s.y) - y); d < best && !s.name.empty()) best = d, name = s.name;
         return name;
     };
-    // A place on the kerb of some street between lo and hi metres from x, y. lane: on the lane instead
-    auto story_place = [&](float x, float y, float lo, float hi, bool lane, float out[4]) -> bool {
+#include "mod_ways_out.inc.cpp"
+    // A place on the kerb of some street between lo and hi metres from x, y. lane: on the lane instead; `round`: only
+    // where one gets out of again without turning round
+    auto story_place_in = [&](float x, float y, float lo, float hi, bool lane, float out[4], bool round) -> bool {
         if (edit_splines.empty()) return false;
         const float want = lane ? 0.f : static_cast<float>(story_random(lo, hi));
         float best = 1e9f;
@@ -513,6 +516,7 @@
                 const auto q = spline::evaluate_spline(sp, a, lat);
                 const float d = std::hypot(q.x - x, q.y - y);
                 if (d < lo || d > hi || std::fabs(d - want) >= best) continue;
+                if (round && ways_at(q.x, q.y) < 0) continue;
                 const auto q2 = spline::evaluate_spline(sp, (std::min)(a + 1.f, sp.length), lat), q1 = spline::evaluate_spline(sp, (std::max)(a - 1.f, 0.f), lat);
                 best = std::fabs(d - want);
                 got = true;
@@ -521,6 +525,13 @@
             }
         }
         return got;
+    };
+    // `way_out`: 0 whatever street it is, 1 one with a way out if there is any, 2 that or none
+    auto story_place = [&](float x, float y, float lo, float hi, bool lane, float out[4], int way_out = 1) -> bool {
+        const int known = way_out ? ways_at(x, y) : -4;
+        if (known == -3 && way_out == 2) return false; // (in a moment)
+        if (known >= -2 && story_place_in(x, y, lo, hi, lane, out, true)) return true;
+        return (known <= -3 || way_out < 2) && story_place_in(x, y, lo, hi, lane, out, false);
     };
     auto story_goal = [&](double wx, double wy, float z, const std::string& name) {
         story_shared.goal = true;
@@ -595,6 +606,34 @@
             }
         return i18n::tr_lit("Pasajero");
     };
+    // Their pictures: the job's own, and every vehicle's as it is (ui::vehicle_photo). Fills p0..p1, cut to its shape
+    const auto story_picture = [&](ImDrawList* d, ImVec2 p0, ImVec2 p1, const ui::TexturePreview& pv, float round, float alpha = 1.f) {
+        const auto al = [&](int a) { return static_cast<int>(static_cast<float>(a) * alpha); };
+        if (pv.id == 0) {
+            d->AddRectFilled(p0, p1, IM_COL32(206, 212, 221, al(255)), round);
+            const float r = (p1.y - p0.y) * 0.16f, cx = (p0.x + p1.x) * 0.5f, cy = (p0.y + p1.y) * 0.5f;
+            if (pv.failed) { // (no picture to be had: a plain wheel)
+                d->AddCircle(ImVec2(cx, cy), r, IM_COL32(150, 158, 170, al(255)), 0, r * 0.35f);
+            } else {
+                const float t = static_cast<float>(ImGui::GetTime()) * 4.f;
+                d->PathArcTo(ImVec2(cx, cy), r, t, t + 4.2f);
+                d->PathStroke(IM_COL32(130, 140, 156, al(255)), 0, r * 0.22f);
+            }
+            return;
+        }
+        const float want = (p1.x - p0.x) / (std::max)(1.f, p1.y - p0.y), is = static_cast<float>((std::max)(pv.w, 1)) / static_cast<float>((std::max)(pv.h, 1));
+        ImVec2 a(0.f, 0.f), b(1.f, 1.f);
+        if (want > is) a.y = (1.f - is / want) * 0.56f, b.y = a.y + is / want;
+        else a.x = (1.f - want / is) * 0.5f, b.x = 1.f - a.x;
+        d->AddImageRounded(static_cast<ImTextureID>(pv.id), p0, p1, a, b, IM_COL32(255, 255, 255, al(255)), round);
+    };
+    const auto story_job_photo = [](int kind, int thing) {
+        char b[32];
+        if (kind == 1 || kind == 2) std::snprintf(b, sizeof(b), "%s_%d", kind == 1 ? "comida" : "paquete", thing);
+        else std::snprintf(b, sizeof(b), "%s", kind == 0 ? "viaje" : "recolector");
+        return ui::job_photo(b);
+    };
+    const auto story_car_photo = [&](const std::string& rel) { return ui::vehicle_photo(rel.empty() ? std::filesystem::path() : cfg.omsi_root / std::filesystem::u8path(rel), cfg.omsi_root); };
     const auto story_order_tags = [&](const StoryOrder& o) {
         namespace i18n = omsi::ui::i18n;
         std::string t = story_trait_name(o.trait);
@@ -711,7 +750,18 @@
         float most = (jk == 0 ? 1500.f : jk == 1 ? 2200.f : 4000.f) * static_cast<float>(kStoryFar[story_tier(jk)]);
         if (kind == 0) most = (std::min)(most, 1800.f);
         if (s_here) a[0] = x + 4.f, a[1] = y + 4.f, a[2] = b[2] = omsi_bus ? omsi_bus->z : walk.z, a[3] = 0.f, b[0] = x + 4.f, b[1] = y - 4.f, b[3] = 0.f;
-        if (!s_here && (!story_place(x, y, close_by ? 15.f : 60.f, reach, false, a) || !story_place(a[0], a[1], 250.f, most, false, b))) return false;
+        // (both ends where one drives on afterwards, and on the same net of streets as whoever does it. A map with too little of
+        // that for a trip: after many tries any street, or there would be no work at all)
+        static int s_shut = 0;
+        const int only = s_shut < 60 ? 2 : 1;
+        if (!s_here) {
+            const int mine = ways_at(x, y);
+            if (mine == -3) return false; // (the streets are not sorted out yet: in a moment)
+            if (!story_place(x, y, close_by ? 15.f : 60.f, reach, false, a, only) || !story_place(a[0], a[1], 250.f, most, false, b, only)) return ++s_shut, false;
+            const int from = ways_at(a[0], a[1]);
+            if (only == 2 && (from != ways_at(b[0], b[1]) || (mine >= 0 && from != mine))) return ++s_shut, false;
+            s_shut = only == 2 ? 0 : 45; // (after one like that: asked for properly again)
+        }
         o.ax = a[0] + tile_ox, o.ay = a[1] + tile_oy, o.az = a[2], o.ah = a[3];
         o.bx = b[0] + tile_ox, o.by = b[1] + tile_oy, o.bz = b[2], o.bh = b[3];
         // (somewhere no street leads to is not asked for. After many of those the lanes read are to blame, not the places)
@@ -908,13 +958,46 @@
     };
 
     // ----- the passengers' questions and what they say -----
+    auto story_answer = [&](int a) {
+        namespace i18n = omsi::ui::i18n;
+        const bool take = a == 10 && !story_ask.pushing;
+        if (take) { // (their handles, from where they stand)
+            const std::size_t n = (std::min)(static_cast<std::size_t>(people.n), people.all.size());
+            const auto* q = [&]() -> decltype(people.all.data()) {
+                for (std::size_t i = 0; i < n; ++i)
+                    if (people.all[i].id == story_ask.id) return &people.all[i];
+                return nullptr;
+            }();
+            if (!q || !coop_walk_active || std::hypot(q->m[12] - walk.x, q->m[13] - walk.y) > 3.6f) return story_note(i18n::tr_lit("Acercate un poco más a la silla."), 2);
+            walk_take_cart(story_ask.id, q->m[12], q->m[13], q->m[14], std::atan2(q->m[4], q->m[5]), 0.95f, 0.5f, 0.32f);
+        } else if (a == 10) {
+            walk_leave_cart();
+        }
+        if (people.sim && !people.leaving) oo_people_answer(people.sim, story_ask.id, a);
+        if (take) story_ask.pushing = true, story_ask.t = story_now();
+        else story_ask = {};
+    };
     auto story_events = [&](double now) {
         namespace i18n = omsi::ui::i18n;
         if (!people.sim || people.leaving) {
+            if (walk.cart.who) walk_leave_cart();
             story_ask = {};
             return;
         }
-        oo_people_me(people.sim, coop_walk_active ? 1 : 0, walk.x, walk.y, walk.z, walk.yaw * 57.29578);
+        // the wheelchair pushed: where the hands have it (openOMSI puts it 95 cm before who pushes it, facing their way)
+        if (const auto& c = walk.cart; c.on && c.who && coop_walk_active) {
+            oo_people_me(people.sim, 1, c.x - std::sin(c.yaw) * 0.95, c.y - std::cos(c.yaw) * 0.95, walk.z, c.yaw * 57.29578);
+            static double s_seen = 0.0, s_still = 0.0;
+            const bool there = std::any_of(people.all.begin(), people.all.begin() + static_cast<std::ptrdiff_t>((std::min)(static_cast<std::size_t>(people.n), people.all.size())), [&](const auto& q) { return q.id == c.who; });
+            if (there || now < s_seen) s_seen = now;
+            if (std::hypot(walk.vx, walk.vy) > 0.15f || now < s_still) s_still = now;
+            const bool done = c.gone > 15.0 && now - s_still > 1.2; // (far enough, and stopped: they go on by themselves)
+            if (done) story_answer(10);
+            else if (now - s_seen > 1.5) walk_leave_cart(), story_ask = {}; // (they are not in the map any more)
+        } else {
+            if (story_ask.pushing) story_answer(10); // (off their feet with it in their hands)
+            oo_people_me(people.sim, coop_walk_active ? 1 : 0, walk.x, walk.y, walk.z, walk.yaw * 57.29578);
+        }
         OoFolkEvent e{};
         for (int n = 0; n < 32 && oo_people_event(people.sim, &e) != 0; ++n) {
             e.text[sizeof(e.text) - 1] = 0;
@@ -951,6 +1034,7 @@
                 story_note(pick({i18n::tr_lit("¡Gracias!"), i18n::tr_lit("¡Muchas gracias!"), i18n::tr_lit("Muy amable, gracias.")}), 1, e.id);
                 break;
             case 6:
+                if (walk.cart.who == e.id) walk_leave_cart();
                 if (story_ask.id == e.id) story_ask = {};
                 break;
             case 7: story_note(i18n::tr_lit("¡Gracias por el asiento!"), 1, e.id); break;
@@ -965,11 +1049,6 @@
             }
         }
         if (story_ask.open && !story_ask.pushing && now - story_ask.t > 40.0) story_ask = {};
-    };
-    auto story_answer = [&](int a) {
-        if (people.sim && !people.leaving) oo_people_answer(people.sim, story_ask.id, a);
-        if (a == 10 && !story_ask.pushing) story_ask.pushing = true, story_ask.t = story_now();
-        else story_ask = {};
     };
     // One of the buttons 1..n, by hand or with Ctrl and its number; 0 none
     auto story_buttons = [&](std::initializer_list<const char*> names) {
@@ -1013,6 +1092,7 @@
             ImGui::PushTextWrapPos(440.f);
             ImGui::TextUnformatted(t);
             ImGui::PopTextWrapPos();
+            if (story_ask.pushing) ImGui::TextDisabled("%s", walk.cart.gone > 15.0 ? i18n::tr_lit("Ya está: pará y sigue solo.") : i18n::tr_lit("Llevala unos metros por la vereda. Gira hacia donde mirás."));
             ImGui::Spacing();
             const char *yes = i18n::tr_lit("Sí"), *no = i18n::tr_lit("No"), *dunno = i18n::tr_lit("No sé");
             switch (story_ask.what) {
@@ -1400,6 +1480,12 @@
                 const char* kinds[3] = {i18n::tr_lit("Viaje"), i18n::tr_lit("Comida"), i18n::tr_lit("Paquete")};
                 const double dx = story_shared.wx - tile_ox - x, dy = story_shared.wy - tile_oy - y, d = std::hypot(dx, dy);
                 if (s.job == StoryJob::Offer) {
+                    {
+                        const ImVec2 p = ImGui::GetCursorScreenPos();
+                        const float w = 300.f, h = 104.f;
+                        story_picture(ImGui::GetWindowDrawList(), p, ImVec2(p.x + w, p.y + h), story_job_photo(s.job_kind, s.ord.thing), 7.f);
+                        ImGui::Dummy(ImVec2(w, h));
+                    }
                     if (s.ord.chain) ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.4f, 1.f), i18n::tr_lit("Pedido en cadena: +%d %%"), 5 * (std::min)(s.ord.chain, 6));
                     ImGui::Text("%s   %s", s.job_kind ? story_thing(s.job_kind, s.ord.thing) : kinds[0], story_money(s.pay).c_str());
                     if (!s.ord.who.empty()) ImGui::TextDisabled("%s, %s", s.ord.who.c_str(), story_order_tags(s.ord).c_str());
@@ -1493,6 +1579,8 @@
         }
         ImGui::End();
     };
+#include "mod_refuse.inc.cpp"
+#include "mod_tow.inc.cpp"
 #include "mod_phone.inc.cpp"
     // Test hooks: FEDITOR_SHOT_PROP, the camera beside whoever has a wheelchair, a pram, a baby, a cane, 7 s each; FEDITOR_TEST_HIT,
     // somebody put in the way of the car once it goes over 15 km/h; FEDITOR_TEST_HIT_AI, in the way of a car of the traffic
@@ -1529,7 +1617,10 @@
             log::info("story: somebody in the way");
         }
         static const char* s_hit_ai = std::getenv("FEDITOR_TEST_HIT_AI");
-        if (s_hit_ai && omsi_bus && now > 5.0) {
+        // (the traffic is made anew where the bus is placed: once it runs again)
+        static double s_bus_since = -1.0;
+        if (s_hit_ai && omsi_bus && s_bus_since < 0.0) s_bus_since = now;
+        if (s_hit_ai && omsi_bus && now > s_bus_since + 12.0) {
             const float least = (std::getenv("FEDITOR_TEST_HIT_KMH") ? static_cast<float>(std::atof(std::getenv("FEDITOR_TEST_HIT_KMH"))) : 15.f) / 3.6f;
             for (std::size_t k = 0; k + 7 < ai_boxes_snap.size(); k += 8) {
                 const float* c = ai_boxes_snap.data() + k; // x y z, forward x y, half length, half width, speed
@@ -1570,11 +1661,17 @@
         static bool s_food = std::getenv("FEDITOR_STORY_FOOD") != nullptr;
         if (s_food && coop_walk_active && story.on && !story.order) s_food = false, story.order = 1, story.order_person = false, story.hunger = 10.f, story.order_t = now + 18.0;
         if (static const char* s_say = std::getenv("FEDITOR_STORY_LOG"); s_say && std::atoi(s_say) > 0 && story_ask.open && !story_ask.pushing && now - story_ask.t > 4.0) story_answer(std::atoi(s_say));
+        ways_tick(glfwGetTime());
         story_tick(now, dt);
+        refuse_tick(now, dt);
+        tow_tick(now, dt);
+        service_lamps_tick(glfwGetTime());
         story_apply(now);
         story_draw_ask();
         story_draw(now);
         story_draw_order(now);
+        refuse_draw(now);
+        tow_draw(now);
         story_draw_places(now);
         story_phone(now);
         story_window(now);

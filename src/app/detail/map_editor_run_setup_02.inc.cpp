@@ -744,8 +744,8 @@
         child.position.z = f._43;
         omsi_euler_from_matrix(child_world, child.rotation_deg.x, child.rotation_deg.y, child.rotation_deg.z);
         for (auto& sp : scene_places) {
-            if (sp.object_id != child.id) continue;
-            sp.alive = true;
+            // (a dead place is a copy already taken away: waking it up would show the object twice. Shiko215, PR 18)
+            if (sp.object_id != child.id || !sp.alive) continue;
             sp.abs_z = true;
             sp.parent_id = a.parent_id;
             sp.tx = child.position.x;
@@ -1529,7 +1529,7 @@
         if (const auto it = spline_tex_resolve_cache.find(key); it != spline_tex_resolve_cache.end())
             return it->second;
         std::filesystem::path out{};
-        if (const auto r = gfx::dx12::resolve_texture_path(sli, tex.string(), cfg.omsi_root)) out = *r;
+        if (const auto r = gfx::dx12::resolve_texture_path(sli, omsi::path_utf8(tex), cfg.omsi_root)) out = *r;
         spline_tex_resolve_cache.emplace(std::move(key), out);
         return out;
     };

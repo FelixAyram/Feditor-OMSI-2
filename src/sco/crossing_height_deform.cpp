@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/crossing_height_deform.hpp"
 
 #include "o3d/o3d_loader.hpp"
@@ -32,7 +33,7 @@ bool ieq(std::string_view a, std::string_view b) {
 }
 
 std::string path_key(const std::filesystem::path& p) {
-    auto s = p.lexically_normal().string();
+    auto s = omsi::path_utf8(p.lexically_normal());
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }
@@ -157,7 +158,7 @@ map::SplineInst sco_path_to_spline_inst(const ScoPath& path) {
 
 std::filesystem::path resolve_sco_o3d(const std::filesystem::path& sco_dir, std::string_view rel) {
     if (rel.empty()) return {};
-    std::filesystem::path p(rel);
+    std::filesystem::path p = omsi::text_path(rel);
     if (p.is_absolute() && std::filesystem::exists(p)) return p;
     const auto direct = sco_dir / p;
     if (std::filesystem::exists(direct)) return direct;
@@ -173,9 +174,9 @@ bool mesh_stem_matches(std::string_view mesh_stem, std::string_view ref_stem) {
 
 bool is_crossing_height_base_mesh(const SceneryObject& sco, const std::filesystem::path& mesh_path) {
     if (sco.crossing_height_deformation_mesh.empty()) return false;
-    const auto base_stem = std::filesystem::path(sco.crossing_height_deformation_mesh).stem().string();
-    return mesh_stem_matches(mesh_path.stem().string(), base_stem) ||
-           ieq(mesh_path.filename().string(), sco.crossing_height_deformation_mesh);
+    const auto base_stem = omsi::path_utf8(omsi::text_path(sco.crossing_height_deformation_mesh).stem());
+    return mesh_stem_matches(omsi::path_utf8(mesh_path.stem()), base_stem) ||
+           ieq(omsi::path_utf8(mesh_path.filename()), sco.crossing_height_deformation_mesh);
 }
 
 bool should_deform_crossing_mesh(const SceneryObject& sco, const std::filesystem::path& mesh_path) {
@@ -311,7 +312,7 @@ void apply_crossing_height_to_sco(SceneryObject& sco) {
     if (!base) return;
     if (sco.paths.empty()) return;
     const auto ps = deform_sco_paths(sco, *base);
-    log::info("crossingH paths sco=" + sco.sco_path.filename().string() + " total=" +
+    log::info("crossingH paths sco=" + omsi::path_utf8(sco.sco_path.filename()) + " total=" +
               std::to_string(ps.total_paths) + " start_hits=" + std::to_string(ps.start_hits) +
               " deformed=" + std::to_string(ps.height_deformed));
 }

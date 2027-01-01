@@ -55,7 +55,7 @@ void Gen::load_notes() {
             if (n.tags.empty()) continue;
             const std::string &h = tag(n.tags, "highway"), &c = tag(n.tags, "traffic_calming");
             const int what = h == "stop" ? 0 : h == "give_way" ? 1 : c == "bump" || c == "hump" || c == "table" ? 2 : c == "cushion" ? (british ? 3 : 2) : -1;
-            if (what >= 0) road_notes.push_back({fr.to_plane(n.lat, n.lon), what});
+            if (what >= 0) road_notes.push_back({fr.to_plane(n.lat, n.lon), what, what == 0 && tag(n.tags, "stop") == "all"});
         }
         std::sort(road_notes.begin(), road_notes.end(), [](const RoadNote& a, const RoadNote& b) { return std::tie(a.p.x, a.p.y) < std::tie(b.p.x, b.p.y); });
     });
@@ -360,9 +360,7 @@ void Gen::add_marks(map::MapTileData& t) {
         });
     }
     // the signs' own paint, and the humps
-    double la = 0, lo = 0;
-    fr.to_latlon({0, 0}, la, lo);
-    const std::string word = lo < -30 && la < 14.5 ? "PARE" : lo < -86 && la < 32.5 ? "ALTO" : "STOP";
+    const std::string word = road_word(land);
     for (const auto& z : road_notes) {
         if (!in_tile(z.p)) continue;
         int ei = -1;
@@ -440,9 +438,11 @@ void Gen::add_marks(map::MapTileData& t) {
                 });
             else
                 lay(e, along(3.2), x, !at_b, "pare_" + dm, [&](o3d::WritableMesh& m) {
+                    if (word[0] < ' ')
+                        for (auto& q : road_quads(word, w)) flat_poly(m, std::move(q), kPaintWhite);
                     const double wide = (std::min)(w * 0.78, 2.4), tall = 2.2;
                     const int cols = static_cast<int>(word.size()) * 6 - 1;
-                    for (int r = 0; r < 7; ++r)
+                    for (int r = 0; r < 7 && word[0] >= ' '; ++r)
                         for (int a = 0; a < cols;) {
                             const auto lit = [&](int q) { return q < cols && word_ink(word, (q + 0.5) / cols, (r + 0.5) / 7); };
                             int b = a;
@@ -455,4 +455,5 @@ void Gen::add_marks(map::MapTileData& t) {
         }
     }
     if (n) log::info("routegen: tile " + std::to_string(t.grid_x) + " " + std::to_string(t.grid_y) + ": " + std::to_string(n) + " marks painted");
+    add_signs(t);
 }

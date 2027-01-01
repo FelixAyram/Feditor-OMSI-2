@@ -2,6 +2,7 @@
 // empty ones, with "=" in them, not Latin. Without arguments a made-up tile; with <OMSI folder> <tile.map>... real ones,
 // written to a temporary copy (the maps are only read).
 #include "omsi/editor_map_workspace.hpp"
+#include "omsi/game_text.hpp"
 #include "omsi/map_types.hpp"
 
 #include <cstdlib>
@@ -22,7 +23,7 @@ static Labels labels(const omsi::map::MapTileData& t) {
     return all;
 }
 
-static bool round_trip(const fs::path& from, const fs::path& root, const Labels* want) {
+static bool round_trip(const fs::path& from, const fs::path& root, const Labels* want, bool* marked = nullptr) {
     const auto before = omsi::map::load_map_tile(from, root);
     if (!before) return std::cerr << "no load: " << from << '\n', false;
     if (want && labels(*before) != *want) return std::cerr << "read wrong: " << from << '\n', false;
@@ -33,6 +34,10 @@ static bool round_trip(const fs::path& from, const fs::path& root, const Labels*
     if (fs::equivalent(dir, from.parent_path())) return std::cerr << "would overwrite its source\n", false;
     if (!omsi::map::write_tile_map_file(to, *before, root, from)) return std::cerr << "no save: " << to << '\n', false;
     const auto after = omsi::map::load_map_tile(to, root);
+    if (marked) {
+        std::ifstream f(to, std::ios::binary);
+        *marked = f.get() == 0xFF && f.get() == 0xFE;
+    }
     if (!keep) fs::remove(to);
     if (!after || labels(*after) != labels(*before)) return std::cerr << "labels lost: " << from << '\n', false;
     return true;
@@ -66,7 +71,15 @@ int main(int argc, char** argv) {
         for (const auto& s : want[2]) f << s << "\r\n";
         f << "\r\n";
     }
-    bad = round_trip(file, dir, &want) ? 0 : 1;
+    bool marked = false; // (letters Windows' page has not: only UTF-16 keeps them)
+    bad = round_trip(file, dir, &want, &marked) ? 0 : 1;
+    if (!marked && !omsi::text::fits(want[1][1], omsi::text::game_page())) ++bad, std::cerr << "not in UTF-16\n";
+    { // and a plain one is written as it always was
+        std::ofstream f(file, std::ios::binary | std::ios::trunc);
+        f << "[version]\r\n14\r\n\r\nObject Nr. 0\r\n[object]\r\n0\r\nSceneryobjects\\Test\\board.sco\r\n1\r\n10\r\n20\r\n0\r\n0\r\n0\r\n0\r\n1\r\nPlain\r\n\r\n";
+    }
+    if (!round_trip(file, dir, nullptr, &marked)) ++bad;
+    if (marked) ++bad, std::cerr << "a plain tile went to UTF-16\n";
     fs::remove_all(dir);
     std::cout << (bad ? "FAIL\n" : "ok\n");
     return bad;

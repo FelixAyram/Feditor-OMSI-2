@@ -23,8 +23,8 @@ header nav a:hover{color:var(--txt)}
 .lang summary::-webkit-details-marker{display:none}
 .lang summary::after{content:"";display:inline-block;width:6px;height:6px;margin:0 0 3px 9px;border:solid var(--dim);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .lang summary:hover{border-color:var(--acc)}
-.lang ul{position:absolute;right:0;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--panel2);border:1px solid var(--line);border-radius:10px;min-width:160px;box-shadow:0 12px 30px rgba(0,0,0,.5)}
-.lang li{margin:0}
+.lang ul{position:absolute;right:0;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;background:var(--panel2);border:1px solid var(--line);border-radius:10px;width:max-content;max-width:calc(100vw - 24px);columns:2;column-gap:4px;max-height:calc(100vh - 80px);overflow-y:auto;z-index:20;box-shadow:0 12px 30px rgba(0,0,0,.5)}
+.lang li{margin:0;break-inside:avoid}
 .lang a{display:block;padding:7px 12px;border-radius:6px;color:var(--txt);text-decoration:none}
 .lang a:hover{background:var(--line)}
 .lang a[aria-current]{color:var(--acc)}
@@ -66,7 +66,7 @@ footer a:hover{color:var(--txt)}
 .home .hero{padding-top:52px}
 .hero h1{font-size:clamp(2rem,5.4vw,3.35rem);line-height:1.1;letter-spacing:-.015em;margin:0 0 .4em;max-width:26ch}
 .hero h1 span{display:block}
-:lang(zh) .hero h1,:lang(ru) .hero h1{letter-spacing:0}
+:lang(zh) .hero h1,:lang(ja) .hero h1,:lang(ko) .hero h1,:lang(uk) .hero h1,:lang(ru) .hero h1{letter-spacing:0}
 .hero .lead{font-size:clamp(1.05rem,2vw,1.25rem);max-width:58ch}
 .btns{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 14px}
 .fact{color:var(--dim);font-size:.95rem}

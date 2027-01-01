@@ -1,5 +1,6 @@
 #pragma once
 
+#include "omsi/path_utf8.hpp"
 #include "omsi/o3d_format.hpp"
 #include "o3d/o3d_loader.hpp"
 
@@ -71,7 +72,7 @@ public:
     }
 
     [[nodiscard]] static std::string key_of(const std::filesystem::path& p) {
-        return p.lexically_normal().string();
+        return omsi::path_utf8(p.lexically_normal());
     }
 
     [[nodiscard]] const std::vector<Vertex>* try_get(const std::filesystem::path& p) const {

@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/fs_cow.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/dem_geotiff.hpp"
@@ -364,7 +365,7 @@ bool open_dem(CogDem& dem, const std::string& url_or_path) {
         if (!http_range(dem.http_url, 0, 512 * 1024 - 1, head, dem.err)) return false;
         return parse_ifd0(dem, head);
     }
-    if (!read_local_file(url_or_path, dem.local)) {
+    if (!read_local_file(omsi::text_path(url_or_path), dem.local)) {
         dem.err = "cannot open local TIFF";
         return false;
     }
@@ -705,7 +706,7 @@ GeoJobResult download_tile_dtm_fabdem(const TileWgs84Bounds& bounds, const int d
         r.message = "FABDEM: " + err;
         return r;
     }
-    return sample_geotiff_float32_grid(local.string(), bounds, dim, out_heights, "FABDEM V1-2");
+    return sample_geotiff_float32_grid(omsi::path_utf8(local), bounds, dim, out_heights, "FABDEM V1-2");
 }
 
 } // namespace omsi::map

@@ -134,6 +134,8 @@
 #include "modules/mod_controllers.inc.cpp" // (Feditor 1.38: volantes, mandos y joysticks)
 #include "modules/mod_story.inc.cpp"       // (the story: questions of the passengers, jobs, money, vehicles)
 #include "modules/mod_play_mode.inc.cpp"   // (Conducir: the game's interface, Escape's menu)
+#include "modules/mod_assistant.inc.cpp"   // (Herramientas > Asistente: changes asked for in words)
+#include "modules/mod_assistant_mcp.inc.cpp" // (the same for an AI that connects, and for a model of one's own)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
@@ -245,6 +247,7 @@
         duty_draw(); // (Feditor 1.38, mod_duty: viaje del bus)
         story_frame(); // (mod_story)
         play_frame();  // (mod_play_mode)
+        assistant_frame(); // (mod_assistant)
     };
     if (imgui_overlay.active()) {
         // Panel thumbnails -> ImGui SRV slots (LRU, never evicts one drawn in the last 3 frames: GPU may
@@ -359,6 +362,7 @@
         }
         ImGui::Spacing();
         bus_tyre_sound_options();
+        bus_brush_options();
     });
     if (imgui_overlay.active() && !ultralight_ui) {
         mesh_tab_hosted = true;

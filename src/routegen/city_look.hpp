@@ -29,14 +29,28 @@ struct CityLook {
     std::string road, side, kerb, cobble;
     bool centre_yellow = false; // the line between the two ways
     bool row = false;           // its houses stand wall to wall on the sidewalk's edge: the outlines are brought there
+    // (the rest: world_looks.inc.cpp)
+    float ac = 0;               // how many of its flats' windows have an air conditioner under them, 0..1
+    char tank = 0;              // what holds the water on its flat roofs: 0 nothing, 'r' a round drum, 'c' a box of concrete
+    float eave = 0;             // how far its roofs stand out over the walls, m (0: a hand's breadth or two)
+    float wood = 0;             // houses with a wooden upper storey and a balcony before it, under a wide roof (the Alps)
+    int flats_lo = 4, flats_hi = 8; // storeys of a block of flats nobody has counted
+    int low_m2 = 0;             // an outline of fewer m2 is a low house, whatever storeys_lo says (0: the look has no rule by size)
+    std::vector<Rgb> walls;     // its walls' usual colours: the photographs nearest to them are taken
+    std::string loans;          // the fronts others lend it, "look:photo,photo;look:..."
 };
 
 // The look for a place: by town where there is one, else by country, else by what is nearest in kind. cc: "AR" ("": as
 // the place says).
 [[nodiscard]] const CityLook& look_of(const std::string& cc, double lat, double lon);
+// up: the height of its ground, m: in the Alps a village has a look of its own (NaN: not known)
+[[nodiscard]] const CityLook& look_of(const std::string& cc, double lat, double lon, double up);
+// The country, as far as the nearest of some 500 places says it (no network): "AR"
+[[nodiscard]] std::string country_near(double lat, double lon);
 [[nodiscard]] const std::vector<CityLook>& all_looks();
 [[nodiscard]] int look_index(const std::string& id); // in all_looks(), -1: there is none
 [[nodiscard]] std::filesystem::path look_dir(const CityLook& l); // assets/looks/<id> of this copy of the program ("" none)
+[[nodiscard]] std::filesystem::path pictures_dir(const CityLook& l); // the same, of one without a folder its first lender's
 
 // A front of a look, as its fronts.csv says (one line each: sheet,x,y,w,h,kind,width_m,height_m,storeys,garage_x0,garage_x1
 // and, if they are known, text,photo,r,g,b,door_x0,door_x1,bay_x0,bay_x1; '#' a comment): the place on the sheet in pixels, the real size, where its garage
@@ -56,6 +70,7 @@ struct LookFront {
     int photo = -1;           // which photograph it is of: the same one is not put twice side by side (-1: its own)
     int r = -1, g = -1, b = -1; // its wall's colour
     float door_x0 = -1.f, door_x1 = -1.f, bay_x0 = -1.f, bay_x1 = -1.f; // as the garage door: the door, a bay window
+    int from = -1;            // the look that lends it, in all_looks(): the sheet is one of that one's (-1: its own)
 };
 [[nodiscard]] const std::vector<LookFront>& fronts_of(const CityLook& l);
 // Its pictures as a map has them, in Sceneryobjects\feditor_<map>\texture: "asp_<id>_hoja_a.dds" of hoja_a.jpg.

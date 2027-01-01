@@ -520,6 +520,8 @@ struct EditorSidePanelImGuiState {
     bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;      // Vista: window fade/slide, shadows, click ripples
     bool invert_zoom = false;       // right-drag zoom the other way round
+    bool camera_wasd = false;       // W A S D move the view
+    int camera_turn = 0;            // what turns it: 0 middle button, 1 right, 2 Alt + right
     bool ui_sounds = true;          // Vista: soft click on controls / menus // arrows along the object / spline rotation (F8) instead of world X/Y/Z
     bool hint_visible = false;
     int hint_id = 0;
@@ -762,6 +764,9 @@ struct EditorSidePanelImGuiState {
     bool shortcuts_editor_open = false;
     bool options_editor_open = false;
     bool relief_win_open = false; // Relieve (normal map) of the selected .sco / .sli
+    bool sco_texture_open = false; // "Texturas del objeto"
+    int sco_texture_tab = -1;      // its tab to open: 0 the texture, 1 the bake
+    bool assistant_open = false;   // "Asistente" (mod_assistant)
     bool options_editor_seeded = false;
 };
 

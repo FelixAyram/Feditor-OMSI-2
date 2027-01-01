@@ -440,7 +440,7 @@ void AsyncWorldLoader::worker() {
                 auto add = [](std::vector<std::filesystem::path>& out, std::unordered_set<std::string>& seen,
                               const std::filesystem::path& p) {
                     if (p.empty()) return;
-                    if (seen.insert(p.lexically_normal().string()).second) out.push_back(p);
+                    if (seen.insert(omsi::path_utf8(p.lexically_normal())).second) out.push_back(p);
                 };
                 for (const auto& obj : tile->objects) add(scos, seen_sco, obj.sco_path);
                 for (const auto& a : tile->attachments) add(scos, seen_sco, a.sco_path);
@@ -486,7 +486,7 @@ void AsyncWorldLoader::worker() {
                     if (!mesh_ref.is_o3d) continue;
                     const auto abs = mesh_ref.mesh_file.is_absolute() ? mesh_ref.mesh_file
                                                                      : opts_.omsi_root / mesh_ref.mesh_file;
-                    if (seen_o3d.insert(abs.lexically_normal().string()).second) o3ds.push_back(abs);
+                    if (seen_o3d.insert(omsi::path_utf8(abs.lexically_normal())).second) o3ds.push_back(abs);
                 }
             }
             std::sort(o3ds.begin(), o3ds.end());
@@ -528,7 +528,7 @@ void AsyncWorldLoader::worker() {
                     progress_.fraction = 0.45f + 0.55f * (static_cast<float>(finished) / static_cast<float>(total));
                     progress_.status = "Tile " + std::to_string(finished) + "/" + std::to_string(total) +
                                        " (" + std::to_string(n_workers) + " hilos): " +
-                                       tiles[i].tile_path.filename().string();
+                                       omsi::path_utf8(tiles[i].tile_path.filename());
                 }
                 parts[w].finish_load();
             });

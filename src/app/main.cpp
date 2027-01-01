@@ -4,6 +4,7 @@
 #endif
 #endif
 
+#include "omsi/path_utf8.hpp"
 #include "ui/win32_dark.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
@@ -57,6 +58,7 @@
 
 #include "omsi/o3d_format.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/mcp.hpp"
 #include "omsi/editor_map_workspace.hpp"
 #include <fstream>
 #include "omsi/map_merge.hpp"
@@ -65,6 +67,7 @@
 #include "omsi/fs_cow.hpp"
 
 #include "omsi/map_types.hpp"
+#include "omsi/sco_types.hpp"
 #include "omsi/map_tile_layout.hpp"
 
 #include "omsi/options.hpp"
@@ -137,11 +140,11 @@ std::wstring normalize_cli_wpath(std::wstring w) {
 }
 
 std::filesystem::path normalize_cli_path(std::filesystem::path path) {
-    std::string s = path.string();
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
-    if (!s.empty() && s.front() == '@') s.erase(s.begin());
-    if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\'')))
+    std::wstring s = path.wstring();
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+    if (!s.empty() && s.front() == L'@') s.erase(s.begin());
+    if (s.size() >= 2 && ((s.front() == L'"' && s.back() == L'"') || (s.front() == L'\'' && s.back() == L'\'')))
         s = s.substr(1, s.size() - 2);
     return std::filesystem::path(s);
 }
@@ -243,7 +246,7 @@ std::string wide_to_utf8(const wchar_t* w) {
     return out;
 }
 #else
-std::filesystem::path path_from_utf8(const std::string& utf8) { return std::filesystem::path(utf8); }
+std::filesystem::path path_from_utf8(const std::string& utf8) { return omsi::text_path(utf8); }
 #endif
 
 } // namespace
@@ -395,6 +398,8 @@ static void open_console(int argc, char** argv) {
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
+    // started by an AI's program, to talk to the open editor (omsi/mcp.hpp): nothing else may write on its output
+    if (argc > 1 && std::strcmp(argv[1], "--mcp") == 0) return omsi::mcp::bridge();
     open_console(argc, argv);
     // Before any HWND: PerMonitorV2 so 4K@200% does not bitmap-scale and desync clicks
     // (GLFW #845/#2530). Manifest also declares this; call is belt-and-suspenders.
@@ -1205,6 +1210,7 @@ int main(int argc, char** argv) {
                             (view_only ? " [VIEW-ONLY]" : " [EDIT]"));
             continue;
         }
+        omsi::sco::stop_font_index();
         omsi::log::shutdown();
 #if defined(_WIN32)
         {

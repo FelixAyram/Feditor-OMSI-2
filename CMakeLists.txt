@@ -41,9 +41,14 @@ add_library(omsi_core
     src/proton/files.cpp
     src/proton/export.cpp
     src/proton/import.cpp
+    src/proton/bus_import.cpp
+    src/proton/bus_export.cpp
+    src/proton/bus_zip.cpp
     src/routegen/osm_data.cpp
     src/routegen/local_region.cpp
     src/routegen/graph.cpp
+    src/routegen/rail_decks.cpp
+    src/routegen/bents.cpp
     src/routegen/match_shape.cpp
     src/routegen/own_line.cpp
     src/routegen/smooth.cpp
@@ -54,8 +59,25 @@ add_library(omsi_core
     src/routegen/crossing_read.cpp
     src/routegen/cross_case.cpp
     src/routegen/art.cpp
+    src/routegen/ground_art.cpp
     src/routegen/signs.cpp
+    src/routegen/metro_art.cpp
+    src/routegen/route_signs.cpp
+    src/routegen/signal_looks.cpp
+    src/routegen/signal_models.cpp
+    src/routegen/lamp_looks.cpp
+    src/routegen/lamp_models.cpp
+    src/routegen/name_plates.cpp
+    src/routegen/foot_sheet.cpp
+    src/routegen/crossing_gear.cpp
+    src/routegen/footways.cpp
+    src/routegen/stop_looks.cpp
+    src/routegen/stop_models.cpp
+    src/routegen/corner_things.cpp
+    src/routegen/corner_shapes.cpp
     src/routegen/fronts.cpp
+    src/routegen/tall_fronts.cpp
+    src/routegen/shop_fronts.cpp
     src/routegen/footprints.cpp
     src/routegen/place_data.cpp
     src/routegen/city_models.cpp
@@ -64,9 +86,18 @@ add_library(omsi_core
     src/routegen/hong_kong.cpp
     src/routegen/stop_bays.cpp
     src/routegen/house_shapes.cpp
+    src/routegen/massing.cpp
+    src/routegen/volumes.cpp
+    src/routegen/rooftop.cpp
     src/routegen/city_look.cpp
     src/routegen/decor_shapes.cpp
+    src/routegen/forest_shape.cpp
+    src/routegen/edges.cpp
+    src/routegen/edges_sheet.cpp
     src/routegen/places.cpp
+    src/routegen/station_shapes.cpp
+    src/routegen/station_models.cpp
+    src/routegen/fuel_station.cpp
     src/routegen/street_look.cpp
     src/routegen/ai_source.cpp
     src/routegen/object_lists.cpp
@@ -77,6 +108,12 @@ add_library(omsi_core
     src/routegen/route_map_gen.cpp
     src/material/pbr_maps.cpp
     src/ui/pbr_window.cpp
+    src/editor/sco_texture_tools.cpp
+    src/editor/sco_texture_bake.cpp
+    src/ui/sco_texture_window.cpp
+    src/ui/assistant_window.cpp
+    src/editor/map_assistant.cpp
+    src/editor/assistant_places.cpp
     src/ui/own_object_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
@@ -130,6 +167,7 @@ add_library(omsi_core
     src/editor/editor_sli_bake.cpp
     src/editor/junction_gen.cpp
     src/editor/junction_plate.cpp
+    src/editor/junction_posts.cpp
     src/editor/junction_signals.cpp
     src/editor/street_section.cpp
     src/editor/street_paint.cpp
@@ -146,6 +184,9 @@ add_library(omsi_core
     src/core/fs_cow.cpp
     src/core/vfs_overlay.cpp
     src/net/coop_session.cpp
+    src/net/mcp_protocol.cpp
+    src/net/mcp_server.cpp
+    src/net/assistant_model.cpp
     src/net/coop_tunnel.cpp
     src/editor/editor_tree_billboard.cpp
     src/gfx/gfx_factory.cpp
@@ -223,6 +264,8 @@ add_library(omsi_core
     src/ui/editor_session_log.cpp
     src/ui/imgui_overlay.cpp
     src/ui/editor_side_panel_imgui.cpp
+    src/ui/option_demo.cpp
+    src/ui/street_menu.cpp
     src/ui/map_editor_imgui_panel.cpp
     src/ui/map_hub.cpp
     src/ui/route_import_window.cpp
@@ -481,6 +524,15 @@ endif()
 # one crossing against its aerial, made again in a second: for trying how it is read (OMSI_CROSS_DUMP writes them)
 add_executable(cross_sim src/test/cross_sim.cpp)
 target_link_libraries(cross_sim PRIVATE omsi_core gdiplus)
+add_executable(ways_out_test src/test/ways_out_test.cpp)
+target_include_directories(ways_out_test PRIVATE include)
+add_executable(sco_texture_test EXCLUDE_FROM_ALL src/test/sco_texture_test.cpp)
+target_link_libraries(sco_texture_test PRIVATE omsi_core)
+add_executable(map_assistant_test EXCLUDE_FROM_ALL src/test/map_assistant_test.cpp src/editor/map_assistant.cpp)
+target_include_directories(map_assistant_test PRIVATE include)
+# The messages an AI that connects sends, their answers, and what a model of one's own may answer (no network)
+add_executable(mcp_test EXCLUDE_FROM_ALL src/test/mcp_test.cpp)
+target_link_libraries(mcp_test PRIVATE omsi_core)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
@@ -492,6 +544,13 @@ add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)
 add_executable(game_text_test src/test/game_text_test.cpp)
 target_link_libraries(game_text_test PRIVATE omsi_core)
+
+add_executable(unicode_paths_test src/test/unicode_paths_test.cpp)
+target_include_directories(unicode_paths_test PRIVATE src)
+target_link_libraries(unicode_paths_test PRIVATE omsi_core)
+if(MSVC)
+    target_compile_options(unicode_paths_test PRIVATE /utf-8)
+endif()
 
 add_executable(spline_conform_test src/test/spline_conform_test.cpp)
 target_link_libraries(spline_conform_test PRIVATE omsi_core)

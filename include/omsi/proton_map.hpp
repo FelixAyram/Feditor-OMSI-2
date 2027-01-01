@@ -20,6 +20,7 @@ struct Progress {
     std::string stage, error;       // (already translated)
     std::vector<std::string> notes; // what was left out, what to look at
     std::filesystem::path out;      // the .map.txt / the global.cfg written
+    std::filesystem::path zip;      // the same in a .zip, where one was asked for (buses)
 };
 
 struct RouteInfo {

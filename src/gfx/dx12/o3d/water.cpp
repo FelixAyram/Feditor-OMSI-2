@@ -10,6 +10,8 @@
 #include "omsi/logger.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -240,77 +242,101 @@ float4 ps_water(WaPS i) : SV_TARGET {
 )";
 
 const char* const kPrecipBody = R"(
-struct PrPS { float4 pos : SV_POSITION; float4 col : COLOR0; float s : TEXCOORD0; };
-PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+// The rainfall after openOMSI's rain.wgsl / snow.wgsl (AGPL-3.0): every drop has its own size (Marshall and Palmer's,
+// by the light it catches) and falls at that size's own speed (Atlas, Srivastava and Sekhon), carried by the wind. It is
+// seen as the way it goes AGAINST THE EYE in a seventieth of a second: short and upright standing, long and slanting at
+// a moving bus's windscreen - and as faint as it is thinner than a pixel. Three layers, dense close by.
+// gCorona[4] = wind xyz, median drop (m); [5] = the eye's velocity, that time (s); [6] = picture size, drops in the first
+// two layers; [7].x = all of them
+struct PrPS { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation float3 shape : TEXCOORD1; nointerpolation float4 col : COLOR0; };
+float4 PrHash(uint n) {
+    uint4 x = uint4(n, n * 747796405u + 2891336453u, n ^ 0x9e3779b9u, n * 1664525u + 1013904223u);
+    x = x * 1664525u + 1013904223u;
+    x.x += x.y * x.w; x.y += x.z * x.x; x.z += x.x * x.y; x.w += x.y * x.z;
+    x ^= x >> 16;
+    x.x += x.y * x.w; x.y += x.z * x.x; x.z += x.x * x.y; x.w += x.y * x.z;
+    return float4(x & 0xffffffu) / 16777216.0;
+}
+PrPS vs_precip(uint vid : SV_VertexID, uint k : SV_InstanceID) {
     PrPS o;
-    o.pos = float4(0.0, 0.0, 2.0, 1.0); // off-screen unless an active particle
+    o.pos = float4(0.0, 0.0, 2.0, 1.0); // off-screen unless it is seen
+    o.uv = float2(0.0, 0.0);
+    o.shape = float3(0.0, 0.0, 0.0);
     o.col = float4(0.0, 0.0, 0.0, 0.0);
-    o.s = 0.0;
-    int type = (int)gExtra.z;
-    float inten = gExtra.y;
-    if (type <= 0 || inten <= 0.0) return o;
-    if (swHash(iid * 7u + 5u) > inten) return o;
-    float speed = (type == 1) ? 9.0 : 1.1;
-    // the column: round the eye, or (editor orbit view: gCorona[3].w = its radius) round the point looked at -
-    // round a high orbit eye the rain hung in the air in front of the camera, away from the scene
+    const int type = (int)gExtra.z;
+    if (type <= 0 || (float)k >= gCorona[7].x) return o;
+    const float2 c = float2((vid == 0 || vid == 2 || vid == 3) ? -1.0 : 1.0, (vid == 2 || vid == 3 || vid == 5) ? 1.0 : 0.0);
+    const bool snow = type == 2;
+    // the column: round the eye, or (editor orbit view: gCorona[3].w = its radius) round the point looked at
     const bool far_view = gCorona[3].w > 0.5;
-    const float rad = far_view ? gCorona[3].w : 22.0;
-    const float3 cc = far_view ? gCorona[3].xyz : gCam.xyz;
-    float bx = (swHash(iid * 3u) * 2.0 - 1.0) * rad;
-    float by = (swHash(iid * 3u + 1u) * 2.0 - 1.0) * rad;
-    // (the drop's way down the 28 m column: + time - with - the column ran upwards and the rain rose)
-    float fall = frac(swHash(iid * 3u + 2u) + gCam.w * speed / 28.0);
-    float3 p = float3(cc.x + bx, cc.y + by, cc.z + 14.0 - fall * 28.0);
-    if (type == 2) {
-        p.x += sin(gCam.w * 1.3 + float(iid)) * 0.35;
-        p.y += cos(gCam.w * 1.1 + float(iid) * 0.7) * 0.35;
+    const float3 centre = far_view ? gCorona[3].xyz : gCam.xyz;
+    const int layer = (float)k < gCorona[6].z ? 0 : (float)k < gCorona[6].z + gCorona[6].w ? 1 : 2;
+    float3 lh = layer == 0 ? float3(5.0, -2.5, 6.0) : layer == 1 ? float3(14.0, -3.0, 12.0) : float3(32.0, -3.0, 22.0);
+    if (far_view) lh = float3(gCorona[3].w, -2.0, 24.0);
+    const float3 size = float3(2.0 * lh.x, 2.0 * lh.x, lh.z - lh.y);
+    const float4 h1 = PrHash(k * 2u + 3u), h2 = PrHash(k * 2u + 6007u);
+    float d, fall;
+    if (snow) {
+        d = lerp(0.004, 0.012, h2.x * h2.x); // (flakes: clusters of crystals, 0.8 - 1.6 m/s)
+        fall = 0.8 + 0.8 * h2.y;
+    } else {
+        const float lambda = 3.67 / max(gCorona[4].w, 1e-4);
+        d = clamp(-log(max(h2.x * h2.y * h2.z, 1e-12)) / lambda, 0.0003, 0.006);
+        fall = max(9.65 - 10.3 * exp(-600.0 * d), 0.5);
     }
-    // the player's bus is a roof: nothing falls inside it or under it (gCorona[0..2] in this pass)
+    const float t = gCam.w;
+    const float3 vel = float3(gCorona[4].xy, -fall);
+    const float3 lo = centre + float3(-lh.x, -lh.x, lh.y);
+    const float3 w0 = (h1.xyz * size + vel * t - lo) / size;
+    float3 p = lo + (w0 - floor(w0)) * size;
+    const float3 rel = p - lo;
+    if (snow) p += float3(sin(t * 1.3 + h2.z * 40.0), cos(t * 1.1 + h2.w * 40.0), 0.0) * 0.12;
+    // the player's bus is a roof: nothing falls inside it or under it (gCorona[0..2])
     if (gCorona[0].w > 0.5) {
         const float3 dd = p - gCorona[0].xyz;
         const float2 fw = gCorona[2].xy;
-        const float al = dot(dd.xy, fw), ac = dot(dd.xy, float2(fw.y, -fw.x));
-        if (abs(ac) < gCorona[1].x + 0.1 && abs(al) < gCorona[1].y + 0.1 && dd.z < gCorona[1].z + 0.6) return o;
+        if (abs(dot(dd.xy, float2(fw.y, -fw.x))) < gCorona[1].x + 0.05 && abs(dot(dd.xy, fw)) < gCorona[1].y + 0.05 && dd.z < gCorona[1].z + 0.1) return o;
     }
-    float3 toCam = normalize(gCam.xyz - p);
-    float3 side = normalize(cross(float3(0.0, 0.0, 1.0), toCam) + float3(1e-5, 0.0, 0.0));
-    float u = (vid == 2 || vid == 3 || vid == 5) ? 1.0 : 0.0;
-    float s = (vid == 0 || vid == 2 || vid == 3) ? -1.0 : 1.0;
-    float3 world;
-    if (type == 1) {
-        // Rain streak: thin camera-facing quad along the vertical.
-        float halfLen = 0.45;
-        // A drop right before the lens was a pale band across the picture: nearer than 4 m a streak gets no wider on the
-        // screen than it is at 4 m, and it fades out by 1.2 m. Each end by its own depth (looking down they differ).
-        const float3 end = p + float3(0.0, 0.0, 1.0) * ((u * 2.0 - 1.0) * halfLen);
-        const bool flat = gViewProj._14 == 0.0 && gViewProj._24 == 0.0 && gViewProj._34 == 0.0; // (orthographic: as is)
-        const float w = flat ? 4.0 : mul(float4(end, 1.0), gViewProj).w;
-        const float wMid = flat ? 4.0 : mul(float4(p, 1.0), gViewProj).w;
-        if (max(w, 2.0 * wMid - w) <= 1.2) return o; // (both ends: all of it is faded or behind the eye)
-        const float halfWid = 0.012 * clamp(w / 4.0, 0.05, 1.0);
-#ifdef SOFT_EDGE
-        // (one sample a pixel, FSR 3.1 or no MSAA: the quad a pixel wider each side, where ps_precip fades it)
-        s *= 1.0 + 0.002 * max(w, 0.0) / halfWid;
-        o.s = s;
-#endif
-        world = end + side * (s * halfWid);
-        o.col = float4(float3(0.72, 0.78, 0.9), 0.42 * inten * smoothstep(1.2, 4.0, w));
-    } else {
-        // Snow flake: small square billboard.
-        float sz = 0.035;
-        world = p + float3(0.0, 0.0, 1.0) * ((u * 2.0 - 1.0) * sz) + side * (s * sz);
-        o.col = float4(float3(0.95, 0.97, 1.0), 0.85 * inten);
-    }
-    o.pos = mul(float4(world, 1.0), gViewProj);
+    const float3 e3 = min(rel, size - rel) / (lh.x * 0.3);
+    const float reach = 1.0 - smoothstep(0.25 * lh.x, lh.x, length((p - gCam.xyz).xy));
+    const float fade = (layer < 2 && !far_view) ? saturate(min(min(e3.x, e3.y), e3.z)) * reach : 1.0;
+    const float nearK = smoothstep(0.6, 1.6, length(p - gCam.xyz));
+    const float4 ch = mul(float4(p, 1.0), gViewProj);
+    if (fade * nearK < 0.01 || ch.w < 0.1 || abs(ch.x) > 1.5 * ch.w || abs(ch.y) > 1.5 * ch.w) return o;
+    const float3 way = (vel - gCorona[5].xyz) * gCorona[5].w;
+    const float4 ct = mul(float4(p - way, 1.0), gViewProj);
+    if (ct.w < 0.1) return o;
+    const float2 half_px = 0.5 * gCorona[6].xy;
+    const float2 al = ch.xy / ch.w * half_px - ct.xy / ct.w * half_px;
+    const float len = length(al);
+    const float2 dir = len > 1e-3 ? al / len : float2(0.0, 1.0);
+    const float2 across = float2(-dir.y, dir.x);
+    // as wide as the drop (out of focus close by: as wide as the pupil), a pixel at least - and as much fainter as it is
+    // narrower than that; a long streak is a faint one too, the drop lies on each of its pixels for a moment only
+    const float2 rowy = float2(gViewProj[0][1], gViewProj[1][1]);
+    const float px_per_m = length(float3(rowy, gViewProj[2][1])) * half_px.y / ch.w;
+    const float blur = sqrt(d * d + 0.0025 * 0.0025);
+    const float w = blur * px_per_m;
+    const float spread = clamp(6.0 * max(w, 1.0) / max(len, 1.0), 0.2, 1.0);
+    const float cover = snow ? min(w * w, 1.0) * fade * nearK * 0.95 * clamp(3.0 * max(w, 1.0) / max(len, 1.0), 0.25, 1.0)
+                             : min(w, 1.0) * (d / blur) * spread * fade * nearK * 0.85 * clamp(sqrt(d / 0.002), 0.5, 1.4);
+    const float hw = max(0.5 * w, 0.4), pad = hw + 1.0;
+    const float4 clip = lerp(ct, ch, c.y);
+    const float2 off = across * c.x * pad + dir * (c.y * 2.0 - 1.0) * pad;
+    o.pos = float4(clip.xy + off / half_px * clip.w, clip.zw);
+    o.uv = float2(c.x * pad, c.y * (len + 2.0 * pad) - pad);
+    o.shape = float3(hw, len, cover);
+    // (a drop is a small lens of the sky over it: a little brighter than the street behind it, never a white line)
+    const float3 sky = gHorizon.rgb;
+    o.col = float4(snow ? saturate(lerp(dot(sky, float3(0.3, 0.59, 0.11)).xxx, sky, 0.5) * 1.2) : saturate(sky * 1.04 + 0.02), 1.0);
     return o;
 }
 float4 ps_precip(PrPS i) : SV_TARGET {
-#ifdef SOFT_EDGE
-    // the part of the pixel the streak covers
-    const float w = max(fwidth(i.s), 1e-4);
-    i.col.a *= saturate((1.0 - i.s) / w + 0.5) + saturate((1.0 + i.s) / w + 0.5) - 1.0;
-#endif
-    return i.col;
+    const float hw = i.shape.x, len = i.shape.y;
+    const float a_across = saturate(hw + 0.5 - abs(i.uv.x));
+    const float a_along = saturate(0.5 + hw + min(i.uv.y, len - i.uv.y));
+    const float tail = lerp(0.55, 1.0, saturate(i.uv.y / max(len, 1.0)));
+    return float4(i.col.rgb, saturate(i.shape.z * a_across * a_along * tail));
 }
 )";
 
@@ -682,8 +708,7 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
     sw_default_pso_desc(d, pp);
     pp.InputLayout = {nullptr, 0}; // procedural quads from SV_VertexID / SV_InstanceID
     set_blend_alpha(pp);
-    const std::string precip_src = std::string(d.msaa_samples > 1 ? "" : "#define SOFT_EDGE 1\n") + kPrecipBody;
-    d.sw.precip_pso = sw_make_pso(d, precip_src.c_str(), "vs_precip", "ps_precip", pp);
+    d.sw.precip_pso = sw_make_pso(d, kPrecipBody, "vs_precip", "ps_precip", pp);
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC cp{};
     sw_default_pso_desc(d, cp);
@@ -844,6 +869,7 @@ void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
     if (!cmd || !d.has_view_proj_ || !sw.precip_pso || !sw.env_set) return;
     if (sw.env.precip_type <= 0 || sw.env.precip_intensity <= 0.f) return;
     const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassPrecip, vp_w, vp_h);
+    std::uint32_t drops = 0;
     {
         // the shelter (the player's bus) right after the common part of this pass's slot
         const std::uint32_t slot = (frame % static_cast<std::uint32_t>(std::size(d.frames))) * kSwPassCount + kSwPassPrecip;
@@ -855,13 +881,43 @@ void draw_precip_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd,
                              e.precip_center[0], e.precip_center[1], e.precip_center[2],
                              e.precip_center_on ? e.precip_radius : 0.f};
         std::memcpy(s, v, sizeof(v));
+        // the eye's own velocity, from where it was a frame ago (a jump of the camera is not a velocity)
+        static float s_eye[3] = {0.f, 0.f, 0.f}, s_vel[3] = {0.f, 0.f, 0.f};
+        static std::chrono::steady_clock::time_point s_at{};
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::chrono::duration<float>(now - s_at).count();
+        if (dt > 1e-4f) {
+            float v3[3], sq = 0.f;
+            for (int k = 0; k < 3; ++k) {
+                v3[k] = (d.camera_world_pos[k] - s_eye[k]) / dt;
+                sq += v3[k] * v3[k];
+            }
+            const bool jump = dt > 0.5f || sq > 60.f * 60.f;
+            const float mix = (std::min)(1.f, dt * 8.f);
+            for (int k = 0; k < 3; ++k) {
+                s_vel[k] = jump ? 0.f : s_vel[k] + (v3[k] - s_vel[k]) * mix;
+                s_eye[k] = d.camera_world_pos[k];
+            }
+            s_at = now;
+        }
+        const bool snow = e.precip_type == 2;
+        const float rate = (std::clamp)(e.precip_intensity, 0.f, 1.f);
+        const float mm_h = 0.3f + 60.f * rate * rate; // (openOMSI rain.rs: rain_rate_mm_h, median_drop_mm)
+        const float drop_m = 0.001f * 3.67f / (4.1f * std::pow(mm_h, -0.21f));
+        drops = static_cast<std::uint32_t>(static_cast<float>(snow ? kSwSnowMax : kSwPrecipMax) * (0.12f + 0.88f * rate));
+        const float n = static_cast<float>(drops);
+        // (near the ground the wind is a good third weaker than the weather's)
+        const float to = e.cloud_wind_to_rad, ws = e.cloud_wind_speed * 0.65f;
+        const float g[16] = {std::sin(to) * ws, std::cos(to) * ws, 0.f, drop_m, s_vel[0], s_vel[1], s_vel[2], 1.f / 70.f,
+                             vp_w, vp_h, std::floor(n * 0.34f), std::floor(n * 0.34f), n, 0.f, 0.f, 0.f};
+        std::memcpy(s + 16, g, sizeof(g));
     }
     cmd->SetGraphicsRootSignature(sw.root.Get());
     cmd->SetPipelineState(sw.precip_pso.Get());
     cmd->SetGraphicsRootConstantBufferView(0, cb);
     cmd->SetGraphicsRootDescriptorTable(1, sw.tex_table);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->DrawInstanced(6, kSwPrecipMax, 0, 0);
+    cmd->DrawInstanced(6, drops, 0, 0);
     if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
 }
 

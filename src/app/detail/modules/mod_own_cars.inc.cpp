@@ -12,6 +12,7 @@
         bool failed = false; // the last try to put them there
         std::vector<std::string> parked; // their .sco files, from the game's folder
         bool getting = false; // the pack is on its way
+        bool renewing = false; // ... in the place of an older one
         double waited = -1.0; // since when nothing of the map's is put meanwhile
     } own_cars;
     const auto own_cars_file = [&]() { return options::editor_ui_prefs_path().parent_path() / "feditor_coches_propios.txt"; };
@@ -53,7 +54,7 @@
                 sco.replace(sco.size() - 4, 4, ".sco");
                 // (a sports car or a classic now and then, the others by the handful)
                 const std::string kind = q.kind;
-                o.parked.insert(o.parked.end(), kind == "deportivo" || kind == "clasico" ? 1u : kind == "furgoneta" || kind == "taxi" || kind == "pickup" ? 2u : 5u, sco);
+                o.parked.insert(o.parked.end(), kind == "recolector" || kind == "grua" ? 0u : kind == "deportivo" || kind == "clasico" || kind == "ambulancia" || kind == "patrullero" ? 1u : kind == "furgoneta" || kind == "taxi" || kind == "pickup" ? 2u : 5u, sco);
             }
             o.failed = false;
             o.there = true;
@@ -73,18 +74,30 @@
         if (o.waited < 0.0) o.waited = glfwGetTime();
         return glfwGetTime() - o.waited < 10.0;
     };
+    // The download is over: asked by the traffic, and by its panel where there is no traffic.
+    const auto own_cars_got = [&]() {
+        auto& o = own_cars;
+        if (o.getting && omsi::vehicle_pack::status().state != omsi::vehicle_pack::State::Downloading) {
+            o.getting = false;
+            if (omsi::vehicle_pack::status().state == omsi::vehicle_pack::State::Ready) {
+                o.next = 0.0, o.failed = false;
+                if (!o.renewing) { // (whoever downloads them wants to see them)
+                    o.mode = 2;
+                    std::ofstream(own_cars_file(), std::ios::trunc) << o.mode << "\n";
+                } else if (!o.put.valid()) { // (the new files over the old ones)
+                    o.there = false;
+                    o.parked.clear();
+                }
+                if (!cfg.omsi_root.empty()) omsi_bus_catalog_scan(); // (the metro and the rest, into the game and the list)
+            }
+        }
+    };
     // With the traffic at rest, before its next step.
     auto own_cars_step = [&](double now) {
         auto& o = own_cars;
         static bool test = std::getenv("FEDITOR_TEST_PACK") != nullptr; // (as if its button had been pressed)
         if (test) test = false, o.getting = true, omsi::vehicle_pack::download();
-        if (o.getting && omsi::vehicle_pack::status().state != omsi::vehicle_pack::State::Downloading) {
-            o.getting = false;
-            if (omsi::vehicle_pack::status().state == omsi::vehicle_pack::State::Ready) {
-                o.mode = 2, o.next = 0.0, o.failed = false; // (whoever downloads them wants to see them)
-                std::ofstream(own_cars_file(), std::ios::trunc) << o.mode << "\n";
-            }
-        }
+        own_cars_got();
         if (o.mode != 0) own_cars_put(now);
         const int want = o.there.load() ? o.mode : own_cars_wait() ? 3 : 0;
         OoTraffic* const sim = ai_traffic;
@@ -101,25 +114,35 @@
         if (o.mode == 1 && (k & 1u)) return {};
         return o.parked[static_cast<std::size_t>((k >> 1) % o.parked.size())];
     };
+    std::function<void()> bins_options_ref = [] {}; // (set where the bins of the streets are, mod_street_bins)
     auto own_cars_options = [&]() {
         namespace i18n = omsi::ui::i18n;
         ImGui::PushID("own_cars");
         ImGui::TextUnformatted(i18n::tr_lit("Coches"));
         namespace pack = omsi::vehicle_pack;
+        own_cars_got();
         if (const auto st = pack::status(); st.state != pack::State::Ready) {
             if (st.state == pack::State::Downloading) {
                 ImGui::ProgressBar(st.progress, ImVec2(260.f, 0.f));
             } else {
                 const std::string get = std::string(i18n::tr_lit("Bajar el pack de vehículos")) + " (" + std::to_string(pack::kMegabytes) + " MB)";
-                if (ImGui::Button(get.c_str())) own_cars.getting = true, pack::download();
+                if (ImGui::Button(get.c_str())) own_cars.getting = true, own_cars.renewing = false, pack::download();
                 if (st.state == pack::State::Failed)
                     ImGui::TextColored(ImVec4(1.f, 0.6f, 0.3f, 1.f), "%s", i18n::tr_lit("No se pudo bajar. Revisá la conexión y probá de nuevo."));
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.f);
-                ImGui::TextDisabled("%s", i18n::tr_lit("Es opcional: 30 coches de Feditor, sin marcas, que reemplazan a los del tráfico del mapa."));
+                ImGui::TextDisabled("%s", i18n::tr_lit("Es opcional: 37 coches de Feditor, sin marcas, que reemplazan a los del tráfico del mapa."));
+                ImGui::TextDisabled("%s", i18n::tr_lit("También trae un subte, un tren, un trolebús y un trambus para manejar o poner en los horarios."));
                 ImGui::PopTextWrapPos();
             }
             ImGui::PopID();
             return;
+        }
+        if (pack::outdated()) {
+            const std::string get = std::string(i18n::tr_lit("Actualizar el pack de vehículos")) + " (" + std::to_string(pack::kMegabytes) + " MB)";
+            if (ImGui::Button(get.c_str())) own_cars.getting = own_cars.renewing = true, pack::download();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380.f);
+            ImGui::TextDisabled("%s", i18n::tr_lit("El tuyo es de una versión anterior. El nuevo trae coches corregidos, vehículos de servicio, un subte, un tren, un trolebús y un trambus."));
+            ImGui::PopTextWrapPos();
         }
         const char* const names[] = {i18n::tr_lit("Los de OMSI"), i18n::tr_lit("Mezclados"), i18n::tr_lit("Sólo los de Feditor")};
         ImGui::SetNextItemWidth(260.f);

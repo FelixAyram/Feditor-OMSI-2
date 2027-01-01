@@ -52,15 +52,17 @@ struct WeatherPreset {
     float precip_intensity; // 0..1
     float wind_from_deg;  // OMSI [wind] direction (wind comes FROM)
     float wind_mps;       // OMSI [wind] speed
+    float temp_c;         // OMSI [temp]: the air's temperature ...
+    float dew_c;          // ... and its dew point (how damp it is)
 };
 inline const WeatherPreset& weather_preset(int id) {
     static constexpr WeatherPreset kPresets[] = {
-        {"CAVOK (clear)", CloudType::None, 0.f, 0.f, 50000.f, 0, 0.f, 0.f, 0.f},
-        {"Sommerlich", CloudType::Cumulus1, 0.45f, 300.f, 2000.f, 0, 0.f, 70.f, 0.84f},
-        {"Schmuddelwetter (rain)", CloudType::Overcast1, 0.95f, 200.f, 200.f, 1, 0.6f, 230.f, 4.34f},
-        {"Starker Schneefall (snow)", CloudType::Cumulus3, 0.55f, 300.f, 50000.f, 2, 0.8f, 209.f, 0.84f},
-        {"Bodennebel (ground fog)", CloudType::None, 0.f, 0.f, 75.f, 0, 0.f, 0.f, 0.f},
-        {"Heavy Rain", CloudType::Overcast2, 0.98f, 3000.f, 75.f, 1, 1.0f, 230.f, 4.34f},
+        {"CAVOK (clear)", CloudType::None, 0.f, 0.f, 50000.f, 0, 0.f, 0.f, 0.f, 15.f, 5.f},
+        {"Sommerlich", CloudType::Cumulus1, 0.45f, 300.f, 2000.f, 0, 0.f, 70.f, 0.84f, 25.f, 10.8f},
+        {"Schmuddelwetter (rain)", CloudType::Overcast1, 0.95f, 200.f, 200.f, 1, 0.6f, 230.f, 4.34f, 15.f, 13.4f},
+        {"Starker Schneefall (snow)", CloudType::Cumulus3, 0.55f, 300.f, 50000.f, 2, 0.8f, 209.f, 0.84f, -6.f, -7.96f},
+        {"Bodennebel (ground fog)", CloudType::None, 0.f, 0.f, 75.f, 0, 0.f, 0.f, 0.f, 9.f, 9.f},
+        {"Heavy Rain", CloudType::Overcast2, 0.98f, 3000.f, 75.f, 1, 1.0f, 230.f, 4.34f, 12.f, 11.4f},
     };
     const int n = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
     return kPresets[(std::max)(0, (std::min)(id, n - 1))];

@@ -172,4 +172,40 @@ template <class P> [[nodiscard]] std::vector<std::size_t> corners(const std::vec
     return {on.begin(), on.end()};
 }
 
+// A road where it comes into a crossing: the middle of its mouth, its direction away from there, half its carriageway.
+struct Mouth {
+    V2d p, out;
+    double half = 0;
+};
+// The asphalt of the crossing between those mouths, its corners rounded (a little further out than they are built): no post stands on it.
+[[nodiscard]] inline std::vector<V2d> between(std::vector<Mouth> m) {
+    std::vector<V2d> out;
+    if (m.size() < 2) return out;
+    V2d c{};
+    for (const auto& q : m) c = c + q.p * (1.0 / static_cast<double>(m.size()));
+    std::sort(m.begin(), m.end(), [&](const Mouth& a, const Mouth& b) { return std::atan2(a.p.y - c.y, a.p.x - c.x) < std::atan2(b.p.y - c.y, b.p.x - c.x); });
+    for (std::size_t i = 0; i < m.size(); ++i) {
+        const Mouth &a = m[i], &b = m[(i + 1) % m.size()];
+        const V2d from = a.p - right_of(a.out) * a.half, to = b.p + right_of(b.out) * b.half; // (the kerbs on either side of that corner)
+        out.push_back(a.p + right_of(a.out) * a.half), out.push_back(from);
+        const double k = cross(a.out, b.out);
+        if (std::fabs(k) < 0.1) continue;
+        const double s = -cross(to - from, b.out) / k, t = -cross(to - from, a.out) / k; // (both kerbs run on inwards until they meet)
+        if (s <= 0 || t <= 0 || s > 40 || t > 40) continue;
+        const V2d at = from - a.out * s;
+        for (const double w : {0.2, 0.4, 0.6, 0.8}) out.push_back(from * ((1 - w) * (1 - w)) + at * (2 * w * (1 - w)) + to * (w * w));
+    }
+    return out;
+}
+// p on it, or nearer than `by`
+[[nodiscard]] inline bool on(const std::vector<V2d>& ring, V2d p, double by) {
+    bool in = false;
+    for (std::size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++) {
+        const V2d a = ring[i], b = ring[j];
+        if (seg_dist(p, a, b) < by) return true;
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) in = !in;
+    }
+    return in;
+}
+
 } // namespace omsi::routegen::wires

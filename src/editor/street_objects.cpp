@@ -1,5 +1,6 @@
 // See omsi/street_tools.hpp: the objects that take the place of a stretch of street, and models of our own.
 // The level crossing (its lights' program, the barriers' script, the bell) follows OpenAgus src/level_crossing.rs (AGPL-3.0).
+#include "omsi/path_utf8.hpp"
 #include "omsi/street_tools.hpp"
 
 #include <algorithm>
@@ -631,7 +632,7 @@ fs::path write_object(const editor::JunctionResult& r0, const fs::path& dir, con
     }
     auto r = r0;
     for (auto& m : r.materials)
-        if (is_paint(m.token)) m.file = dir / "texture" / m.token;
+        if (is_paint(m.token)) m.file = dir / "texture" / text_path(m.token);
     const auto sco = editor::write_junction_sco(r, dir, stem, omsi, err);
     if (sco.empty() || extra.empty()) return sco;
     std::ofstream o(sco, std::ios::app);

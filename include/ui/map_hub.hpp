@@ -29,6 +29,7 @@ void draw_merge();
 [[nodiscard]] bool merge_is_open();
 // A new map out of a bus line (route_import_window.cpp)
 void open_route_import();
+void open_route_import_line(const std::string& line); // with that line already typed
 void draw_route_import();
 void set_route_import_folder(const std::string& folder); // (the name already typed for the map)
 // The depot file (.hof) of a map, and into the buses with it (hof_window.cpp)

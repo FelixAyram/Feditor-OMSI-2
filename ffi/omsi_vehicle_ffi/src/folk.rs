@@ -17,8 +17,12 @@ use super::OoTraffic;
 
 #[path = "folk_life.rs"]
 pub mod life;
+#[path = "folk_city.rs"]
+pub mod city;
 #[path = "ragdoll.rs"]
 mod ragdoll;
+#[path = "grips.rs"]
+pub mod grips;
 use crate::traits::{Traits, between};
 
 type Bones = [Affine3A; SLOTS];
@@ -136,8 +140,15 @@ enum Wait {
 struct Life {
     kind: Kind,
     lean: Vec2,
+    /// The upper body's own share of it, a moment behind the hips.
+    sway: Vec2,
     turn: Vec2,
     hold: f32,
+    /// The bar of the bus they hold on to (the bus's frame), and how long they have stood in one place.
+    grip: Option<Vec3>,
+    stood: f32,
+    /// How far over they can go the way they are leaning before they touch the bus's side (rad).
+    room: f32,
     lift: f32,
     lift_v: f32,
     fall: Option<Fall>,
@@ -171,8 +182,12 @@ impl Life {
         Self {
             kind,
             lean: Vec2::ZERO,
+            sway: Vec2::ZERO,
             turn: Vec2::ZERO,
             hold: 0.0,
+            grip: None,
+            stood: 0.0,
+            room: 1.5,
             lift: 0.0,
             lift_v: 0.0,
             fall: None,
@@ -203,11 +218,17 @@ pub struct Fx {
     pub tilt: Mat4,
     /// What the tilt turns about, over the feet (m).
     pub pivot: f32,
+    /// The upper body leant over at the waist, to the right and ahead (rad); the legs stay, the head keeps nearly level.
+    pub bend: Vec2,
     pub lift: f32,
     pub prop: i32,
     pub broad: bool,
     pub sit: bool,
+    /// down on their heels
+    pub squat: bool,
     pub hold: f32,
+    /// What `hold` has hold of, in the figure's own frame. None: a rail nobody has to see.
+    pub grip: Option<Vec3>,
     pub brace: f32,
     pub flail: f32,
     pub rail: bool,
@@ -235,8 +256,18 @@ struct Look {
     way: Vec<DVec2>,
 }
 
+/// What somebody has in hand by the road (`breakdown`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Busy {
+    /// down at a wheel, both hands on it
+    Wheel,
+    /// on the phone
+    Phone,
+}
+
 #[derive(Default)]
 pub struct Folk {
+    pub busy: HashMap<u32, Busy>,
     lives: HashMap<u32, Life>,
     pub events: Vec<Event>,
     /// Who has a question open, and which.
@@ -258,10 +289,18 @@ pub struct Folk {
     pub questions: bool,
     /// The falls, the helpers, the chats and the families (`folk_life.rs`).
     more: life::More,
+    /// The hour, the weather and the police (`folk_city.rs`).
+    pub city: city::City,
     dt: f32,
+    /// How long the player's bus has stood (s).
+    still: f32,
+    /// The bars of the player's bus (`grips`), read on a thread of their own.
+    pub bars: std::sync::Arc<std::sync::Mutex<std::sync::Arc<Vec<grips::Bar>>>>,
 }
 
 const G: f32 = 9.81;
+/// `OoPerson::prop`: an umbrella over them.
+const UMBRELLA: i32 = 5;
 /// How far from the player's eyes anybody's own things are gone into (m).
 const NEAR: f64 = 90.0;
 
@@ -288,7 +327,9 @@ impl Folk {
         let eye = sim.eye.map(|e| e.pos);
         // the floor as the riders feel it, its shake left out
         let a = bus.map_or(Vec3::ZERO, |b| b.a_trans);
-        self.acc += (a.truncate() - self.acc) * (dt / 0.12).min(1.0);
+        // (standing at a stop the engine, the kneeling and a slope push nobody about)
+        self.still = if bus.is_some_and(|b| b.speed.abs() < 0.3) { self.still + dt } else { 0.0 };
+        self.acc += (a.truncate() * calm(self.still) - self.acc) * (dt / 0.2).min(1.0);
         let shake = a.z - self.was_a.z;
         self.was_a = a;
         let buses = sim.last_buses.clone();
@@ -350,6 +391,7 @@ impl Folk {
         self.pushing(sim, world, me);
         self.asks_for_help(sim, me, bus);
         self.together(sim, world, t.as_deref());
+        self.town(sim, t.as_deref().map(|t| &t.sim.net));
         if let Some(t) = t {
             self.crashes(sim, world, t);
         }
@@ -520,16 +562,35 @@ impl Folk {
         let d = |salt| dice(id as u64, salt);
         let old = ((age - 55.0) / 25.0).clamp(0.0, 1.0);
         let moving = bus.is_some_and(|b| b.speed.abs() > 1.0);
-        let grips = moving && l.kind != Kind::Chair && (d(507) > 0.2 || old > 0.3);
         let hard = self.acc.length();
-        let want = if !sitting && grips || (sitting && hard > 3.4) { 1.0 } else { 0.0 };
-        l.hold += (want - l.hold) * (dt / 0.35).min(1.0);
-        let gain = if l.kind == Kind::Chair { 0.25 } else if sitting { 0.6 } else { 1.6 - 0.8 * l.hold };
-        l.turn += (-self.acc * gain - l.lean * 42.0 - l.turn * 9.0) * dt;
-        l.lean = (l.lean + l.turn * dt).clamp_length_max(0.5);
+        // (a hand on a bar of the bus, and it stays on that place of it; on the way through the bus there is none)
+        let stays = !sitting && p.speed.abs() < 0.05 && l.fall.is_none();
+        l.stood = if stays { l.stood + dt } else { 0.0 };
+        if stays && l.grip.is_none() && l.stood > 0.5 && l.stood - dt <= 0.5 && matches!(l.kind, Kind::Plain | Kind::Broad | Kind::Blind) {
+            if let Place::Bus(_, feet) = sim.people[i].place {
+                let (rig, bars) = (&sim.people[i].ty.rig, super::reader::lock(&self.bars).clone());
+                l.grip = grips::place(&bars, feet, sim.people[i].lheading as f32, rig.upper_arm + rig.forearm + PALM * 0.9, rig.scale, id);
+            }
+        }
+        let want = if stays && l.grip.is_some() { 1.0 } else { 0.0 };
+        l.hold += (want - l.hold) * (dt / if stays { 0.3 } else { 0.1 }).min(1.0);
+        if want == 0.0 && l.hold < 0.03 {
+            (l.hold, l.grip) = (0.0, None);
+        }
+        // (the feet stay where they are and the body gives a little, each in their own way: it comes back slowly and
+        //  never swings past. Whoever sits has the backrest)
+        let gain = if l.kind == Kind::Chair { 0.25 } else if sitting { 0.7 } else { 1.3 - 0.6 * l.hold } * (0.8 + 0.4 * d(531));
+        let pull = -self.acc * ((hard - 0.25) / hard.max(0.25)).max(0.0) * gain;
+        let free = |to: Vec2| match (sim.people[i].place, bus.and_then(|b| b.bounding_box)) {
+            (Place::Bus(_, feet), Some(bb)) => room(feet, bb, to),
+            _ => 1.5,
+        };
+        l.room = free(if l.fall.is_some() { l.lean } else { pull });
+        give(&mut l.lean, &mut l.turn, pull, (if sitting { 0.07f32 } else { 0.12 }).min(l.room), dt);
+        l.sway += (l.lean - l.sway) * (dt / (0.12 + 0.12 * d(532))).min(1.0);
         // a bump lifts whoever sits
         if shake.abs() > 3.5 && sitting && l.lift <= 0.0 && moving {
-            l.lift_v = (shake.abs() * 0.12).min(1.3);
+            l.lift_v = (shake.abs() * 0.07).min(0.7);
         }
         l.lift += l.lift_v * dt;
         l.lift_v -= G * dt;
@@ -537,11 +598,11 @@ impl Folk {
             (l.lift, l.lift_v) = (0.0, 0.0);
         }
         // over they go
-        let stands = if sitting { 5.6 + 2.0 * d(508) } else { 2.7 + 1.5 * d(508) + 2.1 * l.hold } - 0.9 * old;
+        let stands = if sitting { 6.2 + 2.0 * d(508) } else { 4.0 + 1.5 * d(508) + 2.1 * l.hold } - 0.9 * old;
         if l.fall.is_none() && l.kind != Kind::Chair && hard > stands && moving {
             let dir = (-self.acc).normalize_or(Vec2::Y);
             // (to the side the seats are in the way; whoever sits slides against the one in front or into the aisle)
-            let most = if sitting { 0.55 } else if dir.x.abs() > 0.75 { 0.8 } else { 1.42 };
+            let most = (if sitting { 0.55f32 } else if dir.x.abs() > 0.75 { 0.8 } else { 1.42 }).min(free(dir));
             l.fall = Some(Fall { dir, t: 0.0, most, at: p.pos });
             sim.say_ex(i, "TooBad_B", true);
             if let Some(p) = sim.pax_mut(i) {
@@ -557,7 +618,7 @@ impl Folk {
             let lies = 1.2 + 1.6 * dice(id as u64, 509) + old;
             let k = if f.t < 0.55 { (f.t / 0.55).powi(2) } else if f.t < 0.55 + lies { 1.0 } else { 1.0 - ((f.t - 0.55 - lies) / 1.5).min(1.0) };
             l.lean = f.dir * (f.most * k.max(0.0));
-            l.turn = Vec2::ZERO;
+            (l.turn, l.sway) = (Vec2::ZERO, Vec2::ZERO);
             let at = f.at;
             let over = f.t > 2.05 + lies;
             if !sitting {
@@ -735,7 +796,7 @@ impl Folk {
         let Some(id) = self.pushed else { return };
         let Some(q) = sim.people.iter_mut().find(|q| q.id == id).filter(|_| me.on) else {
             self.pushed = None;
-            return;
+            return self.say(DROPPED, id, PUSH_ME, 0.0, "");
         };
         let h = me.heading.to_radians();
         let to = me.at.truncate() + DVec2::new(h.sin(), h.cos()) * 0.95;
@@ -927,7 +988,24 @@ impl Folk {
 
     /// Drawn beyond the pose. None: nothing of the kind.
     pub fn fx(&self, q: &Person, time: f64) -> Option<Fx> {
-        let l = self.lives.get(&q.id)?;
+        match self.busy.get(&q.id) {
+            // (the figure's seat is let down to a hand's breadth over the ground; now and then a pull at the spanner)
+            Some(Busy::Wheel) => {
+                let h = q.heading.to_radians();
+                let axis = Vec3::Z.cross(DVec2::new(h.sin(), h.cos()).extend(0.0).as_vec3());
+                let pull = 0.3 + 0.07 * (time as f32 * 2.4 + q.id as f32).sin();
+                let seat = q.ty.def.seat_height;
+                return Some(Fx { tilt: Mat4::from_axis_angle(axis.normalize_or(Vec3::X), pull), pivot: seat, lift: 0.22 - seat, brace: 1.0, squat: true, ..Default::default() });
+            }
+            Some(Busy::Phone) => return Some(Fx { hands: 2, into: 1.0, nod: 0.3, ..Default::default() }),
+            None => {}
+        }
+        let outside = q.place == Place::Ground && !matches!(q.state, State::Boarding(_));
+        let Some(l) = self.lives.get(&q.id) else {
+            // (far off nobody has anything but an umbrella)
+            let up = outside && self.city.umbrella(q.id, time) && kind_of(q.id, q.age, self.share) == Kind::Plain;
+            return up.then(|| Fx { prop: UMBRELLA, ..Default::default() });
+        };
         let mut f = Fx { tilt: Mat4::IDENTITY, prop: l.kind.prop(), broad: l.kind == Kind::Broad, sit: l.kind == Kind::Chair, lift: l.lift, hold: l.hold, brace: l.brace, ..Default::default() };
         let over = |dir: DVec2, angle: f32| {
             let axis = Vec3::Z.cross(dir.extend(0.0).as_vec3());
@@ -941,15 +1019,36 @@ impl Folk {
             let h = (q.heading - q.lheading).to_radians();
             let (fwd, right) = (DVec2::new(h.sin(), h.cos()), DVec2::new(h.cos(), -h.sin()));
             let w = right * l.lean.x as f64 + fwd * l.lean.y as f64;
-            let a = l.lean.length();
+            let sits = matches!(&q.state, State::Pax(p) if p.pax_state == 2.0);
+            // Nobody is a pole on a hinge: the legs of whoever sits do not move at all, a standing one gives at the ankles
+            // and more at the waist, a moment later
+            let a = l.lean.length() * if l.fall.is_some() { 1.0 } else if sits { 0.0 } else { 0.45 };
             if a > 0.004 {
                 f.tilt = over(w.normalize_or(fwd), a);
             }
-            let sits = matches!(&q.state, State::Pax(p) if p.pax_state == 2.0);
+            if l.fall.is_none() {
+                let h = (q.lheading as f32).to_radians();
+                let v = l.sway * if sits { 1.0 } else { 0.7 };
+                // (and nobody is a statue: the weight shifted now and then, the breath)
+                let t = time as f32 * (0.55 + 0.3 * dice(q.id as u64, 533)) + q.id as f32;
+                let idle = Vec2::new(0.003 * (t * 0.8).sin(), 0.003 * (t * 1.3 + 1.0).sin()) * if sits { 0.6 } else { 1.0 };
+                f.bend = Vec2::new(v.x * h.cos() - v.y * h.sin(), v.x * h.sin() + v.y * h.cos()) + idle;
+            }
             f.pivot = if sits { 0.45 } else { 0.0 };
-            f.flail = l.fall.map_or(0.0, |x| if x.t < 0.7 { 0.8 } else { 0.0 });
-            // (the pole rather than the strap for the old)
-            f.rail = q.age > 60.0;
+            f.flail = l.fall.map_or(0.0, |x| if x.t < 0.7 { 0.8 * (l.room / 0.6).min(1.0) } else { 0.0 }); // (no arm through the window)
+            // the hand stays on the bar, whichever way the body leans
+            f.grip = if let (Place::Bus(_, feet), Some(bar), None) = (q.place, l.grip, l.fall) {
+                let own = |v: Vec3| {
+                    let h = (q.lheading as f32).to_radians();
+                    Vec3::new(v.x * h.cos() - v.y * h.sin(), v.x * h.sin() + v.y * h.cos(), v.z)
+                };
+                let dir = own(l.lean.extend(0.0));
+                let upright = if a > 0.004 { Quat::from_axis_angle(Vec3::Z.cross(dir).normalize_or(Vec3::X), -a) } else { Quat::IDENTITY };
+                Some(upright * own(bar - feet))
+            } else {
+                None
+            };
+            f.hold = if f.grip.is_some() { l.hold } else { 0.0 };
         } else if l.step < 1.1 {
             // stepping down: the young hop, the old lower themselves with a hand on the rail
             let t = l.step;
@@ -972,16 +1071,26 @@ impl Folk {
             (f.pivot, f.brace) = (0.9, l.stoops);
         }
         f.look = l.turned;
+        let falls = l.body.is_some() || self.more.fallen.contains_key(&q.id);
+        if outside && l.kind == Kind::Plain && !falls && self.city.umbrella(q.id, time) {
+            f.prop = UMBRELLA;
+        }
         if q.place == Place::Ground && q.vel.length_squared() < 0.01 && !matches!(f.prop, 1..=3) {
-            if l.talks > time {
+            if let Some(does) = self.city.hands(q.id, time) {
+                (f.hands, f.into) = does;
+                f.nod = if f.hands == 1 { 0.32 } else if f.hands == 2 { 0.42 } else { 0.0 } * f.into;
+            } else if l.talks > time {
                 let t = (l.talks - time) as f32;
                 (f.hands, f.into) = (3, (t * 2.0).min(1.0) * 0.5 * (1.0 + (time as f32 * 0.7 + q.id as f32).sin()));
             } else if matches!(&q.state, State::Pax(p) if p.task == Task::WaitingForBus) {
                 (f.hands, f.into) = life::idles(q.id, &Traits::person(q.id), time);
                 f.nod = [0.0, 0.32, 0.42, 0.0][f.hands as usize] * f.into;
             }
+            if f.prop == UMBRELLA && f.hands == 1 {
+                (f.hands, f.into, f.nod) = (0, 0.0, 0.0); // (that hand has the umbrella)
+            }
         }
-        (f.tilt != Mat4::IDENTITY || f.lift > 0.0 || f.prop != 0 || f.broad || f.hold > 0.02 || f.brace > 0.0 || f.flail > 0.0 || f.look != 0.0 || f.into > 0.0).then_some(f)
+        (f.tilt != Mat4::IDENTITY || f.bend != Vec2::ZERO || f.lift > 0.0 || f.prop != 0 || f.broad || f.hold > 0.02 || f.brace > 0.0 || f.flail > 0.0 || f.look != 0.0 || f.into > 0.0).then_some(f)
     }
 }
 
@@ -997,6 +1106,123 @@ pub fn forearm(rig: &Rig, bones: &mut Bones, side: usize, dir: Vec3) {
     let r = Quat::from_rotation_arc((next - root).normalize_or(Vec3::X), dir.normalize_or(Vec3::Y));
     let m = Affine3A::from_translation(joint) * Affine3A::from_quat(r) * Affine3A::from_translation(-next);
     (bones[6 + side], bones[11 + side]) = (m, m);
+}
+
+/// A raised hand: where the upper arm, the forearm and the fingers point and what the open palm faces, in the figure's own
+/// frame (x to its right, y ahead, z up; the left arm mirrored). `arm` and `forearm` leave the palm as the turn brings it.
+#[derive(Clone, Copy)]
+pub struct Raised {
+    pub upper: Vec3,
+    pub fore: Vec3,
+    pub fingers: Vec3,
+    pub palm: Vec3,
+}
+
+/// Somebody waving a car down, `t` seconds into it: the hand up and out beside the head, the palm towards the car.
+pub fn hailing(t: f32) -> Raised {
+    let w = (t * 6.5).sin();
+    Raised { upper: Vec3::new(0.66, 0.62, 0.22), fore: Vec3::new(0.20 + 0.20 * w, 0.34, 0.92), fingers: Vec3::new(0.10 + 0.34 * w, 0.06, 1.0), palm: Vec3::new(0.0, 1.0, 0.0) }
+}
+
+/// The turn that takes `along` to `to` and, as far as that leaves it free, `side` to `facing`.
+fn turned(along: Vec3, side: Vec3, to: Vec3, facing: Vec3) -> Quat {
+    let axes = |d: Vec3, p: Vec3| {
+        let d = d.normalize_or(Vec3::X);
+        let p = (p - d * p.dot(d)).normalize_or(d.any_orthonormal_vector());
+        glam::Mat3::from_cols(d, p, d.cross(p))
+    };
+    Quat::from_mat3(&(axes(to, facing) * axes(along, side).transpose())).normalize()
+}
+
+/// Arm `side` up as `r` says, by `amount`, from what it did before.
+pub fn raise(rig: &Rig, bones: &mut Bones, side: usize, r: &Raised, amount: f32) {
+    raise_arm(bones, side, [rig.shoulder[side], rig.elbow[side], rig.wrist[side]], r, amount);
+}
+
+fn raise_arm(bones: &mut Bones, side: usize, [root, elbow, wrist]: [Vec3; 3], r: &Raised, amount: f32) {
+    let k = amount.clamp(0.0, 1.0);
+    if k <= 0.001 {
+        return;
+    }
+    let own = |v: Vec3| if side == 0 { Vec3::new(-v.x, v.y, v.z) } else { v };
+    let (upper, fore) = (own(r.upper), own(r.fore));
+    // (the figure's rest: arms out to the sides, the palms down, the elbows bend forward)
+    let q0 = turned(elbow - root, Vec3::Y, upper, fore);
+    let low = wrist - elbow;
+    // the forearm takes part of the twist, the wrist the rest of it
+    let as_bent = Quat::from_rotation_arc((q0 * low).normalize_or(Vec3::X), fore.normalize_or(Vec3::Z)) * q0;
+    let q1 = as_bent.slerp(turned(low, -Vec3::Z, fore, own(r.palm)), 0.7);
+    let q2 = turned(low, -Vec3::Z, own(r.fingers), own(r.palm));
+    let mut at = bones[4 + side].transform_point3(root);
+    for (slot, q, from, next) in [(4 + side, q0, root, elbow), (6 + side, q1, elbow, wrist), (11 + side, q2, wrist, wrist)] {
+        let (_, was, _) = bones[slot].to_scale_rotation_translation();
+        bones[slot] = Affine3A::from_translation(at) * Affine3A::from_quat(was.slerp(q, k)) * Affine3A::from_translation(-from);
+        at = bones[slot].transform_point3(next);
+    }
+}
+
+/// From the wrist to the middle of a closed hand (m).
+const PALM: f32 = 0.08;
+
+/// The hand of arm `side` on `at` (the figure's frame), the elbow bent down and out as far as that leaves it.
+fn take_hold(bones: &mut Bones, side: usize, [root, elbow, wrist]: [Vec3; 3], at: Vec3, amount: f32) {
+    let from = bones[4 + side].transform_point3(root);
+    let (upper, low) = ((elbow - root).length(), (wrist - elbow).length() + PALM);
+    let way = at - from;
+    let d = way.length().clamp((upper - low).abs() + 0.02, (upper + low) * 0.995);
+    let n = way.normalize_or(Vec3::Y);
+    let along = (upper * upper - low * low + d * d) / (2.0 * d);
+    let off = (upper * upper - along * along).max(0.0).sqrt();
+    let pole = Vec3::new(if side == 0 { -0.45 } else { 0.45 }, -0.25, -1.0);
+    let bend = (pole - n * pole.dot(n)).normalize_or(Vec3::X);
+    let mid = n * along + bend * off;
+    let own = |v: Vec3| if side == 0 { Vec3::new(-v.x, v.y, v.z) } else { v }; // (`raise_arm` mirrors them again)
+    let fore = n * d - mid;
+    // (the palm away from them, on the far side of the bar)
+    let r = Raised { upper: own(mid), fore: own(fore), fingers: own(fore), palm: own((n + Vec3::new(0.0, 0.6, 0.0)).normalize_or(Vec3::Y)) };
+    raise_arm(bones, side, [root, elbow, wrist], &r, amount);
+}
+
+/// How much of the floor's push is felt once the bus has stood for `still` seconds: all of the stop's own jolt, then none.
+fn calm(still: f32) -> f32 {
+    (1.0 - (still - 0.5) / 0.7).clamp(0.0, 1.0)
+}
+
+/// How far (rad) somebody with their feet at `feet` (the bus's frame) can lean `to` before the head or a shoulder is at
+/// the side, the front or the back of the bus with the box `bb` (`[boundingbox]`).
+fn room(feet: Vec3, bb: [f32; 6], to: Vec2) -> f32 {
+    let u = to.normalize_or_zero();
+    let mut least = 1.5f32;
+    for (at, way, half, mid) in [(feet.x, u.x, bb[0] * 0.5, bb[3]), (feet.y, u.y, bb[1] * 0.5, bb[4])] {
+        // (behind the front section's box: the joint and the sections after it)
+        if way.abs() < 0.05 || (at - mid).abs() > half {
+            continue;
+        }
+        let free = (half - 0.1 - (at - mid) * way.signum()) / way.abs() - 0.26;
+        least = least.min((free / 1.65).clamp(0.0, 1.0).asin());
+    }
+    least
+}
+
+/// The lean of a rider under `pull`: a spring that does not swing.
+fn give(lean: &mut Vec2, turn: &mut Vec2, pull: Vec2, most: f32, dt: f32) {
+    let h = (dt * 0.5).min(0.05);
+    for _ in 0..2 {
+        *turn += (pull - *lean * 50.0 - *turn * 18.0) * h;
+        *lean = (*lean + *turn * h).clamp_length_max(most);
+    }
+}
+
+/// The upper body leant over at the waist by `to` (to the right, ahead; rad), the head kept nearly level.
+fn bow(rig: &Rig, bones: &mut Bones, to: Vec2) {
+    let axis = Vec3::Z.cross(to.extend(0.0)).normalize_or(Vec3::X);
+    let about = |at: Vec3, a: f32| Affine3A::from_translation(at) * Affine3A::from_quat(Quat::from_axis_angle(axis, a)) * Affine3A::from_translation(-at);
+    let over = about(rig.waist, to.length());
+    for s in [4, 5, 6, 7, 9, 10, 11, 12] {
+        bones[s] = over * bones[s];
+    }
+    let neck = bones[10].transform_point3(rig.head_pivot);
+    bones[10] = about(neck, -0.7 * to.length()) * bones[10];
 }
 
 /// The head bowed by `down` (rad) and turned by `side`, on top of what it does already.
@@ -1038,6 +1264,9 @@ fn limb(bones: &mut Bones, slots: [usize; 3], root: Vec3, next: Vec3, dir: Vec3,
 
 /// The figure's limbs for `f`.
 pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
+    if f.bend.length() > 0.001 {
+        bow(rig, bones, f.bend);
+    }
     if f.flail <= 0.0 && (f.look.abs() > 0.005 || f.nod > 0.005) {
         nod(rig, bones, f.nod, f.look);
     }
@@ -1078,9 +1307,17 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
             }
         }
         4 => arm(rig, bones, 1, Vec3::new(0.15 * (time as f32 * 3.0 + id as f32).sin(), 0.75, -0.7), 1.0),
+        UMBRELLA => {
+            arm(rig, bones, 0, Vec3::new(-0.15, 0.12, -1.0), 1.0);
+            forearm(rig, bones, 0, Vec3::new(0.05, 0.8, 0.5));
+        }
         _ => {}
     }
-    if f.hold > 0.02 && !matches!(f.prop, 1 | 3) && !f.sit {
+    if let Some(at) = f.grip.filter(|_| f.hold > 0.02) {
+        // (the hand with nothing in it, else the one on that side)
+        let side = if f.prop == 4 || (f.prop != UMBRELLA && at.x < 0.0) { 0 } else { 1 };
+        take_hold(bones, side, [rig.shoulder[side], rig.elbow[side], rig.wrist[side]], at, f.hold);
+    } else if f.hold > 0.02 && !matches!(f.prop, 1 | 3) && !f.sit {
         // (up to the strap, or out to the pole)
         let to = if f.rail { Vec3::new(0.35, 0.9, 0.15) } else { Vec3::new(0.2, 0.45, 1.0) };
         arm(rig, bones, if f.prop == 4 { 0 } else { 1 }, to, f.hold);
@@ -1091,6 +1328,8 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
         let (side, upper, fore) = match f.hands {
             1 => (0, Vec3::new(-0.25, 0.5, -0.85), Vec3::new(0.75, 0.6, 0.25)),
             2 => (1, Vec3::new(0.2, 0.35, -0.92), Vec3::new(-0.25, 0.8, 0.55)),
+            // (the radio at the mouth)
+            4 => (1, Vec3::new(0.4, 0.45, -0.8), Vec3::new(-0.45, 0.25, 0.85)),
             _ => (1, Vec3::new(0.3, 0.3, -0.9), Vec3::new(0.15 + 0.25 * t.sin(), 0.8, 0.15 + 0.3 * (t * 1.7).sin())),
         };
         let out = if side == 0 { -1.0 } else { 1.0 };
@@ -1122,5 +1361,103 @@ mod tests {
         assert!((b[7].transform_point3(next) - (root + Vec3::Z * 0.3)).length() < 1e-4);
         limb(&mut b, [5, 7, 12], root, next, Vec3::Y, 0.5);
         assert!((b[5].transform_point3(next) - b[7].transform_point3(next)).length() < 1e-4, "the elbow holds");
+    }
+
+    #[test]
+    fn a_rider_gives_and_comes_back_without_swinging() {
+        for hz in [10.0f32, 20.0, 60.0] {
+            let (mut lean, mut turn, mut most, mut least) = (Vec2::ZERO, Vec2::ZERO, 0.0f32, 1.0f32);
+            for k in 0..(6.0 * hz) as i32 {
+                // (braked hard for two seconds, then let go)
+                let pull = if (k as f32) < 2.0 * hz { Vec2::new(0.0, 3.0) } else { Vec2::ZERO };
+                give(&mut lean, &mut turn, pull, 0.12, 1.0 / hz);
+                (most, least) = (most.max(lean.y), least.min(lean.y));
+            }
+            assert!((0.05..0.066).contains(&most), "{hz}: {most}");
+            assert!(least > -0.002 && lean.length() < 0.001, "{hz}: back past the middle: {least}");
+        }
+    }
+
+    #[test]
+    fn nobody_sways_in_a_bus_that_stands() {
+        // 30 s with the engine shaking the floor, on a slope, the bus let down at its stop after 10 s
+        let (mut acc, mut lean, mut turn, mut late) = (Vec2::new(0.0, 3.0), Vec2::ZERO, Vec2::ZERO, 0.0f32);
+        let dt = 0.05f32;
+        for k in 0..600 {
+            let t = k as f32 * dt;
+            let down = if (10.0..11.5).contains(&t) { 1.2 } else { 0.0 };
+            let a = Vec2::new(0.5 + down + 0.8 * (t * 70.0).sin(), 0.4 + 0.8 * (t * 55.0).cos());
+            acc += (a * calm(t) - acc) * (dt / 0.2).min(1.0);
+            give(&mut lean, &mut turn, -acc * 1.3, 0.12, dt);
+            if t > 4.0 {
+                late = late.max(lean.length());
+            }
+        }
+        assert!(late < 0.001, "{late}");
+    }
+
+    #[test]
+    fn nobody_leans_out_through_the_side() {
+        let bb = [2.5, 11.0, 3.0, 0.0, 0.0, 1.5];
+        for x in [-1.1f32, -0.9, -0.4, 0.0, 0.7, 1.0] {
+            for side in [-1.0f32, 1.0] {
+                let a = room(Vec3::new(x, 2.0, 0.4), bb, Vec2::new(side, 0.0));
+                assert!((x + side * (1.65 * a.sin() + if a > 0.0 { 0.26 } else { 0.0 })).abs() < 1.16, "{x} {side}: {a}");
+            }
+        }
+        assert!(room(Vec3::new(0.0, 0.0, 0.4), bb, Vec2::new(0.0, 1.0)) > 1.4, "down the aisle there is room");
+        assert_eq!(room(Vec3::new(1.1, 0.0, 0.4), bb, Vec2::new(1.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn who_leans_keeps_the_legs_and_a_level_head() {
+        let f = std::env::var("FEDITOR_POSE_HUM").ok();
+        let Some(ty) = f.and_then(|f| omsi_sim::human::HumanType::load(std::path::Path::new(&f)).ok()) else { return };
+        let mut b: Bones = [Affine3A::IDENTITY; SLOTS];
+        pose(&ty.rig, &mut b, &Fx { bend: Vec2::new(0.0, 0.1), ..Default::default() }, 1, 0.0);
+        assert!([0, 1, 2, 3, 8, 13, 14, 15, 16].iter().all(|&s| b[s] == Affine3A::IDENTITY), "the legs stay");
+        assert!(b[9].transform_point3(ty.rig.neck).y > ty.rig.neck.y + 0.02, "ahead");
+        assert!(b[10].transform_vector3(Vec3::Y).z > -0.035, "the head nearly level");
+        assert!((b[10].transform_point3(ty.rig.head_pivot) - b[9].transform_point3(ty.rig.head_pivot)).length() < 1e-4, "on its neck");
+    }
+
+    #[test]
+    fn a_hand_stays_on_its_bar() {
+        for side in 0..2 {
+            let s = if side == 0 { -1.0 } else { 1.0 };
+            let joints = [0.18, 0.44, 0.69].map(|x: f32| Vec3::new(s * x, -0.03, 1.43));
+            for at in [Vec3::new(s * 0.3, 0.35, 1.5), Vec3::new(s * 0.1, 0.25, 1.9), Vec3::new(s * 0.5, 0.1, 1.2)] {
+                let mut b: Bones = [Affine3A::IDENTITY; SLOTS];
+                take_hold(&mut b, side, joints, at, 1.0);
+                let hand = b[11 + side].transform_point3(joints[2] + Vec3::X * (s * PALM));
+                assert!((hand - at).length() < 0.01, "side {side}: {hand} for {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_raised_hand_shows_its_palm() {
+        // (a figure at rest: its arms out to the sides, the palms down)
+        for side in 0..2 {
+            let [root, elbow0, wrist0] = [0.18, 0.44, 0.69].map(|x: f32| Vec3::new(if side == 0 { -x } else { x }, -0.03, 1.43));
+            let mut b: Bones = [Affine3A::IDENTITY; SLOTS];
+            let own = |v: Vec3| if side == 0 { Vec3::new(-v.x, v.y, v.z) } else { v };
+            for k in 0..40 {
+                let r = hailing(k as f32 * 0.1);
+                raise_arm(&mut b, side, [root, elbow0, wrist0], &r, 1.0);
+                let palm = b[11 + side].transform_vector3(-Vec3::Z);
+                assert!(palm.y > 0.95, "to the one who comes: {palm}");
+                let fingers = b[11 + side].transform_vector3((wrist0 - elbow0).normalize());
+                assert!(fingers.dot(own(r.fingers).normalize()) > 0.99 && fingers.z > 0.85, "{fingers}");
+                let (elbow, wrist) = (b[6 + side].transform_point3(elbow0), b[11 + side].transform_point3(wrist0));
+                assert!((b[4 + side].transform_point3(elbow0) - elbow).length() < 1e-4, "the elbow holds");
+                assert!((b[6 + side].transform_point3(wrist0) - wrist).length() < 1e-4, "the wrist holds");
+                assert!(wrist.z > 1.6 && wrist.x * if side == 0 { -1.0 } else { 1.0 } > 0.25, "up, beside the head: {wrist}");
+                // (no wrist wrung: the hand and the forearm within what a wrist does)
+                let (_, fore, _) = b[6 + side].to_scale_rotation_translation();
+                let (_, hand, _) = b[11 + side].to_scale_rotation_translation();
+                assert!(fore.angle_between(hand) < 0.9, "{}", fore.angle_between(hand));
+            }
+        }
     }
 }

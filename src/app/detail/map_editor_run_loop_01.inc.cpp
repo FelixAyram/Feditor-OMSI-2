@@ -38,7 +38,7 @@
                 } else if (rest && !sim_paused) {
                     s_paused_away = true;
                     set_sim_paused(true);
-                } else if (rest && !stream_busy() && !panel.imgui_state().busy_overlay && !group_settle_busy() && async_remesh_backlog() == 0) {
+                } else if (rest && !mcp::busy() && !stream_busy() && !panel.imgui_state().busy_overlay && !group_settle_busy() && async_remesh_backlog() == 0) {
                     const auto t0 = std::chrono::steady_clock::now();
                     // (one picture every half a minute all the same: what a thread finished meanwhile is taken in)
                     while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(30) && !glfwWindowShouldClose(window)) {
@@ -48,6 +48,7 @@
                         DWORD pid = 0;
                         if (const HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
                         if (pid == GetCurrentProcessId() && glfwGetWindowAttrib(window, GLFW_ICONIFIED) == 0) break;
+                        if (mcp::busy()) break; // (an AI asks for something: mod_assistant_mcp)
                     }
                     background_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                     if (s_paused_away) { // (back: it goes on at once, or stays as it is till the next look)
@@ -60,7 +61,7 @@
                     }
                 } else if (away) {
                     // (driving / walking still ticks a little faster so the simulation does not stutter)
-                    const DWORD ms = iconified ? 200u : ((bus_drive_active || coop_walk_active) ? 33u : 100u);
+                    const DWORD ms = mcp::busy() ? 15u : iconified ? 200u : ((bus_drive_active || coop_walk_active) ? 33u : 100u);
                     const auto t0 = std::chrono::steady_clock::now();
                     MsgWaitForMultipleObjects(0, nullptr, FALSE, ms, QS_ALLINPUT);
                     background_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -827,8 +828,15 @@
         // (each key asked of Windows once per frame: the shortcuts asked GetAsyncKeyState dozens of times a frame)
         std::array<signed char, 256> key_memo;
         key_memo.fill(-1);
+        // W A S D on their own are the camera's, where the user wants it so: Ctrl+S, Shift+S, Shift+D... stay as they are
+        const bool wasd_moves = editor_keys_live && panel.imgui_state().camera_wasd && camera.editor_nav && !camera.fly_mode &&
+                                !coop_walk_active && !typing_ui &&
+                                (edit_mode == EditMode::None || edit_mode == EditMode::Grab || edit_mode == EditMode::NewGrab ||
+                                 edit_mode == EditMode::NewFollow || edit_mode == EditMode::NewScoFollow) &&
+                                ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_MENU)) & 0x8000) == 0;
         auto hotkey_down = [&](int /*glfw_key*/, int vk) -> bool {
             if (!editor_keys_live) return false;
+            if (wasd_moves && (vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D')) return false;
             // (walking: W A S D, E, space and shift are the walker's)
             if (coop_walk_active && (vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D' || vk == 'E' || vk == VK_SPACE ||
                                      vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT))
@@ -1313,8 +1321,8 @@
             if (src.empty()) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Copy: select a .ttr/.ttp first"));
             } else {
-                const auto stem = src.stem().string() + "_copy" + src.extension().string();
-                const auto dst = src.parent_path() / stem;
+                const auto dst = src.parent_path() / src.stem().concat("_copy").concat(src.extension().native());
+                const auto stem = omsi::path_utf8(dst.filename());
                 if (map::copy_tt_file(src, dst)) {
                     refresh_tt_ui();
                     panel.set_status(omsi::ui::i18n::tr_lit("Copied → ") + stem);
@@ -2111,6 +2119,7 @@
                 xform_soa.rebuild_from(edit_objects);
             }
             path_rails_detect_now = true;
+            if (n) refresh_editor_lists(); // (the lists and the title name the new one)
             panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" seleccionados por ") + np.filename().string() +
                              omsi::ui::i18n::tr_lit(" (Ctrl+Z deshace)"));
         }
@@ -2169,6 +2178,7 @@
                 }
             }
             path_rails_detect_now = true;
+            if (n) refresh_editor_lists(); // (the lists and the title name the new one)
             panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" por ") + np.filename().string() +
                              omsi::ui::i18n::tr_lit(" (en memoria; se guarda con Save, Ctrl+Z deshace)"));
         }
@@ -2764,6 +2774,8 @@
                 if (gi < 0 || static_cast<std::size_t>(gi) >= edit_splines.size()) continue;
                 pack.push_back(edit_splines[static_cast<std::size_t>(gi)]);
             }
+            if (pack.empty() && selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size())
+                pack.push_back(edit_splines[static_cast<std::size_t>(selected_spline)]);
             if (pack.empty()) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Bake: no hay SLI en el grupo"));
             } else {
@@ -2789,6 +2801,8 @@
                     sli_bake_cy = baked.cy;
                     sli_bake_cz = baked.cz;
                     sli_bake_ready = true;
+                    sli_bake_ids.clear();
+                    for (const auto& p : pack) sli_bake_ids.push_back(p.id);
                     panel.remember_catalog_path(baked.sco_path);
                     panel.set_status("Bake OK " + baked.sco_path.string() + omsi::ui::i18n::tr_lit(" (queda en OMSI, no en el mapa)"));
                     log::info("sli bake sco=" + baked.sco_path.string() + " o3d=" + baked.o3d_path.string());
@@ -2799,7 +2813,7 @@
         }
         if (ev.sli_bake_replace && sli_bake_ready && !sli_bake_sco.empty()) {
             push_undo("sli_bake_replace");
-            const auto del_s = group_sel_spl_ids;
+            const auto del_s = sli_bake_ids;
             for (const auto sid : del_s) {
                 mark_editor_spline_deleted(sid);
                 for (const auto& s : edit_splines)
@@ -2849,6 +2863,7 @@
             selected_object = static_cast<int>(edit_objects.size() - 1);
             mark_path_rails_dirty(o.id, true);
             scenery_scripts.sync(edit_objects, cfg.omsi_root);
+            panel.clear_selection_props(); // (the street it showed is gone)
             refresh_editor_lists();
             persist_all_loaded_tiles();
             sli_bake_pick = false;
@@ -2916,7 +2931,7 @@
                         for (const auto& sco_file : s_known->parts) {
                             editor::TileBakePartResult pr;
                             pr.sco_path = sco_file;
-                            pr.o3d_path = dir / "model" / (sco_file.stem().string() + ".o3d");
+                            pr.o3d_path = dir / "model" / sco_file.stem().concat(".o3d");
                             // Same convention as bake: SCO sits at focus-tile editor origin
                             const auto ed0 = tile_rel(centerkachel.gx, centerkachel.gy);
                             pr.cx = ed0.first;

@@ -8,27 +8,23 @@ bool raised_monorail(const Tags& t) {
     const auto& u = tag(t, "tunnel");
     return is_monorail(t) && (u.empty() || u == "no" || u == "building_passage");
 }
-std::vector<V2d> side_of(const std::vector<V2d>& p, V2d on, V2d in) { // what of a polygon lies where `in` points to
-    std::vector<V2d> o;
-    for (std::size_t i = 0; i < p.size(); ++i) {
-        const V2d a = p[i], b = p[(i + 1) % p.size()];
-        const double da = dot(a - on, in), db = dot(b - on, in);
-        if (da >= 0) o.push_back(a);
-        if ((da >= 0) != (db >= 0)) o.push_back(a + (b - a) * (da / (da - db)));
-    }
-    return o;
-}
 struct Storeys { // what OpenStreetMap has not got
     double la, lo;
-    int floors;
+    int floors, base; // in all, up to the roof its towers stand on
 };
-constexpr Storeys kStoreys[] = {{29.55566, 106.53392, 19}}; // Liziba, Chongqing
+constexpr Storeys kStoreys[] = {{29.55566, 106.53392, 19, 8}}; // Liziba, Chongqing
+bool guessed_tint(const House& h) { // nobody has said the colour of its walls: it is one the place's houses have
+    if (h.city < 0 || h.tint.r < 0) return false;
+    const Rgb u = usual_wall(all_looks()[static_cast<std::size_t>(h.city)], h.seed);
+    return u.r == h.tint.r && u.g == h.tint.g && u.b == h.tint.b;
+}
 constexpr double kBeamDeep = 1.5, kTrainHigh = 4.8, kMonoClear = 4.5, kMonoSlope = 0.055;
 } // namespace
 
-const char* Gen::track_file(const Rail& r, std::size_t i) {
+std::string Gen::track_file(const Rail& r, std::size_t i) {
+    if (r.in_road[i] == 4) return metro::section_file(r.sections[i]);
     if (is_monorail(r.e.tags)) return "f4_monorriel.sli";
-    return r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli";
+    return r.in_road[i] == 2 ? rail_deck_file(i < r.rim.size() ? r.rim[i] : 0) : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli";
 }
 
 // One of the two tracks of such a passage may be on the map as a tunnel under the ground: where it begins and ends on a
@@ -73,10 +69,13 @@ void Gen::monorail_profiles(std::vector<MonoRun>& runs) const {
     };
     for (std::size_t r = 0; r < runs.size(); ++r) {
         const auto& v = *runs[r].v;
+        std::vector<char> over;
+        for (const auto& q : v) over.push_back(beside(q.p).side <= 0);
+        const auto along = runs_along(over, runs[r].step); // (higher over a street it runs along: its piers' heads reach over the lanes)
         for (std::size_t i = 0; i < v.size(); ++i) {
             in[r].push_back(area_at(v[i].p, 1u) >= 0 && passage_at(v[i].p));
             double z = (std::max)((*runs[r].z)[i] + kMonoClear, v[i].z + 3.0);
-            if (const Beside by = beside(v[i].p); by.side <= 0) z = (std::max)(z, by.z + 5.2 + kBeamDeep);
+            if (const Beside by = beside(v[i].p); by.side <= 0) z = (std::max)(z, by.z + 5.2 + kBeamDeep + (along[i] ? 1.4 : 0.0));
             top[r].push_back(z);
         }
     }
@@ -115,13 +114,13 @@ void Gen::find_passages() {
                     passages.push_back({fr.to_plane(a->second.lat, a->second.lon), fr.to_plane(b->second.lat, b->second.lon)});
 }
 
-// A house a monorail goes through, in its cell's own coordinates (c, z0, k as there): the floors under it, those over it,
-// and at its height only what stands beside the tracks. false: none does.
+// A house a monorail goes through, in its cell's own coordinates (c, z0, k as there): a base with the way through high in
+// it, framed where the tracks come out, and its towers on the roof of that (volumes.hpp). false: none does.
 bool Gen::add_pierced(o3d::WritableMesh& m, const House& h, V2d c, double z0, double k) const {
     if (passages.empty()) return false;
     std::vector<std::pair<V2d, double>> on; // the tracks inside it
     V2d d{};
-    for (const auto& t : tracks) {
+    for (const auto& t : surface()) {
         if (!is_monorail(t.e.tags)) continue;
         for (double s = 0; s <= t.e.length; s += 2) {
             const Spot q = spot(t.e, s);
@@ -142,64 +141,21 @@ bool Gen::add_pierced(o3d::WritableMesh& m, const House& h, V2d c, double z0, do
     for (const V2d p : h.poly) a = (std::min)(a, dot(p - o, d)), b = (std::max)(b, dot(p - o, d));
     lo -= 2.6, hi += 2.6;
     const double floor_ = zl - kBeamDeep - 0.3, ceil_ = z + kTrainHigh;
-    House part = h;
-    part.base = h.base - h.deep + 0.5; // (it stands on a slope: storeys from the lowest ground)
-    if (floor_ < part.base + 2.5) return false;
-    double over = (std::max)(h.height, 9.0), la = 0, ln = 0;
+    // (it stands on a slope: storeys from the lowest ground. The way through is high in its base, what is over that stands back)
+    Pierced q;
+    q.base = h.base - h.deep + 0.5;
+    if (floor_ < q.base + 2.5) return false;
+    double la = 0, ln = 0;
     fr.to_latlon(c + o * (1 / k), la, ln);
+    q.above = (std::max)(3, static_cast<int>(std::lround((h.height - (ceil_ + 1.9 - h.base)) / 3.0)));
     for (const auto& f : kStoreys)
-        if (std::fabs(la - f.la) < 0.0008 && std::fabs(ln - f.lo) < 0.0009) over = (std::max)(9.0, f.floors * 3.0 - (ceil_ - part.base));
-    part.kind = Built::drawn, part.sides.clear(), part.hidden.clear(), part.gable = false, part.plain_mask = 0;
-    const auto floors = [](double q) { return (std::max)(1, static_cast<int>(std::lround(q / 3.0))); };
-    part.height = floor_ - part.base, part.floors = floors(part.height), part.roofed = true;
-    add_house(m, part);
-    part.deep = 0, part.street = false;
-    part.base = floor_, part.height = ceil_ - floor_, part.floors = 2, part.roofed = false;
-    for (const int side : {-1, 1}) {
-        part.poly = side_of(h.poly, o + r * (side < 0 ? lo : hi), r * static_cast<double>(side));
-        if (part.poly.size() >= 3) add_house(m, part);
-    }
-    part.poly = h.poly;
-    part.base = ceil_, part.height = over, part.floors = floors(part.height), part.roofed = true;
-    add_house(m, part);
-    // the ceiling over the tracks
-    std::vector<V2d> q = side_of(side_of(h.poly, o + r * lo, r), o + r * hi, r * -1.0);
-    if (q.size() >= 3) {
-        double area = 0;
-        for (std::size_t i = 0; i < q.size(); ++i) area += cross(q[i], q[(i + 1) % q.size()]);
-        if (area < 0) std::reverse(q.begin(), q.end());
-        House slab = part;
-        slab.poly = q, slab.base = ceil_ - 0.25, slab.height = 0.25, slab.floors = 1, slab.plain_mask = ~0;
-        const std::size_t t0 = m.triangles.size(), v0 = m.vertices.size();
-        add_house(m, slab);
-        for (std::size_t i = t0; i < m.triangles.size(); ++i) // (its roof turned round: seen from below)
-            if (auto& t = m.triangles[i]; m.vertices[t.i0].normal[2] > 0.5f) std::swap(t.i1, t.i2);
-        for (std::size_t i = v0; i < m.vertices.size(); ++i)
-            if (auto& v = m.vertices[i]; v.normal[2] > 0.5f) v.normal[2] = -1, v.position[2] = static_cast<float>(ceil_ - 0.25);
-    }
+        if (std::fabs(la - f.la) < 0.0008 && std::fabs(ln - f.lo) < 0.0009) q.base_floors = f.base, q.above = f.floors - f.base;
+    q.planted = opt.decor > 0;
+    volume_pictures();
+    House own = h;
+    own.kind = Built::drawn, own.facade = 7; // (pale, with balconies)
+    if (guessed_tint(own)) own.tint = {-1, -1, -1};
+    add_pierced_house(m, own, {o, d, lo, hi, floor_, ceil_}, q);
     log::info("routegen: a monorail goes through a building, " + std::to_string(zl - (h.base - h.deep + 0.5)) + " m over its lowest ground, its opening " + std::to_string(hi - lo) + " m wide");
     return true;
-}
-
-// Its columns, one under each beam every 22 m: not in a street, nor in the building
-void Gen::add_mono_pillars(map::MapTileData& t) {
-    const auto sco = sco_dir / "pilar.sco";
-    std::error_code ec;
-    for (const auto& r : tracks) {
-        if (!is_monorail(r.e.tags) || r.e.pieces.empty()) continue;
-        if (!fs::exists(sco, ec)) write_pillar_sco(sco_dir);
-        for (double q = 8; q < r.e.length - 3; q += 22) {
-            for (const double off : {0.0, 4.0, -4.0, 8.0, -8.0}) {
-                if (q + off < 0 || q + off > r.e.length) continue;
-                const Spot s = spot(r.e, q + off);
-                if (road_gap(s.p) < 0.9 || passage_at(s.p)) continue;
-                TileKey k;
-                fr.tile_of(s.p, k.first, k.second);
-                const double down = terrain(s.p);
-                if (k == TileKey{t.grid_x, t.grid_y})
-                    for (double z = s.z - kBeamDeep; z > down; z -= 15.9) put(t, sco, s.p, z, 0, {}, 0, true); // (one is 16 m long)
-                break;
-            }
-        }
-    }
 }

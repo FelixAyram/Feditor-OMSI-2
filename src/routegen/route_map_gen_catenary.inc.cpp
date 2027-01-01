@@ -4,7 +4,7 @@
 
 void Gen::plan_rail_things() {
     rail_things.clear();
-    if (tracks.empty()) return;
+    if (surface().empty()) return;
     using namespace decor;
     const auto V = [](V2d p, double z) { return decor::V3{p.x, p.y, z}; };
     // --- where the tracks are, every 2 m
@@ -13,7 +13,7 @@ void Gen::plan_rail_things() {
         int t;
     };
     std::map<std::pair<int, int>, std::vector<At>> near_;
-    for (std::size_t i = 0; i < tracks.size(); ++i)
+    for (std::size_t i = 0; i < open_tracks; ++i)
         for (double s = 0; s <= tracks[i].e.length; s += 2) {
             const V2d p = spot(tracks[i].e, s).p;
             near_[cell(p, 8)].push_back({p, static_cast<int>(i)});
@@ -196,10 +196,10 @@ void Gen::plan_rail_things() {
     }
     // the way out of each station
     for (const auto& s : rail_stops)
-        if (track_gap(s.at.p + s.at.d * 14.0) < 1) signal(s.at.p + s.at.d * 14.0, s.at.d, s.at.z, n_signal % 2 == 0);
+        if (!s.deep && track_gap(s.at.p + s.at.d * 14.0) < 1) signal(s.at.p + s.at.d * 14.0, s.at.d, s.at.z, n_signal % 2 == 0);
 
     // --- the wire, or a telegraph line
-    for (std::size_t ti = 0; ti < tracks.size(); ++ti) {
+    for (std::size_t ti = 0; ti < open_tracks; ++ti) {
         const auto& tr = tracks[ti];
         const auto& e = tr.e;
         const auto &rw = tag(e.tags, "railway"), &el = tag(e.tags, "electrified");
@@ -252,8 +252,9 @@ void Gen::plan_rail_things() {
                 if (s + move < 0 || s + move > e.length) continue;
                 const Spot q = spot(e, s + move);
                 double at = 0;
+                const bool up = kind(s + move) == 2; // (on a deck: there is nothing to stand on past its edge)
                 for (const double side : {2.9, -2.9, 3.6, -3.6, 5.0, -5.0})
-                    if (const V2d p = q.p + right_of(q.d) * side; track_gap(p, static_cast<int>(ti)) > 2.4 && road_gap(p) > 0.5) {
+                    if (const V2d p = q.p + right_of(q.d) * side; !(up && std::fabs(side) > 3) && track_gap(p, static_cast<int>(ti)) > 2.4 && road_gap(p) > 0.5) {
                         at = side;
                         break;
                     }
@@ -291,8 +292,8 @@ void Gen::plan_rail_things() {
 
     // --- a street over a railway: a cross and a raised barrier on either side of it, on the driver's side
     std::vector<V2d> crossed_;
-    for (const auto& tr : tracks) {
-        if (tag(tr.e.tags, "railway") == "tram") continue;
+    for (const auto& tr : surface()) {
+        if (tag(tr.e.tags, "railway") == "tram" || opt.decor > 0) continue; // (add_steps has all there is at one)
         for (std::size_t i = 0; i < tr.e.pieces.size();) {
             if (tr.in_road[i] != 1) {
                 ++i;

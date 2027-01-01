@@ -61,6 +61,7 @@ struct P3DView {
     float panx = 0.f, pany = 0.f, panz = 0.f;
     float aspect = 1.33f;
     float paths = 0.f; // 1 = draw the .sco / .sli paths over the model ("View path"); float: memcmp-safe
+    float studio = 0.f; // 1 = for a photograph (vehicle_photo): a longer lens, a light floor and the shadow on it
     int w = 320, h = 240; // the canvas, in pixels
 };
 
@@ -345,7 +346,7 @@ private:
                         if (ci.texture_file.empty() || !(it.paint_label.empty() || ci.label == it.paint_label)) continue;
                         // the repaint files sit next to the .cti (Texture\<pack>\)
                         std::error_code ec;
-                        auto file = it.paint.parent_path() / std::filesystem::path(ci.texture_file);
+                        auto file = it.paint.parent_path() / ::omsi::text_path(ci.texture_file);
                         if (!std::filesystem::exists(file, ec))
                             for (const wchar_t* ext : {L".dds", L".png", L".bmp", L".tga", L".jpg"}) {
                                 auto q = file;
@@ -358,7 +359,7 @@ private:
                             if (const auto r = gfx::dx12::resolve_texture_path_day(it.paint, ci.texture_file, root)) file = *r;
                         for (const auto& ct : model->ctc_textures)
                             if (p3d_low(ct.var) == p3d_low(ci.texture_var))
-                                paint.emplace_back(p3d_low(std::filesystem::path(ct.file).filename().string()), file);
+                                paint.emplace_back(p3d_low(omsi::path_utf8(::omsi::text_path(ct.file).filename())), file);
                     }
                 DirectX::XMFLOAT4X4 wf{};
                 DirectX::XMStoreFloat4x4(&wf, at);
@@ -366,7 +367,7 @@ private:
                     if (me.mesh_file.empty()) continue;
                     if (me.visible_var && me.visible_default != 0) continue; // [visible]: the vars start at 0
                     BusPreviewMesh m;
-                    m.o3d = model->cfg_path.parent_path() / me.mesh_file;
+                    m.o3d = model->cfg_path.parent_path() / ::omsi::text_path(me.mesh_file);
                     std::memcpy(m.world, &wf, sizeof(m.world));
                     m.cfg = me;
                     m.paint = paint;
@@ -375,7 +376,7 @@ private:
             }
             const auto l = bus_link(bus);
             if (l.behind.empty() || last) return;
-            const auto next = bus.parent_path() / std::filesystem::path(l.behind);
+            const auto next = bus.parent_path() / ::omsi::text_path(l.behind);
             const auto nl = bus_link(next);
             const float* in = l.reversed ? nl.back : nl.front;
             at = DirectX::XMMatrixTranslation(-in[0], -in[1], -in[2]) *
@@ -438,7 +439,7 @@ private:
                     am = cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_blend
                              ? 2
                              : (cm->alpha_mode == ::omsi::model_cfg::MatlAlphaMode::alpha_test ? 1 : 0);
-                const auto tl = p3d_low(std::filesystem::path(mm.texture).filename().string());
+                const auto tl = p3d_low(omsi::path_utf8(::omsi::text_path(mm.texture).filename()));
                 if (am == 2 && bus_wet_or_dirty(tl)) am = 3; // (they would only speckle the preview)
                 ma.push_back(am);
                 int tx = load_tex(b.o3d, mm.texture, it.path, root);
@@ -454,7 +455,7 @@ private:
                     }
                 mt.push_back(tx);
                 if (log)
-                    omsi::log::info("[busprev-tex] " + b.o3d.filename().string() + " mat" + std::to_string(mi) + " " + mm.texture +
+                    omsi::log::info("[busprev-tex] " + omsi::path_utf8(b.o3d.filename()) + " mat" + std::to_string(mi) + " " + mm.texture +
                                     " -> " + std::to_string(tx) + " am=" + std::to_string(am) +
                                     " cfg_mats=" + std::to_string(b.cfg.materials.size()));
             }
@@ -523,7 +524,7 @@ private:
         }
         const auto meshes = spline::build_spline_meshes(sp, *def, root, 0.f);
         for (const auto& m : meshes) {
-            const int tex = m.texture_path.empty() ? -1 : load_tex(it.path, m.texture_path.string(), it.path, root);
+            const int tex = m.texture_path.empty() ? -1 : load_tex(it.path, omsi::path_utf8(m.texture_path), it.path, root);
             const std::uint32_t base = static_cast<std::uint32_t>(verts_.size());
             for (const auto& vx : m.vertices)
                 verts_.push_back({vx.position[0], vx.position[1], vx.position[2], vx.uv[0], vx.uv[1]});
@@ -961,7 +962,7 @@ private:
         ry /= rl;
         const float rz = 0.f;
         const float ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
-        const float focal_y = static_cast<float>(H) * 0.5f / std::tan(0.5f * 0.75f); // ~43 deg vertical
+        const float focal_y = static_cast<float>(H) * 0.5f / std::tan(0.5f * (vw.studio > 0.5f ? 0.42f : 0.75f)); // ~43 deg vertical
         // the view's aspect is the window's: x spans W pixels over aspect * the vertical extent
         const float focal_x = focal_y * (static_cast<float>(W) / static_cast<float>(H)) / vw.aspect;
         const float near_z = (std::max)(0.01f, dist * 0.01f);
@@ -1018,9 +1019,32 @@ private:
         float light[3] = {-fx * 0.55f + 0.3f, -fy * 0.55f + 0.25f, -fz * 0.55f + 0.8f};
         const float ll = std::sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
         for (float& l : light) l /= ll;
+        // the box the model stands on, for its shadow
+        float bx0 = 1e9f, bx1 = -1e9f, by_0 = 1e9f, by_1 = -1e9f, bz0 = 1e9f;
+        const bool studio = vw.studio > 0.5f;
+        if (studio)
+            for (const V& p : vs) bx0 = (std::min)(bx0, p.x), bx1 = (std::max)(bx1, p.x), by_0 = (std::min)(by_0, p.y), by_1 = (std::max)(by_1, p.y), bz0 = (std::min)(bz0, p.z);
         g_p3d_pool.run(nb, [&](int b) {
             const int by0 = b * kBand, by1 = (std::min)(H, by0 + kBand) - 1;
-            for (int y = by0; y <= by1; ++y) {
+            for (int y = by0; studio && y <= by1; ++y) {
+                const float up = (mid_y - (static_cast<float>(y) + 0.5f)) / focal_y;
+                std::uint32_t* row = px_.data() + static_cast<std::size_t>(y) * W;
+                for (int x = 0; x < W; ++x) {
+                    const float side = (static_cast<float>(x) + 0.5f - mid_x) / focal_x;
+                    const float dx = fx + rx * side + ux * up, dy = fy + ry * side + uy * up, dz = fz + rz * side + uz * up;
+                    float k = 0.93f - 0.10f * static_cast<float>(y) / static_cast<float>(H); // (the wall behind)
+                    if (dz < -1e-4f) {
+                        const float t = (bz0 - ez) / dz, gx = ex + dx * t, gy = ey + dy * t;
+                        const float ox = (std::max)((std::max)(bx0 + 0.15f - gx, gx - bx1 + 0.15f), 0.f), oy = (std::max)((std::max)(by_0 + 0.15f - gy, gy - by_1 + 0.15f), 0.f);
+                        const float far_off = std::exp(-(std::max)(0.f, t - dist) / (dist * 1.5f));
+                        k += (0.80f - k) * far_off;
+                        k *= 1.f - 0.62f * std::exp(-std::sqrt(ox * ox + oy * oy) / (0.10f * rad_ + 0.12f));
+                    }
+                    const auto c = [&](float v) { return static_cast<std::uint32_t>((std::clamp)(v * k, 0.f, 1.f) * 255.f); };
+                    row[x] = 0xFF000000u | (c(1.04f) << 16) | (c(1.0f) << 8) | c(0.97f);
+                }
+            }
+            for (int y = by0; !studio && y <= by1; ++y) {
                 const float t = static_cast<float>(y) / static_cast<float>(H);
                 const std::uint32_t r = static_cast<std::uint32_t>(70 - 48 * t), g = static_cast<std::uint32_t>(80 - 56 * t),
                                     bl = static_cast<std::uint32_t>(98 - 70 * t);

@@ -67,6 +67,9 @@ bool& story_open(); // the window "Historia" (mod_story)
 // Lista de lo que el mapa trae (líneas, recorridos y viajes). Vacía si el mapa no tiene TTData.
 std::vector<Choice> choices();
 
+// The names of a trip's stops, in order (Choice::trip_index).
+std::vector<std::string> stop_names(int trip_index);
+
 // Empieza el viaje elegido. at_first_stop: pone el bus en la primera parada si el usuario lo quiere.
 // Devuelve false si el índice no existe o el mapa no tiene TTData.
 bool start(const Choice& c, bool at_first_stop);
