@@ -6,11 +6,12 @@
 #include "ets2/open.hpp"
 #include "ets2/sector.hpp"
 #include "ets2/sii.hpp"
+#include "ets2/things.hpp"
 #include "omsi/path_utf8.hpp"
 
 #include <algorithm>
 #include <cstdio>
-#include <functional>
+#include <optional>
 #include <unordered_set>
 
 namespace omsi::ets2 {
@@ -18,11 +19,8 @@ namespace {
 namespace fs = std::filesystem;
 using om::Key;
 
-constexpr double kDeg = 180.0 / kPi;
 constexpr double kStep = om::kTile / (om::kSide - 1);
 constexpr double kLane = 4.5; // the game's lanes are that wide
-
-V3 to_omsi(const V3& p) { return {p.x, -p.z, p.y}; }
 
 struct Look {
     std::string token;
@@ -42,9 +40,10 @@ struct In {
     om::Map m;
     fs::path map_dir, sli_dir;
     std::string sli_rel;
+    std::optional<Things> things;
     bool made_map = false, made_sli = false;
     double metres = 0;
-    int n_splines = 0;
+    int n_splines = 0, n_own = 0, n_boxes = 0, n_trees = 0, n_cross = 0;
 
     In(const ImportOptions& o, Progress& p) : opt(o), job(p) {}
 
@@ -140,126 +139,24 @@ struct In {
 
     // ---- streets
 
-    struct Pose {
-        double x, y, h; // h: radians clockwise from the north
-    };
-    static double turn(double a) { return std::remainder(a, 2 * kPi); }
-    // one arc from a pose to a point: radius (0 straight), length and where it ends looking
-    static void arc_to(const Pose& a, double x, double y, double& radius, double& len, double& end) {
-        const double dx = x - a.x, dy = y - a.y, d = std::hypot(dx, dy), half = turn(std::atan2(dx, dy) - a.h);
-        end = a.h + 2 * half;
-        if (std::abs(half) < 1e-5 || d < 1e-6) {
-            radius = 0;
-            len = d;
-            return;
-        }
-        radius = d / (2 * std::sin(half));
-        len = 2 * half * radius;
-    }
-    // where two arcs that leave a and arrive at b meet, both as long as the other
-    static bool meet(const Pose& a, const Pose& b, double& x, double& y) {
-        const double vx = b.x - a.x, vy = b.y - a.y, t1x = std::sin(a.h), t1y = std::cos(a.h), t2x = std::sin(b.h), t2y = std::cos(b.h);
-        const double tx = t1x + t2x, ty = t1y + t2y, vt = vx * tx + vy * ty, vv = vx * vx + vy * vy, q = 2 * (1 - (t1x * t2x + t1y * t2y));
-        double d;
-        if (std::abs(q) < 1e-9) {
-            const double k = vx * t2x + vy * t2y;
-            if (k < 1e-6) return false;
-            d = vv / (4 * k);
-        } else {
-            const double s = vt * vt + q * vv;
-            d = (-vt + std::sqrt(s)) / q;
-        }
-        if (!(d > 0) || d > 1e5) return false;
-        x = (a.x + b.x + d * (t1x - t2x)) / 2;
-        y = (a.y + b.y + d * (t1y - t2y)) / 2;
-        return true;
-    }
-
-    void put_arc(std::vector<om::Spline>& out, const Look& l, const Pose& a, double x, double y, double z0, double z1, double g0, double g1) {
-        double r = 0, len = 0, end = 0;
-        arc_to(a, x, y, r, len, end);
-        if (len < 0.02) return;
-        om::Spline s;
-        s.sli = l.sli;
-        s.x = a.x;
-        s.y = a.y;
-        s.z = z0;
-        s.heading = a.h * kDeg;
-        if (s.heading < 0) s.heading += 360;
-        s.length = len;
-        s.radius = std::abs(r) > 20000 ? 0 : r;
-        s.grad0 = g0 * 100;
-        s.grad1 = g1 * 100;
-        s.has_dz = true;
-        s.dz = z1 - z0;
-        out.push_back(s);
-    }
-
-    void street(const Item& it, const Look& l, std::vector<om::Spline>& out) {
-        const Way w(nodes.at(it.nodes[0]), nodes.at(it.nodes[1]), it.length);
-        const auto pose = [&](double t) {
-            const V3 p = to_omsi(w.at(t)), d = to_omsi(w.dir(t));
-            return Pose{p.x, p.y, std::atan2(d.x, d.y)};
-        };
-        const auto z = [&](double t) { return w.at(t).y; };
-        const auto g = [&](double t) {
-            const V3 d = w.dir(t);
-            const double flat = std::hypot(d.x, d.z);
-            return flat > 1e-6 ? std::clamp(d.y / flat, -1.0, 1.0) : 0.0;
-        };
-        const std::function<void(double, double, int)> go = [&](double t0, double t1, int depth) {
-            const Pose a = pose(t0), b = pose(t1);
-            double jx = 0, jy = 0;
-            bool ok = meet(a, b, jx, jy) && std::abs(turn(b.h - a.h)) < 1.6;
-            double tj = 0;
-            if (ok) {
-                // the way's own point there, for its height; and how far the arcs are from it on the way
-                double best = 1e18;
-                for (int k = 0; k <= 32; ++k) {
-                    const double t = t0 + (t1 - t0) * k / 32;
-                    const V3 p = to_omsi(w.at(t));
-                    if (const double d = std::hypot(p.x - jx, p.y - jy); d < best) best = d, tj = t;
-                }
-                ok = best < 1 + length(w.at(t1) - w.at(t0)) / 32;
-                std::vector<om::Spline> two;
-                if (ok) {
-                    tj = std::clamp(tj, t0 + (t1 - t0) * 0.02, t1 - (t1 - t0) * 0.02);
-                    put_arc(two, l, a, jx, jy, z(t0), z(tj), g(t0), g(tj));
-                    double r = 0, len = 0, end = 0;
-                    arc_to(a, jx, jy, r, len, end);
-                    put_arc(two, l, {jx, jy, end}, b.x, b.y, z(tj), z(t1), g(tj), g(t1));
-                    for (const auto& s : two)
-                        for (const double q : {0.25, 0.5, 0.75}) {
-                            const V3 p = s.at(s.length * q);
-                            double near = 1e18, dz = 0;
-                            for (int k = 0; k <= 64; ++k) {
-                                const V3 e = to_omsi(w.at(t0 + (t1 - t0) * k / 64)), n = to_omsi(w.dir(t0 + (t1 - t0) * k / 64));
-                                const double along = ((p.x - e.x) * n.x + (p.y - e.y) * n.y) / std::max(1e-9, std::hypot(n.x, n.y)), d = std::hypot(p.x - e.x, p.y - e.y);
-                                if (d < near) near = d, dz = std::abs(p.z - e.z - along * g(t0 + (t1 - t0) * k / 64)), near = std::min(d, std::sqrt(std::max(0.0, d * d - along * along)));
-                            }
-                            ok = ok && near < 0.08 && dz < 0.08;
-                        }
-                    if (ok || depth >= 7) {
-                        out.insert(out.end(), two.begin(), two.end());
-                        return;
-                    }
-                }
-            }
-            if (depth >= 7) {
-                put_arc(out, l, a, b.x, b.y, z(t0), z(t1), g(t0), g(t1));
-                return;
-            }
-            go(t0, (t0 + t1) / 2, depth + 1);
-            go((t0 + t1) / 2, t1, depth + 1);
-        };
-        go(0, 1, 0);
-    }
-
     struct Strip { // a street as the ground needs it
         std::vector<V3> mid, side; // OMSI's axes; side: to the right, unit
         double left, right;
     };
     std::vector<Strip> strips;
+    static Strip strip(const Way& w, double len, double left, double right) {
+        Strip st;
+        st.left = left;
+        st.right = right;
+        const int n = std::max(1, static_cast<int>(std::ceil(len / 4)));
+        for (int k = 0; k <= n; ++k) {
+            const V3 d = to_omsi(w.dir(static_cast<double>(k) / n));
+            const double f = std::max(1e-9, std::hypot(d.x, d.y));
+            st.mid.push_back(to_omsi(w.at(static_cast<double>(k) / n)));
+            st.side.push_back({d.y / f, -d.x / f, 0});
+        }
+        return st;
+    }
 
     void streets() {
         struct Chain {
@@ -278,19 +175,10 @@ struct In {
             job.check();
             if (!(it->length > 0.05) || it->length > 20000) continue;
             const Look& l = look_of(*it);
-            Strip st;
-            st.left = l.p.left;
-            st.right = l.p.right;
             const Way w(nodes[it->nodes[0]], nodes[it->nodes[1]], it->length);
-            const int n = std::max(1, static_cast<int>(std::ceil(it->length / 4)));
-            for (int k = 0; k <= n; ++k) {
-                const V3 d = to_omsi(w.dir(static_cast<double>(k) / n));
-                const double f = std::max(1e-9, std::hypot(d.x, d.y));
-                st.mid.push_back(to_omsi(w.at(static_cast<double>(k) / n)));
-                st.side.push_back({d.y / f, -d.x / f, 0});
-            }
+            const Strip st = strip(w, it->length, l.p.left, l.p.right);
             if (!l.sli.empty()) strips.push_back(st);
-            road_ground(*it, st, w);
+            road_ground(*it, st);
             if (l.sli.empty()) {
                 job.skip("Vías y caminos sin carriles", "No son calles para vehículos.");
                 continue;
@@ -298,10 +186,10 @@ struct In {
             Chain c;
             c.first = m.next_id;
             c.sli = l.sli;
-            std::vector<om::Spline> part;
-            street(*it, l, part);
+            std::vector<om::Spline> part = arcs_of(w);
             if (part.empty()) continue;
             for (std::size_t k = 0; k < part.size(); ++k) {
+                part[k].sli = l.sli;
                 part[k].id = m.next_id++;
                 part[k].prev = k ? part[k].id - 1 : 0;
                 part[k].next = k + 1 < part.size() ? part[k].id + 1 : 0;
@@ -372,7 +260,7 @@ struct In {
             at += r + 1 == rows ? std::max(0.0, from + s.size - at) : row_width(static_cast<std::size_t>(r)); // (the last row: what is left)
         }
     }
-    void road_ground(const Item& it, const Strip& st, const Way&) {
+    void road_ground(const Item& it, const Strip& st) {
         if (!opt.terrain) return;
         std::vector<V3> left = st.side;
         for (V3& v : left) v = v * -1.0;
@@ -387,17 +275,11 @@ struct In {
                     if ((!wanted(a.pos) && !wanted(b.pos)) || !(it.length > 0) || it.length > 20000) continue;
                     job.check();
                     const Way w(a, b, it.length);
-                    const int n = std::max(1, static_cast<int>(std::ceil(it.length / 4)));
-                    std::vector<V3> mid, right, left;
-                    for (int k = 0; k <= n; ++k) {
-                        const V3 d = to_omsi(w.dir(static_cast<double>(k) / n));
-                        const double f = std::max(1e-9, std::hypot(d.x, d.y));
-                        mid.push_back(to_omsi(w.at(static_cast<double>(k) / n)));
-                        right.push_back({d.y / f, -d.x / f, 0});
-                        left.push_back(right.back() * -1.0);
-                    }
-                    carpet(mid, right, 0, it.side[0]);
-                    carpet(mid, left, 0, it.side[1]);
+                    const Strip st = strip(w, it.length, 0, 0);
+                    std::vector<V3> left = st.side;
+                    for (V3& v : left) v = v * -1.0;
+                    carpet(st.mid, st.side, 0, it.side[0]);
+                    carpet(st.mid, left, 0, it.side[1]);
                 } else if (it.type == kBezier && it.control.size() == 16 && !it.nodes.empty() && nodes.count(it.nodes[0])) {
                     const Node& n = nodes[it.nodes[0]];
                     if (!wanted(n.pos)) continue;
@@ -419,6 +301,118 @@ struct In {
                 }
             }
     }
+    // ---- crossings, models, trees and signs
+
+    std::vector<om::Object> objects;
+    void crossings() {
+        for (const Sector& s : sectors)
+            for (const Item& it : s.items) {
+                if (it.type != kPrefab || it.nodes.empty() || !nodes.count(it.nodes[0]) || !wanted(nodes[it.nodes[0]].pos)) continue;
+                job.check();
+                const auto p = things->prefab(it, nodes);
+                if (!p || p->sco.empty()) {
+                    job.skip("Cruces y edificios prefabricados sin su modelo", "No está en los archivos elegidos: elegí también la carpeta del juego y los otros archivos del mod.");
+                    continue;
+                }
+                if (p->kind == 2) job.skip("Cruces del juego", "Su modelo es de SCS y no se copia: quedan con asfalto liso y sus carriles.");
+                else if (p->kind == 3) job.skip("Edificios y objetos del juego", "Sus modelos son de SCS y no se copian: queda una caja lisa del mismo tamaño.");
+                om::Object o;
+                o.sco = p->sco;
+                place(o, p->at, p->rot);
+                objects.push_back(o);
+                ++n_cross;
+                if (!p->x.lights.empty() && p->kind) job.skip("Postes de semáforo", "El tránsito los respeta, pero el poste hay que ponerlo a mano en el editor.", static_cast<int>(p->x.lights.size()));
+                for (const auto& c : p->x.curves) { // the ground keeps under it
+                    if (!(c.length > 0.05)) continue;
+                    Node a, b;
+                    a.pos = p->to_map(c.a), b.pos = p->to_map(c.b);
+                    a.rot = p->rot * c.ra, b.rot = p->rot * c.rb;
+                    strips.push_back(strip(Way(a, b, c.length), c.length, -2.5, 2.5));
+                }
+            }
+    }
+    // whether a street goes through a box that stands there: a bridge, a tunnel, a gantry
+    [[nodiscard]] bool in_the_way(const Thing& t, const V3& at, const Quat& rot) const {
+        const V3 c = at + rot.rotate((t.lo + t.hi) * 0.5), q = to_omsi(c);
+        const double r = std::hypot(t.hi.x - t.lo.x, t.hi.z - t.lo.z) / 2 + 2;
+        for (int i = static_cast<int>(std::floor((q.x - r) / 4)); i <= static_cast<int>(std::floor((q.x + r) / 4)); ++i)
+            for (int j = static_cast<int>(std::floor((q.y - r) / 4)); j <= static_cast<int>(std::floor((q.y + r) / 4)); ++j) {
+                const auto [a, b] = on_way.equal_range(corner(i, j));
+                for (auto k = a; k != b; ++k) {
+                    const V3 p = rot.back().rotate(V3{k->second.x, k->second.z, -k->second.y} - at);
+                    if (p.x > t.lo.x - 2 && p.x < t.hi.x + 2 && p.z > t.lo.z - 2 && p.z < t.hi.z + 2 && t.hi.y > p.y + 0.3 && t.lo.y < p.y + 4.5) return true;
+                }
+            }
+        return false;
+    }
+    std::unordered_multimap<u64, V3> on_way; // points of the streets, by squares of 4 m
+    void models() {
+        for (const Strip& s : strips)
+            for (const V3& p : s.mid) on_way.emplace(corner(static_cast<int>(std::floor(p.x / 4)), static_cast<int>(std::floor(p.y / 4))), p);
+        for (const Sector& s : sectors)
+            for (const Item& it : s.items) {
+                if ((it.type != kModel && it.type != kSign) || it.nodes.empty() || !nodes.count(it.nodes[0])) continue;
+                const Node& n = nodes[it.nodes[0]];
+                if (!wanted(n.pos)) continue;
+                job.check();
+                const Thing& t = things->model(it);
+                om::Object o;
+                o.sco = t.sco;
+                place(o, n.pos, n.rot);
+                switch (t.kind) {
+                case Thing::None:
+                    job.skip("Objetos sin su modelo", "No está en los archivos elegidos: elegí también la carpeta del juego y los otros archivos del mod.");
+                    continue;
+                case Thing::Tree: {
+                    om::Object w = o;
+                    if (things->omsi_tree(t, it.uid, w)) o = w, o.pitch = o.bank = 0, o.absolute = false;
+                    job.skip("Árboles y plantas del juego", "Van con los árboles de OMSI, de la misma altura.");
+                    ++n_trees;
+                    break;
+                }
+                case Thing::Box: {
+                    const V3 d = t.hi - t.lo;
+                    if (std::max({d.x, d.y, d.z}) > 150) {
+                        job.skip("Modelos muy grandes del juego", "Fondos, montañas y puentes de más de 150 m: una caja taparía el mapa.");
+                        continue;
+                    }
+                    if (in_the_way(t, n.pos, n.rot)) {
+                        job.skip("Puentes, túneles y pórticos del juego", "Una caja cerraría la calle: quedan afuera.");
+                        continue;
+                    }
+                    if (it.type == kSign) job.skip("Carteles del juego", "Su modelo y sus letras no se copian: queda una placa lisa.");
+                    else job.skip("Edificios y objetos del juego", "Sus modelos son de SCS y no se copian: queda una caja lisa del mismo tamaño.");
+                    ++n_boxes;
+                    break;
+                }
+                case Thing::Own:
+                    if (it.type == kSign && !it.texts.empty()) job.skip("Letras de los carteles", "El cartel está, sin lo que dice.");
+                    ++n_own;
+                    break;
+                }
+                objects.push_back(o);
+            }
+    }
+    void put_objects() {
+        int off = 0;
+        for (om::Object& o : objects) {
+            const Key k = m.key_at(o.x, o.y);
+            const auto t = m.tiles.find(k);
+            if (t == m.tiles.end()) {
+                ++off;
+                continue;
+            }
+            if (!o.absolute) {
+                double g = 0;
+                (void)m.ground(o.x, o.y, g);
+                o.z = std::abs(o.z - g) < 1 ? 0 : o.z - g; // (on the ground where it stood on it)
+            }
+            o.id = m.next_id++;
+            t->second.objects.push_back(std::move(o));
+        }
+        job.skip("Objetos lejos de las calles", "Quedan fuera de los tiles del mapa.", off);
+    }
+
     void make_tiles() {
         // under the streets: the ground a little lower, unless it goes over a bridge or under a hill
         std::unordered_map<u64, float> road;
@@ -515,12 +509,14 @@ struct In {
         for (const Sector& s : sectors)
             for (const Item& it : s.items) {
                 switch (it.type) {
-                case kPrefab: job.skip("Cruces y edificios prefabricados", "Todavía no se convierten: queda el hueco entre las calles."); break;
+                case kPrefab:
                 case kModel:
-                case kAnimated:
-                case kBuildings:
-                case kCurve: job.skip("Casas, árboles y objetos", "Todavía no se convierten."); break;
-                case kSign: job.skip("Carteles", "Todavía no se convierten."); break;
+                case kSign:
+                    if (!opt.objects) job.skip("Cruces, casas, árboles, carteles y objetos", "No se pidieron.");
+                    break;
+                case kAnimated: job.skip("Objetos animados", "Todavía no se convierten."); break;
+                case kBuildings: job.skip("Filas de casas", "El juego las arma solo al azar: todavía no se convierten."); break;
+                case kCurve: job.skip("Cercos, guardarraíles y cables", "Todavía no se convierten."); break;
                 case kCompany:
                 case kService:
                 case kFuelPump:
@@ -595,12 +591,20 @@ struct In {
 
         job.stage("Haciendo las calles", 0.35f);
         streets();
-        job.stage("Haciendo el terreno", 0.55f);
+        if (opt.objects) {
+            job.stage("Haciendo los cruces", 0.5f);
+            things.emplace(files, job, opt.omsi_root, stem);
+            crossings();
+            job.stage("Haciendo los objetos", 0.55f);
+            models();
+        }
+        job.stage("Haciendo el terreno", 0.65f);
         if (opt.terrain) terrains();
         make_tiles();
         entries();
         left_over();
         job.stage("Escribiendo el mapa", 0.85f);
+        put_objects();
         made_map = true;
         om::write_map(opt.omsi_root, map_dir, m, "Imported with Feditor from the Euro Truck Simulator 2 map " + opt.map + ". Its author's rights are the author's.");
         job.check();
@@ -609,6 +613,10 @@ struct In {
         char b[240];
         std::snprintf(b, sizeof b, tr_lit("%d tiles, %.1f km de calles en %d splines."), static_cast<int>(m.tiles.size()), metres / 1000, n_splines);
         job.note(b);
+        if (opt.objects) {
+            std::snprintf(b, sizeof b, tr_lit("%d cruces y edificios, %d objetos del mod, %d cajas de reemplazo y %d árboles."), n_cross, n_own, n_boxes, n_trees);
+            job.note(b);
+        }
         if (unknown) {
             std::snprintf(b, sizeof b, tr_lit("De %d tipos de calle no se encontraron los carriles: van con uno por mano. Elegí también la carpeta del juego para tenerlos."), unknown);
             job.note(b);
@@ -621,6 +629,7 @@ struct In {
         std::error_code ec;
         if (made_map) fs::remove_all(map_dir, ec);
         if (made_sli) fs::remove_all(sli_dir, ec);
+        if (things) things->undo();
     }
 };
 

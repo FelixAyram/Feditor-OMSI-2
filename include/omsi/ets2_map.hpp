@@ -31,6 +31,7 @@ struct Progress {
     std::vector<Skipped> skipped;   // what could not be passed
     std::filesystem::path out;      // the global.cfg written / the mod's folder
     std::filesystem::path zip;      // the mod as a .scs, where one was asked for
+    std::filesystem::path models;   // (out to the game) the models for SCS's Conversion Tools; empty: none were needed
 };
 
 struct MapInfo {
@@ -55,6 +56,7 @@ struct ImportOptions {
     double radius_m = 0;                     // only what is this near center_x, center_z; 0: all of it
     double center_x = 0, center_z = 0;
     bool terrain = true;
+    bool objects = true;                     // crossings, models, trees and signs
 };
 void run_import(const ImportOptions& opt, Progress& pr);
 
@@ -65,7 +67,10 @@ struct ExportOptions {
     std::string title;              // as the game's mod manager shows it; empty: the map's own name
     std::string author;
     bool terrain = true;
-    bool scs = false;               // also as one .scs file, to hand on
+    bool scs = false;               // also as one .scs file, to hand on (without the models: they are converted after)
+    bool objects = true;            // crossings with their lanes and lights, houses, trees and other objects
+    bool others = false;            // also models Feditor did not make (their authors have to agree); else a plain shape as big
+    std::filesystem::path models_dir; // where the models to convert go, in a folder <name>; empty: feditor_modelos beside mods_dir
     // The game's street put in place of OMSI's. These are the ones known to exist in the game; another can be given.
     std::string road_look = "ger1", road_variant = "broken_de", road_color = "ger_1", road_edge = "ger_sh_15";
     std::string ground = "34";      // its grass ("grass_ger_main")
