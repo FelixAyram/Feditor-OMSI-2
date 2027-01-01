@@ -46,6 +46,7 @@ add_library(omsi_core
     src/proton/bus_zip.cpp
     src/beamng_convert/common.cpp
     src/beamng_convert/omsi_side.cpp
+    src/beamng_convert/cdae.cpp
     src/beamng_convert/import.cpp
     src/beamng_convert/export.cpp
     src/routegen/osm_data.cpp

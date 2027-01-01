@@ -103,6 +103,9 @@ The street tools (`src/editor/street_*.cpp`,
 streets, garage entrances, Metrobus, bridges, stops, green wave...) are ported from or follow **OpenAgus / openMapper** —
 https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GNU AGPL-3.0.
 
+The layout of BeamNG's `.cdae` files (`src/beamng_convert/cdae.cpp`) was learnt from **Blender_BeamNG_CDAE** by Paul Hirch —
+https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included.
+
 ## Third-party components
 
 | Component | Licence |
