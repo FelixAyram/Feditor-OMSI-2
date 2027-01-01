@@ -49,8 +49,9 @@ MapSectors map_sectors(Files& f, const std::string& map, bool whole) {
     return r;
 }
 
-std::vector<MapInfo> list_maps(const std::vector<fs::path>& mods, const fs::path& game, std::vector<std::string>* notes) {
+std::vector<MapInfo> list_maps(const std::vector<fs::path>& mods, const fs::path& game, std::vector<std::string>* notes, bool open_locked) {
     Files f;
+    f.unlock = open_locked;
     open_all(f, mods, game, notes);
     std::vector<MapInfo> out;
     std::vector<std::string> names;
@@ -106,12 +107,12 @@ std::vector<MapInfo> list_maps(const std::vector<fs::path>& mods, const fs::path
             } catch (const std::exception&) {
             }
         if (!start && m.sectors && bytes.empty()) { // none of its sectors could be read
-            if (notes) notes->push_back("map/" + name + ": " + tr_lit("El mapa está protegido por su autor: no se abre."));
+            if (notes) notes->push_back("map/" + name + ": " + tr_lit(open_locked ? "El mapa está cifrado de verdad: no se abre sin su autor." : "El mapa está protegido por su autor. Si es para uso propio, probá con «Abrir mapas con candado»."));
             continue;
         }
         if (m.sectors) out.push_back(m);
     }
-    if (out.empty() && notes && notes->empty()) notes->push_back(tr_lit("No hay ningún mapa en esos archivos, o su autor escondió la lista de lo que traen."));
+    if (out.empty() && notes && notes->empty()) notes->push_back(tr_lit(open_locked ? "No se encontró ningún mapa en esos archivos." : "No hay ningún mapa en esos archivos, o su autor escondió la lista. Si es para uso propio, probá con «Abrir mapas con candado»."));
     return out;
 }
 

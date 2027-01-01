@@ -160,6 +160,76 @@ void test_archives(const fs::path& dir) {
     check(locked, "encrypted sii");
 }
 
+void test_locked(const fs::path& dir) {
+    // a .zip marked as with a password that has none; the last file really is changed
+    const std::string text(3000, 'q'), sec = "map/prueba/sec+0001-0002.base";
+    mz_zip_archive z{};
+    check(mz_zip_writer_init_heap(&z, 0, 0), "zip");
+    check(mz_zip_writer_add_mem(&z, sec.c_str(), text.data(), text.size(), MZ_BEST_SPEED) && mz_zip_writer_add_mem(&z, "plain.txt", "hola", 4, 0) && mz_zip_writer_add_mem(&z, "real.txt", text.data(), text.size(), MZ_BEST_SPEED), "zip");
+    void* p = nullptr;
+    size_t n = 0;
+    check(mz_zip_writer_finalize_heap_archive(&z, &p, &n), "zip");
+    std::string b(static_cast<const char*>(p), n);
+    mz_free(p);
+    mz_zip_writer_end(&z);
+    for (std::size_t i = 0; (i = b.find("PK\x01\x02", i)) != std::string::npos; ++i) b[i + 8] |= 1;
+    for (std::size_t i = 0; (i = b.find("PK\x03\x04", i)) != std::string::npos; ++i) b[i + 6] |= 1;
+    const auto at = b.find("real.txt") + 8;
+    for (std::size_t i = at; i < at + 12; ++i) b[i] = static_cast<char>(b[i] ^ 0x5a);
+    const fs::path zip = dir / "locked.scs";
+    check(write_disk(zip, b), "write");
+    for (const bool own : {false, true}) {
+        Files f;
+        f.unlock = own;
+        std::string why;
+        check(f.add(zip, false, why), "open a marked zip");
+        check(f.read(sec).has_value() == own && f.read("plain.txt").has_value() == own, "marked as locked: only when asked");
+        check(!own || f.read(sec) == text, "what it says");
+        check(!f.read("real.txt"), "really locked stays closed");
+        check(f.locked() == (own ? 1 : 3), "counted", f.locked());
+    }
+    // a HashFS without its list, its definitions scrambled
+    const std::string def = "SiiNunit\n{\nroad_look : road.x {\n name: \"x\"\n}\n}\n";
+    std::string odd("3nK\x01\0\x29", 6);
+    for (std::size_t i = 0; i < def.size(); ++i) {
+        const unsigned k = (0x29 + i) & 255, t = (k << 2) ^ (k ^ 255);
+        odd += static_cast<char>(static_cast<unsigned char>(def[i]) ^ static_cast<unsigned char>((t << 3) ^ k));
+    }
+    const std::pair<std::string, std::string> es[] = {{"map/mi_mapa/sec-0003+0004.base", text}, {"def/world/road_look.zz9.sii", odd}};
+    Writer w;
+    w.out = "SCS#";
+    w.put(u16(1));
+    w.put(u16(7));
+    w.out += "CITY";
+    w.put(u32(2));
+    w.put(u32(64));
+    w.zeros(64 - w.out.size());
+    u64 off = 64 + 2 * 32;
+    for (const auto& [path, data] : es) {
+        w.put(path_hash(path, 7));
+        w.put(off);
+        w.put(u32(0));
+        w.put(u32(0));
+        w.put(static_cast<u32>(data.size()));
+        w.put(static_cast<u32>(data.size()));
+        off += data.size();
+    }
+    for (const auto& e : es) w.out += e.second;
+    const fs::path hid = dir / "Mi_Mapa_v2.scs";
+    check(write_disk(hid, w.out), "write");
+    for (const bool own : {false, true}) {
+        Files f;
+        f.unlock = own;
+        std::string why;
+        check(f.add(hid, false, why), "open one without a list");
+        const auto l = f.list("map/mi_mapa");
+        check(l.size() == (own ? 1u : 0u) && (!own || l[0].name == "sec-0003+0004.base"), "its sectors found by name");
+        int locked = 0;
+        const auto u = load_defs(f, "def/world", "road_look", &locked);
+        check(u.size() == (own ? 1u : 0u) && (!own || u[0].name == "road.x"), "its definitions by what they say");
+    }
+}
+
 void test_sector() {
     std::unordered_map<u64, Node> nodes;
     Node a, b;
@@ -870,8 +940,9 @@ int report(Progress& pr) {
 int main(int argc, char** argv) {
     const std::vector<std::string> v(argv + 1, argv + argc);
     if (v.size() > 1 && v[0] == "maps") {
+        const bool own = v[1] == "--locked";
         std::vector<std::string> notes;
-        for (const auto& m : list_maps({v.begin() + 1, v.end()}, {}, &notes))
+        for (const auto& m : list_maps({v.begin() + 1 + own, v.end()}, {}, &notes, own))
             std::printf("%s%s: %d sectors, version %u, x %.0f..%.0f z %.0f..%.0f, start %.0f %.0f\n", m.name.c_str(), m.addon ? " (adds to it)" : "", m.sectors, m.version, m.x0, m.x1, m.z0, m.z1, m.start_x, m.start_z);
         for (const auto& n : notes) std::printf("! %s\n", n.c_str());
         return 0;
@@ -911,7 +982,8 @@ int main(int argc, char** argv) {
         o.map = v[2];
         o.folder = v[3];
         for (std::size_t i = 4; i < v.size(); ++i) {
-            if (v[i] == "--game" && i + 1 < v.size()) o.game_dir = omsi::text_path(v[++i]);
+            if (v[i] == "--locked") o.open_locked = true;
+            else if (v[i] == "--game" && i + 1 < v.size()) o.game_dir = omsi::text_path(v[++i]);
             else if (v[i] == "--near" && i + 3 < v.size()) o.center_x = std::atof(v[i + 1].c_str()), o.center_z = std::atof(v[i + 2].c_str()), o.radius_m = std::atof(v[i + 3].c_str()), i += 3;
             else o.mods.push_back(omsi::text_path(v[i]));
         }
@@ -934,6 +1006,7 @@ int main(int argc, char** argv) {
     fs::create_directories(dir);
     try {
         test_archives(dir);
+        test_locked(dir);
         test_sector();
         test_both_ways(dir);
         test_models(dir);

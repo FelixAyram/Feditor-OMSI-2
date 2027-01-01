@@ -46,7 +46,7 @@ struct MapInfo {
 // The maps in those files and folders; mods: of someone's making, game_dir: where Euro Truck Simulator 2 is (may be empty).
 // notes: the files that did not open, with why (translated).
 [[nodiscard]] std::vector<MapInfo> list_maps(const std::vector<std::filesystem::path>& mods, const std::filesystem::path& game_dir,
-                                             std::vector<std::string>* notes = nullptr);
+                                             std::vector<std::string>* notes = nullptr, bool open_locked = false);
 
 struct ImportOptions {
     std::filesystem::path omsi_root;
@@ -58,6 +58,9 @@ struct ImportOptions {
     double center_x = 0, center_z = 0;
     bool terrain = true;
     bool objects = true;                     // crossings, models, trees and signs
+    // Also mods only marked as locked (no real password): for the person's own use, so off unless they ask for it. The result
+    // is not to be handed on without the author's leave, and the notes say so. What is really encrypted is never opened.
+    bool open_locked = false;
     bool whole_map = false;                  // of a mod that adds to the game's map (MapInfo::addon): the game's part too
 };
 void run_import(const ImportOptions& opt, Progress& pr);

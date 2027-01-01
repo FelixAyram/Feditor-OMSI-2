@@ -35,7 +35,7 @@ The reader and writer of Euro Truck Simulator 2 maps (`src/ets2`) follow how the
 **ConverterPIX** by mwl4 (https://github.com/mwl4/ConverterPIX, LGPL-3.0) for the models, and SCS Software's own **Blender Tools**
 (https://github.com/SCSSoftware/BlenderTools, GPL-2.0 or later) for the text files its Conversion Tools take (models, collisions and
 crossings). `src/ets2/cityhash.cpp` is the 64-bit part of
-Google's **CityHash** (MIT; its text is in the file). TruckLib by sk-zk (GPL-2.0 only) and the map-docs wiki were read to understand
+Google's **CityHash** (MIT; its text is in the file). TruckLib and Extractor by sk-zk (GPL-2.0) and the map-docs wiki were read to understand
 the format; no code of them is used. No file of SCS Software is part of this program.
 
 The editor's drivable bus runs **openOMSI's own vehicle simulation, unmodified**: the

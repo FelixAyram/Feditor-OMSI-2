@@ -52,6 +52,7 @@ struct In {
     void read_sectors() {
         job.stage("Leyendo el mapa de Euro Truck Simulator 2", 0.02f);
         std::vector<std::string> notes;
+        files.unlock = opt.open_locked;
         open_all(files, opt.mods, opt.game_dir, &notes);
         for (auto& n : notes) job.note(n);
         const auto list = map_sectors(files, opt.map, opt.whole_map).names;
@@ -87,7 +88,8 @@ struct In {
         }
         if (files.locked()) job.skip("Archivos cifrados", "Están protegidos por su autor: no se abren.", files.locked());
         if (sectors.empty()) throw std::runtime_error("No hay ninguna parte del mapa en esa zona.");
-        if (nodes.empty() && files.locked()) throw std::runtime_error("El mapa está protegido por su autor: no se abre.");
+        if (nodes.empty() && files.locked()) throw std::runtime_error(opt.open_locked ? "El mapa está cifrado de verdad: no se abre sin su autor." : "El mapa está protegido por su autor. Si es para uso propio, probá con «Abrir mapas con candado».");
+        if (opt.open_locked) job.note(tr_lit("Se abrió con «Abrir mapas con candado»: es para uso propio. No lo repartas sin permiso de su autor."));
         int locked = 0;
         for (auto& u : load_defs(files, "def/world", "road_look", &locked))
             if (u.kind == "road_look" && u.name.rfind("road.", 0) == 0) looks_def[u.name.substr(5)] = std::move(u);

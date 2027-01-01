@@ -56,6 +56,62 @@ std::optional<std::string> inflate_all(const std::string& in, std::size_t size, 
     return out;
 }
 
+// "3nK": a .sii with every byte changed by a number that goes up one by one
+std::string unscramble(std::string s) {
+    if (s.size() < 6 || s.rfind("3nK", 0) != 0) return s;
+    u32 k = static_cast<u8>(s[5]);
+    std::string out = s.substr(6);
+    for (char& c : out) {
+        const u32 a = k++ & 255, b = (a << 2) ^ ~a;
+        c = static_cast<char>(static_cast<u8>(c) ^ static_cast<u8>((b << 3) ^ a));
+    }
+    return out;
+}
+
+// What an archive without its list of files has: tried by name, and the definitions by what they say.
+struct Hidden {
+    std::map<std::string, std::vector<DirEntry>> dirs;
+    std::unordered_map<std::string, u64> files; // names given here -> the entry
+
+    template <class Has>
+    void maps(const std::vector<std::string>& names, const Has& has) {
+        for (const auto& m : names) {
+            auto& in = dirs["map/" + m];
+            if (!in.empty()) continue;
+            for (int x = -250; x <= 250; ++x)
+                for (int z = -250; z <= 250; ++z) {
+                    char b[32];
+                    std::snprintf(b, sizeof b, "sec%+05d%+05d.base", x, z);
+                    if (has("map/" + m + "/" + b)) in.push_back({b, false});
+                }
+            if (!in.empty()) dirs["map"].push_back({m, true});
+            else dirs.erase("map/" + m);
+        }
+    }
+    void def(u64 key, const std::string& text) {
+        const std::string t = unscramble(text.substr(0, 1 << 16));
+        const auto at = t.find("SiiNunit");
+        if (at > 3) return;
+        static constexpr const char* kKinds[][2] = {{"road_look", "road_look"}, {"prefab_model", "prefab"}, {"model_def", "model"}, {"sign_model", "sign"}};
+        for (const auto& k : kKinds) {
+            const auto i = t.find(k[0]);
+            if (i == std::string::npos || i == 0 || !std::strchr(" \t\r\n{}", t[i - 1])) continue;
+            const auto c = t.find_first_not_of(" \t\r\n", i + std::strlen(k[0]));
+            if (c == std::string::npos || t[c] != ':') continue;
+            const std::string name = std::string(k[1]) + ".hidden" + std::to_string(files.size()) + ".sii";
+            dirs["def/world"].push_back({name, false});
+            files["def/world/" + name] = key;
+            return;
+        }
+    }
+    [[nodiscard]] std::optional<std::vector<DirEntry>> list(const std::string& p) const {
+        const auto it = dirs.find(p);
+        if (it == dirs.end()) return std::nullopt;
+        return it->second;
+    }
+};
+constexpr u32 kMostText = 8u << 20; // no definition is larger
+
 struct Disk {
     std::ifstream f;
     u64 size = 0;
@@ -84,6 +140,11 @@ public:
         u32 flags, size, packed;
     };
     std::unordered_map<u64, E> es;
+    Hidden hidden;
+    [[nodiscard]] u64 key(const std::string& p) const {
+        const auto it = hidden.files.find(p);
+        return it == hidden.files.end() ? path_hash(p, salt) : it->second;
+    }
 
     HashFs1(const fs::path& p, u16 s, u32 n, u32 start) : d(p), salt(s) {
         const auto t = d.at(start, static_cast<u64>(n) * 32);
@@ -97,8 +158,9 @@ public:
             es[h] = {off, flags, size, packed};
         }
     }
-    std::optional<std::string> raw(const std::string& path, bool want_dir) {
-        const auto it = es.find(path_hash(path, salt));
+    std::optional<std::string> raw(const std::string& path, bool want_dir) { return raw(key(path), want_dir); }
+    std::optional<std::string> raw(u64 k, bool want_dir) {
+        const auto it = es.find(k);
         if (it == es.end() || ((it->second.flags & 1) != 0) != want_dir) return std::nullopt;
         const E& e = it->second;
         if (e.flags & 8) {
@@ -109,14 +171,21 @@ public:
         if (!s || !(e.flags & 2)) return s;
         return e.size > kBig ? std::nullopt : inflate_all(*s, e.size, true);
     }
+    void find_hidden(const std::vector<std::string>& maps) override {
+        if (!list("map")) hidden.maps(maps, [&](const std::string& p) { return has(p); });
+        if (list("def/world")) return;
+        for (const auto& [k, e] : es)
+            if (!(e.flags & 9) && e.size < kMostText)
+                if (const auto s = raw(k, false)) hidden.def(k, *s);
+    }
     std::optional<std::string> read(const std::string& p) override { return raw(p, false); }
     bool has(const std::string& p) override {
-        const auto it = es.find(path_hash(p, salt));
+        const auto it = es.find(key(p));
         return it != es.end() && !(it->second.flags & 1);
     }
     std::optional<std::vector<DirEntry>> list(const std::string& p) override {
         const auto s = raw(p, true);
-        if (!s) return std::nullopt;
+        if (!s) return hidden.list(p);
         std::vector<DirEntry> out;
         for (std::size_t i = 0; i < s->size();) {
             std::size_t e = s->find('\n', i);
@@ -143,6 +212,20 @@ public:
     };
     std::unordered_map<u64, E> es;
     std::vector<u32> meta;
+    Hidden hidden;
+    [[nodiscard]] u64 key(const std::string& p) const {
+        const auto it = hidden.files.find(p);
+        return it == hidden.files.end() ? path_hash(p, salt) : it->second;
+    }
+    void find_hidden(const std::vector<std::string>& maps) override {
+        if (!list("map")) hidden.maps(maps, [&](const std::string& p) { return has(p); });
+        if (list("def/world")) return;
+        for (const auto& [k, e] : es) {
+            const u32* m = (e.flags & 1) ? nullptr : part(e, 128, 4);
+            if (!m || (m[1] & 0x0fffffff) >= kMostText) continue;
+            if (const auto s = plain(m)) hidden.def(k, *s);
+        }
+    }
 
     explicit HashFs2(const fs::path& p) : d(p) {
         const auto h = d.at(0, 53);
@@ -202,7 +285,7 @@ public:
         return std::nullopt; // GDeflate
     }
     std::optional<std::string> read(const std::string& p) override {
-        const auto it = es.find(path_hash(p, salt));
+        const auto it = es.find(key(p));
         if (it == es.end() || (it->second.flags & 1)) return std::nullopt;
         const u32* m = part(it->second, 128, 4);
         return m ? plain(m) : std::nullopt;
@@ -226,12 +309,12 @@ public:
         return t;
     }
     bool has(const std::string& p) override {
-        const auto it = es.find(path_hash(p, salt));
+        const auto it = es.find(key(p));
         return it != es.end() && !(it->second.flags & 1);
     }
     std::optional<std::vector<DirEntry>> list(const std::string& p) override {
         const auto it = es.find(path_hash(p, salt));
-        if (it == es.end() || !(it->second.flags & 1)) return std::nullopt;
+        if (it == es.end() || !(it->second.flags & 1)) return hidden.list(p);
         const u32* m = part(it->second, 129, 4);
         if (!m) return std::nullopt;
         const auto s = plain(m);
@@ -310,12 +393,25 @@ public:
         mz_zip_archive_file_stat st;
         if (!mz_zip_reader_file_stat(&z, it->second, &st) || st.m_uncomp_size > kBig) return std::nullopt;
         if (st.m_is_encrypted) {
-            ++locked;
-            return std::nullopt;
+            auto s = unlock ? marked_only(st) : std::nullopt;
+            if (!s) ++locked;
+            return s;
         }
         std::string s(static_cast<std::size_t>(st.m_uncomp_size), '\0');
         if (!s.empty() && !mz_zip_reader_extract_to_mem(&z, it->second, s.data(), s.size(), 0)) return std::nullopt;
         return s;
+    }
+    // Marked as if it had a password, with its bytes as they are: one that has it is 12 bytes longer, or does not unpack.
+    std::optional<std::string> marked_only(const mz_zip_archive_file_stat& st) {
+        const auto h = d.at(st.m_local_header_ofs, 30);
+        if (!h || h->compare(0, 4, "PK\x03\x04") != 0) return std::nullopt;
+        Reader r(*h);
+        r.skip(26);
+        const u64 name = r.get<u16>(), extra = r.get<u16>();
+        auto s = d.at(st.m_local_header_ofs + 30 + name + extra, st.m_comp_size);
+        if (!s) return std::nullopt;
+        if (st.m_method == 0) return st.m_comp_size == st.m_uncomp_size ? s : std::nullopt;
+        return st.m_method == 8 ? inflate_all(*s, static_cast<std::size_t>(st.m_uncomp_size), false) : std::nullopt;
     }
     bool has(const std::string& p) override { return at.count(p) > 0; }
 };
@@ -344,6 +440,33 @@ public:
 } // namespace
 
 bool Files::add(const fs::path& p, bool game, std::string& why) {
+    const std::size_t before = mounts_.size();
+    if (!open(p, game, why)) return false;
+    if (!unlock || game || mounts_.size() == before) return true;
+    Archive& a = *mounts_.back().a;
+    a.unlock = true;
+    // the names a map may have: the game's own, and the words of the file's name
+    std::vector<std::string> names{"europe", "usa"};
+    const std::string stem = lower(path_utf8(p.stem()));
+    names.push_back(stem);
+    std::string word, joined;
+    for (const char c : stem + " ") {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            word += c;
+            continue;
+        }
+        if (word.empty()) continue;
+        joined += (joined.empty() ? "" : "_") + word;
+        names.push_back(word);
+        names.push_back(joined);
+        word.clear();
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    a.find_hidden(names);
+    return true;
+}
+bool Files::open(const fs::path& p, bool game, std::string& why) {
     std::error_code ec;
     try {
         if (fs::is_directory(p, ec)) {
@@ -389,7 +512,9 @@ std::optional<std::string> Files::read(const std::string& path, bool* game) {
     for (auto it = mounts_.rbegin(); it != mounts_.rend(); ++it) {
         if (!it->a->has(p)) continue;
         if (game) *game = it->game;
-        return it->a->read(p);
+        auto s = it->a->read(p);
+        if (s && it->a->unlock) return unscramble(std::move(*s));
+        return s;
     }
     return std::nullopt;
 }

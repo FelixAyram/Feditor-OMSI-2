@@ -31,11 +31,17 @@ public:
     virtual std::optional<std::vector<DirEntry>> list(const std::string& path) = 0;
     virtual std::optional<PackedTexture> texture(const std::string&) { return std::nullopt; }
     virtual bool has(const std::string& path) = 0;
+    // Of an archive whose list of files was taken out: looks for the maps of those names and for what def/world needs.
+    virtual void find_hidden(const std::vector<std::string>& /*maps*/) {}
+    bool unlock = false; // see Files::unlock
     int locked = 0; // files that could not be read because they are encrypted
 };
 
 class Files {
 public:
+    // Also open what is only marked as locked: a .zip that says it has a password and has none, a HashFS archive without its
+    // list of files, scrambled .sii ("3nK"). What is really encrypted stays closed. Set it before add; never for the game's.
+    bool unlock = false;
     // false with why (Spanish, untranslated) when it cannot be opened. game: SCS's own, which is never copied from.
     bool add(const std::filesystem::path& p, bool game, std::string& why);
     [[nodiscard]] std::optional<std::string> read(const std::string& path, bool* game = nullptr);
@@ -46,6 +52,7 @@ public:
     [[nodiscard]] bool empty() const { return mounts_.empty(); }
 
 private:
+    bool open(const std::filesystem::path& p, bool game, std::string& why);
     struct Mount {
         std::unique_ptr<Archive> a;
         bool game = false;
