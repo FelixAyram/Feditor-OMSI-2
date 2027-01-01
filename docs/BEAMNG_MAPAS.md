@@ -3,7 +3,8 @@
 Código: `src/beamng_convert/`, cabecera `include/omsi/beamng_map.hpp`, prueba `src/test/beamng_test.cpp`.
 
 **Estado:** probado sólo con archivos (ida y vuelta con un nivel chico hecho para la prueba). **Nadie lo abrió todavía en
-BeamNG ni en OMSI.** Abajo está la lista de lo que hay que mirar en cada juego.
+BeamNG ni en OMSI, y no se probó con ningún mapa real.** El lector de `.cdae` sólo se probó con un archivo sin comprimir armado por
+la misma prueba: no con uno del juego ni con uno comprimido. Abajo está la lista de lo que hay que mirar en cada juego.
 
 ## De BeamNG a OMSI
 
@@ -13,8 +14,10 @@ BeamNG ni en OMSI.** Abajo está la lista de lo que hay que mirar en cada juego.
 | Capas del terreno | Hasta diez texturas de suelo, con sus máscaras |
 | DecalRoad | Splines `.sli` con arcos, pendiente y peralte. Con `drivability` mayor que 0 llevan carriles para el tránsito. Las invisibles quedan como spline que sólo se ve en el editor |
 | MeshRoad | Spline con tapa, costados y fondo |
-| TSStatic (`.dae`) y Prefab | `.o3d` y `.sco`, con choque sólo en las paredes, o manejables si son puentes, rampas o pisos |
+| TSStatic (`.dae`, `.cdae` versión 31) y Prefab | `.o3d` y `.sco`, con choque sólo en las paredes, o manejables si son puentes, rampas o pisos |
 | Bosque | Árboles de OMSI (Trees_MC) del mismo alto; si no están instalados, uno dibujado por Feditor. Lo que no es árbol va como objeto |
+| WaterPlane, WaterBlock, River | El agua del tile. En OMSI ocupa el tile entero: avisa si puede inundar terreno bajo |
+| PointLight, SpotLight | Luces que se prenden de noche con los faroles |
 | SpawnSphere | Puntos de entrada |
 
 No pasan: agujeros del terreno, calcomanías sueltas, pasto suelto, sonidos, humo, zonas con programa, vehículos puestos.
@@ -34,12 +37,14 @@ de su nivel, el programa no lo puede saber: pedile permiso al autor y revisalo a
 | Objetos `.o3d` y `.x`, cruces | `.dae` con sus materiales |
 | Árboles | Bosque (`forest4.json`) |
 | Carriles de autos | DecalRoad transparentes de un solo sentido, unidos de punta a punta |
+| Agua | WaterBlock. Los tiles vecinos de igual altura se juntan |
+| Luces de faroles (`[maplight]`) | PointLight, hasta 400. Quedan prendidas también de día |
 | Puntos de entrada | SpawnSphere. Si no hay, se pone uno en la primera calle |
 
 Sale un `.zip` con `info.json`, `main.level.json`, los grupos `items.level.json`, `art/` y `forest/`. Los JSON van sin BOM. Nunca pisa
 un `.zip` que ya existe: le pone un número.
 
-No pasan: semáforos, horarios, paradas, sonidos, objetos enganchados a otro objeto, textos que OMSI dibuja, vías de tren.
+No pasan: semáforos, horarios, paradas, sonidos, textos que OMSI dibuja, vías de tren.
 Lo que no hizo Feditor va como algo liso del mismo tamaño, salvo que se marque `others` (con permiso de sus autores). Los `.o3d`
 cifrados se saltean siempre: sólo se usa su tamaño.
 
@@ -60,7 +65,8 @@ cifrados se saltean siempre: sólo se usa su tamaño.
    - que el auto aparezca sobre la calle, mirando para donde va el punto de entrada;
    - que se choque con las casas y se maneje sobre calles y puentes;
    - que el tránsito circule por su carril (tecla F11, capa de navegación) y qué hace en los cruces;
-   - que el suelo tenga textura y no se vea negro.
+   - que el suelo tenga textura y no se vea negro;
+   - que el agua esté a su altura y las luces no sean demasiado fuertes.
 5. Un mod de nivel a OMSI (el último dato es la carpeta del juego, opcional):
 
    ```bash
