@@ -184,6 +184,12 @@ add_library(omsi_core
     src/core/fs_cow.cpp
     src/core/vfs_overlay.cpp
     src/net/coop_session.cpp
+    src/net/online/wire.cpp
+    src/net/online/smooth.cpp
+    src/net/online/shape.cpp
+    src/net/online/chat.cpp
+    src/net/online/lobby.cpp
+    src/net/online/play.cpp
     src/net/mcp_protocol.cpp
     src/net/mcp_server.cpp
     src/net/assistant_model.cpp
@@ -532,6 +538,9 @@ add_executable(map_assistant_test EXCLUDE_FROM_ALL src/test/map_assistant_test.c
 target_include_directories(map_assistant_test PRIVATE include)
 # The messages an AI that connects sends, their answers, and what a model of one's own may answer (no network)
 add_executable(mcp_test EXCLUDE_FROM_ALL src/test/mcp_test.cpp)
+# Playing together, on a simulated network that delays, loses and damages (no sockets; it also builds on Linux)
+add_executable(online_test EXCLUDE_FROM_ALL src/test/online_test.cpp)
+target_link_libraries(online_test PRIVATE omsi_core)
 target_link_libraries(mcp_test PRIVATE omsi_core)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)

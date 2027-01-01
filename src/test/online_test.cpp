@@ -497,7 +497,7 @@ static void shapes() {
 }
 
 int main(int n, char** a) {
-    texts(), talk(), codes(), messages(), clocks(), rules(), queues(), shapes(), damage(), table(n > 1 ? a[1] : nullptr);
+    texts(), talk(), codes(), messages(), clocks(), rules(), queues(), shapes(), damage(), table(n > 1 && *a[1] ? a[1] : nullptr);
     std::printf("%d comprobaciones, %d mal\n", s_done, s_bad);
     return s_bad != 0;
 }
