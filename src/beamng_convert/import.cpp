@@ -149,6 +149,7 @@ struct In {
     // ---- the ground ----
     [[nodiscard]] double earth(double x, double y) const { return level->terrain ? level->terrain->sample_world(static_cast<float>(x), static_cast<float>(y)) : flat_z; }
     double flat_z = 0; // of a level without any ground
+    std::map<Key, double> beyond; // tiles outside the terrain, where the level has things: the lowest of them
     void choose_tiles() {
         std::set<Key> need;
         if (level->terrain) {
@@ -162,16 +163,25 @@ struct In {
             if (static_cast<double>(c - a + 1) * (d - b + 1) > 4e6) throw std::runtime_error(tr_lit("El nivel es demasiado grande: elegí una parte."));
             for (int y = b; y <= (std::max)(b, d); ++y)
                 for (int x = a; x <= (std::max)(a, c); ++x) need.insert({x, y});
-        } else {
+        }
+        const std::size_t with_ground = need.size();
+        {
             double low = 1e9;
+            const auto on = need; // (the terrain's own)
+            const auto add = [&](const V3& p, std::set<Key>& to) {
+                if (!wanted(p)) return;
+                const Key k = tile_at(p);
+                to.insert(k);
+                if (level->terrain && !on.count(k)) beyond[k] = beyond.count(k) ? (std::min)(beyond[k], p.z) : p.z;
+            };
             for (const auto& o : level->objects)
-                if (o.has_pos && o.cls == "TSStatic")
-                    if (const V3 p{o.pos[0], o.pos[1], o.pos[2]}; wanted(p)) need.insert(tile_at(p)), low = (std::min)(low, p.z);
+                if (!o.deleted && o.has_pos && o.cls == "TSStatic")
+                    if (const V3 p{o.pos[0], o.pos[1], o.pos[2]}; wanted(p)) add(p, need), low = (std::min)(low, p.z);
             for (const auto& o : level->objects) { // (what comes in a prefab, and the roads all along)
                 if (o.deleted) continue;
                 if (o.cls == "Prefab" || o.cls == "PrefabInstance")
                     for (const auto& c : prefab_of(o)) {
-                        if (wanted(c.at)) need.insert(tile_at(c.at));
+                        add(c.at, need);
                     }
                 else if (o.cls == "DecalRoad" || o.cls == "MeshRoad") {
                     const auto n = read_nodes(o.raw.get("nodes"), o.cls == "MeshRoad");
@@ -179,16 +189,23 @@ struct In {
                         const V3 a = n[i].p, d = n[(std::min)(i + 1, n.size() - 1)].p - a;
                         const int k = (std::min)(2000, 1 + static_cast<int>(length(d) / 50));
                         for (int j = 0; j < k; ++j)
-                            if (const V3 p = a + d * (static_cast<double>(j) / k); wanted(p)) need.insert(tile_at(p));
+                            add(a + d * (static_cast<double>(j) / k), need);
                     }
                 }
             }
             auto more = need; // (and the trees around, if they fit)
             for (const auto& f : level->forest)
-                if (const V3 p{f.pos[0], f.pos[1], f.pos[2]}; wanted(p)) more.insert(tile_at(p));
+                if (!f.deleted) add({f.pos[0], f.pos[1], f.pos[2]}, more);
             if (!need.empty() && more.size() <= 1500) need = std::move(more);
-            flat_z = low < 1e8 ? low - 0.5 : 0;
-            rep.note(tr_lit("El nivel no tiene terreno: queda uno liso debajo de todo."));
+            if (!level->terrain) {
+                flat_z = low < 1e8 ? low - 0.5 : 0;
+                rep.note(tr_lit("El nivel no tiene terreno: queda uno liso debajo de todo."));
+            } else if (need.size() > 1500 && on.size() <= 1500) need = on; // (its ground first: what lies beyond is left out, and said)
+            if (level->terrain && need.size() > with_ground) {
+                char b[200];
+                std::snprintf(b, sizeof(b), tr_lit("Hay cosas afuera del terreno del nivel: se agregaron %d tiles para ellas, con suelo inventado."), static_cast<int>(need.size() - with_ground));
+                rep.note(b);
+            }
         }
         if (need.empty()) throw std::runtime_error(tr_lit("En esa parte del nivel no hay nada."));
         if (need.size() > 1500) throw std::runtime_error(tr_lit("El nivel es demasiado grande: elegí una parte."));
@@ -229,6 +246,9 @@ struct In {
             g.resize(3721);
             for (int j = 0; j < 61; ++j)
                 for (int i = 0; i < 61; ++i) g[static_cast<std::size_t>(j * 61 + i)] = static_cast<float>(earth(k.first * kTile + i * 5, k.second * kTile + j * 5));
+            // (the terrain's edge goes on, unless the things there lie lower)
+            if (const auto b = beyond.find(k); b != beyond.end())
+                for (float& z : g) z = (std::min)(z, static_cast<float>(b->second - 0.05));
         }
         if (!level->terrain) return;
         // what is lost between one point and the next
@@ -600,15 +620,17 @@ struct In {
                     const V3 u{(b.x - a.x) / n, (b.y - a.y) / n, 0};
                     const double on = (std::clamp)((p.pos.x - a.x) * u.x + (p.pos.y - a.y) * u.y, 0.0, n), c = u.x * p.dir.x + u.y * p.dir.y;
                     const V3 q{a.x + u.x * on, a.y + u.y * on, a.z + (b.z - a.z) * on / n};
-                    const double d = (std::max)(0.0, flat(q, p.pos) - r.line[k].w / 2) + flat(q, p.pos) * 0.05;
-                    const bool way = c > 0, can = l.both || (way != l.back ? l.right > 0 : l.left > 0) ;
-                    if (std::fabs(c) > 0.8 && can && std::fabs(q.z - p.pos.z) < 5 && d < b_off) b_off = d, b_s = s + on, b_with = way;
+                    double d = (std::max)(0.0, flat(q, p.pos) - r.line[k].w / 2) + flat(q, p.pos) * 0.05;
+                    const bool way = c > 0, can = l.both || (way != l.back ? l.right > 0 : l.left > 0);
+                    const bool straight = std::fabs(c) > 0.8;
+                    if (!straight) d += 6; // (put down askew, but right on the road: better than none)
+                    if ((straight || (std::fabs(c) > 0.25 && d < 6.3)) && can && std::fabs(q.z - p.pos.z) < 5 && d < b_off) b_off = d, b_s = s + on, b_with = way;
                     s += n;
                 }
                 if (b_off < off && s > 3) off = b_off, best = &r, where = b_s, whole = s, with = b_with;
             }
             if (!best || off > 12) {
-                rep.lost(tr_lit("Semáforos"), p.name, tr_lit("No hay una calle con tránsito en ese lugar: el semáforo se ve, pero no para a nadie."));
+                rep.lost(tr_lit("Semáforos"), {}, tr_lit("No hay una calle con tránsito en ese lugar: el semáforo se ve, pero no para a nadie."));
                 post_at[static_cast<int>(i)] = {p.pos, heading({0, 0, 0}, p.dir)};
                 continue;
             }
@@ -619,7 +641,7 @@ struct In {
             auto& of = cuts[best->o];
             if (const auto other = std::find_if(of.begin(), of.end(), [&](const Cut& q) { return q.along == with && q.a < c.b + 1 && q.b > c.a - 1; }); other != of.end()) { // (one for each lane)
                 const auto& o = signals.points[static_cast<std::size_t>(other->point)];
-                if (o.seq != p.seq || o.light != p.light) rep.lost(tr_lit("Semáforos"), p.name, tr_lit("Hay dos en el mismo lugar con luces distintas: queda el primero."));
+                if (o.seq != p.seq || o.light != p.light) rep.lost(tr_lit("Semáforos"), {}, tr_lit("Hay dos en el mismo lugar con luces distintas: queda el primero."));
                 continue;
             }
             of.push_back(c);
@@ -1128,6 +1150,7 @@ struct In {
         if (s.mesh) {
             std::size_t pick = 0;
             while (pick + 1 < s.mesh->lods.size() && s.mesh->lods[pick].indices.size() / 3 > 120000) ++pick;
+            if (pick) rep.lost(tr_lit("Objetos"), leaf, tr_lit("Tiene demasiadas caras para OMSI: va su versión más simple."));
             const auto& L = s.mesh->lods[pick];
             for (const auto& sub : L.subs) {
                 const auto path_of = [](const std::string& t) { return t.starts_with("vfs:") ? t.substr(4) : t; };

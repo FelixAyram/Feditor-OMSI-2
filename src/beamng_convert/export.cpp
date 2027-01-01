@@ -530,6 +530,7 @@ struct Out {
     std::unordered_map<std::int32_t, const sco::SceneryObject*> lit_sco;
     std::unordered_map<std::int32_t, std::int32_t> host; // what is linked to another thing -> that one
     std::map<fs::path, std::string> lens;                // of a head's .sco: the model of its lenses; "" it has none
+    std::set<std::int32_t> trains; // level crossings
     int n_heads = 0;
     void find_signals() {
         if (!opt.traffic) return;
@@ -552,7 +553,8 @@ struct Out {
             while (e < ways.size() && ways[e].crossing == o) ++e;
             const auto* sc = sco::load_sco(o->sco_path);
             const auto& g = *sc->traffic_lights_group;
-            if (waits_for_a_train(g)) {
+            if (waits_for_a_train(g) || has_any(lower(path_utf8(o->sco_path.filename())), {"_bue", "bue_", "schranke", "uebergang"})) {
+                trains.insert(o->id);
                 rep.lost(tr_lit("Semáforos"), path_utf8(o->sco_path.filename()), tr_lit("Es un paso a nivel: se prende cuando viene un tren, y en BeamNG no hay. Queda abierto."));
                 i = e;
                 continue;
@@ -594,10 +596,11 @@ struct Out {
         if (!of || !opt.traffic || sc.special != sco::ScoSpecial::TrafficLight) return;
         for (int i = 0; i < 64 && !lit.count(of); ++i) {
             const auto h = host.find(of);
-            if (h == host.end()) return; // (linked to no street's lights)
+            if (h == host.end()) break;
             of = h->second;
         }
-        if (!lit.count(of)) return;
+        if (trains.count(of)) return; // (said already)
+        if (!lit.count(of)) return rep.lost(tr_lit("Semáforos"), path_utf8(file.filename()), tr_lit("Falta su cruce, o no tiene autos que esperen la luz: queda apagado."));
         const auto& g = *lit_sco[of]->traffic_lights_group;
         int light = text.empty() ? 0 : std::atoi(text[0].c_str());
         for (std::size_t i = 0; i < g.lights.size() && !text.empty(); ++i) // (its name or its number)

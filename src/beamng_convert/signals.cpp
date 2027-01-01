@@ -151,16 +151,24 @@ Signals read_signals(const JsonValue& j, const JsonValue& definitions) {
         g.cycle = whole;
         auto& mine = seqs[s.get("id").as_int()];
         mine.first = static_cast<int>(r.groups.size());
-        for (auto& u : runs) {
+        // (one may be started by several phases, before it has come to its end: it begins anew)
+        std::stable_sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.from < b.from; });
+        for (std::size_t first = 0; first < runs.size(); ++first) {
+            if (!mine.second.emplace(runs[first].id, static_cast<int>(g.lights.size())).second) continue;
             Cycle c;
-            double t = 0;
-            for (const auto& q : u.c) {
-                const double d = (std::min)(q.seconds, whole - t);
-                push(c, q.what, d), t += d;
+            for (std::size_t i = first; i < runs.size();) {
+                std::size_t n = i + 1;
+                while (n < runs.size() && runs[n].id != runs[first].id) ++n;
+                const double room = (n < runs.size() ? runs[n].from : runs[first].from + whole) - runs[i].from;
+                double t = 0;
+                for (const auto& q : runs[i].c) {
+                    const double d = (std::min)(q.seconds, room - t);
+                    push(c, q.what, d), t += d;
+                }
+                push(c, runs[i].c.back().what, room - t);
+                i = n;
             }
-            push(c, u.c.back().what, whole - t);
-            if (!mine.second.emplace(u.id, static_cast<int>(g.lights.size())).second) continue;
-            g.lights.push_back(later(c, u.from + s.get("startTime").as_number_lenient(0), whole));
+            g.lights.push_back(later(c, runs[first].from + s.get("startTime").as_number_lenient(0), whole));
         }
         r.groups.push_back(std::move(g));
     }

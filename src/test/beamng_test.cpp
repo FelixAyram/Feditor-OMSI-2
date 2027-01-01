@@ -454,6 +454,7 @@ void check_beamng(const fs::path& zip, const std::string& who) {
 }
 
 // ---- a compiled model made here: a plate of 3 x 1 m, its node a quarter turn to the left and 10 m to the east ----
+void check_phases();
 void check_compiled() {
     std::vector<std::uint8_t> b;
     const auto put = [&](const void* p, std::size_t n) { b.insert(b.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n); };
@@ -515,6 +516,7 @@ void check_compiled() {
 
 int self_test() {
     check_compiled();
+    check_phases();
     const fs::path dir = fs::temp_directory_path() / "feditor_beamng_test";
     std::error_code ec;
     fs::remove_all(dir, ec); // (its own, from the last time)
@@ -586,6 +588,19 @@ int self_test() {
     check(!h.ok && fs::exists(a.out), "a map that is there already is left alone");
     std::printf("%d good, %d bad\n", good, bad);
     return bad ? 1 : 0;
+}
+// (as a level of the community has them: phases that overlap, one controller in two of them)
+void check_phases() {
+    bng::JsonValue j;
+    (void)bng::json_parse(R"({"controllers":[{"id":1,"type":"lightsBasic","states":[{"state":"greenTrafficLight","duration":9},{"state":"yellowTrafficLight","duration":4},{"state":"redTrafficLight","duration":1.5}]},
+        {"id":2,"type":"lightsBasic","states":[{"state":"greenTrafficLight","duration":12},{"state":"yellowTrafficLight","duration":4},{"state":"redTrafficLight","duration":1.5}]}],
+        "sequences":[{"id":3,"startTime":0,"phases":[{"startTime":0,"controllerIds":[1]},{"startTime":7,"controllerIds":[1]},{"startTime":20.5,"controllerIds":[2]}]}],"instances":[]})", j);
+    const Signals s = read_signals(j, {});
+    if (s.groups.size() != 1 || s.groups[0].lights.size() != 2) return check(false, "phases: two lights");
+    const auto &a = s.groups[0].lights[0], &b = s.groups[0].lights[1];
+    near_to(s.groups[0].cycle, 38, 0.001, "phases: how long they take");
+    check(shown_at(a, 1) == Show::green && shown_at(a, 15.9) == Show::green && shown_at(a, 16.1) == Show::yellow && shown_at(a, 20.1) == Show::red && shown_at(a, 37.9) == Show::red, "phases: one that is started again before its end");
+    check(shown_at(b, 1) == Show::red && shown_at(b, 20.4) == Show::red && shown_at(b, 20.6) == Show::green && shown_at(b, 32.6) == Show::yellow && shown_at(b, 36.6) == Show::red, "phases: the one that follows");
 }
 } // namespace
 
