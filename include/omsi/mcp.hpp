@@ -116,6 +116,7 @@ struct Job { // a tool asked for, until the editor's thread has done it
     std::atomic<bool> left{false}; // nobody waits for it any more
 };
 bool start(Settings& s, std::string& error); // s.port: the one it got
+void expect(std::chrono::seconds s); // a map is about to be opened: whoever asks meanwhile waits for it, up to that
 void attend(bool on); // is there a map open to work on? (off: whoever asks, and whoever waits, is told so)
 void stop();
 [[nodiscard]] bool running();

@@ -13,6 +13,12 @@
         std::vector<std::string> lines;                                                 // what its plan said
         std::filesystem::path shot;
         int quiet = 0; // frames without anything loading
+        // of the tools of mod_mcp_more
+        bool mine = false;    // the request is one of its own
+        bool ready = false;   // what it needed is there: to be planned and asked for like the rest
+        bool outside = false; // it does not touch the open map
+        std::string failed;   // what it did once allowed went wrong
+        mcp::Json told = mcp::Json::make_object(); // and what there is to tell of it
         // the files there are, as the tools take them and in small letters: objects, streets
         struct Files {
             std::vector<std::pair<std::string, std::string>> v;
@@ -26,6 +32,10 @@
         GetModuleFileNameW(nullptr, me, static_cast<DWORD>(std::size(me) - 1));
         ia_.exe = omsi::wide_to_utf8(me);
     }
+    // The tools of mod_mcp_more, which comes later (ia_.mine: it is one of its own).
+    std::function<std::optional<mcp::Answer>(mcp::Job&)> ia_more;
+    std::function<std::string(const std::string&, const mcp::Json&)> ia_more_plan;
+    std::function<void()> ia_more_tick = [] {}, ia_more_left = [] {}; // every frame; whoever asked is gone
     auto ia_switch = [&]() { // as the boxes say
         ia_.problem.clear();
         if (std::string why; ia_.set.on && !mcp::start(ia_.set, why)) {
@@ -473,6 +483,7 @@
     };
     auto ia_plan = [&](const std::string& tool, const mcp::Json& a, bool& stops) -> std::string {
         using omsi::ui::i18n::tr_lit;
+        if (ia_.ready) return ia_more_plan(tool, a);
         if (tool == "ask_assistant") return ia_plan_words(a.get("request").as_string());
         if (tool == "add_objects") return ia_plan_objects(a);
         if (tool == "change_objects") return ia_plan_change(a);
@@ -506,6 +517,10 @@
         using omsi::ui::i18n::tr_lit;
         const auto next = [&](int step) { return j.step = step, ia_.since = std::chrono::steady_clock::now(), std::optional<mcp::Answer>{}; };
         const auto& a = j.args;
+        if (ia_more && !ia_.ready) {
+            auto r = ia_more(j);
+            if (r || ia_.mine) return r;
+        }
         switch (j.step) {
         case ia_new: {
             if (j.tool == "get_status") return ia_status();
@@ -541,7 +556,7 @@
                 return next(ia_looking);
             }
             // from here on, what changes the map
-            if (view_only) return ia_not("This map is open only to look at it: nothing can be changed.");
+            if (view_only && !ia_.outside) return ia_not("This map is open only to look at it: nothing can be changed.");
             if (as_.foreign) return ia_not("Another change is still waiting for the person: call wait_for_person.");
             if (as_has_plan() || as_.thinking) return ia_not("The person has a change of their own waiting in the Assistant (Asistente). Ask them to apply or cancel it.");
             as_forget();
@@ -597,6 +612,8 @@
             r.set("steps_to_undo", mcp::Json::make_number(static_cast<double>(undo_stack.size())));
             r.set("unsaved_changes", ia_yes(!dirty_tile_keys.empty()));
             as_.decided = 0;
+            if (!ia_.failed.empty()) return ia_not("It was allowed, but it could not be done: " + std::exchange(ia_.failed, {}));
+            for (const auto& [k, v] : ia_.told.members()) r.set(k, v);
             return ia_says(r);
         }
         case ia_picture: {
@@ -624,10 +641,13 @@
     auto ia_tick = [&]() { // every frame, also without anything drawn
         as_tick();
         as_model_tick();
+        ia_more_tick();
         const auto j = mcp::next_job();
         if (!j) return;
         if (j->left) { // (it was told that it was not done)
             if (as_.foreign) as_forget();
+            ia_more_left();
+            ia_.ready = ia_.outside = false;
             return mcp::finish(j, {});
         }
         if (j->step == ia_new && j->since > ia_.since) ia_.since = std::chrono::steady_clock::now();
@@ -637,9 +657,12 @@
         } catch (const std::exception& e) {
             log::warn("mcp: " + j->tool + ": " + e.what());
             if (!as_.placing) as_forget(); // (nothing half prepared stays behind)
+            ia_more_left();
             a = ia_not("Something went wrong in Feditor. Look with get_status before trying again.");
         }
-        if (a) mcp::finish(j, std::move(*a));
+        if (!a) return;
+        ia_.ready = ia_.outside = false;
+        mcp::finish(j, std::move(*a));
     };
 
     // ---- a model of the person's own, for what the word lists do not understand ----

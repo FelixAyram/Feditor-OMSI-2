@@ -45,7 +45,7 @@ static std::string modern(const std::string& method, const std::string& more = {
 
 int main() {
     // the list of tools holds together
-    is(mcp::tools().size() == 22, "22 herramientas", std::to_string(mcp::tools().size()));
+    is(mcp::tools().size() == 37, "37 herramientas", std::to_string(mcp::tools().size()));
     for (const auto& t : mcp::tools().items()) is(!t.get("name").as_string().empty() && !t.get("description").as_string().empty() && t.get("inputSchema").get("type").as_string() == "object", "herramienta", t.get("name").as_string());
 
     { // the revision of now, by HTTP
@@ -99,6 +99,10 @@ int main() {
         std::string many = R"({"objects":[1)";
         for (int i = 2; i <= 301; ++i) many += "," + std::to_string(i);
         bad("delete", (many + "]}").c_str());
+        bad("make_building", R"({"name":"a","width":10})"), bad("make_building", R"({"name":"a","width":10,"depth":8,"floors":999})"), bad("make_building", R"({"name":"a","width":10,"depth":8,"roof":{"kind":"dome"}})"), bad("make_building", R"({"name":"a","width":10,"depth":8,"walls":{"windows":{"width":99}}})");
+        bad("make_building", R"({"name":"a","width":10,"depth":8,"wings":[{"width":3,"depth":3,"front":{"doors":[{"color":"#12"}]}}]})"), bad("add_details", R"({"name":"a","object":3,"details":[{"kind":"gun"}]})"), bad("tune_vehicle", R"({"file":"a","name":"b","changes":[]})"), bad("drive_test", R"({"seconds":100000})"), bad("make_map", R"({"name":"a b","latitude":99})");
+        is(ask(R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"make_building","arguments":{"name":"Casa","width":10,"depth":8,"x":1,"y":2,"roof":{"kind":"hip","color":"#803020"},"walls":{"material":"brick","windows":{"each_floor":2}},"front":{"doors":[{"at":0.3}]},"wings":[{"wing_x":8,"width":4,"depth":4,"roof":{"kind":"flat"}}],"details":[{"kind":"box","z":5}]}}})").status == 200 && s_called.rfind("make_building ", 0) == 0, "make_building bien", s_called);
+        is(bng::json_write_compact(mcp::tools()).find("\"@\"") == std::string::npos, "sin piezas por poner");
         is(ask(R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"delete","arguments":{"objects":[1,2]}}})").status == 200 && s_called == R"(delete {"objects":[1,2]})", "delete bien", s_called);
     }
     is(mcp::clean_utf8("a\xC3\xB1o \xF1 \xE2\x82") == "a\xC3\xB1o ? ??", "UTF-8 roto");

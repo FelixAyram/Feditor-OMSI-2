@@ -145,6 +145,7 @@ struct State {
     std::thread door;
 };
 std::atomic<bool> g_attended{false};
+std::atomic<long long> g_expected{0}; // until when (ms of Clock)
 constexpr const char* kNoMap = "No map is open in Feditor yet: ask the person to open one (or wait for it to load) and try again.";
 std::shared_ptr<State>& g_state = *new std::shared_ptr<State>; // (never destroyed: a program that is ending does not join threads)
 
@@ -154,6 +155,7 @@ Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool
     auto j = std::make_shared<Job>();
     j->tool = tool, j->args = args, j->turn = turn, j->ticket = ticket, j->stop = stop;
     st->used = now_ms();
+    while (!st->off && !stop && now_ms() < g_expected && !(flow.stopped && flow.stopped())) Sleep(100); // (the map is changing)
     {
         std::lock_guard lk(st->mu);
         if (st->off) return {false, "Feditor is closing.", {}};
@@ -466,8 +468,11 @@ void stop() {
     log::info("mcp: off");
 }
 
+void expect(std::chrono::seconds s) { g_expected = now_ms() + s.count() * 1000; }
+
 void attend(bool on) {
     g_attended = on;
+    if (on) g_expected = 0;
     if (on || !g_state) return;
     std::deque<std::shared_ptr<Job>> left;
     {

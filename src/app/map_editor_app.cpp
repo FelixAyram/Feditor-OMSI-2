@@ -54,6 +54,8 @@
 #include "omsi/coop_session.hpp"
 #include "omsi/online/shape.hpp"
 #include "omsi/online/tail.hpp"
+#include "omsi/own_building.hpp"
+#include "omsi/vehicle_tune.hpp"
 #include <map>
 #include <set>
 #include "omsi/map_packager.hpp"

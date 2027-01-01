@@ -33,6 +33,7 @@
         std::optional<Draw> draw;
         int steps = 0; // to undo (< 0) or to do again
         bool save = false;
+        std::function<std::string()> extra; // what is done first, outside the map (mod_mcp_more): files of one's own; says what came of it
         bool foreign = false; // it was not the person who asked
         bool ask = true;      // (of that) it waits for the person
         int decided = 0;      // what became of that: 1 done, -1 no
@@ -66,7 +67,7 @@
     auto as_forget = [&]() { // the plan, not what is known of the files
         as_.lines.clear(), as_.put.clear(), as_.gone.clear(), as_.stops.clear(), as_.streets.clear();
         as_.ways = -1, as_.bump = false;
-        as_.moves.clear(), as_.streets_gone.clear(), as_.draw.reset(), as_.steps = 0, as_.save = false;
+        as_.moves.clear(), as_.streets_gone.clear(), as_.draw.reset(), as_.steps = 0, as_.save = false, as_.extra = nullptr;
         as_.only_streets.clear(), as_.at.reset(), as_.file.clear();
         if (as_.foreign) as_.foreign = false, as_.decided = -1;
     };
@@ -85,7 +86,7 @@
                (!as_.draw || std::all_of(as_.draw->at.begin(), as_.draw->at.end(), [&](const auto& p) { return here(p[0], p[1]); }));
     };
     const auto as_has_plan = [&]() {
-        return !as_.put.empty() || !as_.gone.empty() || !as_.stops.empty() || as_.ways >= 0 || as_.bump || !as_.moves.empty() || !as_.streets_gone.empty() || as_.draw || as_.steps != 0 || as_.save;
+        return !as_.put.empty() || !as_.gone.empty() || !as_.stops.empty() || as_.ways >= 0 || as_.bump || !as_.moves.empty() || !as_.streets_gone.empty() || as_.draw || as_.steps != 0 || as_.save || as_.extra;
     };
     const auto as_name = [](asst::Thing t) {
         using omsi::ui::i18n::tr_lit;
@@ -800,7 +801,7 @@
     };
     auto as_apply = [&]() -> bool { // false: not now (the note says why)
         using omsi::ui::i18n::tr_lit;
-        if (as_.placing || !as_has_plan() || view_only) return false;
+        if (as_.placing || !as_has_plan() || (view_only && !as_.extra)) return false;
         if (edit_mode != EditMode::None || group_settle_busy() || row_obj.placing) return as_.note = tr_lit("Primero terminá lo que estás moviendo."), false;
         if (sa_pause_lists) return as_.note = tr_lit("El mapa todavía se está cargando. Probá de nuevo en un momento."), false;
         if (as_.undo_was != as_undo_now() || !as_still_there()) { // (the plan names what was there then)
@@ -809,6 +810,15 @@
         }
         as_.made.clear(), as_.made_streets.clear();
         if (std::exchange(as_.foreign, false)) as_.decided = 1;
+        if (as_.extra) {
+            const auto go = std::exchange(as_.extra, nullptr);
+            const auto said = go(); // (it may leave something to put)
+            if (as_.put.empty()) {
+                as_forget();
+                as_.note = said;
+                return true;
+            }
+        }
         if (as_.save) {
             as_forget();
             as_.note.clear();

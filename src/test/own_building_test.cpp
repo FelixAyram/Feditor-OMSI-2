@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
         "details":[{"kind":"box","material":"brick","x":3,"y":1,"z":6,"width":0.7,"depth":0.7,"height":4},{"kind":"steps","x":0,"y":-4.4,"width":1.8,"depth":0.9,"height":0.34},{"kind":"awning","x":0,"y":-4.6,"z":2.4,"width":2.2,"depth":1.2}]})";
     const char* kTower = R"({"name":"Edificio céntrico","width":18,"depth":14,"floors":9,"floor_height":2.9,"ground_floor_height":4,"walls":{"material":"plaster","color":"#d8cdb4","windows":{"each_floor":5,"width":1.4,"height":1.6}},
         "front":{"shop":true,"doors":[{"at":0.5,"width":1.6,"height":2.5,"glass":true}]},"roof":{"kind":"flat","parapet":1},
-        "wings":[{"x":14,"y":2,"width":10,"depth":10,"floors":3,"roof":{"kind":"hip","material":"slate"}},{"x":0,"y":0,"up":27.2,"width":6,"depth":5,"floors":1,"walls":{"windows":{"each_floor":0}},"roof":{"kind":"shed","material":"metal"}}],
+        "wings":[{"wing_x":14,"wing_y":2,"width":10,"depth":10,"floors":3,"roof":{"kind":"hip","material":"slate"}},{"wing_x":0,"wing_y":0,"up":27.2,"width":6,"depth":5,"floors":1,"walls":{"windows":{"each_floor":0}},"roof":{"kind":"shed","material":"metal"}}],
         "details":[{"kind":"balcony","x":-5.4,"y":-7.5,"z":6.8},{"kind":"balcony","x":5.4,"y":-7.5,"z":6.8},{"kind":"window","x":0,"y":7.03,"z":12,"turn":180},{"kind":"railing","x":0,"y":-6.5,"z":28.2,"width":17}]})";
     const auto house = made("casa", kHouse, out);
     is(house.high > 5.6f + 3.f && house.high < 10.1f, "alto de la casa", std::to_string(house.high));

@@ -564,7 +564,7 @@ struct Reader {
         v.w = num(a, "width", v.w, 1.f, 150.f), v.d = num(a, "depth", v.d, 1.f, 150.f);
         v.floors = whole(a, "floors", v.floors, 1, 80);
         v.floor_h = num(a, "floor_height", v.floor_h, 2.f, 12.f), v.ground_h = num(a, "ground_floor_height", v.floor_h, 2.f, 15.f);
-        v.x = num(a, "x", v.x, -150.f, 150.f), v.y = num(a, "y", v.y, -150.f, 150.f), v.base = num(a, "up", v.base, 0.f, 200.f);
+        v.x = num(a, "wing_x", v.x, -150.f, 150.f), v.y = num(a, "wing_y", v.y, -150.f, 150.f), v.base = num(a, "up", v.base, 0.f, 200.f);
         if (const Json& r = a.get("roof"); r.is_object()) {
             const auto& k = r.get("kind").as_string();
             if (!k.empty()) v.roof.kind = k == "flat" ? Roof::Kind::flat : k == "hip" ? Roof::Kind::hip : k == "shed" ? Roof::Kind::shed : Roof::Kind::gable;

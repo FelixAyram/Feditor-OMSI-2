@@ -140,6 +140,7 @@
 #include "modules/mod_online_play.inc.cpp"  // (playing together: the others' vehicles, the host's hour, weather and traffic)
 #include "modules/mod_online_lobby.inc.cpp" // (the session's tab)
 #include "modules/mod_online_phone.inc.cpp" // (the phone's Mensajes and its balloon)
+#include "modules/mod_mcp_more.inc.cpp"     // (more tools for an AI: maps, houses, photos of a place, tests, vehicles)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
