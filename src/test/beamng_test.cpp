@@ -1,0 +1,417 @@
+// Maps between OMSI 2 and BeamNG.drive from the console:
+//   beamng_test                                            tries both ways on a small level of its own (no game needed)
+//   beamng_test levels <mod.zip or folder>                 its levels
+//   beamng_test in <OMSI> <mod.zip or folder> <new map's folder> [level] [BeamNG's folder]
+//   beamng_test out <OMSI> <map> <folder for the .zip> <name> [others]
+#include "beamng_convert/common.hpp"
+#include "beamng_convert/lanes.hpp"
+
+#include "beamng/bng_assets.hpp"
+#include "beamng/bng_vfs.hpp"
+#include "omsi/path_utf8.hpp"
+#include "omsi/spline_types.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <thread>
+
+using namespace omsi::beamng_map;
+namespace fs = std::filesystem;
+namespace map = omsi::map;
+
+namespace {
+int bad = 0, good = 0;
+void check(bool ok, const std::string& what) {
+    ok ? ++good : ++bad;
+    std::printf("%s %s\n", ok ? "  ok  " : "FAILED", what.c_str());
+}
+void near_to(double a, double b, double off, const std::string& what) {
+    char t[300];
+    std::snprintf(t, sizeof(t), "%s: %.3f, wanted %.3f (+-%.3f)", what.c_str(), a, b, off);
+    check(std::fabs(a - b) <= off, t);
+}
+void write(const fs::path& p, const std::string& s) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p, std::ios::binary) << s;
+}
+void report(Progress& p) {
+    if (!p.error.empty()) std::printf("ERROR: %s\n", p.error.c_str());
+    for (const auto& n : p.notes) std::printf("  - %s\n", n.c_str());
+    for (const auto& l : p.lost) std::printf("  x %s %s: %s (%d)\n", l.what.c_str(), l.name.c_str(), l.why.c_str(), l.count);
+}
+
+// ---- the level: everything in it is different to the east and to the north ----
+double hill(double x, double y) { return 60 + 0.06 * x + 0.025 * y; }
+const V3 kThing{-80, 140, hill(-80, 140)};   // the L, turned 30 degrees to the right
+constexpr double kTurn = 30;
+const V3 kStart{45, -120, hill(45, -120)};   // one looks to 70 degrees (east, a little north)
+constexpr double kLook = 70;
+const double kRoad[][2] = {{-250, -200}, {-150, -195}, {-60, -150}, {0, -60}, {20, 60}, {90, 150}, {200, 190}}; // it goes to the north-east
+const double kBridge[][3] = {{100, -250, 80}, {140, -200, 84}, {200, -170, 86}};
+std::string text(double v) { return number(v, 5); }
+std::string turned(double right_deg) { // the object's own axes, one after the other, as the game writes them
+    const double a = -right_deg * kPi / 180, c = std::cos(a), s = std::sin(a);
+    return "[" + text(c) + "," + text(s) + ",0," + text(-s) + "," + text(c) + ",0,0,0,1]";
+}
+Part box(double x0, double y0, double z0, double x1, double y1, double z1, const std::string& mat) {
+    Part p;
+    p.material = mat;
+    const V3 c[8] = {{x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0}, {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}};
+    static constexpr int f[6][4] = {{0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}, {3, 2, 1, 0}};
+    for (const auto& q : f) {
+        const auto b = static_cast<std::uint32_t>(p.v.size());
+        V3 n = cross(c[q[1]] - c[q[0]], c[q[2]] - c[q[0]]);
+        n = n * (1 / length(n));
+        for (int i = 0; i < 4; ++i) {
+            p.v.push_back({static_cast<float>(c[q[i]].x), static_cast<float>(c[q[i]].y), static_cast<float>(c[q[i]].z)});
+            p.n.push_back({static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
+            p.uv.push_back({i == 1 || i == 2 ? 1.f : 0.f, i > 1 ? 0.f : 1.f});
+        }
+        p.t.push_back({b, b + 1, b + 2}), p.t.push_back({b, b + 2, b + 3});
+    }
+    return p;
+}
+// an L with a short arm to its own east and a post on its north end: it is nowhere like its own mirror
+std::vector<Part> ell() { return {box(0, 0, 0, 2, 12, 3, "pared"), box(2, 0, 0, 7, 2, 5, "pared"), box(0, 11, 3, 1, 12, 9, "poste")}; }
+std::vector<V3> corners(const std::vector<Part>& ps) {
+    std::vector<V3> v;
+    for (const auto& p : ps)
+        for (const auto& q : p.v) v.push_back({q[0], q[1], q[2]});
+    return v;
+}
+V3 in_map(const V3& p, const V3& at, double right_deg) {
+    const double a = right_deg * kPi / 180;
+    return {at.x + p.x * std::cos(a) + p.y * std::sin(a), at.y - p.x * std::sin(a) + p.y * std::cos(a), at.z + p.z};
+}
+double farthest(const std::vector<V3>& a, const std::vector<V3>& b) { // of any point of a from the nearest of b
+    double w = a.empty() || b.empty() ? 1e9 : 0;
+    for (const auto& p : a) {
+        double n = 1e9;
+        for (const auto& q : b) n = (std::min)(n, length(p - q));
+        w = (std::max)(w, n);
+    }
+    return w;
+}
+void put_picture(const fs::path& p, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+    const auto v = png_bytes(plain(64, 64, r, g, b, 255, 9));
+    write(p, std::string(v.begin(), v.end()));
+}
+void make_level(const fs::path& root) {
+    const fs::path l = root / "levels" / "prueba";
+    bng::TerrainData t;
+    t.size = 512, t.square_size = 2, t.max_height = 200;
+    t.origin[0] = -400, t.origin[1] = -350, t.origin[2] = 10;
+    for (std::uint32_t y = 0; y < t.size; ++y)
+        for (std::uint32_t x = 0; x < t.size; ++x) {
+            const double wx = -400 + x * 2.0, wy = -350 + y * 2.0;
+            t.heights.push_back(static_cast<std::uint16_t>((hill(wx, wy) - 10) / 200 * 65535 + 0.5));
+            t.layers.push_back(wx > 100 && wy > 50 ? 1 : 0); // earth in the north-east only
+        }
+    t.material_names = {"Pasto", "Tierra"};
+    const auto ter = bng::write_ter(t);
+    write(l / "prueba.ter", std::string(ter.begin(), ter.end()));
+    write(l / "info.json", R"({"title":"Nivel de prueba","size":[1024,1024],"defaultSpawnPointName":"spawn_a","spawnPoints":[{"objectname":"spawn_a","translationId":"Plaza del este"}]})");
+    write(l / "main" / "items.level.json", "{\"name\":\"MissionGroup\",\"class\":\"SimGroup\",\"enabled\":\"1\"}\n");
+    write(l / "main" / "MissionGroup" / "items.level.json", "{\"name\":\"Cosas\",\"class\":\"SimGroup\",\"__parent\":\"MissionGroup\"}\n");
+    std::string s = "{\"class\":\"TerrainBlock\",\"name\":\"theTerrain\",\"__parent\":\"Cosas\",\"position\":[-400,-350,10],\"squareSize\":2,\"maxHeight\":200,\"terrainFile\":\"/levels/prueba/prueba.ter\"}\n";
+    s += "{\"class\":\"TSStatic\",\"__parent\":\"Cosas\",\"position\":[" + text(kThing.x) + "," + text(kThing.y) + "," + text(kThing.z) + "],\"rotationMatrix\":" + turned(kTurn) + ",\"shapeName\":\"/levels/prueba/art/shapes/ele.dae\"}\n";
+    s += "{\"class\":\"TSStatic\",\"__parent\":\"Cosas\",\"position\":[150,20,70.5],\"scale\":[1,1,2],\"shapeName\":\"/assets/shapes/caja_del_juego.dae\"}\n";
+    s += "{\"class\":\"TSStatic\",\"__parent\":\"Cosas\",\"position\":[160,40,70.5],\"shapeName\":\"/assets/shapes/no_esta.dae\"}\n";
+    s += "{\"class\":\"SpawnSphere\",\"name\":\"spawn_a\",\"__parent\":\"Cosas\",\"position\":[" + text(kStart.x) + "," + text(kStart.y) + "," + text(kStart.z + 0.5) + "],\"rotationMatrix\":" + turned(kLook + 180) + "}\n";
+    s += "{\"class\":\"DecalRoad\",\"__parent\":\"Cosas\",\"material\":\"calle\",\"textureLength\":8,\"renderPriority\":10,\"drivability\":1,\"autoLanes\":false,\"lanesLeft\":0,\"lanesRight\":1,\"oneWay\":true,\"improvedSpline\":true,\"nodes\":[";
+    for (const auto& n : kRoad) s += std::string(n == kRoad[0] ? "" : ",") + "[" + text(n[0]) + "," + text(n[1]) + "," + text(hill(n[0], n[1])) + ",6]";
+    s += "]}\n{\"class\":\"MeshRoad\",\"__parent\":\"Cosas\",\"topMaterial\":\"calle\",\"sideMaterial\":\"pared\",\"bottomMaterial\":\"pared\",\"textureLength\":5,\"nodes\":[";
+    for (const auto& n : kBridge) s += std::string(n == kBridge[0] ? "" : ",") + "[" + text(n[0]) + "," + text(n[1]) + "," + text(n[2]) + ",7,1,0,0,1]";
+    s += "]}\n{\"class\":\"Forest\",\"name\":\"theForest\",\"__parent\":\"Cosas\"}\n";
+    write(l / "main" / "MissionGroup" / "Cosas" / "items.level.json", s);
+    write(l / "forest" / "pine_a.forest4.json", "{\"ctxid\":0,\"pos\":[-200,100,50.5],\"rotationMatrix\":[1,0,0,0,1,0,0,0,1],\"scale\":1.5,\"type\":\"pine_a\"}\n");
+    write(l / "art" / "forest" / "managedItemData.json", R"({"pine_a":{"name":"pine_a","internalName":"pine_a","class":"TSForestItemData","shapeFile":"/levels/prueba/art/shapes/pine_a.dae"}})");
+    write(l / "art" / "shapes" / "ele.dae", dae_text("ele", ell()));
+    write(l / "art" / "shapes" / "pine_a.dae", dae_text("pine_a", {box(-1, -1, 0, 1, 1, 8, "pared")}));
+    const auto mat = [](const char* n, const char* f) { return std::string("\"") + n + "\":{\"name\":\"" + n + "\",\"mapTo\":\"" + n + "\",\"class\":\"Material\",\"Stages\":[{\"colorMap\":\"/levels/prueba/art/" + f + "\"},{},{},{}]}"; };
+    write(l / "art" / "main.materials.json", "{" + mat("calle", "calle.png") + "," + mat("pared", "pared.png") + "," + mat("poste", "poste.png") + "}");
+    write(l / "art" / "terrains" / "main.materials.json", R"({"Pasto":{"internalName":"Pasto","class":"TerrainMaterial","baseColorBaseTex":"/levels/prueba/art/pasto.png","baseColorBaseTexSize":10},"Tierra":{"internalName":"Tierra","class":"TerrainMaterial","baseColorBaseTex":"/levels/prueba/art/tierra.png","baseColorBaseTexSize":10}})");
+    put_picture(l / "art" / "calle.png", 70, 70, 74), put_picture(l / "art" / "pared.png", 190, 120, 90), put_picture(l / "art" / "poste.png", 40, 90, 160);
+    put_picture(l / "art" / "pasto.png", 80, 120, 50), put_picture(l / "art" / "tierra.png", 130, 100, 70);
+}
+void make_game(const fs::path& g) { // a game folder with one thing in it, ours as well
+    fs::create_directories(g / "content" / "assets");
+    Zip a(g / "gameengine.zip");
+    a.add("core/nada.txt", std::string("x")), a.finish();
+    Zip z(g / "content" / "assets" / "cosas.zip");
+    z.add("assets/shapes/caja_del_juego.dae", dae_text("caja", {box(-3, -1, 0, 3, 1, 4, "secreto"), box(0, 0, 4, 0.5, 0.5, 5, "secreto")})), z.finish();
+}
+void make_omsi(const fs::path& o) {
+    write(o / "template" / "NewMap" / "global.cfg", "[name]\r\nx\r\n\r\n[friendlyname]\r\nx\r\n\r\n[description]\r\nx\r\n[end]\r\n\r\n[version]\r\n14\r\n\r\n[groundtex]\r\nTexture\\a.bmp\r\nTexture\\a.bmp\r\n0\r\n60\r\n60\r\n\r\n[map]\r\n0\r\n0\r\ntile_0_0.map\r\n");
+    write(o / "template" / "NewMap" / "tile_0_0.map", "[version]\r\n14\r\n\r\n");
+    write(o / "Sceneryobjects" / "Generic" / "entrypoint_bus.sco", "[friendlyname]\nentry\n\n[onlyeditor]\n\n[absheight]\n\n");
+}
+
+struct Seen { // what a map of OMSI holds, in the map's own metres
+    map::GlobalMap global;
+    std::vector<Tile> tiles;
+    const Tile* at(double x, double y) const {
+        for (const auto& t : tiles)
+            if (x >= t.ox && x < t.ox + t.size && y >= t.oy && y < t.oy + t.size) return &t;
+        return nullptr;
+    }
+};
+Seen look(const fs::path& omsi, const fs::path& dir) {
+    Seen s;
+    Progress p;
+    Report r{p, {}};
+    s.tiles = read_map(omsi, dir, s.global, r);
+    return s;
+}
+std::vector<V3> road_line(double step) {
+    std::vector<Node> n;
+    for (const auto& q : kRoad) n.push_back({{q[0], q[1], hill(q[0], q[1])}, 6, 0, {0, 0, 1}});
+    std::vector<V3> v;
+    for (const auto& q : bend(n, false, step)) v.push_back(q.p);
+    return v;
+}
+void check_omsi(const fs::path& omsi, const fs::path& cfg, const std::string& who) {
+    const Seen s = look(omsi, cfg.parent_path());
+    check(s.tiles.size() >= 9, who + ": tiles " + std::to_string(s.tiles.size()));
+    double worst = 0;
+    for (const auto& [x, y] : {std::pair{-280.0, 250.0}, {250.0, -240.0}, {250.0, 330.0}, {-310.0, -270.0}, {-3.0, 120.0}, {333.0, 7.0}})
+        if (const auto* t = s.at(x, y)) worst = (std::max)(worst, std::fabs(t->ground(x - t->ox, y - t->oy) - hill(x, y)));
+        else check(false, who + ": no tile there");
+    near_to(worst, 0, 0.05, who + ": the ramp's height");
+
+    // the L: each corner where it has to be, and seen from outside
+    std::vector<V3> want, have;
+    for (const auto& p : corners(ell())) want.push_back(in_map(p, kThing, kTurn));
+    double inside = 0, faces = 0;
+    bool stand_in = false, missing = true;
+    for (const auto& t : s.tiles)
+        for (const auto& o : t.d.objects) {
+            const auto* sc = omsi::sco::load_sco(o.sco_path);
+            if (!sc || sc->meshes.empty()) continue;
+            const V3 at = t.place(o);
+            const Model m = read_model(*sc, omsi);
+            const auto r = bng::editor_euler_to_mat3(o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z);
+            const auto turn = [&](const std::array<float, 3>& q) { return V3{r[0] * q[0] + r[1] * q[1] + r[2] * q[2], r[3] * q[0] + r[4] * q[1] + r[5] * q[2], r[6] * q[0] + r[7] * q[1] + r[8] * q[2]}; };
+            if (flat(at, {150, 20, 0}) < 0.5) stand_in = std::fabs(m.hi.x - 3) < 0.02 && std::fabs(m.hi.z - 10) < 0.02 && std::fabs(m.lo.y + 1) < 0.02 && m.parts.size() == 1 && m.parts[0].shape.t.size() == 12;
+            if (flat(at, {160, 40, 0}) < 0.5) missing = false;
+            if (flat(at, kThing) > 0.5) continue;
+            for (const auto& p : m.parts) {
+                for (const auto& v : p.shape.v) have.push_back(turn(v) + at);
+                for (const auto& f : p.shape.t) {
+                    const V3 a = turn(p.shape.v[f[0]]), b = turn(p.shape.v[f[1]]), c = turn(p.shape.v[f[2]]);
+                    faces += 1, inside += dot(cross(b - a, c - a), turn(p.shape.n[f[0]])) < 0 ? 1 : 0;
+                }
+            }
+        }
+    near_to(farthest(want, have), 0, 0.03, who + ": the L stands where it did, not mirrored");
+    near_to(farthest(have, want), 0, 0.03, who + ": and nothing of it is anywhere else");
+    near_to(inside / (std::max)(faces, 1.0), 0, 0.001, who + ": faces that look inwards");
+    check(stand_in, who + ": the game's own thing is a plain box of its size");
+    check(missing, who + ": what nobody can measure is left out");
+
+    // the road's lane: where, how high and which way
+    const auto lanes = join_lanes(car_lanes(s.tiles, false));
+    std::vector<V3> pts;
+    bool forth = !lanes.empty();
+    for (const auto& l : lanes) {
+        forth = forth && l.line.back().x > l.line.front().x && !l.both;
+        for (std::size_t i = 0; i + 1 < l.line.size(); ++i)
+            for (int k = 0; k <= 50; ++k) pts.push_back(l.line[i] + (l.line[i + 1] - l.line[i]) * (k / 50.0));
+    }
+    near_to(static_cast<double>(lanes.size()), 1, 0, who + ": the lane is one from end to end");
+    near_to(farthest(road_line(3), pts), 0, 0.30, who + ": the lane runs along the road");
+    check(forth, who + ": and the same way");
+
+    // where one starts
+    near_to(static_cast<double>(s.global.entrypoints.size()), 1, 0, who + ": entry points");
+    for (const auto& t : s.tiles)
+        for (const auto& o : t.d.objects)
+            if (!s.global.entrypoints.empty() && o.id == s.global.entrypoints[0].id) {
+                const V3 p = t.place(o);
+                near_to(length(p - kStart), 0, 0.6, who + ": the entry point's place");
+                near_to(wrap(o.rotation_deg.x - kLook), 0, 0.1, who + ": and the way it looks");
+            }
+    if (!s.global.entrypoints.empty()) check(s.global.entrypoints[0].name == "Plaza del este", who + ": and its name");
+}
+
+void check_beamng(const fs::path& zip, const std::string& who) {
+    bng::Vfs v;
+    check(v.mount_zip(zip, 45), who + ": the .zip opens");
+    bool bom = false, lines = true;
+    int files = 0;
+    for (const auto& f : v.list("/levels/", ".json")) {
+        const auto t = v.read_text(f);
+        if (!t) continue;
+        ++files;
+        bom = bom || (t->size() > 2 && static_cast<unsigned char>((*t)[0]) == 0xEF);
+        if (f.ends_with("items.level.json") || f.ends_with(".forest4.json")) {
+            std::istringstream in(*t);
+            for (std::string l; std::getline(in, l);) {
+                bng::JsonValue j;
+                lines = lines && bng::json_parse(l, j).ok && j.is_object();
+            }
+        } else {
+            bng::JsonValue j;
+            lines = lines && bng::json_parse(*t, j).ok;
+        }
+    }
+    check(files > 6 && !bom, who + ": no .json starts with a BOM");
+    check(lines, who + ": every .json can be read, one object to a line in the scene's");
+    const auto all = bng::discover_levels(v);
+    if (all.size() != 1) return check(false, who + ": one level in it");
+    const auto l = bng::load_level(v, all[0]);
+    if (!l || !l->terrain) return check(false, who + ": the level has its ground");
+    double worst = 0;
+    for (const auto& [x, y] : {std::pair{-280.0, 250.0}, {250.0, -240.0}, {250.0, 330.0}, {-3.0, 120.0}}) worst = (std::max)(worst, std::fabs(l->terrain->sample_world(static_cast<float>(x), static_cast<float>(y)) - hill(x, y)));
+    near_to(worst, 0, 0.05, who + ": the ramp's height");
+    const auto layer = [&](double x, double y) {
+        const auto& t = *l->terrain;
+        const auto i = static_cast<std::size_t>((y - t.origin[1]) / t.square_size) * t.size + static_cast<std::size_t>((x - t.origin[0]) / t.square_size);
+        return t.material_names.size() > t.layers[i] ? t.material_names[t.layers[i]] : std::string("-");
+    };
+    check(layer(250, 200) != layer(-200, 200) && layer(-200, 200) == layer(250, -200) && layer(-200, 200) == layer(-200, -200), who + ": earth in the north-east and only there");
+
+    std::vector<V3> want, have, road;
+    for (const auto& p : corners(ell())) want.push_back(in_map(p, kThing, kTurn));
+    int lanes = 0;
+    bool looks = false;
+    double lane_off = 1e9, place = 1e9;
+    for (const auto& o : l->objects) {
+        const V3 at{o.pos[0], o.pos[1], o.pos[2]};
+        if (o.cls == "TSStatic") {
+            const auto m = bng::make_ready_mesh(v, *l, nullptr, o.shape, 1);
+            if (!m || m->lods.empty()) {
+                check(false, who + ": a model that does not open: " + o.shape);
+                continue;
+            }
+            const bool it = flat(at, kThing) < 0.5;
+            for (const auto& p : m->lods[0].vertices) {
+                const V3 q{p.position[0], p.position[1], p.position[2]};
+                const V3 w = V3{o.rot[0] * q.x + o.rot[1] * q.y + o.rot[2] * q.z, o.rot[3] * q.x + o.rot[4] * q.y + o.rot[5] * q.z, o.rot[6] * q.x + o.rot[7] * q.y + o.rot[8] * q.z} + at;
+                if (it) have.push_back(w);
+                else if (o.shape.find("calles_") != std::string::npos) road.push_back(w);
+            }
+        } else if (o.cls == "DecalRoad") {
+            ++lanes;
+            const auto n = read_nodes(o.raw.get("nodes"), false);
+            std::vector<V3> p;
+            for (const auto& q : bend(n, false, 0.1)) p.push_back(q.p);
+            lane_off = farthest(road_line(3), p);
+            check(n.front().p.x < n.back().p.x && o.raw.get("lanesRight").as_int() == 1 && o.raw.get("lanesLeft").as_int() == 0, who + ": its traffic goes the same way");
+        } else if (o.cls == "SpawnSphere") {
+            place = length(at - kStart);
+            looks = std::fabs(wrap(180 - bng::mat3_heading(o.rot) * 180 / kPi - kLook)) < 0.1;
+        }
+    }
+    near_to(farthest(want, have), 0, 0.03, who + ": the L stands where it did, not mirrored");
+    near_to(farthest(have, want), 0, 0.03, who + ": and nothing of it is anywhere else");
+    near_to(lanes, 1, 0, who + ": ways for the traffic");
+    near_to(lane_off, 0, 0.35, who + ": and it runs along the road");
+    near_to(place, 0, 1.2, who + ": where one starts");
+    check(looks, who + ": and the way one looks");
+    // the road's own faces: both its edges, 3 m from the middle
+    double edge = 0;
+    const auto line = road_line(5);
+    for (std::size_t i = 2; i + 2 < line.size(); i += 6)
+        for (const double side : {-3.0, 3.0}) {
+            const double h = heading(line[i - 1], line[i + 1]) * kPi / 180, x = line[i].x + std::cos(h) * side, y = line[i].y - std::sin(h) * side;
+            double n = 1e9;
+            for (const auto& p : road) n = (std::min)(n, std::hypot(p.x - x, p.y - y) > 8 ? 1e9 : std::fabs(p.z - hill(p.x, p.y)));
+            edge = (std::max)(edge, n);
+        }
+    near_to(edge, 0.02, 0.10, who + ": the road lies on the ramp");
+    near_to(static_cast<double>(l->forest.size()), 1, 0, who + ": its tree");
+    if (!l->forest.empty()) near_to(std::hypot(l->forest[0].pos[0] + 200.0, l->forest[0].pos[1] - 100.0), 0, 0.05, who + ": where it was");
+}
+
+int self_test() {
+    const fs::path dir = fs::temp_directory_path() / "feditor_beamng_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec); // (its own, from the last time)
+    make_level(dir / "mod"), make_game(dir / "game"), make_omsi(dir / "omsi");
+    const auto levels = list_levels(dir / "mod");
+    check(levels.size() == 1 && levels[0].name == "prueba" && levels[0].title == "Nivel de prueba", "the level is found");
+
+    std::printf("BeamNG -> OMSI\n");
+    Progress a;
+    ImportOptions i;
+    i.omsi_root = dir / "omsi", i.source = dir / "mod", i.beamng_dir = dir / "game", i.folder = "Prueba BeamNG";
+    run_import(i, a);
+    report(a);
+    check(a.ok && a.done && fs::exists(a.out), "it was imported");
+    if (!a.ok) return 1;
+    check_omsi(i.omsi_root, a.out, "OMSI");
+
+    std::printf("OMSI -> BeamNG\n");
+    Progress b;
+    ExportOptions e;
+    e.omsi_root = i.omsi_root, e.map_dir = a.out.parent_path(), e.out_dir = dir / "mods", e.name = "vuelta";
+    run_export(e, b);
+    report(b);
+    check(b.ok && fs::exists(b.out), "it was exported");
+    if (!b.ok) return 1;
+    check_beamng(b.out, "BeamNG");
+
+    std::printf("BeamNG -> OMSI again\n");
+    Progress c;
+    i.source = b.out, i.folder = "Prueba vuelta", i.beamng_dir.clear();
+    run_import(i, c);
+    report(c);
+    check(c.ok, "what was exported can be imported");
+    if (c.ok) check_omsi(i.omsi_root, c.out, "again");
+
+    std::printf("What has to fail\n");
+    Progress d;
+    i.source = dir / "mod", i.folder = "Cortado";
+    std::thread stop([&] {
+        while (d.frac < 0.2f && !d.done) std::this_thread::yield();
+        d.cancel = true;
+    });
+    run_import(i, d);
+    stop.join();
+    check(!d.ok && d.done && d.error.empty() && !fs::exists(i.omsi_root / "maps" / "Cortado") && !fs::exists(i.omsi_root / "Splines" / "feditor_beamng_cortado"), "cancelled: nothing of it stays");
+    Progress f;
+    f.cancel = true;
+    e.name = "cortado";
+    run_export(e, f);
+    check(!f.ok && !fs::exists(dir / "mods" / "cortado.zip"), "cancelled: no .zip stays");
+    Progress g;
+    i.source = dir / "game" / "content" / "assets" / "cosas.zip", i.folder = "Del juego";
+    run_import(i, g);
+    check(!g.ok && !g.error.empty(), "a file of the game itself is refused");
+    Progress h;
+    i.source = dir / "mod", i.folder = "Prueba BeamNG";
+    run_import(i, h);
+    check(!h.ok && fs::exists(a.out), "a map that is there already is left alone");
+    std::printf("%d good, %d bad\n", good, bad);
+    return bad ? 1 : 0;
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) return self_test();
+    const std::string what = argv[1];
+    Progress pr;
+    if (what == "levels" && argc > 2) {
+        for (const auto& l : list_levels(argv[2])) std::printf("%-28s %-36s %.0f m\n", l.name.c_str(), l.title.c_str(), l.size_m);
+        return 0;
+    }
+    if (what == "in" && argc > 4) {
+        ImportOptions o;
+        o.omsi_root = argv[2], o.source = argv[3], o.folder = argv[4];
+        if (argc > 5) o.level = argv[5];
+        if (argc > 6) o.beamng_dir = argv[6];
+        run_import(o, pr);
+    } else if (what == "out" && argc > 5) {
+        ExportOptions o;
+        o.omsi_root = argv[2], o.map_dir = o.omsi_root / "maps" / argv[3], o.out_dir = argv[4], o.name = argv[5], o.others = argc > 6;
+        run_export(o, pr);
+    } else return std::printf("levels | in | out\n"), 2;
+    report(pr);
+    std::printf("%s %s\n", pr.ok ? "done:" : "NOT done", omsi::path_utf8(pr.out).c_str());
+    return pr.ok ? 0 : 1;
+}

@@ -44,6 +44,10 @@ add_library(omsi_core
     src/proton/bus_import.cpp
     src/proton/bus_export.cpp
     src/proton/bus_zip.cpp
+    src/beamng_convert/common.cpp
+    src/beamng_convert/omsi_side.cpp
+    src/beamng_convert/import.cpp
+    src/beamng_convert/export.cpp
     src/routegen/osm_data.cpp
     src/routegen/local_region.cpp
     src/routegen/graph.cpp
@@ -539,6 +543,8 @@ target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 # Proton Bus maps: out of a map and into one, from the console
 add_executable(proton_test src/test/proton_test.cpp)
 target_link_libraries(proton_test PRIVATE omsi_core)
+add_executable(beamng_test src/test/beamng_test.cpp)
+target_link_libraries(beamng_test PRIVATE omsi_core)
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)

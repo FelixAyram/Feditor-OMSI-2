@@ -1,0 +1,84 @@
+# Mapas entre OMSI 2 y BeamNG.drive
+
+Código: `src/beamng_convert/`, cabecera `include/omsi/beamng_map.hpp`, prueba `src/test/beamng_test.cpp`.
+
+**Estado:** probado sólo con archivos (ida y vuelta con un nivel chico hecho para la prueba). **Nadie lo abrió todavía en
+BeamNG ni en OMSI.** Abajo está la lista de lo que hay que mirar en cada juego.
+
+## De BeamNG a OMSI
+
+| En BeamNG | En OMSI |
+|---|---|
+| Terreno `.ter` | Tiles de 300 m con 61x61 alturas. Avisa cuánto detalle se pierde, en promedio y en el peor lugar |
+| Capas del terreno | Hasta diez texturas de suelo, con sus máscaras |
+| DecalRoad | Splines `.sli` con arcos, pendiente y peralte. Con `drivability` mayor que 0 llevan carriles para el tránsito. Las invisibles quedan como spline que sólo se ve en el editor |
+| MeshRoad | Spline con tapa, costados y fondo |
+| TSStatic (`.dae`) y Prefab | `.o3d` y `.sco`, con choque sólo en las paredes, o manejables si son puentes, rampas o pisos |
+| Bosque | Árboles de OMSI (Trees_MC) del mismo alto; si no están instalados, uno dibujado por Feditor. Lo que no es árbol va como objeto |
+| SpawnSphere | Puntos de entrada |
+
+No pasan: agujeros del terreno, calcomanías sueltas, pasto suelto, sonidos, humo, zonas con programa, vehículos puestos.
+El tránsito de OMSI sigue cada calle pero no dobla en las esquinas: los cruces se ponen a mano en el editor.
+
+**Contenido del juego base:** nunca se copia. Un objeto del juego se reemplaza por una caja lisa del mismo tamaño y una
+textura por un color liso, y todo queda en la lista de avisos. Para medir esos objetos hace falta indicar la carpeta de BeamNG;
+sin ella quedan afuera. Los niveles que vienen con el juego se rechazan. Si el autor de un mod copió archivos del juego adentro
+de su nivel, el programa no lo puede saber: pedile permiso al autor y revisalo antes de repartir el mapa.
+
+## De OMSI a BeamNG
+
+| En OMSI | En BeamNG |
+|---|---|
+| Terreno y texturas de suelo | `.ter` y materiales de terreno. Baja un poco debajo de las calles para no taparlas |
+| Splines | Mallas `.dae` con textura y choque, una por tile |
+| Objetos `.o3d` y `.x`, cruces | `.dae` con sus materiales |
+| Árboles | Bosque (`forest4.json`) |
+| Carriles de autos | DecalRoad transparentes de un solo sentido, unidos de punta a punta |
+| Puntos de entrada | SpawnSphere. Si no hay, se pone uno en la primera calle |
+
+Sale un `.zip` con `info.json`, `main.level.json`, los grupos `items.level.json`, `art/` y `forest/`. Los JSON van sin BOM. Nunca pisa
+un `.zip` que ya existe: le pone un número.
+
+No pasan: semáforos, horarios, paradas, sonidos, objetos enganchados a otro objeto, textos que OMSI dibuja, vías de tren.
+Lo que no hizo Feditor va como algo liso del mismo tamaño, salvo que se marque `others` (con permiso de sus autores). Los `.o3d`
+cifrados se saltean siempre: sólo se usa su tamaño.
+
+## Probarlo en la PC
+
+1. Compilar como siempre. El programa de prueba se llama `beamng_test`.
+2. Correrlo sin nada más: hace su propio nivel en la carpeta temporal y tiene que terminar en `0 bad`.
+3. Un mapa de OMSI a BeamNG:
+
+   ```bash
+   beamng_test out "C:\...\OMSI 2" "Carpeta del mapa" "%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods" mi_mapa
+   ```
+
+   La carpeta de mods cambia según la versión del juego; en BeamNG se abre desde el administrador de mods.
+4. Abrir el nivel en BeamNG y mirar:
+   - que el terreno suba y baje para el mismo lado que en OMSI y que no tape las calles;
+   - que los carteles se lean bien (no en espejo) y que no falten caras;
+   - que el auto aparezca sobre la calle, mirando para donde va el punto de entrada;
+   - que se choque con las casas y se maneje sobre calles y puentes;
+   - que el tránsito circule por su carril (tecla F11, capa de navegación) y qué hace en los cruces;
+   - que el suelo tenga textura y no se vea negro.
+5. Un mod de nivel a OMSI (el último dato es la carpeta del juego, opcional):
+
+   ```bash
+   beamng_test in "C:\...\OMSI 2" "C:\...\nivel.zip" "Mapa nuevo" "" "C:\...\BeamNG.drive"
+   ```
+6. Abrir el mapa primero en Feditor y después en OMSI y mirar lo mismo: alturas, calles apoyadas, objetos sin espejo, puntos de
+   entrada, tránsito.
+
+## Lo que tiene que llamar la ventana
+
+Todo está en `include/omsi/beamng_map.hpp`, espacio `omsi::beamng_map`:
+
+- `list_levels(source)`: los niveles de un `.zip` o carpeta, para elegir.
+- `run_import(ImportOptions, Progress)` y `run_export(ExportOptions, Progress)`: bloquean, así que van en un hilo propio.
+- `Progress`: `frac` (0 a 1), `done`, `ok` y `cancel` se leen y escriben sin candado. `stage`, `error`, `notes`, `lost` y `out` se leen con
+  `mu` tomado. Poner `cancel` en `true` corta y borra sólo lo que esa corrida creó.
+- `Progress::lost`: lo que no se pudo pasar: qué es, su nombre, por qué y cuántas veces.
+- `clean_level_name(nombre)`: el nombre que acepta BeamNG. `find_mods_dir()`: la carpeta de mods de esta PC, vacía si no hay.
+- En `ImportOptions`, `center_x`, `center_y` y `radius_m` importan sólo una parte del nivel. Entran hasta 1500 tiles.
+
+Los textos usan `tr_lit`; faltan sus traducciones a los otros idiomas.
