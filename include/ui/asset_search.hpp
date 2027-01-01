@@ -50,6 +50,7 @@ struct Status {
 std::shared_ptr<const Results> query(const Query& q, bool& pending);
 Status status(const std::filesystem::path& root);
 void refresh(const std::filesystem::path& root); // read the folders again
+void hold(bool on);                              // a map is being read: the folders wait, on a spinning disk both took minutes
 
 // Every file of the kind under `dir`, from the index. False when the index does not cover it yet.
 bool files_under(const std::filesystem::path& dir, bool spline, std::size_t max, std::vector<std::filesystem::path>& out);

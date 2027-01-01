@@ -432,6 +432,20 @@ public:
     void set_sky_environment(const SkyEnvironment& env);
     // Rain on the roads: 0 dry .. 1 soaked (the road textures darken and mirror sky, sun and lamps).
     void set_rain_wetness(float wetness);
+    // The rain's water on the streets (mod_street_water): n x n cells of (height of the water, depth, foam, roof), then
+    // a row that begins with (x and y of the corner, cell, 1). blocks: the squares of 16 cells with water deep enough
+    // for a surface (x | y << 8). null = none: the road shows the puddles painted by noise.
+    struct StreetWaterPicture {
+        int n = 0;
+        std::vector<float> texels;
+        std::vector<std::uint16_t> blocks;
+        float deepest = 0.f;
+        double volume = 0.0;
+    };
+    struct StreetWaterDrop { // what a wheel throws up
+        float x, y, z, size, vx, vy, vz, alpha;
+    };
+    void set_street_water(std::shared_ptr<const StreetWaterPicture> picture, const StreetWaterDrop* drops, std::uint32_t count);
     // Relief of single textures (relief_texture_key -> 0..7), over Ajustes > Graficos > Relieve.
     void set_relief_textures(const std::vector<std::pair<std::string, int>>& levels);
 
@@ -476,8 +490,9 @@ public:
 
     // GPU timestamps (EndQuery, resolved after the slot's fence — no extra CPU stall).
     // Stamps: 0=scene start, 1=after geometry, 2=after ImGui/Ultralight (before Present).
-    // 3.. = after the depth prepass, terrain, opaque, alpha, decals + rails, water + effects, resolve; 10, 11 = shadow maps.
-    static constexpr std::uint32_t kGpuStampCount = 14;
+    // 3.. = after the depth prepass, terrain, opaque, alpha, decals + rails, water + effects, resolve; 10, 11 = shadow maps;
+    // 13 = the look; 14..17 = the streets' water (street_water.cpp).
+    static constexpr std::uint32_t kGpuStampCount = 18;
     struct GpuTiming {
         double gpu_scene_ms = 0.0;
         double gpu_ui_ms = 0.0;

@@ -717,8 +717,11 @@ void HelloO3dRenderer::render() {
     }
     const UINT sync = d.present_sync_interval ? 1u : 0u;
     const auto present_t0 = std::chrono::steady_clock::now();
-    throw_hr(d.swapchain->Present(sync, (sync == 0 && d.allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u),
-             "Present");
+    if (const HRESULT hr = d.swapchain->Present(sync, (sync == 0 && d.allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0u); FAILED(hr)) {
+        char b[96]; // (a card that went away says so here, and no frame works after that)
+        std::snprintf(b, sizeof(b), "Present 0x%08lX, device 0x%08lX", static_cast<unsigned long>(hr), static_cast<unsigned long>(d.device->GetDeviceRemovedReason()));
+        throw std::runtime_error(b);
+    }
     d.perf_present_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - present_t0).count() + d.frame_slot_wait_ms;
     d.frame_slot_taken = false;
@@ -1008,7 +1011,7 @@ void HelloO3dRenderer::populate_command_list() {
     }
     d.scene_last_full_ns = now_ns;
     d.frame_drew_sway = false;
-    d.frame_drew_water = d.sw.water_index_count > 0;
+    d.frame_drew_water = d.sw.water_index_count > 0 || d.street_water.picture;
     // CSM depth pass before color (uses upper half of instance ring).
     int csm_cascade_now = -1, csm_cascade_also = -1;
     bool csm_pending = false;
@@ -1059,6 +1062,7 @@ void HelloO3dRenderer::populate_command_list() {
 
     fr.command_list->SetGraphicsRootSignature(d.root_signature.Get());
     fr.command_list->SetDescriptorHeaps(1, heaps);
+    upload_street_water(d, fr.command_list.Get(), frame_index_);
     // Partition CB ring per in-flight frame so frame N cannot stomp frame N-1 matrices/textures.
     {
         const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;
@@ -1528,10 +1532,26 @@ void HelloO3dRenderer::populate_command_list() {
         count = r2 < 22.f * 22.f ? it->second->all : r2 < 45.f * 45.f ? it->second->half : it->second->few;
         return it->second.get();
     };
+    // The shape of walls and streets (relief_hlsl.inc) is only drawn within 32 m: farther off a material keeps its
+    // short shader. Not in the mirrors' small pictures; vehicles are no walls.
+    constexpr float kShapeFlag = -16384.f, kShapeReach = 33.f;
+    const bool shapes_now = d.gfx.wall_shapes && !d.gfx.simple_shading && !t_mirror_pass;
+    auto shape_near = [&](const GpuMeshChunk& c) -> bool {
+        if (c.wind_sway || c.vehicle_mesh || c.vehicle_self || c.interior || c.fixed_lit) return false;
+        const float* mn = c.aabb_cache_valid ? c.aabb_cache_min : c.meta.bbox_min;
+        const float* mx = c.aabb_cache_valid ? c.aabb_cache_max : c.meta.bbox_max;
+        float d2 = 0.f;
+        for (int k = 0; k < 3; ++k) {
+            const float o = (std::max)({mn[k] - d.camera_world_pos[k], d.camera_world_pos[k] - mx[k], 0.f});
+            d2 += o * o;
+        }
+        return d2 < kShapeReach * kShapeReach;
+    };
     auto draw_chunk_batches = [&](const GpuMeshChunk& chunk, const std::vector<MaterialDrawBatch>& batches,
                                   bool shadow_pass, bool invert_pass = false, bool wireframe_pass = false,
                                   bool detail_pass = false) {
         if (batches.empty()) return;
+        const int chunk_near = shapes_now && !shadow_pass && !invert_pass && !wireframe_pass && shape_near(chunk) ? 1 : 0;
         UINT crown_n = 0;
         const auto* const crown = !shadow_pass && !invert_pass && !wireframe_pass && !detail_pass ? crown_of(chunk, crown_n) : nullptr;
         // One CB slot per chunk (not per material) â€” avoids matrix stomping when batch count > ring.
@@ -1804,14 +1824,16 @@ void HelloO3dRenderer::populate_command_list() {
                 material_mode == 0.f && !batch.pbr && batch.has_texture && !batch.is_text_texture && !chunk.wind_sway
                     ? d.surf.find(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride)
                     : nullptr;
-            const float point_sample = pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f);
+            const bool shape = chunk_near == 1 && material_mode == 0.f && !pbr_draw && batch.has_texture && !batch.is_text_texture && alpha_mode_f < 0.5f;
+            if (shape) d.surf.wants(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride);
+            const float point_sample = pbr_draw ? batch.pbr_flags : maps ? (maps->shape ? (shape ? kShapeFlag : 0.f) : maps->flags) : (batch.is_text_texture ? 1.f : 0.f);
             if (chunk.wind_sway) d.frame_drew_sway = true;
             float obj_consts[16];
             pack_env_object(obj_consts, env_strength, material_mode, chunk.highlight, chunk.highlight_r,
                             chunk.highlight_g, chunk.highlight_b, batch.uv_off_x, batch.uv_off_y,
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + (crown ? 64.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + chunk.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                            (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + (crown ? 64.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + chunk.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (maps && maps->rooms && batch.has_nightmap && !batch.lightmap_mode && !batch.night_always && !chunk.wind_sway && !chunk.vehicle_mesh && !chunk.vehicle_self && !chunk.interior ? 128.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
             if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
             if (t_rc->bc.pso != pso) {
                 t_rc->cl->SetPipelineState(pso);
@@ -1943,6 +1965,9 @@ void HelloO3dRenderer::populate_command_list() {
                     d.instance_buffer->GetGPUVirtualAddress() +
                     static_cast<UINT64>(inst0) * HelloO3dRenderer::Impl::kInstanceStride;
                 t_rc->cl->SetGraphicsRootShaderResourceView(3, inst_gpu);
+                bool group_near = false;
+                if (shapes_now)
+                    for (std::size_t k = 0; k < n && !group_near; ++k) group_near = shape_near(d.mesh_chunks[indices[base_i + k]]);
 
                 // Use first chunk of group for material/env (same prototype for clones).
                 const auto& proto = d.mesh_chunks[indices[base_i]];
@@ -1995,13 +2020,16 @@ void HelloO3dRenderer::populate_command_list() {
                         material_mode == 0.f && !batch.pbr && batch.has_texture && !batch.is_text_texture && !proto.wind_sway
                             ? d.surf.find(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride)
                             : nullptr;
+                    const bool shape = group_near && material_mode == 0.f && !pbr_draw && batch.has_texture && !batch.is_text_texture &&
+                                       batch.alpha_mode == MatlAlphaMode{};
+                    if (shape) d.surf.wants(batch.srv_gpu, d.srv_heap_gpu, d.srv_stride);
                     float obj_consts[16];
                     pack_env_object(obj_consts, env_strength, material_mode, proto.highlight, proto.highlight_r,
                                     proto.highlight_g, proto.highlight_b, batch.uv_off_x, batch.uv_off_y,
                                     static_cast<float>(static_cast<int>(batch.alpha_mode)),
-                                    pbr_draw ? batch.pbr_flags : maps ? maps->flags : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
+                                    pbr_draw ? batch.pbr_flags : maps ? (maps->shape ? (shape ? kShapeFlag : 0.f) : maps->flags) : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
-                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + proto.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                                    (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + proto.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (maps && maps->rooms && batch.has_nightmap && !batch.lightmap_mode && !batch.night_always && !proto.wind_sway && !proto.vehicle_mesh && !proto.vehicle_self && !proto.interior ? 128.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
                     if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
                     if (t_rc->bc.pso != pso) {
                         t_rc->cl->SetPipelineState(pso);
@@ -3792,6 +3820,7 @@ void HelloO3dRenderer::populate_command_list() {
     // opaque scene with the scene depth (reverse-Z, GREATER_EQUAL, no depth write).
     draw_water_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                     static_cast<float>(scene_vp.Height));
+    draw_street_water_pass(d, fr.command_list.Get(), frame_index_);
     draw_corona_pass(d, fr.command_list.Get(), frame_index_, static_cast<float>(scene_vp.Width),
                      static_cast<float>(scene_vp.Height));
     // The next frame's mirror for the wet road and the water, taken here: the lamps' glows are in it, the falling

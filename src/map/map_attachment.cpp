@@ -571,8 +571,8 @@ std::optional<MapSplineAttachmentInst> parse_spline_attachment_at_tag_line(
                     att.object_text_lines.push_back("");
                     continue;
                 }
-                const std::string cleaned = clean_cfg_value(lines[extra_index]);
-                att.object_text_lines.push_back(cleaned.empty() ? "" : extract_object_text_value(cleaned));
+                const std::string cleaned = trim_line(lines[extra_index]);
+                att.object_text_lines.push_back(cleaned); // (as written, "A=5" too: it is saved back)
             }
         }
     }

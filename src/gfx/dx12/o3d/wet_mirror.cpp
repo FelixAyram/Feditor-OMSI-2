@@ -92,10 +92,11 @@ float4 PSDown(VO i) : SV_Target { // 4 x 4 of the finer mip: overlapping, so a b
 )";
 
 // Descriptors of the block at kMirrorSrvSlot (internal.hpp): 0 = shadow map (csm.cpp), 1 = the mirror, all mips,
-// 2 = its depth, 4 = the multisampled scene colour, 5.. = single mips.
+// 2 = its depth, 3 = the live reflections (device.cpp), 4 = the streets' water (street_water.cpp), 5.. = single mips,
+// 11 = the multisampled scene colour.
 constexpr std::uint32_t kSlotColor = kMirrorSrvSlot + 1u;
 constexpr std::uint32_t kSlotDepth = kMirrorSrvSlot + 2u;
-constexpr std::uint32_t kSlotMsaa = kMirrorSrvSlot + 4u;
+constexpr std::uint32_t kSlotMsaa = kMirrorSrvSlot + 11u;
 constexpr std::uint32_t kSlotMips = kMirrorSrvSlot + 5u;
 
 bool mirror_pipelines(HelloO3dRenderer::Impl& d) {
@@ -261,6 +262,7 @@ void create_road_mirror(HelloO3dRenderer::Impl& d) {
     sv.Texture2D.MipLevels = m.color ? mips : 1u;
     d.device->CreateShaderResourceView(m.color.Get(), &sv, cpu_slot(kSlotColor));
     bind_env_atlas(d);
+    bind_street_water(d);
     if (!m.color) return;
     m.w = w;
     m.h = h;
@@ -316,7 +318,7 @@ void write_road_mirror_cb(HelloO3dRenderer::Impl& d) {
         yscale = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
     }
     cb.cfg2[2] = d.env_live() ? 2.f * d.gfx.reflect_amount : 0.f;
-    cb.cfg2[3] = static_cast<float>(d.gfx.tree_density);
+    cb.cfg2[3] = static_cast<float>(d.gfx.tree_density) + 0.4f * sun_clouded(d);
     cb.cfg2[1] = 2.f / ((std::max)(yscale, 0.05f) * static_cast<float>((std::max)(1u, d.scene_h)));
     std::memcpy(d.shadow_cb_cpu + kMirCbOffset, &cb, sizeof(cb));
 }

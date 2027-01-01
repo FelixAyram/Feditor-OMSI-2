@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -75,6 +76,39 @@ HINTERNET shared_session(bool slow) {
     return s;
 }
 
+// How fast it comes down: the bytes over the time something was on its way, a minute of it at most (older ones fade)
+struct NetMeter {
+    std::mutex mu;
+    std::chrono::steady_clock::time_point counted; // (up to here: what overlaps is one stretch)
+    double bytes = 0, seconds = 0;
+};
+NetMeter& net_meter() {
+    static NetMeter m;
+    return m;
+}
+struct Metered {
+    std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+    std::uint64_t bytes = 0;
+    void answered() { // (a server that thinks for seconds says nothing of the line)
+        const auto now = std::chrono::steady_clock::now();
+        if (now - from > std::chrono::seconds(2)) from = now;
+    }
+    Metered() = default;
+    ~Metered() {
+        if (!bytes) return;
+        auto& m = net_meter();
+        std::lock_guard lk(m.mu);
+        const auto now = std::chrono::steady_clock::now();
+        const auto start = from > m.counted ? from : m.counted;
+        m.bytes += static_cast<double>(bytes);
+        m.seconds += std::chrono::duration<double>(now - start).count();
+        m.counted = now;
+        if (m.seconds > 60) m.bytes *= 30 / m.seconds, m.seconds = 30;
+    }
+    Metered(const Metered&) = delete;
+    Metered& operator=(const Metered&) = delete;
+};
+
 HttpResponse request(const std::wstring& method, const std::wstring& url, const std::string* json_body,
                      const std::wstring* extra_headers = nullptr, std::ofstream* to_file = nullptr,
                      const std::function<bool(std::uint64_t, std::uint64_t)>* progress = nullptr) {
@@ -129,6 +163,7 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
     const void* body_ptr = json_body ? json_body->data() : WINHTTP_NO_REQUEST_DATA;
     const DWORD body_len = json_body ? static_cast<DWORD>(json_body->size()) : 0;
 
+    Metered meter;
     if (!WinHttpSendRequest(req, headers, hdr_len, const_cast<void*>(body_ptr), body_len, body_len, 0)) {
         WinHttpCloseHandle(req);
         WinHttpCloseHandle(connect);
@@ -141,6 +176,8 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
         out.error = "WinHttpReceiveResponse failed";
         return out;
     }
+
+    meter.answered();
 
     DWORD status = 0;
     DWORD status_size = sizeof(status);
@@ -207,6 +244,7 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
             if (got == 0) break;
             to_file->write(reinterpret_cast<const char*>(out.body.data()), got);
             filed += got;
+            meter.bytes += got;
             if (progress && !(*progress)(filed, out.content_length)) {
                 out.error = "cancelled";
                 break;
@@ -220,6 +258,7 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
         DWORD read = 0;
         if (!WinHttpReadData(req, out.body.data() + off, avail, &read)) break;
         out.body.resize(off + read);
+        meter.bytes += read;
         if (read == 0) break;
     }
 
@@ -229,6 +268,12 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
 }
 
 } // namespace
+
+double net_speed() {
+    auto& m = net_meter();
+    std::lock_guard lk(m.mu);
+    return m.bytes >= 1024.0 * 1024.0 && m.seconds > 0.3 ? m.bytes / m.seconds : 0.0;
+}
 
 HttpResponse http_get(const std::wstring& url) { return request(L"GET", url, nullptr, nullptr); }
 

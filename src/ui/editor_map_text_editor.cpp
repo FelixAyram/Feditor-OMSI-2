@@ -2,6 +2,7 @@
 #define NOMINMAX
 #endif
 #include "omsi/fs_cow.hpp"
+#include "omsi/game_text.hpp"
 #include "ui/i18n.hpp"
 #include "editor_map_text_editor.hpp"
 
@@ -42,55 +43,26 @@ bool path_is_under(const std::filesystem::path& file, const std::filesystem::pat
     return true;
 }
 
-enum class Enc { Utf8, Utf16Le, Ansi };
-
 // The file as UTF-8 text for editing, and how it was encoded.
-bool load_file_for_edit(const std::filesystem::path& path, std::string& out_utf8, Enc& enc) {
+bool load_file_for_edit(const std::filesystem::path& path, std::string& out_utf8, text::Coding& enc) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE) {
-        enc = Enc::Utf16Le;
-        const std::size_t wchar_count = (bytes.size() - 2) / 2;
-        std::wstring ws(wchar_count, L'\0');
-        if (wchar_count > 0) std::memcpy(ws.data(), bytes.data() + 2, wchar_count * 2);
-        while (!ws.empty() && ws.back() == L'\0') ws.pop_back();
-        out_utf8 = omsi::wide_to_utf8(ws);
-        return true;
-    }
-    if (omsi::is_valid_utf8(bytes)) {
-        enc = Enc::Utf8;
-        out_utf8 = std::move(bytes);
-    } else {
-        enc = Enc::Ansi;
-        out_utf8 = omsi::acp_to_utf8(bytes);
-    }
+    out_utf8 = text::decode(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), &enc);
+    while (!out_utf8.empty() && out_utf8.back() == '\0') out_utf8.pop_back();
     return true;
 }
 
-bool save_file(const std::filesystem::path& path, const std::string& utf8_text, Enc enc) {
+bool save_file(const std::filesystem::path& path, const std::string& utf8_text, text::Coding& enc) {
+    // letters its code page has not: UTF-16 where the game reads it, others that read alike in the rest
+    if (enc.kind == text::Coding::ansi && !text::fits(utf8_text, enc.page)) {
+        const std::wstring ext = path.extension().wstring();
+        if (_wcsicmp(ext.c_str(), L".map") == 0 || _wcsicmp(ext.c_str(), L".hof") == 0 || _wcsicmp(path.filename().c_str(), L"global.cfg") == 0) enc = {text::Coding::utf16, 0};
+    }
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
-    if (enc == Enc::Utf16Le) {
-        const std::wstring wide = omsi::utf8_to_wide(utf8_text);
-        out.put(static_cast<char>(0xFF));
-        out.put(static_cast<char>(0xFE));
-        for (const wchar_t c : wide) {
-            out.put(static_cast<char>(c & 0xFF));
-            out.put(static_cast<char>((c >> 8) & 0xFF));
-        }
-        return static_cast<bool>(out);
-    }
-    if (enc == Enc::Ansi) {
-        const std::wstring wide = omsi::utf8_to_wide(utf8_text);
-        const int n = WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
-        std::string acp(static_cast<std::size_t>((std::max)(0, n)), '\0');
-        if (n > 0) WideCharToMultiByte(CP_ACP, 0, wide.c_str(), static_cast<int>(wide.size()), acp.data(), n, nullptr, nullptr);
-        out.write(acp.data(), static_cast<std::streamsize>(acp.size()));
-        return static_cast<bool>(out);
-    }
-    out.write(utf8_text.data(), static_cast<std::streamsize>(utf8_text.size()));
+    const std::string b = text::encode(utf8_text, enc);
+    out.write(b.data(), static_cast<std::streamsize>(b.size()));
     return static_cast<bool>(out);
 }
 
@@ -107,7 +79,7 @@ struct State {
     bool first_frame = true;
     std::filesystem::path path;
     std::optional<std::filesystem::path> write_root;
-    Enc enc = Enc::Utf8;
+    omsi::text::Coding enc;
     std::string text;
     bool dirty = false;
     // jump requests (applied inside the text box's callback)
@@ -396,10 +368,10 @@ void draw_map_text_editor() {
     if (ImGui::Button(tr_lit("Ir"))) jump_to(st, line_offset(st.text, (std::max)(1, st.goto_line)), 0);
     {
         // caret line and encoding, right aligned
-        static const char* kEnc[] = {"UTF-8", "UTF-16LE", "ANSI"};
+        static const char* kEnc[] = {"ANSI", "UTF-8", "UTF-8", "UTF-16LE"};
         char info[96];
         std::snprintf(info, sizeof(info), "%s %d  \xC2\xB7  %s", tr_lit("Linea"), line_of(st.text, st.cursor),
-                      kEnc[static_cast<int>(st.enc)]);
+                      kEnc[static_cast<int>(st.enc.kind)]);
         const float w = ImGui::CalcTextSize(info).x;
         ImGui::SameLine((std::max)(ImGui::GetCursorPosX() + 10.f, ImGui::GetWindowContentRegionMax().x - w));
         ImGui::TextDisabled("%s", info);

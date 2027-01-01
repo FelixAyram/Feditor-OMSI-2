@@ -1,3 +1,4 @@
+#include "omsi/game_text.hpp"
 #include "omsi/fs_cow.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/editor_map_workspace.hpp"
@@ -105,7 +106,7 @@ bool robocopy_dir(const std::filesystem::path& src, const std::filesystem::path&
     CloseHandle(pi.hProcess);
     // Robocopy: 0–7 = success with bit flags; >=8 = failure.
     if (code >= 8) {
-        log::warn("robocopy exit=" + std::to_string(code) + " src=" + src.string());
+        log::warn("robocopy exit=" + std::to_string(code) + " src=" + omsi::path_text(src));
         return false;
     }
     log::info("robocopy ok exit=" + std::to_string(code) + " " + std::string(phase));
@@ -300,7 +301,7 @@ void restore_editor_cfg_from_live(const std::filesystem::path& actual_dir,
     std::filesystem::create_directories(actual_dir, ec);
     omsi::fsutil::break_link(dst); // copy-on-write workspace: never write through a link
     std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
-    if (!ec) log::info("editor geo cfg restored into actual from " + src.string());
+    if (!ec) log::info("editor geo cfg restored into actual from " + omsi::path_text(src));
 }
 
 // child relative to root by the text alone when it is plainly inside it (same drive, root's folders first, compared
@@ -327,17 +328,18 @@ std::filesystem::path lexical_rel_under(const std::filesystem::path& child, cons
     return out;
 }
 
+// (path_text: generic_string throws on a letter outside the Windows code page, "linie_zastepcze.sco", and the tile was not saved)
 std::string rel_omsi(const std::filesystem::path& abs, const std::filesystem::path& omsi_root) {
     if (auto lex = lexical_rel_under(abs, omsi_root); !lex.empty()) {
-        auto s = lex.generic_string();
+        auto s = omsi::path_text(lex);
         for (char& c : s)
             if (c == '/') c = '\\';
         return s;
     }
     std::error_code ec;
     auto rel = std::filesystem::relative(abs, omsi_root, ec);
-    if (ec) return abs.generic_string();
-    auto s = rel.generic_string();
+    if (ec) rel = abs;
+    auto s = omsi::path_text(rel);
     for (char& c : s)
         if (c == '/') c = '\\';
     return s;
@@ -367,7 +369,7 @@ bool global_cfg_prefers_utf16(const std::filesystem::path& map_dir) {
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(map_dir, ec)) {
         if (ec || !e.is_regular_file()) continue;
-        const auto fn = e.path().filename().string();
+        const auto fn = omsi::path_text(e.path().filename());
         if (fn.rfind("tile_", 0) != 0) continue;
         if (e.path().extension() != ".map") continue;
         if (map_file_is_utf16_le(e.path())) return true;
@@ -393,9 +395,10 @@ bool write_text_lines_to(const std::filesystem::path& path, const std::vector<st
             f.put('\0');
         }
     } else {
-        // ANSI / UTF-8 body: still CRLF so OMSI AssignFile/ReadLn path matches stock maps.
+        // The Windows code page (without a mark the game takes no other); still CRLF so OMSI AssignFile/ReadLn path matches stock maps.
         for (std::size_t i = 0; i < lines.size(); ++i) {
-            f.write(lines[i].data(), static_cast<std::streamsize>(lines[i].size()));
+            const std::string l = omsi::text::utf8_to_page(lines[i], omsi::text::game_page());
+            f.write(l.data(), static_cast<std::streamsize>(l.size()));
             if (i + 1 < lines.size()) {
                 f.put('\r');
                 f.put('\n');
@@ -544,7 +547,7 @@ bool finalize_new_tile_map_file(const std::filesystem::path& tile_path, const st
     auto lines = ensure_map_file_version_14(normalize_omsi_new_tile_map_lines(cfg::read_cfg_lines(tile_path)));
     if (lines.empty()) return false;
     if (!write_text_lines(tile_path, lines, utf16)) return false;
-    if (utf16) log::info("tile .map UTF-16 LE: " + tile_path.filename().string());
+    if (utf16) log::info("tile .map UTF-16 LE: " + omsi::path_text(tile_path.filename()));
     return true;
 }
 
@@ -556,7 +559,7 @@ bool ensure_global_cfg_utf16_body(const std::filesystem::path& map_dir) {
     auto lines = ensure_map_file_version_14(cfg::read_cfg_lines(global_cfg));
     if (lines.empty()) return false;
     if (!write_text_lines(global_cfg, lines, true)) return false;
-    log::info("global.cfg re-encoded UTF-16 LE: " + global_cfg.string());
+    log::info("global.cfg re-encoded UTF-16 LE: " + omsi::path_text(global_cfg));
     return true;
 }
 
@@ -706,7 +709,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         restore_editor_cfg_from_live(ws.actual_dir, live);
         ws.actual_global_cfg = ws.actual_dir / "global.cfg";
         if (!std::filesystem::exists(ws.actual_global_cfg, lec)) {
-            log::warn("editor workspace missing global.cfg in " + ws.actual_dir.string());
+            log::warn("editor workspace missing global.cfg in " + omsi::path_text(ws.actual_dir));
             return std::nullopt;
         }
         if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
@@ -716,7 +719,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         return ws;
     }
     const auto parent = map_dir.parent_path();
-    const std::string name = map_dir.filename().string();
+    const std::string name = omsi::path_text(map_dir.filename());
 
     if (ends_with_ci(name, "_actual")) {
         ws.actual_dir = map_dir;
@@ -739,7 +742,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         // Stay below 1.0 — caller closes the loading dialog after editor boot.
         if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
         ensure_global_cfg_utf16(ws.actual_dir);
-        log::info("editor workspace actual=" + ws.actual_dir.string());
+        log::info("editor workspace actual=" + omsi::path_text(ws.actual_dir));
         return ws;
     }
     if (ends_with_ci(name, "_original")) {
@@ -754,7 +757,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         ws.actual_global_cfg = ws.actual_dir / "global.cfg";
         if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
         ensure_global_cfg_utf16(ws.actual_dir);
-        log::info("editor workspace from original → actual=" + ws.actual_dir.string());
+        log::info("editor workspace from original → actual=" + omsi::path_text(ws.actual_dir));
         return ws;
     }
 
@@ -776,8 +779,8 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
     }
     if (progress) progress(0.54f, omsi::ui::i18n::tr_lit("Workspace listo"));
     ensure_global_cfg_utf16(ws.actual_dir);
-    log::info("editor workspace original=" + ws.original_dir.string() +
-              " actual=" + ws.actual_dir.string());
+    log::info("editor workspace original=" + omsi::path_text(ws.original_dir) +
+              " actual=" + omsi::path_text(ws.actual_dir));
     return ws;
 }
 
@@ -808,7 +811,7 @@ bool workspace_prepare_global_cfg_for_write(EditorMapWorkspace& ws) {
         return false;
     }
     ensure_global_cfg_utf16(ws.actual_dir);
-    log::info("overlay COW global.cfg → " + ws.actual_global_cfg.string());
+    log::info("overlay COW global.cfg → " + omsi::path_text(ws.actual_global_cfg));
     return true;
 }
 
@@ -845,7 +848,7 @@ std::filesystem::path workspace_overlay_write_path(const EditorMapWorkspace& ws,
 
 std::filesystem::path live_map_dir_from_folder(const std::filesystem::path& map_dir) {
     if (map_dir.empty()) return {};
-    std::string name = map_dir.filename().string();
+    std::string name = omsi::path_text(map_dir.filename());
     if (ends_with_ci(name, "_actual")) name = name.substr(0, name.size() - 7);
     else if (ends_with_ci(name, "_original")) name = name.substr(0, name.size() - 9);
     if (name.empty()) return map_dir;
@@ -895,7 +898,7 @@ bool backup_file_timestamped_bak(const std::filesystem::path& src) {
     omsi::fsutil::break_link(bak); // copy-on-write workspace: never write through a link
     std::filesystem::copy_file(src, bak, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        log::warn("bak copy failed: " + src.string() + " -> " + bak.string() + " " + ec.message());
+        log::warn("bak copy failed: " + omsi::path_text(src) + " -> " + omsi::path_text(bak) + " " + ec.message());
         return false;
     }
     return true;
@@ -928,9 +931,9 @@ std::filesystem::path workspace_ensure_tile_write_path(const EditorMapWorkspace&
             omsi::fsutil::break_link(out); // copy-on-write workspace: never write through a link
             std::filesystem::copy_file(src, out, std::filesystem::copy_options::overwrite_existing, ec);
             if (ec)
-                log::warn("COW tile copy failed: " + src.string() + " -> " + out.string() + " " + ec.message());
+                log::warn("COW tile copy failed: " + omsi::path_text(src) + " -> " + omsi::path_text(out) + " " + ec.message());
             else
-                log::info("COW tile → " + out.string());
+                log::info("COW tile → " + omsi::path_text(out));
         }
     }
     return out;
@@ -1357,12 +1360,12 @@ bool write_tile_map_file(const std::filesystem::path& tile_map_path, const MapTi
         // compact is only applied to non-entity "kept" header sections above.
         out = ensure_map_file_version_14(std::move(out));
         if (!write_text_lines(tile_map_path, out, utf16_le)) {
-            log::warn("write_tile_map_file failed: " + tile_map_path.string());
+            log::warn("write_tile_map_file failed: " + omsi::path_text(tile_map_path));
             return false;
         }
     }
     invalidate_map_tile_cache(tile_map_path);
-    log::info("wrote tile map " + tile_map_path.filename().string() + " objects=" +
+    log::info("wrote tile map " + omsi::path_text(tile_map_path.filename()) + " objects=" +
               std::to_string(tile.objects.size()) + " splines=" + std::to_string(tile.splines.size()));
     return true;
 }
@@ -1446,7 +1449,7 @@ CatalogScanResult scan_catalog_files(const std::filesystem::path& root, const ch
         std::error_code iec;
         if (!it->is_regular_file(iec) || iec) continue;
         const auto p = it->path();
-        if (!ends_with_ci(p.extension().string(), ext)) continue;
+        if (!ends_with_ci(omsi::path_text(p.extension()), ext)) continue;
         result.paths.push_back(p);
         if (max_files > 0 && result.paths.size() >= max_files) {
             result.truncated = true;
@@ -1458,7 +1461,7 @@ CatalogScanResult scan_catalog_files(const std::filesystem::path& root, const ch
     result.walk_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (result.truncated)
-        log::warn("scan_catalog_files capped at " + std::to_string(max_files) + " under " + root.string());
+        log::warn("scan_catalog_files capped at " + std::to_string(max_files) + " under " + omsi::path_text(root));
     return result;
 }
 
@@ -1468,7 +1471,7 @@ bool delete_map_tile(GlobalMap& global, const std::int32_t grid_x, const std::in
     });
     if (it == global.tiles.end()) return false;
     const auto tile_path = it->tile_path;
-    const auto stem = tile_path.filename().string();
+    const auto stem = omsi::path_text(tile_path.filename());
     // Rewrite global.cfg without this [map] block.
     {
         auto lines = cfg::read_cfg_lines(global.global_cfg_path);
@@ -1499,7 +1502,7 @@ bool delete_map_tile(GlobalMap& global, const std::int32_t grid_x, const std::in
     global.tiles.erase(it);
     std::error_code ec;
     std::filesystem::remove(tile_path, ec);
-    std::filesystem::remove(std::filesystem::path(tile_path.string() + ".terrain"), ec);
+    std::filesystem::remove(std::filesystem::path(tile_path).concat(L".terrain"), ec);
     log::info("deleted tile " + stem);
     return true;
 }
@@ -1586,7 +1589,7 @@ bool commit_editor_workspace(EditorMapWorkspace& ws) {
         base = read_cfg_single(og, "[name]");
         if (base.empty()) base = read_cfg_single(og, "[friendlyname]");
     }
-    if (base.empty()) base = ws.actual_dir.filename().string();
+    if (base.empty()) base = omsi::path_text(ws.actual_dir.filename());
     base = strip_edit_suffix(base);
     // Folder Foo_actual → display "Foo"
     if (ends_with_ci(base, "_actual")) base = base.substr(0, base.size() - 7);
@@ -1595,14 +1598,14 @@ bool commit_editor_workspace(EditorMapWorkspace& ws) {
         log::warn("commit_editor_workspace: failed to rewrite names");
         return false;
     }
-    log::info("commit editor workspace kept=" + ws.actual_dir.string() + " name=\"" + edited + "\"");
+    log::info("commit editor workspace kept=" + omsi::path_text(ws.actual_dir) + " name=\"" + edited + "\"");
     return true;
 }
 
 bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     if (ws.actual_dir.empty() || !std::filesystem::exists(ws.actual_dir)) return true;
     // only ever an edit copy (<Name>_actual), never a live map
-    if (!ends_with_ci(ws.actual_dir.filename().string(), "_actual")) {
+    if (!ends_with_ci(omsi::path_text(ws.actual_dir.filename()), "_actual")) {
         log::warn("discard_editor_workspace refused: not an edit copy " + ws_u8(ws.actual_dir));
         return false;
     }
@@ -1628,7 +1631,7 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
         log::warn("discard_editor_workspace failed: " + ec.message());
         return false;
     }
-    log::info("discard editor workspace removed=" + ws.actual_dir.string() + " entries=" +
+    log::info("discard editor workspace removed=" + omsi::path_text(ws.actual_dir) + " entries=" +
               std::to_string(static_cast<std::uint64_t>(n)));
     return true;
 }

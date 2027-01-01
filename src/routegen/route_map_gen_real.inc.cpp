@@ -67,7 +67,7 @@ bool Gen::zebra_on(int ci, int ei) const {
         }
     if (no) return false;
     if (british) return c.signals;
-    return c.signals || known < 4;
+    return c.signals || (known < 4 && e.cls.surf != 3 && e.highway != "service");
 }
 
 namespace {
@@ -124,7 +124,7 @@ void Gen::add_zebras(map::MapTileData& t) {
         if (at < 0 || e.cls.rank >= 3) continue;
         const auto taken = [&](int cl, double from_end) { // (that crossing has painted it at its mouth)
             const auto& q = net.clusters[static_cast<std::size_t>(cl)];
-            return !q.joint && q.edges.size() >= 2 && from_end < 18.5;
+            return !q.joint && q.edges.size() >= 2 && from_end < (q.mid ? 4.0 : 18.5);
         };
         if ((e.a >= 0 && taken(e.a, at)) || (e.b >= 0 && taken(e.b, e.length - at))) continue;
         const Spot s = spot(e, at);
@@ -153,20 +153,20 @@ void Gen::add_zebras(map::MapTileData& t) {
                 }
                 if (even) strokes = k;
             }
-        const std::string stem = (british ? (z.lights ? "senda_gb" : "cebra_gb") + std::to_string(strokes) + (table ? "e" : "") + (e.oneway ? "u_" : left_hand ? "_" : "d_") : std::string(table ? "cebra_e" : "cebra_")) + std::to_string(dm);
+        const std::string stem = (british ? (z.lights ? "senda_" : "cebra_") + std::string(hong_kong ? "hk" : "gb") + std::to_string(strokes) + (table ? "e" : "") + (e.oneway ? "u_" : left_hand ? "_" : "d_") : std::string(table ? "cebra_e" : "cebra_")) + std::to_string(dm);
         {
             std::lock_guard<std::mutex> lk(g_zebra_mu);
             std::error_code ec;
             if (!fs::exists(sco_dir / (stem + ".sco"), ec)) {
                 o3d::WritableMesh m;
                 place_materials(m);
-                const double w = dm * 0.1 - 0.4;
+                const double full = dm * 0.1 - 0.4, w = full - (hong_kong && dm >= 50 ? 2.0 : 0.0); // (LOOK RIGHT, LOOK LEFT at its ends)
                 const int bars = (std::max)(2, static_cast<int>(w));
-                const bool studs = british && z.lights;
+                const bool studs = british && !hong_kong && z.lights;
                 for (const double y : {-1.6, 1.6}) // (at lights: two rows of studs)
                     for (double x = -w / 2; studs && x <= w / 2; x += 0.5) flat_poly(m, {{x - 0.06, y - 0.06}, {x + 0.06, y - 0.06}, {x + 0.06, y + 0.06}, {x - 0.06, y + 0.06}}, 7);
-                for (int i = 0; i < bars && !studs; ++i) flat_strip(m, (i + 0.5) * w / bars - w / 2, 0.25, 1.6, table ? 0.062 : 0.0, 7);
-                if (british) {
+                for (int i = 0; i < bars && !studs; ++i) flat_strip(m, (i + 0.5) * w / bars - w / 2, 0.25, 1.6, table ? 0.062 : 0.0, hong_kong && z.lights ? 5 : 7);
+                if (const double w = full; british) {
                     const auto bar = [&](V2d a, V2d b, double hw) {
                         const V2d u = norm(b - a), o = V2d{-u.y, u.x} * hw;
                         flat_poly(m, {a - o, b - o, b + o, a + o}, 7);
@@ -239,6 +239,13 @@ void Gen::add_zebras(map::MapTileData& t) {
                 t.objects.back().rotation_deg.y = static_cast<float>(-std::atan(rise) * side * -180.0 / kPi);
             }
         }
+        if (hong_kong && dm >= 50) {
+            std::vector<bool> against; // (by lane, from the left)
+            for (const auto& l : lanes_of(e.cls, left_hand))
+                if (l.typ == 0) against.push_back(l.dir == 1);
+            for (const int side : {-1, 1})
+                if (!against.empty()) put_look(t, s.p + right_of(s.d) * (side * (e.cls.road_half() - 0.65)), s.z + (table ? 0.19 : 0.124), heading_of(s.d) - side * 90, side < 0 ? rise : -rise, look_right(side, side < 0 ? against.front() : against.back()));
+        }
         if (british && !z.lights)
             for (const int side : {-1, 1}) beacon(s, side * (e.cls.road_half() + 0.4), e.cls.side_dm() >= 8);
     }
@@ -263,9 +270,53 @@ void Gen::add_zebras(map::MapTileData& t) {
 void Gen::lay_rails() {
     tracks.clear();
     Network n;
-    n.edges = rail_paths(osm, fr, [&](V2d p) { return tile_near(p, nullptr, 200); });
+    find_passages();
+    n.edges = rail_chains();
+    const std::size_t chains = n.edges.size();
+    {
+        double z = 0;
+        std::vector<std::pair<V2d, V2d>> plats; // a terminus is all yard tracks on the map: those by a platform are laid
+        for (const auto& [id, w] : osm.ways) {
+            if ((tag(w.tags, "railway") != "platform" && tag(w.tags, "railway") != "platform_edge") || std::atoi(tag(w.tags, "layer").c_str()) < 0 || tag(w.tags, "tunnel") == "yes") continue;
+            for (std::size_t i = 1; i < w.nodes.size(); ++i)
+                if (const auto a = osm.nodes.find(w.nodes[i - 1]), b = osm.nodes.find(w.nodes[i]); a != osm.nodes.end() && b != osm.nodes.end())
+                    plats.push_back({fr.to_plane(a->second.lat, a->second.lon), fr.to_plane(b->second.lat, b->second.lon)});
+        }
+        const auto by_platform = [&](const OWay& w) {
+            for (std::size_t i = 1; i < w.nodes.size() && !plats.empty(); ++i) {
+                const auto a = osm.nodes.find(w.nodes[i - 1]), b = osm.nodes.find(w.nodes[i]);
+                if (a == osm.nodes.end() || b == osm.nodes.end()) continue;
+                const V2d p = fr.to_plane(a->second.lat, a->second.lon), q = fr.to_plane(b->second.lat, b->second.lon);
+                for (double s = 0; s <= len(q - p); s += 10)
+                    for (const auto& [u, v] : plats)
+                        if (seg_dist(p + norm(q - p) * s, u, v) < 5.0) return true;
+            }
+            return false;
+        };
+        auto rest = rail_paths(osm, fr, [&](V2d p) { return tile_near(p, nullptr, 200); }, high_rails, [&](const OWay& w) { // (the tracks beside a line's own go over its bridges too)
+            if (on_street_bridge(w)) return true;
+            return chains > 0 && std::all_of(w.nodes.begin(), w.nodes.end(), [&](std::int64_t id) {
+                const auto it = osm.nodes.find(id);
+                return it == osm.nodes.end() || rail_height(fr.to_plane(it->second.lat, it->second.lon), 12, z);
+            });
+        }, by_platform);
+        for (auto& e : rest) n.edges.push_back(std::move(e));
+    }
     if (n.edges.empty()) return;
+    std::vector<std::pair<V2d, V2d>> shared; // the tramways that go over by a street's bridge
+    for (const auto& [id, w] : osm.ways)
+        if (!tag(w.tags, "railway").empty() && on_street_bridge(w))
+            for (std::size_t i = 1; i < w.nodes.size(); ++i)
+                if (const auto a = osm.nodes.find(w.nodes[i - 1]), b = osm.nodes.find(w.nodes[i]); a != osm.nodes.end() && b != osm.nodes.end())
+                    shared.push_back({fr.to_plane(a->second.lat, a->second.lon), fr.to_plane(b->second.lat, b->second.lon)});
+    const auto on_shared = [&](V2d p, double& z, double& gap) {
+        for (const auto& [a, b] : shared)
+            if (seg_dist(p, a, b) < 1.5 && deck_along(p, norm(b - a), 6, z, gap)) return true;
+        return false;
+    };
     lay_pieces(n, [&](V2d p) {
+        if (double z = 0, gap = 0; on_shared(p, z, gap)) return z;
+        if (double z = 0; chains > 0 && rail_height(p, 12, z)) return z;
         const Beside by = beside(p);
         return by.side <= 0 ? by.z : natural(p);
     });
@@ -280,8 +331,10 @@ void Gen::lay_rails() {
     };
     double m = 0;
     std::vector<Rs> more;
-    for (auto& e : n.edges) {
+    for (std::size_t ei = 0; ei < n.edges.size(); ++ei) {
+        auto& e = n.edges[ei];
         if (e.pieces.empty()) continue;
+        const bool line = ei < chains; // (of those with heights of their own)
         Rail cur;
         const Edge whole = e;
         const auto flush = [&] {
@@ -289,6 +342,7 @@ void Gen::lay_rails() {
             cur = {};
             cur.e = whole;
             cur.e.pieces.clear();
+            cur.chain = ei < own_chains ? static_cast<int>(ei) : -1;
         };
         flush();
         for (const auto& pc : whole.pieces) {
@@ -308,7 +362,15 @@ void Gen::lay_rails() {
                 // (a tramway of its own beside a street is paved like it, unless the map says it lies in grass or ballast)
                 const std::string &rw = tag(whole.tags, "railway"), &sf = tag(whole.tags, "surface"), &emb = tag(whole.tags, "embedded");
                 const bool paved = rw == "tram" && emb != "no" && (sf.empty() ? emb == "yes" || british || beside(p).gap < 14.0 : sf != "grass" && sf != "ballast" && sf != "gravel" && sf != "ground" && sf != "dirt");
-                how.push_back(!tile_order.count(t) ? -1 : deck ? 2 : sunk < 1 ? -1 : road ? 1 : paved ? 3 : 0);
+                double rz = 0;
+                const RailZ* const own = chains > 0 ? rail_height(p, 12, rz) : nullptr;
+                double dz = 0, dgap = 0;
+                if (on_shared(p, dz, dgap)) { // (its rails in that street's asphalt; beside it, on a deck of its own as high)
+                    how.push_back(!tile_order.count(t) ? -1 : dgap < 0.6 ? 1 : 2);
+                    continue;
+                }
+                const bool high = own && (own->deck || (road && at.z - beside(p).z > 1.2));
+                how.push_back(!tile_order.count(t) ? -1 : deck || high ? 2 : sunk < 1 ? (line ? 2 : -1) : road ? 1 : paved ? 3 : 0);
             }
             for (int i = 0; i < k;) {
                 int j = i + 1;
@@ -361,9 +423,9 @@ std::vector<fs::path> Gen::write_rail_road() const {
     std::vector<fs::path> out;
     if (tracks.empty()) return out;
     std::error_code ec;
-    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec) && fs::exists(lib_dir / "f4_tranvia_losa.sli", ec)) return out;
+    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec) && fs::exists(lib_dir / "f4_tranvia_losa.sli", ec) && fs::exists(lib_dir / "f4_monorriel.sli", ec)) return out;
     (void)write_rails(lib_dir);
-    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli", "f4_tranvia_losa.sli"}) out.push_back(lib_dir / f);
+    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli", "f4_tranvia_losa.sli", "f4_monorriel.sli"}) out.push_back(lib_dir / f);
     for (const char* f : {"f4_via.bmp", "f4_riel.bmp"}) out.push_back(lib_dir / "texture" / f);
     return out;
 }
@@ -375,7 +437,7 @@ void Gen::put_rails(map::MapTileData& t) const {
             fr.tile_of(r.e.pieces[i].p, k.first, k.second);
             if (k != TileKey{t.grid_x, t.grid_y}) continue;
             auto s = inst_in(r.e, i, k);
-            s.sli_path = lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli");
+            s.sli_path = lib_dir / track_file(r, i);
             s.path_rules.clear();
             s.path_rules.push_back({0, false, "speedlimit", static_cast<float>(rail_speed(r, i)), 0});
             t.splines.push_back(std::move(s));
@@ -447,7 +509,7 @@ void Gen::add_arrows(map::MapTileData& t) {
             const double into = (std::min)(arrows::kDownIn, y.length * 0.5);
             const Spot s = spot(y, q.b.fwd ? into : y.length - into);
             const V2d d = q.b.fwd ? s.d : s.d * -1.0;
-            hang(kDown, s.p + right_of(d) * (y.oneway ? 0.0 : (left_hand ? -0.5 : 0.5) * y.cls.road_half()), d, s.z, {to_ansi(text_of(q.says))});
+            hang(kDown, s.p + right_of(d) * (y.oneway ? 0.0 : (left_hand ? -0.5 : 0.5) * y.cls.road_half()), d, s.z, {game_name(text_of(q.says))});
             continue;
         }
         // the street ahead, where there is one
@@ -468,7 +530,7 @@ void Gen::add_arrows(map::MapTileData& t) {
         const bool left = q.ang > 0;
         const int n = hung[{q.a.edge, q.a.fwd, left}]++; // (two streets to the same side: one sign next to the other)
         const V2d p = out.p + q.d0 * (far_ + past) + right_of(q.d0) * ((left ? -1.0 : 1.0) * (arrows::kSide + arrows::kNext * n));
-        hang(left ? kLeft : kRight, p, q.d0, out.z, {to_ansi(text_of(q.says))});
+        hang(left ? kLeft : kRight, p, q.d0, out.z, {game_name(text_of(q.says))});
         if (ahead < 0) continue;
         const auto& e = net.edges[static_cast<std::size_t>(ahead)];
         // (the street ahead: "not this way", when no line goes in there and one could)

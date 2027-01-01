@@ -32,7 +32,7 @@ bool save_case(const fs::path& dir, const CrossCase& c) {
     std::ofstream f(dir / ("c" + std::to_string(c.id) + ".txt"), std::ios::binary);
     f << "n " << c.note << "\n";
     f << "p " << p.corner_radius << " " << p.sidewalks << " " << p.crossings << " " << p.centre_yellow << " " << p.pedestrians << " " << p.refuges << " "
-      << p.turn_islands << " " << p.kind << " " << p.ring_radius << " " << p.ring_width << " " << p.signals.enabled << " " << p.ways_first << "\n";
+      << p.turn_islands << " " << p.kind << " " << p.ring_radius << " " << p.ring_width << " " << p.signals.enabled << " " << p.ways_first << " " << p.drive_side << "\n";
     if (p.kind == 1) f << "q " << p.ring_lanes << " " << p.ring_at << " " << p.ring_x << " " << p.ring_y << " " << p.dome << " " << p.splitters << "\n";
     for (const auto& r : p.lane_rules) {
         f << "r " << r.spline_id << " " << r.moves.size();
@@ -80,7 +80,7 @@ bool load_case(const fs::path& dir, int id, CrossCase& c) {
         if (k == 'n') std::getline(s >> std::ws, c.note);
         if (k == 'p')
             s >> c.p.corner_radius >> c.p.sidewalks >> c.p.crossings >> c.p.centre_yellow >> c.p.pedestrians >> c.p.refuges >> c.p.turn_islands >> c.p.kind >>
-                c.p.ring_radius >> c.p.ring_width >> c.p.signals.enabled >> c.p.ways_first;
+                c.p.ring_radius >> c.p.ring_width >> c.p.signals.enabled >> c.p.ways_first >> c.p.drive_side;
         if (k == 'q') s >> c.p.ring_lanes >> c.p.ring_at >> c.p.ring_x >> c.p.ring_y >> c.p.dome >> c.p.splitters;
         if (k == 'r') {
             editor::JunctionLaneRule r;

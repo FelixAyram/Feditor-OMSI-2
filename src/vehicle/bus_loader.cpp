@@ -61,7 +61,28 @@ void parse_single_line_path(const cfg::CfgDocument& doc, const char* section_key
 
 } // namespace
 
+bool is_train(const std::filesystem::path& path) { return _wcsicmp(path.extension().c_str(), L".zug") == 0; }
+
+std::vector<std::filesystem::path> train_cars(const std::filesystem::path& path) {
+    if (!is_train(path)) return {path};
+    std::vector<std::filesystem::path> v;
+    auto root = path.parent_path(); // (up to the folder "Trains" is in)
+    while (root.has_relative_path() && _wcsicmp(root.filename().c_str(), L"Trains") != 0) root = root.parent_path();
+    root = root.parent_path();
+    for (std::string l : cfg::read_cfg_lines(path)) {
+        l.resize((std::min)(l.size(), l.find('\t')));
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+        if (l.size() < 5) continue; // (0 or 1: turned round)
+        if (const auto e = l.substr(l.size() - 4); _stricmp(e.c_str(), ".bus") == 0 || _stricmp(e.c_str(), ".ovh") == 0) v.push_back(root / l);
+    }
+    return v;
+}
+
 std::optional<BusDocument> load_bus(const std::filesystem::path& path) {
+    if (is_train(path)) {
+        const auto cars = train_cars(path);
+        return cars.empty() ? std::nullopt : load_bus(cars.front());
+    }
     const auto doc = cfg::load_cfg_file(path);
     if (!doc) return std::nullopt;
 

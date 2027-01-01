@@ -1,0 +1,17 @@
+coche_nivel
+coche_puerta_0
+coche_puerta_1
+coche_puerta_2
+coche_puerta_3
+coche_puerta_3_sale
+coche_asiento_0
+coche_asiento_1
+coche_asiento_2
+coche_asiento_3
+coche_ver_0
+coche_ver_1
+coche_ver_2
+coche_ver_3
+coche_guino_L
+coche_guino_R
+coche_giros

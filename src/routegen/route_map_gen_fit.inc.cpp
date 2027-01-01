@@ -123,7 +123,9 @@ bool Gen::photo_crossing(int ci) const {
 // The crossing just made, tried with other kerbs, islands and marks: r and p become the one that is most like the photo.
 // False: it stays as it was.
 bool Gen::fit_photo(int ci, const std::vector<map::SplineInst>& arms, editor::JunctionParams& p, editor::JunctionResult& r, const SeenAt& photo) {
-    if (!r.error.empty() || r.arms.size() < (p.kind == 1 ? 1u : 2u) || !photo_crossing(ci)) return false;
+    // (one street that runs on with other lanes has no corners to read: its kerbs were pushed out over what the photo has
+    // beside it, on both sides, and it looked like a bus bay where there is none)
+    if (!r.error.empty() || r.arms.size() < (p.kind == 1 ? 1u : 3u) || !photo_crossing(ci)) return false;
     const auto& c = net.clusters[static_cast<std::size_t>(ci)];
     double reach = p.kind == 1 ? p.ring_radius + 4.0 : 0.0;
     for (const auto& a : r.arms) reach = (std::max)(reach, std::hypot(a.mouth_x, a.mouth_y) + 0.5 * a.road_width);

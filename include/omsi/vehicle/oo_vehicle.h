@@ -115,16 +115,45 @@ int32_t oo_body_matrix(OoBus* bus, float* out16); /* DirectXMath row-vector matr
 int32_t oo_pose(OoBus* bus, double* out6);        /* x y z heading pitch bank */
 /* puts the bus at x y z / heading, standing (carried like an object in the editor) */
 int32_t oo_teleport(OoBus* bus, double x, double y, double z, double heading_deg);
+/* a train or tram: 0 no, 1 yes, 2 yes and it stands on a track. oo_rail_tracks: the tracks around it in place of those
+ * from before, ids = owner id, path, number of points of each, pts = x y z of every point one after the other */
+int32_t oo_is_rail(OoBus* bus);
+int32_t oo_rail_tracks(OoBus* bus, const int64_t* ids, size_t n, const float* pts);
 int32_t oo_var_slot(OoBus* bus, const char* name);
 float oo_var_at(OoBus* bus, int32_t slot);
 float oo_var(OoBus* bus, const char* name, float fallback);
 int32_t oo_set_var(OoBus* bus, const char* name, float value);
+/* how worn it is: shares of its pull and brakes (1 as new), the gearbox's howl 0..1, dry: nothing left to drive on */
+void oo_set_wear(OoBus* bus, float power, float brakes, float gears, int32_t dry);
 /* repaints: how many, the name of k (k < 0: the one on), put the one named on (-1: none of that name) */
 int32_t oo_paint_count(OoBus* bus);
 size_t oo_paint_name(OoBus* bus, int32_t k, char* buf, size_t cap);
 int32_t oo_set_paint(OoBus* bus, const char* name);
 /* the weather its scripts read: PrecipType 0/1/2, PrecipRate 0..1, StreetCond 0 dry .. 1 wet .. 2 snow */
 int32_t oo_set_weather(OoBus* bus, float precip_type, float precip_rate, float street_cond);
+/* the map's time of day (s since midnight), the Time of its scripts: the clocks on its displays */
+int32_t oo_set_time(OoBus* bus, double seconds);
+/* how deep the water is each of its wheels stands in (m, in the order of oo_wheel_state; count 0: dry): holds that wheel
+   back, takes some of its grip at speed */
+void oo_set_water(OoBus* bus, const float* depth, int32_t count);
+/* The rain's water on the streets (ffi street_water.rs): a square of n x n cells (n a multiple of 16, 64..512) that one
+   thread steps. cx, cy: its south-west corner in cells from the world's origin. */
+typedef struct OoWater OoWater;
+typedef struct OoWaterWheel { /* a wheel's way since the last step (world, m), its half width, lowest point, m/s */
+    float x0, y0, x1, y1, half, bottom, speed;
+} OoWaterWheel;
+OoWater* oo_water_create(int32_t n, float cell);
+void oo_water_destroy(OoWater* w);
+int32_t oo_water_size(OoWater* w);
+void oo_water_place(OoWater* w, int64_t cx, int64_t cy, int32_t flood);
+void oo_water_forget(OoWater* w, float x0, float y0, float x1, float y1); /* the ground there is asked for again */
+size_t oo_water_missing(OoWater* w, int32_t* out, size_t cap); /* the cells whose ground is wanted (y * n + x) */
+/* their heights (NaN: nothing there) and what they are: 1 road, 2 under a roof, 4 marked with puddles */
+void oo_water_ground(OoWater* w, const int32_t* cells, const float* z, const uint8_t* kinds, size_t count);
+void oo_water_wheels(OoWater* w, const OoWaterWheel* wheels, size_t count);
+void oo_water_step(OoWater* w, float dt, float rain); /* rain 0..1 */
+/* n * (n + 1) * 4 floats (HelloO3dRenderer::StreetWaterPicture); returns the blocks with a surface */
+size_t oo_water_picture(OoWater* w, float* texels, size_t floats, uint16_t* blocks, size_t cap, float* deepest, double* volume);
 int32_t oo_status(OoBus* bus, OoStatus* out);
 /* meshes as openOMSI poses them (LOD 0, model.cfg order) */
 int32_t oo_mesh_count(OoBus* bus); /* the front section's meshes, then each coupled section's */
@@ -155,6 +184,7 @@ typedef struct OoLaneDesc {
     float offset;             /* spline lane: lateral offset from the spline's middle (.sli path lateral) */
     int32_t crossing_problem; /* object path [crossingproblem] */
 } OoLaneDesc;
+/* left_hand: 1 forces driving on the left, 0 as the map says (its [LHT], feditor_recorrido.txt) */
 OoTraffic* oo_traffic_create(const char* map_dir, int32_t target, float spawn_radius, int32_t left_hand);
 void oo_traffic_destroy(OoTraffic* t);
 void oo_traffic_set_target(OoTraffic* t, int32_t target, float spawn_radius);
@@ -170,6 +200,34 @@ int32_t oo_traffic_lane_count(OoTraffic* t);
 int32_t oo_traffic_car_count(OoTraffic* t);
 int32_t oo_traffic_car(OoTraffic* t, int32_t i, uint64_t* id, int32_t* mesh_count);
 size_t oo_traffic_car_part_file(OoTraffic* t, int32_t i, int32_t k, char* buf, size_t cap);
+int32_t oo_traffic_car_mesh_part(OoTraffic* t, int32_t i, int32_t k); /* 0 the vehicle in front, 1.. its trailers / coaches, -1 none */
+/* the trailers / coaches of car i, 5 floats each (x, y, z, and the way it points: x, y), `cap` of them at most; how many */
+int32_t oo_traffic_car_tail(OoTraffic* t, int32_t i, float* out, int32_t cap);
+/* car i's body and each of its trailers in the world, 16 floats each, `cap` at most; how many */
+int32_t oo_traffic_car_parts(OoTraffic* t, int32_t i, float* out, int32_t cap);
+/* mesh k of car i in the frame of its part (oo_traffic_car_mesh_part): 0 none, 1 shown, 2 hidden */
+int32_t oo_traffic_car_mesh_local(OoTraffic* t, int32_t i, int32_t k, float* out16);
+/* whether car `id`'s meshes are due in this step, the `turn`th: `away` m off, within near_m always, further off down to
+   every `every`th time, not seen hardly ever (close: a mirror or its shadow may show it) */
+int32_t oo_traffic_meshes_due(OoTraffic* t, uint64_t id, uint32_t turn, float away, float near_m, uint32_t every, int32_t seen, int32_t close);
+/* who drives car `id`, 0..1 each: patience, hurry, kindness, attention, boldness, and how fed up he is; 0: nobody */
+int32_t oo_traffic_car_driver(OoTraffic* t, uint64_t id, float* out6);
+/* how high the picture is (pixels): the two-wheelers' level of detail goes by their size on the screen */
+void oo_traffic_set_screen(OoTraffic* t, float height_px);
+/* The traffic between two of its steps (traffic_smooth.rs): each step's places go in with their moment on the traffic's
+   clock (s), each picture asks for those of a moment a little back that lies between two of them. No traffic is touched:
+   the main thread's own. */
+typedef struct OoSmooth OoSmooth;
+OoSmooth* oo_smooth_create(void);
+void oo_smooth_destroy(OoSmooth* s);
+void oo_smooth_clear(OoSmooth* s);
+void oo_smooth_arrived(OoSmooth* s, double now, double covers); /* a step is there that brings the traffic to `covers` */
+void oo_smooth_push(OoSmooth* s, double t, uint64_t id, const float* parts, int32_t n); /* oo_traffic_car_parts at `t` */
+double oo_smooth_step(OoSmooth* s, double now, double dt); /* the next picture, dt after the last: the moment it shows */
+int32_t oo_smooth_pose(OoSmooth* s, uint64_t id, float* out, int32_t cap); /* its parts then; how many, 0 not known */
+void oo_smooth_forget(OoSmooth* s, uint64_t id);
+/* a wheel or a door k (0..1) of the way from a to b, about the axis it turned about (16 floats each) */
+void oo_smooth_mesh(const float* a, const float* b, float k, float* out);
 size_t oo_traffic_car_mesh_file(OoTraffic* t, int32_t i, int32_t k, char* buf, size_t cap);
 int32_t oo_traffic_car_mesh_world(OoTraffic* t, int32_t i, int32_t k, float* out16); /* 0 none, 1 shown, 2 hidden */
 /* [CTC] paint of mesh k's part of car i: "<default texture, lower case>	<file>
@@ -287,6 +345,33 @@ void oo_traffic_bike_strip(OoTraffic* t, int64_t owner, int32_t path, int32_t re
 int32_t oo_traffic_car_rider(OoTraffic* t, uint64_t id, float* rush);
 /* the editor's own models (UTF-8 folder) into the game's Vehicles/Feditor_DosRuedas: files written, -1 failed */
 int32_t oo_two_wheels_install(const char* from);
+/* The editor's own cars (assets/own_cars, no brands; in the game Vehicles/Feditor_Coches; ffi own_cars.rs) */
+#define OO_OWN_CARS_API 1
+typedef struct OoOwnCar {
+  char file[32]; /* "hatch_a.ovh" */
+  char kind[16]; /* hatch sedan familiar suv pickup furgoneta taxi deportivo clasico */
+  char es[64], en[64]; /* its name (UTF-8) */
+  float size[3]; /* width length height (m) */
+  float mass_kg, power_kw, top_kmh;
+  int32_t price, rent_day;
+  int32_t seats, doors;
+  int32_t tris[4]; /* triangles of each level of detail, all seats taken */
+} OoOwnCar;
+int32_t oo_own_cars_install(const char* from); /* files written, -1 failed */
+int32_t oo_own_cars_count(void);
+int32_t oo_own_cars_info(int32_t i, OoOwnCar* out); /* 1, 0 no such car */
+/* what the traffic's cars are: 0 the map's 1 half of them our own 2 all of them (lorries and buses stay the map's)
+   3 as 2, their files not in the game yet: nobody new on the road until they are */
+void oo_traffic_set_own_cars(OoTraffic* t, int32_t mode);
+/* the open doors, 8 floats each: x y z0 z1, the way along it x y, half length, half width; how many */
+size_t oo_traffic_doors(OoTraffic* t, float* out, size_t cap);
+/* the player's car, when it is one of ours. door 0 front left 1 front right 2 rear left 3 rear right;
+   ask 0 shut 1 ajar 2 open: 1 done, -1 not ours or no such door */
+int32_t oo_own_door(OoBus* bus, int32_t door, int32_t ask);
+float oo_own_door_open(OoBus* bus, int32_t door); /* 0..1, -1 not ours */
+/* seat 0 driver 1 beside 2 rear left 3 rear right: hip x y z in the car's frame, facing and lean (deg); its door, -1 none */
+int32_t oo_own_seat(OoBus* bus, int32_t seat, float* out5);
+void oo_own_sit(OoBus* bus, int32_t seat, int32_t who); /* 0 nobody, 1 or 2 a figure */
 /* why the last timetable bus was not placed ("" when it was) */
 size_t oo_traffic_last_error(OoTraffic* t, char* buf, size_t cap);
 /* The traffic's sounds (ffi traffic_audio.rs), any thread. Every frame: the road (0 dry .. 1 wet .. 2 under snow),
@@ -386,7 +471,21 @@ typedef struct OoPerson {
     float lo[3];     /* what the floats of the place leave out (m) */
     float interior;
     float m[16];     /* DirectXMath row-vector, row-major */
+    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane */
+    int32_t moves;   /* their own skin is not that of the frame before */
 } OoPerson;
+/* what happened to somebody. kind: 1 asks the driver `what` (1 goes to `text`?, 2 may I get off at the front?, 3 ramp in,
+   4 ramp out, 5 which line?, 6 push my wheelchair?), 2 fell (what 1: off the seat), 3 complains, 4 run over (value km/h),
+   5 thanks (what 9: for being let across the street), 6 the question is over, 7 was given a seat, 8 angry, 9 says `what` (1 I am fine
+   again, 2 are you all right?, 3 all right, all right!, 4 good day, 5 help me, 6 was run down by the traffic). The value of 5
+   and 8: how much */
+typedef struct OoFolkEvent {
+    int32_t kind;
+    uint32_t id;
+    int32_t what;
+    float value;
+    char text[96];
+} OoFolkEvent;
 typedef struct OoPeopleView {
     double x, y, z, dx, dy, dz;
     float fov_deg, aspect;
@@ -405,7 +504,8 @@ void oo_people_set_ground(OoPeople* p, OoGroundFn fn, void* user);
 void oo_people_set_map(OoPeople* p, const OoPeopleStop* stops, size_t n_stops, const OoPeopleObject* objects, size_t n_objects);
 void oo_people_before(OoPeople* p, OoBus* bus, const char* trip, int32_t next, int32_t done, float delay_s);
 void oo_people_step(OoPeople* p, OoTraffic* t, float dt, double day_s, const OoPeopleView* view);
-size_t oo_people_picture(OoPeople* p, OoBus* bus, OoPerson* out, size_t cap);
+/* once a frame, dt seconds after the one before (0: paused): between the steps, so that nobody jerks */
+size_t oo_people_picture(OoPeople* p, OoBus* bus, float dt, OoPerson* out, size_t cap);
 /* these return how many there are, and write them when `cap` is enough */
 size_t oo_people_skin(OoPeople* p, int32_t k, float* out, size_t cap);                      /* 6 a vertex */
 size_t oo_people_pose_mesh(OoPeople* p, int32_t look, int32_t pose, float* out, size_t cap); /* 8 a vertex */
@@ -413,6 +513,16 @@ size_t oo_people_look_indices(OoPeople* p, int32_t look, uint32_t* out, size_t c
 int32_t oo_people_look_material(OoPeople* p, int32_t look, int32_t k, uint32_t* first, uint32_t* count, int32_t* alpha, char* file, size_t cap);
 int32_t oo_people_stats(OoPeople* p, OoPeopleStats* out);
 void oo_people_leave_traffic(OoTraffic* t);
+/* the customer of the player's own car. what: 1 stand at x, y, z looking `heading`, 2 get in, 3 get out, 4 come to x, y, z,
+   5 go. _at: 0 nobody, 1 waits, 2 walks, 3 gets in, 4 aboard, 5 gets out, 6 gone, 7 at the point they came to */
+void oo_people_fare(OoPeople* p, int32_t what, double x, double y, double z, double heading);
+int32_t oo_people_fare_at(OoPeople* p);
+void oo_people_set_folk(OoPeople* p, float share, int32_t questions); /* while no step runs */
+/* 1 yes, 2 no, 3 don't know, 4 take another line; ramp: 1 down it goes, 2 there is none, 3 I come to help, 4 the others
+   lift them; 10 take hold of the wheelchair or let go of it */
+void oo_people_answer(OoPeople* p, uint32_t id, int32_t answer);
+void oo_people_me(OoPeople* p, int32_t on, double x, double y, double z, double heading);
+int32_t oo_people_event(OoPeople* p, OoFolkEvent* out);
 
 #ifdef __cplusplus
 }

@@ -131,6 +131,52 @@ std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r) {
     return out;
 }
 
+int open_to_buses(OsmData& d, const Frame& fr, const std::vector<const std::vector<std::pair<double, double>>*>& shapes) {
+    constexpr double kCell = 50;
+    const auto cell = [](double v) { return static_cast<int>(std::floor(v / kCell)); };
+    std::map<std::pair<int, int>, std::vector<std::pair<V2d, V2d>>> drawn; // their stretches
+    for (const auto* s : shapes)
+        for (std::size_t i = 1; s && i < s->size(); ++i) {
+            const V2d a = fr.to_plane((*s)[i - 1].first, (*s)[i - 1].second), b = fr.to_plane((*s)[i].first, (*s)[i].second);
+            for (int x = cell((std::min)(a.x, b.x) - 12); x <= cell((std::max)(a.x, b.x) + 12); ++x)
+                for (int y = cell((std::min)(a.y, b.y) - 12); y <= cell((std::max)(a.y, b.y) + 12); ++y) drawn[{x, y}].push_back({a, b});
+        }
+    const auto along = [&](V2d p, V2d u, double r) { // one of them passes there, the same way or the other
+        const auto c = drawn.find({cell(p.x), cell(p.y)});
+        if (c == drawn.end()) return false;
+        for (const auto& [a, b] : c->second) {
+            const V2d e = b - a;
+            const double n = e.x * e.x + e.y * e.y;
+            if (n < 0.01) continue;
+            const double t = (std::clamp)(((p.x - a.x) * e.x + (p.y - a.y) * e.y) / n, 0.0, 1.0);
+            if (len(p - (a + e * t)) < r && std::fabs(e.x * u.x + e.y * u.y) > 0.9 * std::sqrt(n)) return true;
+        }
+        return false;
+    };
+    int opened = 0;
+    for (auto& [id, w] : d.ways) {
+        if (tag(w.tags, "highway") != "pedestrian" || tag(w.tags, "area") == "yes" || w.nodes.size() < 2) continue;
+        const auto buses = [&](const char* k) { const auto& v = tag(w.tags, k); return v == "yes" || v == "designated" || v == "permissive"; };
+        const double r = buses("bus") || buses("psv") ? 10 : 3; // (the others only where the line is drawn right on them)
+        double on = 0, all = 0;
+        for (std::size_t i = 1; i < w.nodes.size(); ++i) {
+            const auto a = d.nodes.find(w.nodes[i - 1]), b = d.nodes.find(w.nodes[i]);
+            if (a == d.nodes.end() || b == d.nodes.end()) continue;
+            const V2d p = fr.to_plane(a->second.lat, a->second.lon), q = fr.to_plane(b->second.lat, b->second.lon);
+            const double l = len(q - p);
+            all += l;
+            if (l > 0.1 && along((p + q) * 0.5, norm(q - p), r)) on += l;
+        }
+        if (r > 5 && on < 0.5 * all && on < 15) continue; // (drawn right on it, a few metres count: the corner of a square)
+        if (on < 1) continue;
+        for (auto& [k, v] : w.tags)
+            if (k == "highway") v = "living_street";
+        std::erase_if(w.tags, [](const auto& t) { return t.first == "access" || t.first == "motor_vehicle" || t.first == "vehicle"; });
+        ++opened;
+    }
+    return opened;
+}
+
 std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const std::vector<std::pair<double, double>>& shape, const std::string& ref) {
     std::vector<V2d> sp;
     for (const auto& s : shape) {
@@ -178,8 +224,8 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
         const bool own = bus_road(w->tags);
         const auto [fwd, back] = dirs_of(w->tags);
         const std::string &hw = tag(w->tags, "highway"), &ac = tag(w->tags, "access");
-        double dear = hw == "service" ? 3.0 : hw == "living_street" ? 1.0 : 0.0;
-        if ((ac == "no" || ac == "private") && tag(w->tags, "bus").empty() && tag(w->tags, "psv").empty()) dear += 6.0;
+        double dear_way = hw == "service" ? 3.0 : hw == "living_street" ? 1.0 : 0.0;
+        if ((ac == "no" || ac == "private") && tag(w->tags, "bus").empty() && tag(w->tags, "psv").empty()) dear_way += 6.0;
         for (std::size_t i = 0; i + 1 < w->nodes.size(); ++i) {
             const auto a = d.nodes.find(w->nodes[i]), b = d.nodes.find(w->nodes[i + 1]);
             if (a == d.nodes.end() || b == d.nodes.end()) continue;
@@ -189,6 +235,10 @@ std::vector<std::int64_t> match_shape(const OsmData& d, const Frame& fr, const s
             if (l < 1e-6) continue;
             here.insert(w->id);
             if (own) bus_here.insert(w->id);
+            // (where the line begins or ends, a lane of the buses' own is a terminal's bay and no back way: with a service road's
+            // price on it, lines that leave from three of Lucca's rows were all put in the street beside them)
+            const bool bay = own && hw == "service" && (std::min)(seg_dist(sp.front(), pa, pb), seg_dist(sp.back(), pa, pb)) < 120;
+            const double dear = bay ? 0.0 : dear_way;
             if (fwd) out_of[w->nodes[i]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i], w->nodes[i + 1], pa, pb, l, dear, dear * 4, own});
             if (back) out_of[w->nodes[i + 1]].push_back(static_cast<int>(segs.size())), segs.push_back({w->nodes[i + 1], w->nodes[i], pb, pa, l, dear, dear * 4, own});
         }

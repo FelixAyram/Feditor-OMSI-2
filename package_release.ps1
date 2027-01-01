@@ -22,6 +22,9 @@ foreach ($f in "amd_fidelityfx_dx12.dll", "third_party\fsr31\LICENSE.txt", "thir
 if (Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -like "sl.*.dll" -or $_.Name -like "nvngx*" }) { throw "NVIDIA files in the package" }
 # the source tree's assets too (editor sounds, UI fonts): the build only deploys the spline tool icons
 Copy-Item "assets\*" -Destination (Join-Path $stage "assets") -Recurse -Force
+# our own cars are a download of their own (include\omsi\vehicle_pack.hpp), packed at the end
+Copy-Item "assets\own_cars\creditos.txt" -Destination (Join-Path $stage "assets\own_cars_credits.txt")
+if (Test-Path (Join-Path $stage "assets\own_cars")) { Remove-Item (Join-Path $stage "assets\own_cars") -Recurse -Force }
 # Nothing else to install: the Visual C++ runtime next to the exe (app-local, Microsoft's redistributable files) ...
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
@@ -53,6 +56,18 @@ try {
     }
 } finally { $za.Dispose(); $fs.Dispose() }
 Write-Host "Release package: $zip"
+# the vehicle pack: a zip by another name - editors up to 1.47 update from the first .zip of the release
+$pack = Join-Path (Get-Location) "dist\Feditor-vehicles.pack"
+if (Test-Path $pack) { Remove-Item $pack }
+$croot = (Resolve-Path "assets\own_cars").Path.TrimEnd('\') + '\'
+$fs = [System.IO.File]::Open($pack, [System.IO.FileMode]::CreateNew)
+$za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+    Get-ChildItem $croot -Recurse -File | ForEach-Object {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $_.FullName, $_.FullName.Substring($croot.Length).Replace('\', '/'), [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+} finally { $za.Dispose(); $fs.Dispose() }
+Write-Host "Vehicle pack: $pack ($([math]::Round((Get-Item $pack).Length / 1MB, 1)) MB)"
 # no pile of old packages: the staging folder goes, and of dist's zips only the newest two stay (the older ones are
 # on their GitHub releases)
 Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue

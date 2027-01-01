@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -103,8 +104,12 @@ PreviewJob& preview_job();
 // Every street of a tile (without service ways and tunnels).
 [[nodiscard]] std::vector<EditSeg> streets_of_tile(const Preview& p, TileXY t);
 // The ways of a depot chosen by hand (RouteEdits::depot): to where each line begins, by the places drawn for the first of
-// them, and from where each ends. Empty: from there no street leads to them.
-[[nodiscard]] std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot);
+// them, and from where each ends. Empty: from there no street leads to them. of: what of a line is wanted, 1 the way to its start
+// + 2 the way from its end (all of both without it).
+[[nodiscard]] std::vector<EditSeg> depot_ways(const Preview& p, const std::vector<std::int64_t>& depot, const std::function<int(const PreviewLine&)>& of = {});
+// How far it is by the streets from each of these depots to where each line begins: [line of p][depot], metres; 1e18: there is
+// no way (for nearest_depot).
+[[nodiscard]] std::vector<std::vector<double>> depot_metres(const Preview& p, const std::vector<std::vector<std::int64_t>>& depots);
 // All of a kind on the map's tiles: 0 Metrobus roads, 1 motorways with their ramps, 2 bike paths, 3 main avenues.
 [[nodiscard]] std::vector<EditSeg> all_of_kind(const Preview& p, int kind);
 

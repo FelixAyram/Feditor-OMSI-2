@@ -31,6 +31,7 @@ void Gen::write_trains(tt::TimeTableData& d, std::set<std::string>& names, const
     std::stable_sort(by_len.begin(), by_len.end(), [&](std::size_t a, std::size_t b) { return tracks[a].e.length > tracks[b].e.length; });
     using Way = std::vector<std::pair<std::size_t, bool>>; // track, along its line
     std::vector<char> used(tracks.size(), 0);
+    for (std::size_t i = 0; i < tracks.size(); ++i) used[i] = tracks[i].chain >= 0; // (a line's own trains run there)
     std::vector<std::pair<Way, double>> ways;
     for (const std::size_t first : by_len) {
         if (used[first] || !(is_tram(first) ? any_tram : any_train)) continue;

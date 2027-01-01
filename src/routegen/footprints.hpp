@@ -38,6 +38,7 @@ struct Footprint {
     std::uint64_t key = 0;     // a number of its own, the same every time
     std::vector<LatLon> outer; // (its courtyards are left out: a house here is one ring)
     double height = 0;         // m, 0: nobody measured it
+    double guess = 0;          // m, as the world's atlas guesses it from satellite pictures; 0: not known
     int floors = 0;            // 0: nobody counted them
     std::string kind;          // as OpenStreetMap's building=* ("house", "retail"...; "": not known)
     std::string group;         // broader: "residential", "commercial", "industrial"...
@@ -49,6 +50,13 @@ struct Footprint {
 // why); true with an err: some of them. Blocking; stop() is asked often.
 [[nodiscard]] bool load_footprints(const std::vector<Box>& boxes, const std::filesystem::path& cache, const std::function<bool()>& stop,
                                    std::vector<Footprint>& out, std::string& err);
+
+// Every building of the world with a height guessed from satellite pictures (`guess`): the GlobalBuildingAtlas of the
+// Technical University of Munich (world_atlas.inc.cpp). As load_footprints.
+[[nodiscard]] bool load_atlas(const std::vector<Box>& boxes, const std::filesystem::path& cache, const std::function<bool()>& stop,
+                              std::vector<Footprint>& out, std::string& err);
+// Its heights go to the buildings there are, and the ones only it has are added: how many of the first had none, of the second.
+std::pair<int, int> add_atlas(std::vector<Footprint>& prints, std::vector<Footprint>&& atlas);
 
 // How high the buildings are, as guessed from the pictures of a satellite: good to a metre and a half.
 class RoofHeights {

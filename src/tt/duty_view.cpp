@@ -92,6 +92,11 @@ std::string trip_text(const tt::TimeTableData& d, const tt::Trip& trip, double d
 
 } // namespace
 
+bool& story_open() {
+    static bool open = std::getenv("FEDITOR_STORY_PANEL") != nullptr; // (tests)
+    return open;
+}
+
 bool& panel_open() {
     // (FEDITOR_DUTY_PANEL abre la ventana desde el arranque: para la prueba automática)
     static bool open = std::getenv("FEDITOR_DUTY_PANEL") != nullptr;

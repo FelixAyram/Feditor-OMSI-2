@@ -4,6 +4,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/fs_cow.hpp"
+#include "omsi/gen_speed.hpp"
 #include "omsi/http_client.hpp"
 #include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
@@ -13,6 +14,7 @@
 #include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
 #include "omsi/street_tools.hpp"
+#include "omsi/game_text.hpp"
 #include "omsi/tt_hof.hpp"
 #include "omsi/tt_loader.hpp"
 #include "routegen/ai_source.hpp"
@@ -28,8 +30,11 @@
 #include "routegen/place_data.hpp"
 #include "routegen/webp_lossless.hpp"
 #include "routegen/spline_pack.hpp"
+#include "routegen/hong_kong.hpp"
+#include "routegen/stop_bays.hpp"
 #include "routegen/extend.hpp"
 #include "routegen/decor_shapes.hpp"
+#include "routegen/places.hpp"
 #include "routegen/footprints.hpp"
 #include "routegen/fronts.hpp"
 #include "routegen/house_shapes.hpp"
@@ -40,6 +45,7 @@
 #include "routegen/gtfs_times.hpp"
 #include "routegen/route_arrows.hpp"
 #include "routegen/route_edits.hpp"
+#include "routegen/route_map_gen_wires.hpp"
 #include "routegen/smooth.hpp"
 #include "o3d/o3d_loader.hpp"
 #include "ui/i18n.hpp"
@@ -99,6 +105,30 @@ Job::~Job() {
     cancel_ = true;
     if (th_.joinable()) th_.join();
 }
+// Where the downloads are kept: beside OMSI, or in the user's own folder where Windows does not let that one be written to
+// (a folder made by a program that ran as administrator): nothing came of the photos and the heights there.
+static fs::path usable_cache(const fs::path& usual) {
+    const auto writes = [](const fs::path& dir) {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        const fs::path f = dir / "feditor_prueba.tmp";
+        std::ofstream o(f, std::ios::binary | std::ios::trunc);
+        o << 'x';
+        o.close();
+        const bool ok = static_cast<bool>(o);
+        fs::remove(f, ec);
+        return ok;
+    };
+    if (writes(usual) && writes(usual / "dem") && writes(usual / "aerial")) return {};
+    wchar_t home[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", home, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    const fs::path other = fs::path(home) / L"Feditor" / L"osm";
+    if (!writes(other)) return {};
+    log::warn("routegen: the downloads' folder beside OMSI cannot be written to: they are kept in the user's own");
+    return other;
+}
+
 bool Job::start(const Options& opt) {
     if (running_) return false;
     if (th_.joinable()) th_.join();
@@ -115,8 +145,11 @@ bool Job::start(const Options& opt) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         try {
+            if (opt_.cache_dir.empty()) opt_.cache_dir = usable_cache(opt_.omsi_root / ".feditor" / "osm");
             run_generation(opt_, *this);
+            gen_speed::ended(snapshot().done);
         } catch (const std::exception& e) {
+            gen_speed::ended(false);
             edit([&](Snapshot& s) {
                 s.failed = true;
                 s.error = e.what();
@@ -164,27 +197,46 @@ unsigned hash_of(std::int64_t a, std::int64_t b = 0) {
     return static_cast<unsigned>(x ^ (x >> 29));
 }
 
+// for the files written byte by byte: Windows' code page, the one the game reads them in
 std::string to_ansi(const std::string& u8) {
-    const int n = MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), nullptr, 0);
-    std::wstring w(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), w.data(), n);
-    const int m = WideCharToMultiByte(1252, 0, w.data(), n, nullptr, 0, "?", nullptr);
-    std::string o(static_cast<std::size_t>(m), '\0');
-    WideCharToMultiByte(1252, 0, w.data(), n, o.data(), m, "?", nullptr);
+    std::string o = text::utf8_to_page(u8, text::game_page());
     for (char& c : o)
         if (c == '\r' || c == '\n') c = ' ';
     return o;
 }
-// a file name out of any text
+// a name of the map's (stop, line, destination), in UTF-8 with the letters the game can read: the same in every file
+std::string game_name(const std::string& u8) {
+    std::string o = text::game_name(u8);
+    for (char& c : o)
+        if (c == '\r' || c == '\n') c = ' ';
+    return o;
+}
+// a file name out of any text (those of the western alphabet as they always were: the maps already made have them)
 std::string file_stem(const std::string& u8, std::size_t max = 40) {
     std::string o;
-    for (const unsigned char c : to_ansi(u8)) {
+    for (const unsigned char c : text::fits(u8, 1252) ? text::utf8_to_page(u8, 1252) : text::to_latin(u8)) {
         if (std::isalnum(c) && c < 128) o += static_cast<char>(c);
         else if (!o.empty() && o.back() != '_') o += '_';
         if (o.size() >= max) break;
     }
     while (!o.empty() && o.back() == '_') o.pop_back();
     return o.empty() ? "x" : o;
+}
+// the one of a map's folder. A map of another alphabet made before it was read had "x", or what was left: it keeps it
+std::string folder_stem(const std::string& folder, const fs::path& root, std::size_t max = 32) {
+    const std::string now = file_stem(folder, max);
+    if (text::fits(folder, 1252)) return now;
+    std::string was;
+    for (const unsigned char c : folder) {
+        if (c < 128 && std::isalnum(c)) was += static_cast<char>(c);
+        else if (!was.empty() && was.back() != '_') was += '_';
+        if (was.size() >= max) break;
+    }
+    while (!was.empty() && was.back() == '_') was.pop_back();
+    if (was.empty()) was = "x";
+    std::error_code ec;
+    const bool old = fs::exists(root / "maps" / fs::u8path(folder) / "global.cfg", ec) && fs::exists(root / "Splines" / ("feditor_" + was), ec) && !fs::exists(root / "Splines" / ("feditor_" + now), ec);
+    return old ? was : now;
 }
 
 template <class F> void parallel(int n, int threads, const Job& job, F&& f) {
@@ -335,15 +387,24 @@ private:
         return im.w == 256 && im.h == 256 ? im : Image{};
     }
     static Image fetch(int z, int x, int y, const fs::path& f) {
-        const std::string u = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/" + std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".png";
+        const std::string at = "/" + std::to_string(z) + "/" + std::to_string(x) + "/" + std::to_string(y) + ".png";
         std::error_code ec;
         for (int k = 0; k < 4; ++k) {
+            const std::string u = (k % 2 ? "https://elevation-tiles-prod.s3.amazonaws.com/terrarium" : "https://s3.amazonaws.com/elevation-tiles-prod/terrarium") + at;
             if (k) std::this_thread::sleep_for(std::chrono::milliseconds(400 * k));
             const auto r = http::http_get(std::wstring(u.begin(), u.end()));
             if (r.status != 200 || r.body.empty()) continue;
-            std::ofstream(f, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(r.body.data()), static_cast<std::streamsize>(r.body.size()));
-            if (Image im = whole(f); im.ok()) return im;
-            fs::remove(f, ec);
+            // (read from what came, never back from the disk: where the folder could not be written to, not one height was had)
+            Image im = load_image(r.body);
+            if (im.w != 256 || im.h != 256) continue;
+            {
+                std::ofstream o(f, std::ios::binary | std::ios::trunc);
+                o.write(reinterpret_cast<const char*>(r.body.data()), static_cast<std::streamsize>(r.body.size()));
+                o.close();
+                if (o) return im;
+            }
+            fs::remove(f, ec); // (cut short: no disk left)
+            return im;
         }
         return {};
     }
@@ -430,7 +491,9 @@ struct Stop {
     int begins = 0, ends = 0, passes = 0; // how many of the lines begin, end and go on here
     bool depot = false;      // the depot: nobody gets on or off
     bool start_only = false; // not a stop: where a map without a line puts the player's bus
+    bool station = false;    // in a bus station (Gen::find_stations)
     TileKey tile{};
+    double room = 99; // metres free each way along the kerb: the next bay (part_bays)
     int plat = 0, plat_len = 0; // a Metrobus' station: its platform's width (dm) and length (m); 0: no room for one
 };
 
@@ -438,13 +501,21 @@ struct Route {
     LineVariant v;
     std::vector<std::int64_t> nodes;
     std::vector<std::pair<std::string, V2d>> raw_stops;
+    std::vector<std::string> raw_bays; // each one's bay, where the timetable says it (stop_bays.hpp)
+    std::vector<int> stops_raw; // which of raw_stops each of `stops` is; -1 none
     std::vector<int> raw_at; // when it is at each, seconds since the first (the agency's timetable; empty: not known)
     std::vector<Step> steps;
     std::vector<std::pair<int, int>> stops; // (step, index into Gen::stops)
     std::vector<int> stops_at; // as raw_at, of each of `stops`; -1 not known
     double before = 0, whole = 0; // metres of its real way before what the map has of it, and of all of it (0 not known)
     bool nearby = false;
+    bool rail = false;     // it runs on rails (route_map_gen_rail.inc.cpp): no steps, no `stops`, but these
+    std::vector<std::vector<V2d>> raw_plats;           // its platforms
+    std::vector<std::pair<int, bool>> chain;           // the stretches of its track, and whether along each
+    std::vector<std::pair<std::size_t, bool>> rail_way; // the same over Gen::tracks
+    std::vector<int> rail_at;                          // its stations, in Gen::rail_stops
     int depot = 0;         // an empty way: 1 from the depot to where a line begins, 2 from where it ends back to it
+    int yard = 0;          // which depot its buses are of (Gen::add_depot): 0 that of the lines without one of their own
     bool crossing = false; // (a line that only crosses the streets there are)
 };
 
@@ -460,6 +531,7 @@ struct Gen {
     bool left_hand = false;
     bool hong_kong = false;
     bool british = false;    // Britain's marks at the crossings, the zebras and the stops
+    bool hong_kong = false;  // (british too, but for what route_map_gen_hongkong.inc.cpp has of its own)
     bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::vector<Route> routes;
     std::vector<TileKey> tiles; // in the route's order
@@ -670,6 +742,25 @@ struct Gen {
     std::unordered_map<std::int64_t, std::vector<float>> hblocks;
     static std::int64_t hkey(int bx, int by) { return (static_cast<std::int64_t>(bx) << 32) ^ static_cast<std::uint32_t>(by); }
     static int down(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+    // Where no picture came: as the nearest there is in the square (n x n cells from gx, gy on); in one without any, as the
+    // nearest within some 6 km. At 0 it was a table far below or above its neighbours, with cliffs round it.
+    void fill_gaps(std::vector<double>& z, int n, int gx, int gy) const {
+        if (std::none_of(z.begin(), z.end(), [](double v) { return std::isnan(v); })) return;
+        for (const bool rows : {true, false})
+            for (int a = 0; a < n; ++a) {
+                const auto cell_at = [&](int b) -> double& { return z[static_cast<std::size_t>(rows ? a * n + b : b * n + a)]; };
+                for (int b = 1; b < n; ++b)
+                    if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b - 1);
+                for (int b = n - 2; b >= 0; --b)
+                    if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b + 1);
+            }
+        if (!std::isnan(z.front())) return; // (one height anywhere has filled them all)
+        const V2d c{(gx + n * 0.5) * kHs, (gy + n * 0.5) * kHs};
+        double near_ = std::numeric_limits<double>::quiet_NaN();
+        for (double r = 250; r <= 6000 && std::isnan(near_); r += 250)
+            for (int k = 0; k < 16 && std::isnan(near_); ++k) near_ = raw_height({c.x + r * std::cos(k * kPi / 8), c.y + r * std::sin(k * kPi / 8)});
+        std::fill(z.begin(), z.end(), std::isnan(near_) ? 0.0 : near_);
+    }
     void prepare_heights() {
         std::set<std::pair<int, int>> want;
         std::vector<TileKey> all = tiles;
@@ -702,8 +793,9 @@ struct Gen {
                         for (int b = 0; b < S; ++b)
                             for (int a = 0; a < S; ++a)
                                 if (const double z = raw_height({(gx + x + (a - 1) / 3.0) * kHs, (gy + y + (b - 1) / 3.0) * kHs}); !std::isnan(z)) s += z, ++n;
-                        raw[static_cast<std::size_t>(y * W + x)] = n ? s / n : 0;
+                        raw[static_cast<std::size_t>(y * W + x)] = n ? s / n : std::numeric_limits<double>::quiet_NaN();
                     }
+                fill_gaps(raw, W, gx, gy);
                 double g[2 * R + 1], gs = 0;
                 for (int q = -R; q <= R; ++q) g[q + R] = std::exp(-0.35 * q * q), gs += g[q + R];
                 for (int y = 0; y < W; ++y)
@@ -737,17 +829,7 @@ struct Gen {
                 for (int y = from; y < W - from; ++y)
                     for (int x = from; x < W - from; ++x) raw[static_cast<std::size_t>(y * W + x)] = at(mid, y * W + x, W);
             };
-            // (where no picture came: as the nearest there is)
-            for (const int step : {1, N})
-                for (int a = 0; a < N; ++a) {
-                    const auto cell_at = [&](int b) -> double& { return read[static_cast<std::size_t>(step == 1 ? a * N + b : b * N + a)]; };
-                    for (int b = 1; b < N; ++b)
-                        if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b - 1);
-                    for (int b = N - 2; b >= 0; --b)
-                        if (std::isnan(cell_at(b))) cell_at(b) = cell_at(b + 1);
-                }
-            for (auto& z : read)
-                if (std::isnan(z)) z = 0;
+            fill_gaps(read, N, gx, gy);
             // A hole of the measurement: in flat land, more than 10 m below nearly all there is within some 280 m (Liniers
             // has one down to -19 m in a city at 20). It and its slopes are put at the height of the low ground around.
             // Looked at by squares of 4 x 4 that are the same for every block, so that the blocks meet.
@@ -1296,6 +1378,7 @@ struct Gen {
     std::vector<const Hop*> through(int cluster, std::int32_t from, int lane, std::int32_t to, int* to_lane) const;
     void find_country();
     void city_lights(const fs::path& cache);
+    std::vector<std::vector<SignalAxis>> axes; // per crossing: the stages of its lights, where it does not have its own
     void plan_tiles();
     // (route_map_gen_edits.inc.cpp) what was changed in the preview
     struct Under { // a street that is not generated, where an added bridge passes over it
@@ -1318,10 +1401,11 @@ struct Gen {
     }
     struct Depot { // a group of ailists.cfg
         std::string name, bus;
+        int yard = 0; // Route::yard: each depot's buses are a group of their own
     };
     [[nodiscard]] std::string bus_of(const std::string& ref) const;
     [[nodiscard]] std::vector<Depot> depots() const; // the first one: the line's own
-    [[nodiscard]] std::string depot_of(const std::string& ref) const;
+    [[nodiscard]] std::string depot_of(const std::string& ref, int yard = 0) const;
     void write_picture() const; // (route_map_gen_picture.inc.cpp) maps\<map>\picture.jpg
     void draw_picture() const;
     void load_areas();
@@ -1347,11 +1431,31 @@ struct Gen {
     [[nodiscard]] bool zebra_on(int cluster, int edge) const;
     void add_towers(map::MapTileData& t);        // (route_map_gen_sights.inc.cpp)
     void add_illuminations(map::MapTileData& t);
+    // (route_map_gen_places.inc.cpp) stations, and Blackpool's and Asturias' own things
+    struct GreatPlace {
+        std::string stem;
+        V2d p;
+        double z = 0;
+    };
+    std::map<TileKey, std::vector<GreatPlace>> great_places;
+    std::vector<std::vector<V2d>> small_stations; // no house on them
+    std::mutex place_mu;
+    std::set<std::string> place_done;
+    template <class F> fs::path own_place(const std::string& stem, F&& build);
+    [[nodiscard]] places::Site site_of(const std::vector<V2d>& ring, V2d c, double k) const;
+    bool keep_place(const std::string& stem, places::Model&& m, V2d c, const std::vector<V2d>& ring);
+    bool make_place(std::size_t ai, bool open);
+    void make_small_stations();
+    void add_great_places(map::MapTileData& t);
+    bool add_bays(map::MapTileData& t, V2d at_kerb, V2d d, V2d out, double z, double room);
+    std::pair<fs::path, fs::path> red_stops();
+    void add_promenade(map::MapTileData& t);
     void add_zebras(map::MapTileData& t); // the ones between two crossings
     void clip_water();
     void load_coast();
     std::map<TileKey, std::array<double, 4>> water; // by tile: its corners' heights, SW SE NW NE
     void sink_water();
+    bool bend_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
     struct Shore { // a place on the water's edge
         V2d p, in;          // in: towards the water
         float wide = 0;     // how wide the water is there, up to 16 m
@@ -1367,8 +1471,71 @@ struct Gen {
     struct Rail {
         Edge e;
         std::vector<char> in_road; // by piece: 0 on its bed, 1 in a street's asphalt, 2 on a deck over a sunken one
+        int chain = -1;            // a line's own track: which stretch of it
     };
     std::vector<Rail> tracks;
+    // (route_map_gen_rail.inc.cpp) the lines that run on rails
+    struct RailZ { // their tracks, every 5 m: how high, over a bridge or not, how much over the ground
+        V2d p;
+        double z = 0, up = 0;
+        bool deck = false;
+        int next = -1;
+    };
+    std::vector<RailZ> rail_z;
+    std::map<std::pair<int, int>, std::vector<int>> rail_z_at;
+    std::set<EditSeg> own_rails;
+    std::set<EditSeg> high_rails; // those, and the railways that go over a street by a bridge
+    std::size_t own_chains = 0;   // of rail_chains(): how many are a line's own, the first ones
+    struct RailStop {
+        std::string name;
+        Spot at, wait;         // where the train's front halts, facing its way; the middle of its platform
+        double s = 0, in = 0;  // along the line's way, and along its stretch `leg` (Route::rail_way)
+        std::size_t leg = 0;
+        double side = 0;       // where people wait: that far to the right of the track
+        bool plat = false;
+        TileKey tile;
+        std::int32_t id = 0;
+    };
+    std::vector<RailStop> rail_stops;
+    std::vector<Edge> rail_chains();
+    // (route_map_gen_monorail.inc.cpp)
+    std::vector<std::pair<V2d, V2d>> passages; // where one goes through a building
+    void tidy_monorails();
+    void find_passages();
+    [[nodiscard]] bool passage_at(V2d p) const;
+    struct MonoRun {
+        const std::vector<RailZ>* v;
+        std::vector<double>* z;
+        double step;
+    };
+    void monorail_profiles(std::vector<MonoRun>& runs) const;
+    bool add_pierced(o3d::WritableMesh& m, const House& h, V2d c, double z0, double k) const;
+    void add_mono_pillars(map::MapTileData& t);
+    [[nodiscard]] static const char* track_file(const Rail& r, std::size_t i);
+    // The street up on a bridge that runs along d right there, no further than `reach` from its paving: its height, and how
+    // far outside its asphalt p is. A tramway over a bridge of a street's has no other deck than that.
+    bool deck_along(V2d p, V2d d, double reach, double& z, double& gap) const;
+    [[nodiscard]] bool on_street_bridge(const OWay& w) const;
+    const RailZ* rail_height(V2d p, double reach, double& z) const;
+    void place_rail_stops();
+    void add_rail_stops(map::MapTileData& t);
+    void add_tram_stops(map::MapTileData& t);
+    // (route_map_gen_catenary.inc.cpp) switches, wires, signals and crossing signs, by tile
+    struct RailThing {
+        std::string stem;
+        V2d p;
+        double z = 0;
+    };
+    std::map<TileKey, std::vector<RailThing>> rail_things;
+    void plan_rail_things();
+    void add_rail_things(map::MapTileData& t);
+    // (route_map_gen_wires.inc.cpp) the wires of the trams and the trolleybuses, and what they hang from
+    std::once_flag wires_once;
+    std::map<TileKey, std::vector<RailThing>> wire_things;
+    void plan_wires();
+    void add_wires(map::MapTileData& t); // (after add_houses: they are tied to the fronts)
+    void write_rail_lines(tt::TimeTableData& d, std::set<std::string>& names, const std::unordered_map<std::int32_t, int>& first_path);
+    void write_rail_rules() const;
     void lay_rails();
     std::vector<fs::path> write_rail_road() const;
     void put_rails(map::MapTileData& t) const;
@@ -1388,6 +1555,8 @@ struct Gen {
     // (route_map_gen_marks.inc.cpp) what the map or the photo shows painted on the streets
     [[nodiscard]] bool yellow_box(int ci) const;
     void add_marks(map::MapTileData& t);
+    void add_hong_kong(map::MapTileData& t);
+    void put_look(map::MapTileData& t, V2d p, double z, double heading, double slope, bool right);
     struct RoadNote { // a sign or a hump on a street: 0 stop, 1 give way, 2 hump, 3 cushions
         V2d p;
         int what;
@@ -1598,6 +1767,10 @@ struct Gen {
     std::atomic<bool> lamps_told{false};
     void add_parked(map::MapTileData& t);
     void add_pillars(map::MapTileData& t);
+    void add_tunnels(map::MapTileData& t); // (route_map_gen_tunnels.inc.cpp) the hill over them, their mouths
+    std::string hill_texture();
+    std::once_flag hill_once;
+    std::string hill_tex;
     // (route_map_gen_decor.inc.cpp) great bridges, stations, landmarks, and what lies past the map's edge
     struct Far { // what the servers told of it
         OsmData osm;
@@ -1628,6 +1801,8 @@ struct Gen {
     void add_decor(map::MapTileData& t);
     static void clear_far(const fs::path& scos, const std::vector<TileKey>& on);
     void place_stops();
+    [[nodiscard]] std::string line_bay(const Route& r, std::size_t i, bool& own) const;
+    void part_bays();
     // from p to the nearest other street: its asphalt, or its sidewalk where that is one (the strip of a metre at most
     // that an avenue has beside a bus road is the ground its platforms stand on)
     [[nodiscard]] double asphalt_gap(V2d p, int skip) const {
@@ -1691,10 +1866,42 @@ struct Gen {
         log::info(b + (r.mouth > 0 ? r.mouth_of + where(r.mouth_at) : std::string("-")));
     }
     void add_stops(map::MapTileData& t);
+    void find_stations(); // which of the stops are
     void nearby_lines();
+    void mend_ways(Route& r) const; // where a crossing has no way for it: a short way round, by streets that have
     void write_timetable();
     // (route_map_gen_depot.inc.cpp)
-    void add_depot();
+    struct DepotSite { // one of several: the days that begin near it are its own
+        V2d p;
+        std::string name;
+        std::vector<std::int64_t> by_hand;
+        std::set<int> here;   // stops that are the depot itself, as the line's timetable has it
+        std::set<int> starts; // the first stops (Gen::stops) it is the nearest to
+        bool quiet = false;   // none is known there: any quiet street near those
+    };
+    // the streets as a bus drives them: (edge, along or against it) -> the ones it may go on into, the ones it may come from
+    std::vector<std::vector<int>> road_next, road_prev;
+    struct Reach {
+        std::vector<double> d; // metres to the middle of nothing: as far as the end of the state's street
+        std::vector<int> via;
+    };
+    [[nodiscard]] bool road_open(int e, bool fwd) const;
+    void join_roads();
+    [[nodiscard]] Reach road_reach(int from, const std::vector<std::vector<int>>& go, double most) const;
+    void add_depot(); // that of all the lines, and those some have of their own (RouteEdits::line_depot)
+    void add_depot(int yard, const std::set<std::string>& refs, const std::vector<std::int64_t>& by_hand, const DepotSite* site = nullptr);
+    void add_near_depots(int yard, const std::set<std::string>& refs); // RouteEdits::more_depots, near_depots
+    struct YardAt { // a depot that has been made
+        V2d p;
+        std::string name;
+        std::set<std::string> refs; // its lines
+        bool close_by = false;          // it takes the days that begin near it
+        int state = -1;                 // its street, and the way out of it
+        std::set<std::int32_t> here;    // the stops' objects that are the depot itself
+    };
+    std::map<std::pair<std::int32_t, int>, double> yard_way; // (a first stop's object, a depot of several) -> metres by the streets
+    std::map<int, YardAt> yards; // by Route::yard
+    [[nodiscard]] int yard_near(std::int32_t first_stop, const std::function<bool(int)>& may) const; // -1: none
     struct DepotTrips { // of a stop's object: the trip that comes to it from the depot, that goes home from it
         std::map<std::int32_t, int> out, home;
     };
@@ -1740,15 +1947,20 @@ struct Gen {
 #include "routegen/route_map_gen_green.inc.cpp"
 #include "routegen/route_map_gen_real.inc.cpp"
 #include "routegen/route_map_gen_marks.inc.cpp"
+#include "routegen/route_map_gen_hongkong.inc.cpp"
+#include "routegen/route_map_gen_bays.inc.cpp"
 #include "routegen/route_map_gen_sights.inc.cpp"
+#include "routegen/route_map_gen_monorail.inc.cpp"
 #include "routegen/route_map_gen_water.inc.cpp"
 #include "routegen/route_map_gen_outdoors.inc.cpp"
 #include "routegen/route_map_gen_ground.inc.cpp"
+#include "routegen/route_map_gen_tunnels.inc.cpp"
 #include "routegen/route_map_gen_prints.inc.cpp"
 #include "routegen/route_map_gen_houses.inc.cpp"
 #include "routegen/route_map_gen_walls.inc.cpp"
 #include "routegen/route_map_gen_skins.inc.cpp"
 #include "routegen/route_map_gen_decor.inc.cpp"
+#include "routegen/route_map_gen_places.inc.cpp"
 #include "routegen/route_map_gen_edits.inc.cpp"
 #include "routegen/route_map_gen_picture.inc.cpp"
 #include "routegen/route_map_gen_kept.inc.cpp"
@@ -1756,5 +1968,8 @@ struct Gen {
 #include "routegen/route_map_gen_mouths.inc.cpp"
 #include "routegen/route_map_gen_depot.inc.cpp"
 #include "routegen/route_map_gen_trains.inc.cpp"
+#include "routegen/route_map_gen_rail.inc.cpp"
+#include "routegen/route_map_gen_catenary.inc.cpp"
+#include "routegen/route_map_gen_wires.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

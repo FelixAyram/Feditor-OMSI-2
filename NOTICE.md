@@ -41,6 +41,11 @@ The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`a
 and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or
 recording is in them.
 
+The cars of the optional vehicle pack (`assets/own_cars` in the source) are modified versions of models by **Daniel Zhabotinsky**
+(https://sketchfab.com/DanielZhabotinsky), published under the Creative Commons Attribution 4.0 licence
+(https://creativecommons.org/licenses/by/4.0/). Badges and plate letters were removed; doors, people, lights, lighter
+distance versions and paint were added. Each file and its original is listed in `assets/own_cars_credits.txt`.
+
 The map generator's bus corridors (thin platforms beside the bus lanes, no car turning across them, the look of the
 Juan B. Justo stations) follow ideas of **OpenAgus**, a fork of openMapper, licensed under the GNU AGPL-3.0. No code
 of it was copied.
@@ -63,7 +68,9 @@ Where the generated houses stand and how high they are (`src/routegen/footprints
 `src/routegen/route_map_gen_prints.inc.cpp`) is ported from the same project (`src/zone/overture.rs`, `pmtiles.rs`,
 `mvt.rs`, `heights.rs`, `plan.rs`, `site.rs`, `align.rs`), GNU AGPL-3.0. The data is downloaded while a map is made:
 building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, Microsoft, Google Open Buildings and Esri
-(ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
+(ODbL), and building heights from Google's **Open Buildings 2.5D Temporal** data set (CC BY 4.0 / ODbL). Heights still missing, and buildings nobody else has, come from the
+**GlobalBuildingAtlas** (Zhu et al., Technical University of Munich, https://doi.org/10.14459/2025mp1782307; CC BY-NC 4.0: not for
+commercial use), read from its public copy at Source Cooperative with the zstd decoder in `third_party/zstd` (Meta, BSD licence). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
 
 Where a country or a city publishes better measurements, a new map uses them (`src/routegen/city_models.*`,
 `src/routegen/place_data.*`; nothing of it is bundled, each piece is downloaded while the map is made):

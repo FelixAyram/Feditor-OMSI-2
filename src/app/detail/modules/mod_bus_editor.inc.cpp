@@ -664,7 +664,7 @@
 
     auto bus_ed_set_active = [&](bool on) {
         if (on) {
-            if (omsi_bus) bus_ed_enter();
+            if (omsi_bus && !omsi::bus::is_train(bus_ed_path(omsi_bus->bus_file))) bus_ed_enter();
             return;
         }
         if (!bus_ed.active) return;
@@ -689,6 +689,11 @@
     auto bus_ed_draw_tab = [&]() {
         if (!omsi_bus) {
             ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("No hay bus."));
+            return;
+        }
+        if (omsi::bus::is_train(bus_ed_path(omsi_bus->bus_file))) { // (its cars are files other trains use as well)
+            bus_ed.active = false;
+            ImGui::TextWrapped("%s", omsi::ui::i18n::tr_lit("Un tren no se edita acá: se arma con varios vagones."));
             return;
         }
         if (omsi_bus->bus_file != bus_ed.bus_file) bus_ed_enter(); // (another bus came)

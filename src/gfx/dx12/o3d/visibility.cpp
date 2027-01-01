@@ -47,7 +47,8 @@ void HelloO3dRenderer::apply_mesh_visibility(
         entry.visible_var = chunk.meta.visible_var;
         entry.visible_default = chunk.meta.visible_required;
         entry.mouseevent_var = chunk.meta.mouseevent_var;
-        chunk.meta.visible = is_visible(entry);
+        chunk.want_visible = is_visible(entry); // (the helper switch masks it, as set_chunk_visible)
+        chunk.meta.visible = chunk.want_visible && !(chunk.editor_helper & ~impl_->editor_helper_mask);
     }
 }
 
@@ -64,8 +65,9 @@ void HelloO3dRenderer::apply_visible_runtime(const omsi::model_cfg::ModelCfgDocu
     for (auto& chunk : impl_->mesh_chunks) {
         const auto it = by_file.find(chunk.meta.mesh_file);
         const bool vis = (it != by_file.end()) ? rt.mesh_visible(*it->second) : true;
-        chunk.meta.visible = vis;
-        if (vis) ++shown;
+        chunk.want_visible = vis;
+        chunk.meta.visible = vis && !(chunk.editor_helper & ~impl_->editor_helper_mask);
+        if (chunk.meta.visible) ++shown;
     }
     omsi::log::info("visible runtime: showing " + std::to_string(shown) + "/" +
                     std::to_string(impl_->mesh_chunks.size()) + " mesh chunks");

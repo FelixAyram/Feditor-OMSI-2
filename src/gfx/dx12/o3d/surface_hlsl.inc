@@ -28,6 +28,7 @@ void UvFrame(float3 N, float3 dp1, float3 dp2, float2 dx, float2 dy, out float3 
     T = (r1 * dx.x + r2 * dy.x) * k;
     B = (r1 * dx.y + r2 * dy.y) * k;
 }
+//@windows
 // Parallax occlusion over the height map: the sight line goes down through the relief until it meets it. Near only.
 float2 MapParallax(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T, float3 B, float3 rel, float viewZ) {
     const float lv = (float)((bits >> 11) & 7);
@@ -64,6 +65,29 @@ float2 MapParallax(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T
         }
     }
     return outUv;
+}
+// The relief's own shadow: from the point seen towards the sun, up through the height map. 1 = the sun reaches it.
+float MapShadow(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T, float3 B, float3 L, float viewZ) {
+    const float lv = (float)((bits >> 11) & 7), fade = saturate((20.0 - viewZ) / 9.0);
+    const float nl = dot(N, L);
+    float open_ = 1.0;
+    [branch] if (fade > 0.0 && lv > 0.5 && nl > 0.02) {
+        const float rep = sqrt(max(max(dot(T, T), dot(B, B)), 1e-8));
+        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), 0.003 * lv);
+        const float2 total = float2(dot(L, T), dot(L, B)) * (deep / max(nl, 0.18)); // from the bottom to the top
+        float tw, th, tl;
+        gDetailNormal.GetDimensions(0, tw, th, tl);
+        const float2 a = dx * float2(tw, th), b = dy * float2(tw, th);
+        const float lod = max(0.0, 0.25 * log2(max(dot(a, a) * dot(b, b), 1e-12)));
+        const float h0 = gDetailNormal.SampleLevel(gSampler, uv, lod).z;
+        [unroll] for (int i = 1; i <= 8; ++i) {
+            const float t = (float)i / 8.0;
+            const float over = gDetailNormal.SampleLevel(gSampler, uv + total * ((1.0 - h0) * t), lod).z - lerp(h0, 1.0, t);
+            open_ = min(open_, 1.0 - saturate((over - 0.02) * 7.0) * (1.0 - 0.6 * t)); // (softer the farther off it is)
+        }
+        open_ = lerp(1.0, open_, fade * 0.85);
+    }
+    return open_;
 }
 MapSurf MapRead(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T, float3 B, float3 rel) {
     MapSurf s = MapNone(N);

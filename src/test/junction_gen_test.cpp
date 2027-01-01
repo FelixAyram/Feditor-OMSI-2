@@ -23,6 +23,7 @@
 #include <tuple>
 #include <optional>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -2429,6 +2430,102 @@ int real_case(const std::filesystem::path& root) {
     return bad;
 }
 
+// A light in the middle of a block: two roads that go on into each other, one zebra between them, the cars' time and the walkers'.
+int midblock_case(const std::filesystem::path& root) {
+    const auto sli = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    int bad = 0;
+    for (const bool zebra : {true, false}) {
+        std::vector<map::SplineInst> s{road(sli, 3.6f, 0.f, 90.f, 40.f, false, 831), road(sli, -3.6f, 0.f, 270.f, 40.f, false, 832)};
+        editor::JunctionParams p{};
+        p.quiet = true;
+        p.crossings = zebra;
+        p.signals.enabled = p.signals.by_axis = p.signals.clear_poles = true;
+        p.signals.min_green = 15.f;
+        p.signals.axes = {{1.f, 0.f, 1.f, 15.f}, {0.f, 1.f, 0.3f, 15.f}};
+        editor::JunctionArmOpt a{}, b{};
+        a.spline_id = 831, a.zebra_dep = 3.6f, b.spline_id = 832, b.zebra_dep = -1.f;
+        p.arm_opts = {a, b};
+        const auto r = editor::build_junction(s, root, p);
+        int cars = 0, walkers = 0, poles[3] = {};
+        float both = 0.f, walk = 0.f;
+        for (const auto& l : r.signals.lights) {
+            (l.kind == 2 ? walkers : cars) += 1;
+            if (l.kind != 2) continue;
+            walk = l.green;
+            for (const auto& c : r.signals.lights)
+                if (c.kind == 0)
+                    for (const auto& [s0, l0] : editor::junction_greens(l, r.signals.cycle))
+                        for (const auto& [s1, l1] : editor::junction_greens(c, r.signals.cycle)) both += (std::max)(0.f, (std::min)(s0 + l0, s1 + l1) - (std::max)(s0, s1));
+        }
+        for (const auto& q : r.signals.poles)
+            if (q.kind < 3) ++poles[q.kind];
+        const bool ok = r.error.empty() && r.off_road_paths == 0 && r.stop_lines == 2 && cars == 2 && walkers == (zebra ? 1 : 0) && poles[0] >= 2 && poles[2] == (zebra ? 2 : 0) &&
+                        both < 0.01f && (!zebra || walk >= 4.f) && std::fabs(r.signals.cycle - 90.f) < 0.6f;
+        std::printf("light in a block (%s): %s lights %d cars %d walkers, poles %d %d, stop lines %d, walkers' green %.1f s (with the cars' %.1f), cycle %.1f, off %d  %s\n", zebra ? "zebra" : "tramway", r.error.c_str(), cars,
+                    walkers, poles[0], poles[2], r.stop_lines, walk, both, r.signals.cycle, r.off_road_paths, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    { // on a bend: the kerbs go on as the street does, no wider than it anywhere
+        const float d = 14.f * 3.14159265f / 180.f, R = 3.6f / std::tan(d * 0.5f);
+        std::vector<map::SplineInst> s{road(sli, 3.6f * std::cos(d), -3.6f * std::sin(d), 104.f, 40.f, false, 833), road(sli, -3.6f, 0.f, 270.f, 40.f, false, 834)};
+        editor::JunctionParams p{};
+        p.quiet = true;
+        p.signals.enabled = p.signals.by_axis = true;
+        p.signals.axes = {{1.f, 0.f, 1.f, 15.f}, {0.f, 1.f, 0.3f, 15.f}};
+        const auto r = editor::build_junction(s, root, p);
+        float out = 0.f; // (how far from the bend's middle line any asphalt or sidewalk lies)
+        for (const auto& v : r.mesh.vertices) out = (std::max)(out, std::fabs(std::hypot(v.position[0] + r.cx + 3.6f, v.position[1] + r.cy + R) - R));
+        float street = 0.f;
+        for (const auto& a : r.arms) street = (std::max)({street, std::fabs(a.side_l), std::fabs(a.side_r), std::fabs(a.u_l), std::fabs(a.u_r)});
+        const bool ok = r.error.empty() && r.off_road_paths == 0 && out < street + 0.35f;
+        std::printf("light in a block, on a bend: %.2f m wide each way, the street %.2f, off %d %s  %s\n", out, street, r.off_road_paths, r.error.c_str(), ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    { // streets with a kerb of 0.3 m and no sidewalk: it goes on through the piece, but not across a street that runs beside it
+        const auto bare = std::filesystem::temp_directory_path() / "f4_bare_kerb.sli";
+        {
+            std::ofstream f(bare, std::ios::binary | std::ios::trunc);
+            f << "[heightprofile]\r\n-3.8\r\n-3.5\r\n0.25\r\n0.25\r\n\r\n[heightprofile]\r\n-3.5\r\n3.5\r\n0.1\r\n0.1\r\n\r\n[heightprofile]\r\n3.5\r\n3.8\r\n0.25\r\n0.25\r\n\r\n"
+                 "[texture]\r\nroad.bmp\r\n\r\n[texture]\r\nkerb.bmp\r\n\r\n";
+            const auto strip = [&](int tex, double u0, double z0, double u1, double z1) {
+                f << "[profile]\r\n" << tex << "\r\n\r\n[profilepnt]\r\n" << u0 << "\r\n" << z0 << "\r\n0\r\n0.3\r\n\r\n[profilepnt]\r\n" << u1 << "\r\n" << z1 << "\r\n1\r\n0.3\r\n\r\n";
+            };
+            strip(1, -3.8, 0.25, -3.5, 0.25), strip(1, -3.5, 0.25, -3.5, 0.1), strip(0, -3.5, 0.1, 3.5, 0.1), strip(1, 3.5, 0.1, 3.5, 0.25), strip(1, 3.5, 0.25, 3.8, 0.25);
+            f << "[path]\r\n0\r\n1.75\r\n0.1\r\n3.5\r\n0\r\n\r\n[path]\r\n0\r\n-1.75\r\n0.1\r\n3.5\r\n1\r\n\r\n";
+        }
+        int kerbs[2] = {}, across = 0;
+        for (const bool street : {false, true}) {
+            std::vector<map::SplineInst> s{road(bare, 6.f, 0.f, 90.f, 40.f, false, 835), road(bare, -6.f, 0.f, 270.f, 40.f, false, 836)};
+            editor::JunctionParams p{};
+            p.quiet = true;
+            if (street) p.beside.push_back({{0.f, 0.f}, {0.f, 40.f}, 3.f}); // (over the kerb on that side, in the middle)
+            const auto r = editor::build_junction(s, root, p);
+            float high = -9.f, low = 9.f;
+            for (const auto& v : r.mesh.vertices) high = (std::max)(high, v.position[2]);
+            for (const auto& t : r.mesh.triangles)
+                if (t.material == 0)
+                    for (const auto k : {t.i0, t.i1, t.i2}) low = (std::min)(low, r.mesh.vertices[k].position[2]);
+            for (const auto& t : r.mesh.triangles) {
+                float top = -9.f, x = 0.f, y = 0.f;
+                for (const auto k : {t.i0, t.i1, t.i2}) {
+                    const auto& q = r.mesh.vertices[k].position;
+                    top = (std::max)(top, q[2]), x += (q[0] + r.cx) / 3.f, y += (q[1] + r.cy) / 3.f;
+                }
+                if (high - low < 0.1f || top < high - 0.02f) continue;
+                ++kerbs[street];
+                if (street && y > 2.f && std::fabs(x) < 2.5f) ++across;
+            }
+            if (!r.error.empty()) ++bad, std::printf("bare kerb: %s\n", r.error.c_str());
+        }
+        std::error_code ec;
+        std::filesystem::remove(bare, ec);
+        const bool ok = kerbs[0] > 0 && kerbs[1] > 0 && kerbs[1] < kerbs[0] && across == 0;
+        std::printf("bare kerb: %d triangles through the piece, %d with a street beside it, %d across that  %s\n", kerbs[0], kerbs[1], across, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    return bad;
+}
+
 // A metrobus down the middle of an avenue, its lanes a road of their own beside the avenue's: a light of its own, and
 // the cars that turn over it never green with it.
 int metrobus_case(const std::filesystem::path& root) {
@@ -2673,6 +2770,85 @@ int loose_lanes_case(const std::filesystem::path& root, const std::filesystem::p
             p.link_picks.push_back(std::move(k));
         }
     return bad + check(three ? "tee_loose3" : "tee_loose2", s, root, p, out);
+}
+
+// Two roads side by side on one side of a crossing (a terminal's loop): none leads into the other by itself, one does where
+// it is asked for.
+int turn_back_case(const std::filesystem::path& root) {
+    std::printf("== turn_back\n");
+    const auto sli = root / "Splines" / "ADDON_SimpleStreets" / "RQ_20_4_spur_15m_Sidewalk.sli";
+    if (!std::filesystem::exists(sli)) return 0;
+    std::vector<map::SplineInst> s;
+    s.push_back(road(sli, 24.f, -12.f, 90.f, 60.f, false, 921));
+    s.push_back(road(sli, 24.f, 12.f, 90.f, 60.f, false, 922));
+    s.push_back(road(sli, -24.f, 0.f, 270.f, 60.f, false, 923));
+    editor::JunctionParams p;
+    const auto r = editor::build_junction(s, root, p);
+    if (!r.error.empty()) return std::printf("  ERROR %s\n", r.error.c_str()), 1;
+    const editor::JunctionArmInfo *a = nullptr, *b = nullptr;
+    for (const auto& q : r.arms) {
+        if (q.spline_id == 921) a = &q;
+        if (q.spline_id == 922) b = &q;
+    }
+    if (!a || !b || a->in_sli.empty() || b->out_sli.empty()) return std::printf("  roads not found  BAD\n"), 1;
+    const auto ways = [](const editor::JunctionResult& q) {
+        return std::count_if(q.paths.begin(), q.paths.end(), [](const auto& w) { return w.first && w.typ == 0 && w.from_spline == 921 && w.to_spline == 922; });
+    };
+    p.link_picks.push_back({921, a->in_sli.back(), 922, {b->out_sli.back()}});
+    const auto r2 = editor::build_junction(s, root, p);
+    const auto by_itself = ways(r), asked = ways(r2);
+    const bool ok = r2.error.empty() && by_itself == 0 && asked == 1;
+    std::printf("  by itself %d, asked for %d  %s\n", static_cast<int>(by_itself), static_cast<int>(asked), ok ? "OK" : "BAD");
+    return ok ? 0 : 1;
+}
+
+// Four one-way streets: none tells where they drive. The lights stand on the side drive_side says, the drivers' own kerb.
+int one_way_lights_case(const std::filesystem::path& root) {
+    std::printf("== one_way_lights\n");
+    const auto from = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    if (!std::filesystem::exists(from)) return 0;
+    const auto dir = std::filesystem::temp_directory_path() / "f4_one_way";
+    std::filesystem::create_directories(dir);
+    // the same street with all its lanes one way (0 along it, 1 against)
+    const auto one_way = [&](int way) {
+        const auto to = dir / ("way" + std::to_string(way) + ".sli");
+        std::ifstream f(from, std::ios::binary);
+        std::ofstream g(to, std::ios::binary | std::ios::trunc);
+        std::string l;
+        bool car = false;
+        for (int at = 99; std::getline(f, l); ++at) { // [path]: kind, across, height, width, way
+            while (!l.empty() && l.back() == '\r') l.pop_back();
+            if (l == "[path]") at = 0;
+            if (at == 1) car = l == "0";
+            g << (at == 5 && car ? std::to_string(way) : l) << "\r\n";
+        }
+        return to;
+    };
+    const auto out = one_way(0), in = one_way(1);
+    std::vector<map::SplineInst> s;
+    s.push_back(road(in, -18.f, 0.f, 270.f, 40.f, false, 931));
+    s.push_back(road(out, 18.f, 0.f, 90.f, 40.f, false, 932));
+    s.push_back(road(in, 0.f, -18.f, 180.f, 40.f, false, 933));
+    s.push_back(road(out, 0.f, 18.f, 0.f, 40.f, false, 934));
+    int bad = 0;
+    for (const int side : {0, 1, 2}) {
+        editor::JunctionParams p{};
+        p.quiet = true;
+        p.drive_side = side;
+        p.signals.enabled = p.signals.poles = p.signals.by_axis = true;
+        const auto r = editor::build_junction(s, root, p);
+        int lights = 0, wrong = 0;
+        for (const auto& q : r.signals.poles) {
+            if (q.kind != 0 || q.arm < 0) continue;
+            const auto& a = r.arms[static_cast<std::size_t>(q.arm)];
+            const float u = (q.x - a.mouth_x) * a.dir_y - (q.y - a.mouth_y) * a.dir_x; // + the left of who comes in
+            ++lights, wrong += (u > 0.f) != (side == 1);
+        }
+        const bool ok = r.error.empty() && lights == 2 && wrong == 0 && r.right_hand == (side != 1);
+        std::printf("  side %d: %d lights, %d on the wrong side  %s\n", side, lights, wrong, ok ? "OK" : "BAD");
+        bad += !ok;
+    }
+    return bad;
 }
 
 int main(int argc, char** argv) {
@@ -3119,9 +3295,12 @@ int main(int argc, char** argv) {
     fails += steep_cases(root, out);
     fails += lane_spline_cases(root, out);
     fails += loose_lanes_case(root, out);
+    fails += turn_back_case(root);
+    fails += one_way_lights_case(root);
     fails += ground_case(root);
     fails += real_case(root);
     fails += metrobus_case(root);
+    fails += midblock_case(root);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

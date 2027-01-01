@@ -137,6 +137,26 @@ std::vector<std::uint8_t> turn_lanes(const Edge& e, bool against, bool left_hand
         a = i + 1;
         if (c == '|') v.push_back(cur), cur = 0;
     }
+    // Budapest: "through|right|", the last one a bike lane that "lanes" does not count. Without it the arrows of all of them
+    // were given up, and from any lane the cars turned anywhere.
+    if (static_cast<int>(v.size()) > n) {
+        const char* way = against ? ":backward" : ":forward";
+        const auto list = [&](const char* key) {
+            const std::string* q = &tag(e.tags, (std::string(key) + way).c_str());
+            if (q->empty() && !against && e.oneway) q = &tag(e.tags, key);
+            std::vector<std::string> out;
+            for (std::size_t i = 0, from = 0; !q->empty() && i <= q->size(); ++i)
+                if (i == q->size() || (*q)[i] == '|') out.push_back(q->substr(from, i - from)), from = i + 1;
+            out.resize(v.size() == out.size() ? out.size() : 0);
+            return out;
+        };
+        const auto bikes = list("bicycle:lanes"), buses = list("psv:lanes");
+        for (std::size_t i = v.size(); i-- > 0 && static_cast<int>(v.size()) > n;) {
+            const bool kerb = left_hand ? i == 0 : i + 1 == v.size();
+            const bool bike = bikes.empty() ? kerb && v[i] == 0 : bikes[i] == "designated" && (buses.empty() || buses[i] != "designated");
+            if (bike) v.erase(v.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
     if (static_cast<int>(v.size()) != n) return {}; // (the tags speak of other lanes than the street got)
     if (!left_hand) std::reverse(v.begin(), v.end()); // (written from the left; here the kerb's lane first)
     return v;

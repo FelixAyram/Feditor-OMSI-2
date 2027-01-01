@@ -62,6 +62,7 @@ struct View {
 
 // Ventana «Elegir línea…» (la abre el menú Buses, o sola al empezar a manejar en un mapa con horarios).
 bool& panel_open();
+bool& story_open(); // the window "Historia" (mod_story)
 
 // Lista de lo que el mapa trae (líneas, recorridos y viajes). Vacía si el mapa no tiene TTData.
 std::vector<Choice> choices();

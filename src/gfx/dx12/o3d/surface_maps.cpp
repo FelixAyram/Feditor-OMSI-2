@@ -9,6 +9,8 @@
 #include "gfx/dx12/o3d/internal.hpp"
 #include "gfx/dx12/o3d/surface_maps.hpp"
 #include "gfx/dx12/texture/internal.hpp"
+#include "gfx/relief_finder.hpp"
+#include "gfx/window_finder.hpp"
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
@@ -41,6 +43,7 @@ using MapFiles = HelloO3dRenderer::MaterialMapFiles;
 // the generator's normals: slope = height difference to the next texel x relief level x this (pbr_maps.cpp)
 constexpr float kSlopePerLevel = 1.15f;
 constexpr float kSobel = 0.25f / 255.f; // its Sobel weights, on bytes
+constexpr std::uint64_t kShapeBytes = 256ull << 20; // video memory for the shapes read out of the pictures
 constexpr int kWaitingMaps = 6; // unpacked maps that may wait for the renderer (it takes one a frame)
 
 std::wstring lower_w(std::wstring s) {
@@ -249,11 +252,16 @@ struct MapJobs {
         MapFiles files; // given (not saved yet); none: looked for beside the texture and in the folders
         std::vector<fs::path> folders;
         std::uint32_t cap = 2048;
+        bool night = false; // texture is a night one: its windows are wanted
+        fs::path day;       // the wall it belongs to
+        bool shape = false; // the shape of `day` is wanted (texture: its night one, or empty)
     };
     struct Result {
         std::wstring key;
         std::uint32_t req = 0;
         std::optional<Packed> maps;
+        bool night = false, shape = false;
+        std::optional<texture_detail::RgbaMipChain> windows; // or the shape
     };
     std::mutex mu;
     std::deque<Job> todo;
@@ -266,7 +274,7 @@ struct MapJobs {
     [[nodiscard]] int waiting() const { // (with mu held)
         int n = 0;
         for (const auto& r : done)
-            if (r.maps) ++n;
+            if (r.maps || r.windows) ++n;
         return n;
     }
 
@@ -340,6 +348,64 @@ void map_worker(const std::shared_ptr<MapJobs>& sh) {
         MapJobs::Result r;
         r.key = j.key;
         r.req = j.req;
+        r.night = j.night;
+        r.shape = j.shape;
+        if (j.shape) {
+            try {
+                const auto good = [](const std::optional<CpuRgbaImage>& i) {
+                    return i && i->width > 0 && i->rgba.size() >= static_cast<std::size_t>(i->width) * i->height * 4u;
+                };
+                const auto day = load_image_cpu_rgba(j.day);
+                const auto night = j.texture.empty() ? std::optional<CpuRgbaImage>{} : load_image_cpu_rgba(j.texture);
+                if (good(day)) {
+                    const int w = static_cast<int>(day->width), h = static_cast<int>(day->height);
+                    const bool dark = good(night);
+                    const int nw = dark ? static_cast<int>(night->width) : 0, nh = dark ? static_cast<int>(night->height) : 0;
+                    std::vector<omsi::gfx::WindowRect> win;
+                    if (dark) win = omsi::gfx::find_windows(night->rgba.data(), nw, nh, day->rgba.data(), w, h);
+                    const auto m = omsi::gfx::find_relief(day->rgba.data(), w, h, dark ? night->rgba.data() : nullptr, nw, nh, win);
+                    if (m.width > 0) {
+                        std::uint32_t levels = 1;
+                        while (((std::max)(m.width, m.height) >> levels) > 0) ++levels;
+                        r.windows = texture_detail::build_rgba_mip_chain(m.rgba.data(), static_cast<std::uint32_t>(m.width),
+                                                                         static_cast<std::uint32_t>(m.height), 0, levels);
+                        if (r.windows->mips.empty()) r.windows.reset();
+                    }
+                }
+            } catch (...) { // (unreadable or no memory: it stays flat)
+                r.windows.reset();
+            }
+            std::lock_guard<std::mutex> lk(sh->mu);
+            sh->done.push_back(std::move(r));
+            continue;
+        }
+        if (j.night) {
+            try {
+                if (const auto img = load_image_cpu_rgba(j.texture);
+                    img && img->rgba.size() >= static_cast<std::size_t>(img->width) * img->height * 4u) {
+                    const int w = static_cast<int>(img->width), h = static_cast<int>(img->height);
+                    const auto find = [&](const CpuRgbaImage& n) {
+                        if (const auto lit = omsi::gfx::find_windows(n.rgba.data(), w, h); lit.empty()) return lit;
+                        const auto wall = load_image_cpu_rgba(j.day);
+                        const bool ok = wall && wall->width > 0 && wall->rgba.size() >= static_cast<std::size_t>(wall->width) * wall->height * 4u;
+                        return omsi::gfx::find_windows(n.rgba.data(), w, h, ok ? wall->rgba.data() : nullptr,
+                                                       ok ? static_cast<int>(wall->width) : 0, ok ? static_cast<int>(wall->height) : 0);
+                    };
+                    if (auto m = omsi::gfx::window_map(find(*img), w, h); m.width > 0) {
+                        auto& c = r.windows.emplace();
+                        c.width = m.width;
+                        c.height = m.height;
+                        c.levels = 1;
+                        c.mips.push_back(std::move(m.rgba));
+                    }
+                }
+            } catch (...) { // (unreadable: it glows as it always did)
+                r.windows.reset();
+            }
+            std::lock_guard<std::mutex> lk(sh->mu);
+            sh->done.push_back(std::move(r));
+            continue;
+        }
         try {
             // the given ones, and what is missing there from the saved ones
             const MapFiles saved = sh->look(j.texture, j.folders);
@@ -378,14 +444,25 @@ struct SurfaceMaps::State {
         bool height = false;
         std::vector<std::uint32_t> slots; // the materials' first slots that show this texture
     };
+    struct Night { // what is read out of a wall and its night texture (there may be none): its windows, its shape
+        ComPtr<ID3D12Resource> tex, shape;
+        std::uint32_t home = 0, shape_home = 0;
+        std::uint32_t req = 0, shape_req = 0;
+        bool ready = false, shape_ready = false;
+        bool shape_asked = false; // (or there is nothing in it)
+        fs::path night, day;
+        std::vector<std::uint32_t> slots;
+    };
     struct Slot {
         Entry* e = nullptr;
+        Night* night = nullptr;
         std::size_t hash = 0;    // of the path it was seen with
         std::uint32_t table = 0; // six descriptors, 0 = none yet
         std::uint32_t count = 2; // descriptors of its own table
     };
     std::shared_ptr<MapJobs> jobs = std::make_shared<MapJobs>();
     std::unordered_map<std::wstring, Entry> entries;
+    std::unordered_map<std::wstring, Night> nights; // by the two paths
     std::vector<Slot> slots;
     std::vector<std::uint32_t> mapped; // slots that have a table
     std::vector<SurfaceMaps::Note> noted; // (tables no cache knows: their texture may be swapped in place)
@@ -393,7 +470,8 @@ struct SurfaceMaps::State {
     std::vector<fs::path> folders;
     std::uint32_t next_req = 1;
     std::uint64_t bytes = 0;
-    bool was_on = true;
+    bool was_on = true, maps_shown = true, rooms_shown = true, shapes_shown = true;
+    std::uint64_t shape_bytes = 0;
     // the walk over the texture cache, some keys a frame
     std::string cursor;
     bool walking = true;
@@ -437,8 +515,24 @@ void fill_table(Renderer& d, MapState& s, std::uint32_t slot) {
     for (std::uint32_t k = 0; k < 4u; ++k)
         omsi_gl_copy_descriptors(d.device, 1, slot_cpu(d, sl.table + k), slot_cpu(d, k < sl.count ? slot + k : 0u),
                                  D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    omsi_gl_copy_descriptors(d.device, 2, slot_cpu(d, sl.table + 4u), slot_cpu(d, sl.e->home),
-                             D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (sl.count < 4u && sl.night && sl.night->ready) // (t5 is free where there is no transmap)
+        omsi_gl_copy_descriptors(d.device, 1, slot_cpu(d, sl.table + 3u), slot_cpu(d, sl.night->home), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    for (std::uint32_t k = 0; k < 2u; ++k)
+        omsi_gl_copy_descriptors(d.device, 1, slot_cpu(d, sl.table + 4u + k), slot_cpu(d, sl.e && sl.e->ready ? sl.e->home + k : 0u),
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    if (!(d.gfx.material_maps && sl.e && sl.e->ready) && sl.night && sl.night->shape_ready) // (maps made for it say it better)
+        omsi_gl_copy_descriptors(d.device, 1, slot_cpu(d, sl.table + 4u), slot_cpu(d, sl.night->shape_home), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+}
+
+// What a material with a table shows of it now (the settings, what is loaded).
+void show_bind(Renderer& d, MapState& s, std::uint32_t slot) {
+    auto& sl = s.slots[slot];
+    auto& b = d.surf.bind[slot];
+    const bool maps = d.gfx.material_maps && sl.e && sl.e->ready;
+    b.rooms = d.gfx.window_rooms && sl.count < 4u && sl.night && sl.night->ready;
+    b.shape = !maps && d.gfx.wall_shapes && sl.night && sl.night->shape_ready;
+    b.flags = maps ? bind_flags(d, *sl.e) : 0.f;
+    b.table = maps || b.rooms || b.shape ? offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, sl.table) : D3D12_GPU_DESCRIPTOR_HANDLE{};
 }
 
 bool take_slots(Renderer& d, std::uint32_t n, std::uint32_t& first) {
@@ -451,7 +545,7 @@ bool take_slots(Renderer& d, std::uint32_t n, std::uint32_t& first) {
 
 void attach_maps(Renderer& d, MapState& s, std::uint32_t slot) {
     auto& sl = s.slots[slot];
-    if (!sl.e || !sl.e->ready) return;
+    if (!(sl.e && sl.e->ready) && !(sl.night && (sl.night->shape_ready || (sl.night->ready && sl.count < 4u)))) return;
     if (sl.table == 0) {
         std::uint32_t first = 0;
         if (!take_slots(d, 6u, first)) return;
@@ -460,9 +554,7 @@ void attach_maps(Renderer& d, MapState& s, std::uint32_t slot) {
     }
     fill_table(d, s, slot);
     if (d.surf.bind.size() < s.slots.size()) d.surf.bind.resize(s.slots.size());
-    auto& b = d.surf.bind[slot];
-    b.table = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, sl.table);
-    b.flags = bind_flags(d, *sl.e);
+    show_bind(d, s, slot);
     d.surf.on = true;
     scene_dirty_look(d, "material maps");
 }
@@ -470,6 +562,7 @@ void attach_maps(Renderer& d, MapState& s, std::uint32_t slot) {
 void detach_maps(Renderer& d, std::uint32_t slot) {
     if (slot >= d.surf.bind.size() || d.surf.bind[slot].table.ptr == 0) return;
     d.surf.bind[slot].table.ptr = 0;
+    d.surf.bind[slot].rooms = d.surf.bind[slot].shape = false;
     scene_dirty_look(d, "material maps");
 }
 
@@ -529,6 +622,33 @@ void see_material(Renderer& d, MapState& s, std::uint32_t slot, std::uint32_t co
     if (e.ready) attach_maps(d, s, slot);
 }
 
+// The wall that material table `slot` shows, and the night texture it has at t4 (empty: none).
+void see_night(Renderer& d, MapState& s, std::uint32_t slot, const fs::path& night, const fs::path& day) {
+    if (slot >= s.slots.size()) return;
+    auto& sl = s.slots[slot];
+    const auto [it, made] = s.nights.try_emplace(lower_w(night.lexically_normal().generic_wstring() + L"|" + day.lexically_normal().generic_wstring()));
+    auto& n = it->second;
+    if (sl.night == &n) return;
+    if (sl.night) std::erase(sl.night->slots, slot);
+    sl.night = &n;
+    n.slots.push_back(slot);
+    if (made) {
+        n.night = night;
+        n.day = day;
+    }
+    if (made && !night.empty()) {
+        MapJobs::Job j;
+        j.key = it->first;
+        j.req = n.req = s.next_req++;
+        j.texture = night;
+        j.day = day;
+        j.night = true;
+        std::lock_guard<std::mutex> lk(s.jobs->mu);
+        s.jobs->todo.push_back(std::move(j));
+    }
+    if (n.ready || n.shape_ready) attach_maps(d, s, slot);
+}
+
 // A texture-cache key: "<albedo>#env#...", with "#night#..." and "#trans#..." after it where it has them.
 void see_cache_key(Renderer& d, MapState& s, const std::string& key, D3D12_GPU_DESCRIPTOR_HANDLE gpu) {
     const auto at = key.find("#env#");
@@ -550,6 +670,8 @@ void see_cache_key(Renderer& d, MapState& s, const std::string& key, D3D12_GPU_D
     const std::uint32_t count =
         key.find("#trans#", at) != std::string::npos ? 4u : key.find("#night#", at) != std::string::npos ? 3u : 2u;
     see_material(d, s, slot, count, own ? file->second : named, own ? file_hash : name_hash);
+    // (with a transmap t5 is taken: its shape without the windows)
+    see_night(d, s, slot, count == 3u ? fs::path(key.substr(key.find("#night#", at) + 7u)) : fs::path{}, named);
 }
 
 } // namespace
@@ -563,6 +685,12 @@ void surface_maps_reset(HelloO3dRenderer::Impl& d) {
     for (auto& [k, e] : s.entries) drop_maps(d, s, e);
     s.slots.clear();
     s.entries.clear();
+    for (auto& [k, n] : s.nights)
+        for (ComPtr<ID3D12Resource>* const t : {std::addressof(n.tex), std::addressof(n.shape)})
+            if (*t) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(*t));
+    s.nights.clear();
+    s.shape_bytes = 0;
+    d.surf.near_by.clear();
     s.mapped.clear();
     s.noted.clear();
     s.cursor.clear();
@@ -584,6 +712,19 @@ void surface_maps_reload(HelloO3dRenderer::Impl& d) {
         s.jobs->todo.clear(); // (all of it is asked for again)
     }
     for (auto& [k, e] : s.entries) request_maps(s, k, e, false);
+    std::lock_guard<std::mutex> lk(s.jobs->mu);
+    for (auto& [k, n] : s.nights) {
+        if (!n.shape_ready) n.shape_asked = false;
+        if (!n.ready && !n.night.empty()) {
+            MapJobs::Job j;
+            j.key = k;
+            j.req = n.req = s.next_req++;
+            j.texture = n.night;
+            j.day = n.day;
+            j.night = true;
+            s.jobs->todo.push_back(std::move(j));
+        }
+    }
 }
 
 // One set of maps on its way to the card: true when it was sent.
@@ -621,12 +762,31 @@ static bool upload_maps(HelloO3dRenderer::Impl& d, MapState& s, MapState::Entry&
     return true;
 }
 
+// One picture read out of a wall on its way to the card, to descriptor `home`.
+static bool upload_one(HelloO3dRenderer::Impl& d, std::uint32_t home, ComPtr<ID3D12Resource>& tex, const texture_detail::RgbaMipChain& c) {
+    Dx12Texture t{};
+    try {
+        t = texture_detail::upload_rgba_mip_chain(d.device.Get(), d.upload_command_list.Get(), slot_cpu(d, home),
+                                                  offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, home), c);
+    } catch (const std::exception& ex) {
+        omsi::log::warn(std::string("windows or shape of a wall: ") + ex.what());
+    }
+    if (FAILED(d.upload_command_list->Close()) || !t.valid) return false;
+    ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
+    d.queue->ExecuteCommandLists(1, lists);
+    const UINT64 fv = d.fence_value++;
+    if (SUCCEEDED(d.queue->Signal(d.fence.Get(), fv))) d.pending_tex_upload_fence = fv;
+    if (t.upload_staging) d.texture_upload_scratch.push_back(t.upload_staging);
+    tex = t.resource;
+    return true;
+}
+
 void HelloO3dRenderer::pump_surface_maps() {
     if (!impl_ || gl_ || omsi::gfx::gl::mirror::enabled()) return; // (the OpenGL picture has no material maps)
     auto& d = *impl_;
     if (!d.device || !d.queue || !d.fence || !d.srv_heap || d.srv_stride == 0) return;
     auto& s = map_state(d);
-    if (!d.gfx.material_maps) {
+    if (!d.gfx.material_maps && !d.gfx.window_rooms && !d.gfx.wall_shapes) {
         if (s.was_on) {
             s.was_on = d.surf.on = false;
             scene_dirty(d, "material maps off");
@@ -637,6 +797,13 @@ void HelloO3dRenderer::pump_surface_maps() {
         s.was_on = true;
         d.surf.on = !s.mapped.empty();
         scene_dirty(d, "material maps on");
+    }
+    if (s.maps_shown != d.gfx.material_maps || s.rooms_shown != d.gfx.window_rooms || s.shapes_shown != d.gfx.wall_shapes) {
+        s.shapes_shown = d.gfx.wall_shapes;
+        s.maps_shown = d.gfx.material_maps;
+        s.rooms_shown = d.gfx.window_rooms;
+        d.surf.levels_changed = true;
+        scene_dirty(d, "material maps / rooms");
     }
     ++s.frame;
 
@@ -697,6 +864,30 @@ void HelloO3dRenderer::pump_surface_maps() {
         }
     }
 
+    // --- the walls and streets seen near by get their shape (a few a frame, the newest first)
+    if (d.gfx.wall_shapes && s.shape_bytes < kShapeBytes) {
+        int left = 4;
+        const std::size_t n_near = (std::min)(d.surf.near_by.size(), s.slots.size());
+        for (std::size_t i = 0; i < n_near && left > 0; ++i) {
+            if (d.surf.near_by[i] == 0) continue;
+            d.surf.near_by[i] = 0;
+            auto& sl = s.slots[i];
+            if (!sl.night || sl.night->shape_asked || (sl.e && (sl.e->ready || sl.e->busy))) continue;
+            auto& n = *sl.night;
+            n.shape_asked = true;
+            MapJobs::Job j;
+            j.key = lower_w(n.night.lexically_normal().generic_wstring() + L"|" + n.day.lexically_normal().generic_wstring());
+            j.req = n.shape_req = s.next_req++;
+            j.texture = n.night;
+            j.day = n.day;
+            j.shape = true;
+            std::lock_guard<std::mutex> lk(s.jobs->mu);
+            s.jobs->todo.push_front(std::move(j));
+            --left;
+        }
+    }
+    if (d.surf.near_by.size() < s.slots.size()) d.surf.near_by.resize(s.slots.size(), 0);
+
     // --- what the workers finished: every "none" at once, one set of maps a frame
     std::vector<MapJobs::Result> got;
     {
@@ -705,17 +896,42 @@ void HelloO3dRenderer::pump_surface_maps() {
         bool one = false;
         std::size_t keep = 0;
         for (std::size_t i = 0; i < done.size(); ++i) {
-            if (done[i].maps && one) {
+            const bool heavy = done[i].maps || done[i].windows;
+            if (heavy && one) {
                 if (keep != i) done[keep] = std::move(done[i]);
                 ++keep;
                 continue;
             }
-            one = one || done[i].maps.has_value();
+            one = one || heavy;
             got.push_back(std::move(done[i]));
         }
         done.resize(keep);
     }
     for (auto& r : got) {
+        if (r.night || r.shape) {
+            const auto in = s.nights.find(r.key);
+            if (in == s.nights.end() || (r.shape ? in->second.shape_req : in->second.req) != r.req || !r.windows) continue;
+            auto& n = in->second;
+            auto& home = r.shape ? n.shape_home : n.home;
+            if (home == 0) {
+                std::uint32_t first = 0;
+                if (!take_slots(d, 1u, first)) continue;
+                home = first;
+            }
+            if (!d.upload_command_list || !d.upload_allocator || !try_reset_upload_allocator() ||
+                FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) {
+                std::lock_guard<std::mutex> lk(s.jobs->mu);
+                s.jobs->done.insert(s.jobs->done.begin(), std::move(r));
+                continue;
+            }
+            if (upload_one(d, home, r.shape ? n.shape : n.tex, *r.windows)) {
+                (r.shape ? n.shape_ready : n.ready) = true;
+                if (r.shape)
+                    for (const auto& m : r.windows->mips) s.shape_bytes += m.size();
+                for (const auto slot : n.slots) attach_maps(d, s, slot);
+            }
+            continue;
+        }
         const auto it = s.entries.find(r.key);
         if (it == s.entries.end() || it->second.req != r.req) continue;
         auto& e = it->second;
@@ -723,7 +939,7 @@ void HelloO3dRenderer::pump_surface_maps() {
             e.busy = false;
             if (!e.ready) continue;
             drop_maps(d, s, e);
-            for (const auto slot : e.slots) detach_maps(d, slot);
+            for (const auto slot : e.slots) { detach_maps(d, slot); attach_maps(d, s, slot); } // (its windows stay)
             continue;
         }
         if (e.home == 0) {
@@ -742,7 +958,7 @@ void HelloO3dRenderer::pump_surface_maps() {
         }
         e.busy = false;
         if (!upload_maps(d, s, e, *r.maps)) {
-            for (const auto slot : e.slots) detach_maps(d, slot);
+            for (const auto slot : e.slots) { detach_maps(d, slot); attach_maps(d, s, slot); } // (its windows stay)
             continue;
         }
         for (const auto slot : e.slots) attach_maps(d, s, slot);
@@ -758,7 +974,7 @@ void HelloO3dRenderer::pump_surface_maps() {
     for (int n = refreshing ? 64 : 4; n > 0 && !s.mapped.empty(); --n) { // (a few every frame, whatever happened)
         s.refresh_i = (s.refresh_i + 1u) % s.mapped.size();
         const auto slot = s.mapped[s.refresh_i];
-        if (s.slots[slot].e && s.slots[slot].e->ready) fill_table(d, s, slot);
+        if (slot < d.surf.bind.size() && s.slots[slot].table != 0 && d.surf.bind[slot].table.ptr != 0) fill_table(d, s, slot);
         if (s.refresh_left > 0 && --s.refresh_left == 0) break;
     }
     if (refreshing) scene_dirty_look(d, "material maps refresh");
@@ -766,8 +982,10 @@ void HelloO3dRenderer::pump_surface_maps() {
     if (d.surf.levels_changed) {
         d.surf.levels_changed = false;
         for (const auto slot : s.mapped)
-            if (slot < d.surf.bind.size() && s.slots[slot].e && s.slots[slot].e->ready)
-                d.surf.bind[slot].flags = bind_flags(d, *s.slots[slot].e);
+            if (slot < d.surf.bind.size() && s.slots[slot].table != 0) {
+                fill_table(d, s, slot);
+                show_bind(d, s, slot);
+            }
     }
 
     // --- at most two workers, and only while there is something to do

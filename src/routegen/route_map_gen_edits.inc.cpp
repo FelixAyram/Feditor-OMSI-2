@@ -297,11 +297,22 @@ std::vector<Gen::Depot> Gen::depots() const {
     if (!routes.empty()) add(bus_of(routes[0].v.ref)); // (the one set_depot_bus changes)
     add(bus_of(""));
     for (const auto& [ref, bus] : opt.edits.line_bus) add(bus_of(ref));
+    for (const auto& [y, at] : yards) { // (its days are found under its own name)
+        if (y == 0) continue;
+        for (const auto& ref : at.refs) {
+            const auto bus = bus_of(ref);
+            if (std::any_of(v.begin(), v.end(), [&, y = y](const Depot& d) { return d.yard == y && same(d.bus, bus); })) continue;
+            const std::string name = game_name(at.name);
+            std::string own = name;
+            for (int k = 2; std::any_of(v.begin(), v.end(), [&](const Depot& d) { return same(d.name, own); }); ++k) own = name + "_" + std::to_string(k);
+            v.push_back({own, bus, y});
+        }
+    }
     return v;
 }
-std::string Gen::depot_of(const std::string& ref) const {
+std::string Gen::depot_of(const std::string& ref, int yard) const {
     const auto bus = bus_of(ref);
     for (const auto& d : depots())
-        if (_stricmp(d.bus.c_str(), bus.c_str()) == 0) return d.name;
+        if (d.yard == yard && _stricmp(d.bus.c_str(), bus.c_str()) == 0) return d.name;
     return "Busses";
 }

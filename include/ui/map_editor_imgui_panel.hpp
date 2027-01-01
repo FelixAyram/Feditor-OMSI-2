@@ -188,6 +188,10 @@ void set_hide_all_ui(bool hide);
 bool show_editor_ui();
 // What the panels leave of the 3D picture: x, y, w, h on the screen (all of the window while they are hidden)
 void free_picture(float out[4]);
+// Playing (mod_play_mode): no bar, no panels; only the settings and the map browser when they are asked for
+void set_play_ui(bool on);
+void request_play();      // as that button does
+bool take_play_request(); // the button "Conducir" was pressed
 // The mouse drives the bus (O): its cursor at the top is full throttle, the hidden menu bar does not come down for it
 void set_top_bar_asleep(bool asleep);
 // Extra "Mesh .o3d" tab next to the tool tabs, only while active() (Bake / Edit mesh tool).

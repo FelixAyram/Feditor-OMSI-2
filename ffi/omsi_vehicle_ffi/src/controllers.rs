@@ -142,7 +142,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn edit_joystick(c: &Connected) -> bool {
     let n = c.name.to_ascii_lowercase();
     !c.gamepad && !c.ff_capable && c.buttons > 0 && [0, 1].iter().all(|k| c.axes.iter().any(|(s, _)| s == k))
-        && !["wheel", "pedal", "racing", "shifter", "throttle", "rudder"].iter().any(|w| n.contains(w))
+        && !["wheel", "pedal", "racing", "shift", "gear", "brake", "throttle", "rudder"].iter().any(|w| n.contains(w))
 }
 
 struct Test {

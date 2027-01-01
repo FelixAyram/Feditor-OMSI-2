@@ -1,8 +1,10 @@
 #pragma once
 // «Armá tu línea»: a line nobody publishes, drawn by hand over the streets. It is kept as a small GTFS file (.zip) with the
 // points it was drawn with beside the tables, so the map comes out of it the same way as out of an agency's own.
+#include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -101,8 +103,12 @@ struct OwnDrawn { // a line as it runs, never changed once shown
 };
 // Where along a way p is, on the side the doors open to rather than across. False: no way.
 bool put_on_way(const std::vector<V2d>& shape, V2d p, bool left, double from, OwnDrawn::Stop& out, double& away);
+// The road between two points too far apart for their streets to be fetched (a coach line), by its two ends.
+using FarEnds = std::array<int, 4>; // lat, lon, lat, lon: 1e-5 degrees
+using FarRoads = std::map<FarEnds, std::vector<std::pair<double, double>>>;
+constexpr double kFarLeg = 40000; // metres
 // The way of a line: by its points, and the stops on it.
-[[nodiscard]] OwnDrawn draw_own(const OwnLine& l, StreetRouter& r, const OwnMap& m);
+[[nodiscard]] OwnDrawn draw_own(const OwnLine& l, StreetRouter& r, const OwnMap& m, const FarRoads* by_road = nullptr);
 // Stops all along a way, one every so many metres and at both ends.
 [[nodiscard]] std::vector<OwnStop> stops_every(const OwnDrawn::Way& w, const OwnMap& m, bool left, bool es, double metres);
 // The ones OpenStreetMap has along it.

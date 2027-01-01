@@ -140,6 +140,8 @@ void apply_quality_preset(const MapEditorImGuiArgs& args, int q) {
     st.gfx.reflect_px = p.reflect_px;
     st.gfx.reflect_every = p.reflect_every;
     st.gfx.tree_density = p.tree_density;
+    st.gfx.street_water = p.street_water < 0 ? 0 : (std::max)(1, st.gfx.street_water); // (flooding stays as chosen)
+    st.gfx.street_water_quality = (std::max)(0, p.street_water);
     st.gfx.simple_shading = omsi::quality_simple(q);
     st.gfx.fixed_reflections = !omsi::quality_simple(q);
     st.show_sun_shadows = p.shadows;
@@ -403,6 +405,33 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                                            : i18n::tr_lit("Cambia todo lo de abajo, la distancia y la carga de tiles."));
             ImGui::PopStyleColor();
         }
+        section("DirectX 12 / Vulkan / OpenGL");
+        {
+            // (the same choice as in the map browser: gfx_backend.txt, read when the editor starts)
+            using gfx::backend::Kind;
+            static Kind s_at_start = gfx::backend::saved();
+            static Kind s_want = s_at_start;
+            if (ImGui::IsWindowAppearing()) s_want = gfx::backend::saved(); // (it may have been changed there)
+            const auto text = [](const Kind k) {
+                std::string t = i18n::tr_lit(gfx::backend::label(k));
+                if (k != Kind::Auto && k != Kind::Warp && !gfx::gpu::backend_works(gfx::backend::name(k)))
+                    t += std::string("  ") + i18n::tr_lit("(falló al iniciar)");
+                return t;
+            };
+            ImGui::SetNextItemWidth(-1.f);
+            if (ImGui::BeginCombo("##backend", text(s_want).c_str())) {
+                for (const Kind k : {Kind::Auto, Kind::D3D12, Kind::Vulkan, Kind::OpenGL, Kind::Warp})
+                    if (ImGui::Selectable(text(k).c_str(), k == s_want)) {
+                        gfx::backend::save(k);
+                        s_want = gfx::backend::saved(); // (stays as it was if the folder cannot be written)
+                    }
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+                ImGui::SetTooltip("%s", i18n::tr_lit("Se aplica la próxima vez que abras Feditor."));
+            ImGui::TextDisabled("%s%s", i18n::tr_lit("Ahora se usa: "), i18n::tr_lit(gfx::backend::label(gfx::backend::active())));
+            if (s_want != s_at_start) ImGui::TextDisabled("%s", i18n::tr_lit("Se usa la próxima vez que abras el editor."));
+        }
         section(i18n::tr_lit("Placa de video"));
         {
             static std::vector<gfx::gpu::Card> s_cards;
@@ -454,6 +483,12 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         changed |= check(i18n::tr_lit("Materiales PBR de las texturas"), &g.material_maps,
                          i18n::tr_lit("Muestra los mapas que hay al lado de cada textura (_nn, _height, _orm...): relieve, "
                                       "profundidad, brillo y metal.\nSe crean con el botón Materiales de un objeto o spline elegido."));
+        changed |= check(i18n::tr_lit("Profundidad de paredes y calles"), &g.wall_shapes,
+                         i18n::tr_lit("De cerca, las ventanas se ven hundidas y los ladrillos, adoquines, baldosas y molduras tienen volumen y sombra.\n"
+                                      "Sale de la textura misma; los carteles y la pintura quedan planos."));
+        changed |= check(i18n::tr_lit("Interiores en las ventanas"), &g.window_rooms,
+                         i18n::tr_lit("Detrás de cada ventana se ve una habitación distinta, y cada una prende y apaga su luz.\n"
+                                      "Las ventanas se detectan por la textura de noche del edificio."));
         ImGui::EndDisabled();
 
         section(i18n::tr_lit("Bordes suaves (antialiasing)"));
@@ -649,6 +684,23 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                          i18n::tr_lit("Cuando llueve (Clima), el asfalto, los adoquines y las veredas se\n"
                                       "oscurecen y reflejan el cielo, el sol y los faroles. Solo esas texturas\n"
                                       "(por el nombre); se mojan y secan de a poco. Casi no cuesta rendimiento."));
+        ImGui::BeginDisabled(!st.wet_roads);
+        {
+            const int v[] = {0, 1, 2};
+            const char* n[] = {i18n::tr_lit("Apagada"), i18n::tr_lit("Charcos"), i18n::tr_lit("Inundación")};
+            changed |= segmented(i18n::tr_lit("Física del agua"), &g.street_water, v, n, 3,
+                                 i18n::tr_lit("Cuando llueve, el agua corre por la forma real de la calle, se junta en los huecos y contra los cordones, "
+                                              "y las ruedas la apartan.\nCharcos: los desagües se llevan lo que sobra. Inundación: si sigue lloviendo, la calle se tapa.\n"
+                                              "Apagada: charcos dibujados, como antes."));
+            ImGui::BeginDisabled(g.street_water == 0);
+            const char* n2[] = {i18n::tr_lit("Baja"), i18n::tr_lit("Media"), i18n::tr_lit("Alta")};
+            changed |= segmented(i18n::tr_lit("Calidad del agua"), &g.street_water_quality, v, n2, 3,
+                                 i18n::tr_lit("El tamaño de las celdas en las que se calcula: 50, 40 o 30 cm. Llega a unos 50 m alrededor tuyo."));
+            changed |= check(i18n::tr_lit("El agua frena al bus"), &g.street_water_drive,
+                             i18n::tr_lit("El agua honda frena de a poco y, a velocidad, las ruedas agarran menos."));
+            ImGui::EndDisabled();
+        }
+        ImGui::EndDisabled();
         section(i18n::tr_lit("Pantalla"));
         draw_display_settings();
         {
@@ -830,6 +882,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         }
         changed |= check(i18n::tr_lit("Animaciones de interfaz"), &st.ui_animations,
                          i18n::tr_lit("Ventanas y menus aparecen con fundido suave, sombras y onda al hacer click."));
+        changed |= check(i18n::tr_lit("Invertir el zoom"), &st.invert_zoom,
+                         i18n::tr_lit("Al arrastrar con el botón derecho, el zoom va al revés, como en el editor original de OMSI."));
         section(i18n::tr_lit("Accesibilidad"));
         {
             label(i18n::tr_lit("Filtro para daltonismo"),

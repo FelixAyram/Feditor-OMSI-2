@@ -280,13 +280,21 @@ PrPS vs_precip(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     if (type == 1) {
         // Rain streak: thin camera-facing quad along the vertical.
         float halfLen = 0.45;
+        // A drop right before the lens was a pale band across the picture: nearer than 4 m a streak gets no wider on the
+        // screen than it is at 4 m, and it fades out by 1.2 m. Each end by its own depth (looking down they differ).
+        const float3 end = p + float3(0.0, 0.0, 1.0) * ((u * 2.0 - 1.0) * halfLen);
+        const bool flat = gViewProj._14 == 0.0 && gViewProj._24 == 0.0 && gViewProj._34 == 0.0; // (orthographic: as is)
+        const float w = flat ? 4.0 : mul(float4(end, 1.0), gViewProj).w;
+        const float wMid = flat ? 4.0 : mul(float4(p, 1.0), gViewProj).w;
+        if (max(w, 2.0 * wMid - w) <= 1.2) return o; // (both ends: all of it is faded or behind the eye)
+        const float halfWid = 0.012 * clamp(w / 4.0, 0.05, 1.0);
 #ifdef SOFT_EDGE
         // (one sample a pixel, FSR 3.1 or no MSAA: the quad a pixel wider each side, where ps_precip fades it)
-        s *= 1.0 + 0.002 * max(mul(float4(p, 1.0), gViewProj).w, 0.0) / 0.012;
+        s *= 1.0 + 0.002 * max(w, 0.0) / halfWid;
         o.s = s;
 #endif
-        world = p + float3(0.0, 0.0, 1.0) * ((u * 2.0 - 1.0) * halfLen) + side * (s * 0.012);
-        o.col = float4(float3(0.72, 0.78, 0.9), 0.42 * inten);
+        world = end + side * (s * halfWid);
+        o.col = float4(float3(0.72, 0.78, 0.9), 0.42 * inten * smoothstep(1.2, 4.0, w));
     } else {
         // Snow flake: small square billboard.
         float sz = 0.035;

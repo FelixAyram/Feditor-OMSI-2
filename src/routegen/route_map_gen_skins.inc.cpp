@@ -56,6 +56,55 @@ std::vector<std::array<int, 3>> cut_face(const std::vector<std::array<double, 3>
     return out;
 }
 
+// A face of a building where it stands: its corners, its triangles, the way it looks.
+struct CutFace {
+    std::vector<std::array<double, 3>> p;
+    std::vector<std::array<int, 3>> tris;
+    std::array<double, 3> up{};
+};
+
+// Some surveys give buildings with their faces the wrong way round, all or some: OMSI does not draw a face from behind and
+// they lost their walls. Only those buildings are touched, and only if it does them good.
+bool turn_out(std::vector<CutFace>& cuts) {
+    using Corner = std::array<float, 3>;
+    std::vector<std::vector<std::array<Corner, 3>>> faces(cuts.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < cuts.size(); ++i)
+        for (const auto& t : cuts[i].tris) {
+            std::array<Corner, 3> c{};
+            for (std::size_t k = 0; k < 3; ++k)
+                for (std::size_t a = 0; a < 3; ++a) c[k][a] = static_cast<float>(cuts[i].p[static_cast<std::size_t>(t[k])][a]);
+            faces[i].push_back(c);
+            ++n;
+        }
+    const auto sides = [&](const std::vector<bool>& turned) {
+        std::vector<o3d::Vertex> v;
+        std::vector<std::uint32_t> idx;
+        for (std::size_t i = 0; i < faces.size(); ++i)
+            for (const auto& t : faces[i])
+                for (const std::size_t k : {std::size_t{0}, std::size_t{turned[i] ? 2u : 1u}, std::size_t{turned[i] ? 1u : 2u}}) {
+                    o3d::Vertex x{};
+                    std::copy(t[k].begin(), t[k].end(), x.position);
+                    idx.push_back(static_cast<std::uint32_t>(v.size()));
+                    v.push_back(x);
+                }
+        const float still[3]{};
+        o3d::FaceSidesMeter m;
+        m.add(v.data(), v.size(), idx.data(), idx.size(), still);
+        return m.measure();
+    };
+    const auto before = sides(std::vector<bool>(cuts.size(), false));
+    if (!before.turned() || n > 2500) return false;
+    const auto turn = o3d::faces_to_turn(faces);
+    if (sides(turn).good <= before.good) return false;
+    for (std::size_t i = 0; i < cuts.size(); ++i) {
+        if (!turn[i]) continue;
+        for (auto& t : cuts[i].tris) std::swap(t[1], t[2]);
+        for (double& c : cuts[i].up) c = -c;
+    }
+    return true;
+}
+
 // An image made smaller (or as it is), each pixel the mean of those it covers.
 Image shrunk(const Image& im, int w, int h) {
     if (w == im.w && h == im.h) return im;
@@ -199,6 +248,7 @@ void Gen::add_skins(map::MapTileData& t, const std::vector<const Lot*>& v, V2d c
         put(t, sco_dir / (s + ".sco"), c, z0, 0, {}, 0, true);
     };
     fresh();
+    int turned = 0;
     for (const Lot* l : v) {
         double lo = 1e9; // (its lowest point stands on the lowest ground along its walls)
         for (std::size_t i = 0; i < l->h.poly.size(); ++i) {
@@ -207,16 +257,22 @@ void Gen::add_skins(map::MapTileData& t, const std::vector<const Lot*>& v, V2d c
             for (int q = 0; q < n; ++q) lo = (std::min)(lo, terrain(a + (b - a) * (static_cast<double>(q) / n)));
         }
         const double base = lo - z0 - 0.05;
+        std::vector<CutFace> cuts; // (the building whole: its parts close one another)
+        for (const auto& s : l->skins)
+            for (const auto& f : s->faces) {
+                CutFace& cut = cuts.emplace_back();
+                for (const auto& q : f.p) {
+                    const V2d w = (fr.to_plane(s->origin.first + q.la, s->origin.second + q.lo) - c) * k;
+                    cut.p.push_back({w.x, w.y, base + q.z});
+                }
+                cut.tris = cut_face(cut.p, cut.up);
+            }
+        turned += turn_out(cuts);
+        std::size_t cut_at = 0;
         for (const auto& s : l->skins)
             for (const auto& f : s->faces) {
                 if (m.vertices.size() > 50000) finish(), fresh();
-                std::vector<std::array<double, 3>> p;
-                for (const auto& q : f.p) {
-                    const V2d w = (fr.to_plane(s->origin.first + q.la, s->origin.second + q.lo) - c) * k;
-                    p.push_back({w.x, w.y, base + q.z});
-                }
-                std::array<double, 3> up{};
-                const auto tris = cut_face(p, up);
+                const auto& [p, tris, up] = cuts[cut_at++];
                 if (tris.empty() || (up[2] < -0.9 && std::all_of(f.p.begin(), f.p.end(), [](const Skin::Point& q) { return q.z < 0.3f; }))) continue; // (its floor)
                 const Sheet::Spot* spot = f.image >= 0 ? &sheet.spots[static_cast<std::size_t>(at[s->images[static_cast<std::size_t>(f.image)]])] : nullptr;
                 if (spot && spot->w <= 0) spot = nullptr;
@@ -237,4 +293,5 @@ void Gen::add_skins(map::MapTileData& t, const std::vector<const Lot*>& v, V2d c
             }
     }
     finish();
+    if (turned) log::info("routegen: " + stem + ": " + std::to_string(turned) + " buildings with their faces the wrong way round, turned");
 }

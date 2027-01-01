@@ -11,9 +11,15 @@
 //   route_map_gen_test world <line> [<country code>]   (every line of the world with that number)
 //     (SEARCH_ALL=<folder>: answers kept there; WORLD_PICK=<n>: and looks for the n-th in its city's files)
 //   route_map_gen_test extend <omsi root> <map folder> <gx> <gy> [<gx> <gy>...]   (add tiles to a map made by "gen")
+//   route_map_gen_test selftest   (what needs neither the game nor the net; 0: all well)
 #include "omsi/map_update.hpp"
+#include "omsi/object_lists.hpp"
+#include "omsi/route_edits.hpp"
+#include "omsi/gen_time.hpp"
+#include "omsi/time_left.hpp"
 #include "omsi/route_map_gen.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -24,9 +30,15 @@
 #include <sstream>
 #include <thread>
 
+#include "miniz.h"
 #include "omsi/tt_hof.hpp"
+#include "routegen/gtfs_times.hpp"
 #include "routegen/local_region.hpp"
 #include "routegen/line_index.hpp"
+#include "routegen/art.hpp"
+#include "routegen/hong_kong.hpp"
+#include "routegen/spline_pack.hpp"
+#include "routegen/street_look.hpp"
 #include <chrono>
 #include <thread>
 #include "routegen/extend.hpp"
@@ -34,7 +46,9 @@
 #include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
+#include "routegen/route_map_gen_wires.hpp"
 #include "routegen/route_preview.hpp"
+#include "routegen/stop_bays.hpp"
 
 using namespace omsi::routegen;
 
@@ -63,6 +77,16 @@ static std::vector<LineVariant> chosen_lines(int argc, char** argv, int from, co
         if (argv[i][0] == '@') { // "@<lat>,<lon>,<metres>": a place, no line
             LineVariant p;
             if (std::sscanf(argv[i] + 1, "%lf,%lf,%lf", &p.lat, &p.lon, &p.around) == 3) p.name = "Lugar", v.push_back(p);
+            continue;
+        }
+        if (std::strncmp(argv[i], "rail:", 5) == 0) { // "rail:<relation>|<from>|<to>": a train's line
+            const std::string a = argv[i] + 5;
+            const auto p = a.find('|'), q = p == std::string::npos ? p : a.find('|', p + 1);
+            for (auto& l : rail_line(a.substr(0, p), p == std::string::npos ? "" : a.substr(p + 1, q - p - 1), q == std::string::npos ? "" : a.substr(q + 1), err)) {
+                std::printf("%s: relation %lld%s, %.1f km\n", l.name.c_str(), static_cast<long long>(l.osm_id), l.turned ? " turned" : "", l.km);
+                v.push_back(l);
+            }
+            if (!err.empty()) std::printf("%s\n", err.c_str());
             continue;
         }
         if (!gtfs.empty()) { // "<line>#<n>": the n-th way of it (see "gtfs")
@@ -133,8 +157,14 @@ static int own_test(int argc, char** argv) {
     l.id = new_own_id(), l.ref = "T1", l.name = "Prueba, \"propia\"", l.cc = argv[3];
     for (int i = 4; i < argc; ++i) {
         double la = 0, lo = 0;
-        if (std::sscanf(argv[i], "%lf,%lf", &la, &lo) == 2) l.way[0].points.emplace_back(la, lo);
+        char name[80] = "";
+        if (std::sscanf(argv[i], "%lf,%lf,%79[^\n]", &la, &lo, name) < 2) continue;
+        l.way[0].points.emplace_back(la, lo);
+        if (name[0]) l.way[0].stops.push_back({la, lo, name, true}); // (a stop there)
     }
+    const bool stops_given = l.way[0].stops.size() > 1;
+    if (const char* v = std::getenv("OWN_SPEED")) l.speed = std::atoi(v);
+    if (const char* v = std::getenv("OWN_REF")) l.ref = v;
     if (l.way[0].points.size() < 2) return std::puts("two points at least"), 1;
     if (const char* dir = std::getenv("SEARCH_ALL")) keep_answers_in(std::filesystem::path(dir) / "busquedas");
     OwnLineJob j;
@@ -145,7 +175,7 @@ static int own_test(int argc, char** argv) {
         return j.settled();
     };
     if (!wait()) return std::printf("not worked out: %s\n", j.error().c_str()), 2;
-    l.way[0].stops = stops_every(j.drawn()->way[0], *j.map(), j.drawn()->left, says_y(l.cc), 300);
+    if (!stops_given) l.way[0].stops = stops_every(j.drawn()->way[0], *j.map(), j.drawn()->left, says_y(l.cc), 300);
     if (!wait()) return std::puts("not worked out with its stops"), 2;
     const auto d = j.drawn();
     std::string err;
@@ -346,7 +376,603 @@ static int preview_test(int argc, char** argv) {
     return back == e ? 0 : 3;
 }
 
+static void write_gtfs(const std::filesystem::path& f, const std::vector<std::pair<std::string, std::string>>& tables) {
+    mz_zip_archive z{};
+    if (!mz_zip_writer_init_file(&z, f.string().c_str(), 0)) return;
+    for (const auto& [name, t] : tables) mz_zip_writer_add_mem(&z, name.c_str(), t.data(), t.size(), MZ_BEST_SPEED);
+    mz_zip_writer_finalize_archive(&z);
+    mz_zip_writer_end(&z);
+}
+
+static int self_test() {
+    int bad = 0;
+    const auto check = [&](const char* what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what), bad += !ok; };
+
+    { // the time left: nothing at first, then the pace; a new job begins again
+        omsi::TimeLeft t;
+        check("time: nothing before any part", t.tell(0, 40, 0) < 0);
+        double left = -1;
+        for (int i = 1; i <= 20; ++i) left = t.tell(i, 40, i * 5.0);
+        check("time: 20 parts of 5 s left", left > 85 && left < 115);
+        check("time: done", t.tell(40, 40, 200) == 0.0);
+        check("time: another job", t.tell(1, 10, 201) < 0);
+    }
+    { // how long a map takes, said before it begins
+        omsi::GenWork w{60, 765, 60, true};
+        omsi::GenSpeed s;
+        s.net = 6e6, s.disk = 150e6, s.file_ms = 1;
+        const auto t = omsi::gen_time(w, s);
+        check("said: 765 crossings, some three minutes", t.total() > 120 && t.total() < 200);
+        auto slow = s;
+        slow.net = 5e5;
+        check("said: a slow internet takes longer", omsi::gen_time(w, slow).net > t.net * 4);
+        slow = s, slow.disk = 2e7, slow.file_ms = 15;
+        check("said: and a slow disk", omsi::gen_time(w, slow).disk > t.disk * 4);
+        w.photos = 0, w.data = false;
+        check("said: with the data here already", omsi::gen_time(w, s).net < 3);
+        const double k = omsi::gen_learn(1.0, 100, 200);
+        check("said: a PC twice as slow is learned bit by bit", k > 1.3 && k < 2.0 && omsi::gen_learn(k, 100 * k, 200) > k);
+    }
+    { // a depot of all the lines and one of a line alone, written and read again; an old recipe has none
+        RouteEdits a, b, c;
+        a.depot = {11, 22, 33};
+        a.line_depot["151"] = {4000000001, 5, 6};
+        a.line_depot["SA"] = {7, 8};
+        a.more_depots = {{4000000007, 9}, {10, 12, 13}};
+        a.bays = {{bay_key("E1", "Lucca", "P.Za D'Azeglio"), "4"}, {bay_key("E1", "Forte Dei Marmi", "P.Za D'Azeglio"), "2"}};
+        a.near_depots = 0;
+        std::stringstream f;
+        write_edits(f, a);
+        read_edits(f, b);
+        check("edits: each line's depot", a == b);
+        std::istringstream old("ed depot 1 2\ned bus 34\tVehicles\\x.bus\n");
+        read_edits(old, c);
+        std::istringstream yes("ed neardepots 1\n");
+        RouteEdits d;
+        check("edits: depots looked for only where none is chosen", RouteEdits{}.finds_depots() && !a.finds_depots());
+        read_edits(yes, d);
+        d.depot = {1, 2};
+        check("edits: the box ticked, also with one chosen", d.near_depots == 1 && d.finds_depots());
+        check("edits: an old recipe", c.depot.size() == 2 && c.line_depot.empty() && c.more_depots.empty() && c.near_depots == 2 && !c.finds_depots() && c.line_bus.count("34"));
+    }
+    { // a line that leaves from two towns 25 km apart: each bus's day is of the depot of the town it begins in
+        LineTimes there, back; // 0: from the first town, 1: from the second
+        for (const int h : {6, 9, 12}) there.v.push_back({h * 3600, 3000, 31}), back.v.push_back({h * 3600 + 600, 3000, 31});
+        const auto days = plan_tours({&there, &back}, 0, [](int a, int b) { return a != b; }, 5400);
+        // (metres by the streets from each depot to where each way begins)
+        const auto count = [&](const std::vector<std::vector<double>>& metres) {
+            std::map<int, int> n;
+            for (const auto& t : days) ++n[nearest_depot(metres[static_cast<std::size_t>(t.front().trip)])];
+            return n;
+        };
+        auto two = count({{1900, 27000}, {26000, 2100}});
+        int legs = 0;
+        for (const auto& t : days) legs += static_cast<int>(t.size());
+        check("depots: every departure is of one day", legs == 6);
+        check("depots: each town's days are of its own", two.size() == 2 && two[0] > 0 && two[1] > 0);
+        auto far_ = count({{1900, 61000}, {26000, 36000}});
+        check("depots: none beyond its reach", far_[0] == two[0] && far_[-1] == two[1]);
+        check("depots: none there", nearest_depot({}) == -1 && nearest_depot({1e18, 1e18}) == -1);
+        check("depots: a single one takes all that begin in its reach", count({{1900}, {12000}})[0] == static_cast<int>(days.size()));
+        check("depots: the river between counts, not the straight line", nearest_depot({9000, 4000}) == 1);
+    }
+    { // what the agency says of its buses (block_id) goes before what fits
+        const auto alternate = [](int a, int b) { return a != b; };
+        LineTimes there, back;
+        there.v = {{6 * 3600, 3000, 31, 7}, {6 * 3600 + 300, 3000, 31, 8}, {13 * 3600, 3000, 31, 7}};
+        back.v = {{7 * 3600, 3000, 31, 8}, {11 * 3600, 3000, 31, 7}};
+        const auto days = plan_tours({&there, &back}, 0, alternate, 5400);
+        bool one_each = days.size() == 2;
+        for (const auto& t : days)
+            for (const auto& l : t) one_each = one_each && (l.trip ? back : there).v[static_cast<std::size_t>(l.departure)].block == (t.front().departure == 0 ? 7 : 8);
+        check("blocks: a bus keeps its own ways, though it waits for hours", one_each && days[0].size() == 3 && days[1].size() == 2);
+        for (auto* l : {&there, &back})
+            for (auto& d : l->v) d.block = 0;
+        const auto free_ = plan_tours({&there, &back}, 0, alternate, 5400);
+        check("blocks: none given, the first one free takes it as before", free_.size() == 3 && free_[0].size() == 2);
+        back.v[0].block = 9;
+        check("blocks: one of a block never joins those without", plan_tours({&there, &back}, 0, alternate, 5400).size() == 4);
+    }
+    { // block_id read from a file, one without it, and both from the kept answers
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "feditor_blocks_test";
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        keep_answers_in(dir / "kept");
+        for (const bool with : {true, false}) {
+            const fs::path f = dir / (with ? "with.zip" : "without.zip");
+            write_gtfs(f, {{"calendar.txt", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nL,1,1,1,1,1,0,0,20260101,20261231\n"},
+                           {"trips.txt", with ? "route_id,service_id,trip_id,direction_id,shape_id,block_id\nR,L,t1,0,a,B1\nR,L,t2,0,a,B2\nR,L,t3,0,a,B1\n" : "route_id,service_id,trip_id,direction_id,shape_id\nR,L,t1,0,a\nR,L,t2,0,a\nR,L,t3,0,a\n"},
+                           {"stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt1,06:00:00,06:00:00,x,1\nt1,06:30:00,06:30:00,y,2\nt2,07:00:00,07:00:00,x,1\nt2,07:30:00,07:30:00,y,2\nt3,08:00:00,08:00:00,x,1\nt3,08:30:00,08:30:00,y,2\n"}});
+            for (const char* how : {"read", "kept"}) {
+                const auto t = gtfs_times(f, {"t1"});
+                const auto i = t.find("t1");
+                const bool all = i != t.end() && i->second.v.size() == 3;
+                const auto& v = all ? i->second.v : std::vector<Departure>(3);
+                check((std::string("blocks: ") + (with ? "with" : "without") + " block_id, " + how).c_str(),
+                      all && (with ? v[0].block && v[0].block == v[2].block && v[1].block && v[1].block != v[0].block : !v[0].block && !v[1].block && !v[2].block));
+            }
+        }
+        {
+            const fs::path f = dir / "no_times.zip"; // the trip chosen has no times in the file: the stops of another one of its way
+            write_gtfs(f, {{"trips.txt", "route_id,service_id,trip_id,direction_id,shape_id\nR,L,t1,0,a\nR,L,t0,1,a\nQ,L,t9,0,a\nR,L,t2,0,a\n"},
+                           {"shapes.txt", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\na,51.0,0.0,1\na,51.0,0.01,2\na,51.0,0.02,3\n"},
+                           {"stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nx,X,51.0,0.0\ny,Y,51.0,0.01\nz,Z,51.0,0.02\n"},
+                           {"stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nt0,06:00:00,06:00:00,z,1\nt0,06:30:00,06:30:00,x,2\nt9,06:00:00,06:00:00,x,1\nt9,06:30:00,06:30:00,z,2\n"
+                                              "t2,07:00:00,07:00:00,x,1\nt2,07:10:00,07:10:00,y,2\nt2,07:30:00,07:30:00,z,3\n"}});
+            GtfsTrip t;
+            std::string why;
+            check("gtfs: a trip without times takes its way's stops", gtfs_trip(f, "t1", t, why) && t.stops.size() == 3 && t.stops[1].name == "Y" && t.stops[2].at == 1800);
+        }
+        keep_answers_in({});
+        fs::remove_all(dir, ec);
+    }
+    { // a stop that is the depot, and one that is only in its street
+        bool ok = true;
+        for (const char* n : {"Rimessa Di Agliano", "Deposito Vezzano Basso", "Betriebshof Mitte", "D\xc3\xa9p\xc3\xb4t Nord", "Atc Mazzetta Lato Deposito"}) ok = ok && depot_stop(n);
+        for (const char* n : {"Via Del Deposito", "Depot Road", "Rue du D\xc3\xa9p\xc3\xb4t", "Verdi 3", "Via Italica Officina", ""}) ok = ok && !depot_stop(n);
+        check("depots: which stops are one", ok);
+    }
+    { // Ravensworth Road, Nottingham: Hazel and Latham Street cross it, Lime Street joins 53 m on, past a bend (OpenStreetMap's own places)
+        OsmData d;
+        const auto way = [&](std::int64_t id, const char* name, const char* kind, const std::vector<std::tuple<std::int64_t, double, double>>& at) {
+            OWay w;
+            w.id = id;
+            w.tags = {{"highway", kind}, {"name", name}};
+            for (const auto& [n, lat, lon] : at) {
+                w.nodes.push_back(n);
+                d.nodes[n].lat = lat, d.nodes[n].lon = lon;
+            }
+            d.ways[id] = w;
+        };
+        way(37081273, "Ravensworth Road", "tertiary", {{431247392, 53.0055425, -1.1986424}, {431247393, 53.0052963, -1.1985729}, {431247394, 53.005099, -1.1985171},
+            {431247395, 53.0044302, -1.1983283}, {1153360599, 53.0042992, -1.1982913}, {728038175, 53.0042057, -1.1982541}, {3437765177, 53.0041366, -1.1982041},
+            {3437765173, 53.0040692, -1.1981372}, {386001091, 53.0039951, -1.1980319}});
+        way(33744151, "Ravensworth Road", "tertiary", {{386001091, 53.0039951, -1.1980319}, {1153360197, 53.0039364, -1.1979276}, {454568490, 53.0036878, -1.1974855},
+            {454568489, 53.0033246, -1.1968815}});
+        way(37081279, "Lime Street", "residential", {{431247416, 53.0032918, -1.1992365}, {386001091, 53.0039951, -1.1980319}});
+        way(38449050, "Latham Street", "residential", {{431247395, 53.0044302, -1.1983283}, {3437765194, 53.00441, -1.1984004}, {1167117625, 53.0043212, -1.1987174},
+            {431247412, 53.0041688, -1.1991772}, {1167117595, 53.0040164, -1.1995574}});
+        way(99762600, "Hazel Street", "residential", {{1153258315, 53.0041511, -1.1976009}, {1153360172, 53.0042345, -1.1977656}, {1153258447, 53.0042829, -1.1978613},
+            {431247411, 53.0044032, -1.1981019}, {3437765195, 53.004432, -1.1981885}, {1153360226, 53.0044418, -1.1982564}, {431247395, 53.0044302, -1.1983283}});
+        Frame fr;
+        fr.set_origin(53.0044302, -1.1983283);
+        const std::vector<std::vector<std::int64_t>> line{{431247392, 431247393, 431247394, 431247395, 1153360599, 728038175, 3437765177, 3437765173, 386001091,
+                                                           1153360197, 454568490, 454568489}};
+        const auto net = build_network(d, fr, line, 400.0, true, [](const Edge&) { return 0.0; });
+        const auto a = net.node_cluster.find(431247395), b = net.node_cluster.find(386001091);
+        check("bend: two crossings, not one", a != net.node_cluster.end() && b != net.node_cluster.end() && a->second != b->second);
+        double worst = 0; // from where it is mapped to where it is made
+        for (const std::int64_t n : std::vector<std::int64_t>{431247395, 1153360599, 728038175, 3437765177, 3437765173, 386001091}) {
+            const V2d p = fr.to_plane(d.nodes[n].lat, d.nodes[n].lon);
+            double best = 1e9;
+            for (const auto& e : net.edges)
+                if (e.name == "Ravensworth Road")
+                    for (std::size_t i = 1; i < e.pts.size(); ++i) best = (std::min)(best, seg_dist(p, e.pts[i - 1], e.pts[i]));
+            worst = (std::max)(worst, best);
+        }
+        std::printf("     (%.2f m from its bend at most)\n", worst);
+        check("bend: the avenue keeps it", worst < 1.5);
+    }
+    { // Lucca, Piazzale Verdi: three lanes for buses only and the street beside them, a line out of each (OpenStreetMap's and the agency's own places)
+        OsmData d;
+        const auto way = [&](std::int64_t id, bool bay, const std::vector<std::tuple<std::int64_t, double, double>>& at) {
+            OWay w;
+            w.id = id;
+            w.tags = bay ? Tags{{"highway", "service"}, {"access", "no"}, {"psv", "yes"}, {"oneway", "yes"}} : Tags{{"highway", "residential"}, {"oneway", "yes"}};
+            for (const auto& [n, lat, lon] : at) {
+                w.nodes.push_back(n);
+                d.nodes[n].lat = lat, d.nodes[n].lon = lon;
+            }
+            d.ways[id] = w;
+        };
+        way(32605885, false, {{1, 43.8422771, 10.4971665}, {2, 43.8423610, 10.4971804}, {3, 43.8429503, 10.4972482}, {4, 43.8430087, 10.4972296}, {5, 43.8430446, 10.4971809}, {6, 43.8430535, 10.4971092}, {7, 43.8430347, 10.4970108}, {8, 43.8429981, 10.4969553}, {9, 43.8428151, 10.4966866}});
+        way(120078351, true, {{10, 43.8420048, 10.4964691}, {11, 43.8420002, 10.4965384}, {12, 43.8419886, 10.4966853}, {13, 43.8419543, 10.4971213}, {14, 43.8420591, 10.4971341}, {15, 43.8421555, 10.4971471}});
+        way(120078353, true, {{16, 43.8422251, 10.4963801}, {17, 43.8422132, 10.4964616}, {18, 43.8421911, 10.4967241}, {15, 43.8421555, 10.4971471}});
+        way(120078354, true, {{19, 43.8421153, 10.4964189}, {20, 43.8421100, 10.4964802}, {21, 43.8420925, 10.4967052}, {14, 43.8420591, 10.4971341}});
+        way(180216442, false, {{22, 43.8423313, 10.4965467}, {1, 43.8422771, 10.4971665}});
+        way(1161678181, true, {{15, 43.8421555, 10.4971471}, {23, 43.8422142, 10.4971565}, {24, 43.8422456, 10.4971615}, {1, 43.8422771, 10.4971665}});
+        Frame fr;
+        fr.set_origin(43.8422, 10.4968);
+        const auto takes = [&](std::int64_t id, const std::vector<std::pair<double, double>>& shape) { // does the line go along that way?
+            const auto n = match_shape(d, fr, shape, "");
+            const auto& w = d.ways[id].nodes;
+            for (std::size_t i = 1; i < w.size(); ++i) {
+                const std::int64_t two[] = {w[i - 1], w[i]};
+                if (std::search(n.begin(), n.end(), std::begin(two), std::end(two)) != n.end()) return true;
+            }
+            return false;
+        };
+        const std::vector<std::pair<double, double>> on{{43.8423286, 10.49721}, {43.8424748, 10.4971764}, {43.8429853, 10.4972416}, {43.8432007, 10.4971563}, {43.8428975, 10.4966595}};
+        const auto from = [&](std::vector<std::pair<double, double>> v) { return v.insert(v.end(), on.begin(), on.end()), v; };
+        check("terminal: Verdi 1 from its own lane", takes(120078351, from({{43.8419926, 10.496855}, {43.8419805, 10.497165}})));
+        check("terminal: Verdi 2 from its own lane", takes(120078354, from({{43.8421324, 10.4967712}, {43.8421008, 10.4971805}})));
+        check("terminal: Verdi 3 from its own lane", takes(120078353, from({{43.842232, 10.496765}, {43.8422054, 10.4971941}})));
+        check("terminal: one that only passes stays in the street", takes(180216442, from({{43.8423313, 10.4965467}, {43.8422771, 10.4971665}})));
+    }
+    { // a light in the middle of a block, and crossings that are one
+        const auto street = [](OsmData& d, std::int64_t id, std::vector<std::int64_t> n, Tags t) {
+            OWay w;
+            w.id = id, w.tags = std::move(t), w.nodes = std::move(n);
+            d.ways[id] = std::move(w);
+        };
+        const auto node = [](OsmData& d, std::int64_t id, double x, double y, Tags t = {}) { // (metres round 47.5, 19.1)
+            d.nodes[id].lat = 47.5 + y / 111195.0, d.nodes[id].lon = 19.1 + x / (111195.0 * std::cos(47.5 * 0.017453292519943295)), d.nodes[id].tags = std::move(t);
+        };
+        Frame fr;
+        fr.set_origin(47.5, 19.1);
+        const auto net_of = [&](const OsmData& d) {
+            return build_network(d, fr, {}, 100, false, nullptr, {}, [](V2d) { return true; });
+        };
+        const auto mids = [](const Network& n, int what) { return std::count_if(n.clusters.begin(), n.clusters.end(), [&](const Cluster& c) { return c.mid == what && c.signals && !c.joint; }); };
+        const Tags main{{"highway", "secondary"}, {"name", "A"}, {"lanes", "2"}, {"turn:lanes:forward", "right"}}, side{{"highway", "residential"}, {"name", "B"}};
+        const auto town = [&](Tags at, double x) {
+            OsmData d;
+            node(d, 1, -200, 0), node(d, 2, 0, 0), node(d, 3, x, 0, std::move(at)), node(d, 4, 200, 0), node(d, 5, 0, 150), node(d, 6, 0, -150), node(d, 7, 200, 150), node(d, 8, 200, -150), node(d, 9, 400, 0);
+            street(d, 1, {1, 2, 3, 4, 9}, main), street(d, 2, {5, 2, 6}, side), street(d, 3, {7, 4, 8}, side);
+            return d;
+        };
+        const Tags lit{{"highway", "crossing"}, {"crossing", "traffic_signals"}};
+        const auto a = net_of(town(lit, 100));
+        check("light in a block: a place of its own", mids(a, 1) == 1);
+        check("light in a block: not where nothing crosses", mids(net_of(town({{"highway", "traffic_signals"}}, 100)), 1) == 0);
+        check("light in a block: a plain zebra has none", mids(net_of(town({{"highway", "crossing"}, {"crossing", "marked"}}, 100)), 1) == 0);
+        check("light in a block: beside a crossing it is that one's", mids(net_of(town(lit, 20)), 1) == 0);
+        int arrows = 0;
+        for (const auto& e : a.edges)
+            for (const auto& c : {e.a, e.b})
+                if (a.clusters[static_cast<std::size_t>(c)].mid) arrows += !turn_lanes(e, c == e.a, false).empty();
+        check("light in a block: the next crossing's arrows are not painted at it", arrows == 0);
+        {
+            auto d = town({{"highway", "traffic_signals"}}, 100);
+            node(d, 10, 108, 0, {{"railway", "tram_crossing"}}), node(d, 11, 112, 0), node(d, 12, 108, 90), node(d, 13, 108, -90), node(d, 14, 112, 90), node(d, 15, 112, -90);
+            d.ways[1].nodes = {1, 2, 3, 10, 11, 4, 9};
+            street(d, 20, {12, 10, 13}, {{"railway", "tram"}}), street(d, 21, {14, 11, 15}, {{"railway", "tram"}});
+            const auto n = net_of(d);
+            double cut = 0;
+            for (const auto& c : n.clusters) cut += c.mid == 2 ? c.mid_cut : 0;
+            check("light in a block: a tramway, both its tracks", mids(n, 2) == 1 && std::fabs(cut - 6.5) < 0.3);
+            // a viaduct's branch: lifted with it at the switch, down by 2.5 in a hundred; around a loop it does not grow
+            std::vector<std::vector<double>> up{std::vector<double>(41, 0.0), std::vector<double>(41, 0.0), std::vector<double>(5, 0.0)};
+            for (int i = 0; i <= 40; ++i) up[0][static_cast<std::size_t>(i)] = (std::max)(0.0, 5.0 - 0.025 * 5 * std::abs(i - 20));
+            share_lifts(up, {5, 5, 5}, {{1, 0, 0, 20, 0.5}, {2, 0, 0, 22, 0.0}, {2, 4, 1, 3, 0.5}});
+            const double top = *std::max_element(up[1].begin(), up[1].end());
+            check("tracks: a branch leaves the viaduct at its height", std::fabs(up[1][0] - (up[0][20] + up[0][21]) / 2) < 0.03 && std::fabs(up[1][8] - (up[1][0] - 1.0)) < 0.05 && top < 5.01 && up[1][40] < 0.05);
+        }
+        { // a river that goes down its valley 20 m a tile, streets 5 m over it: the sheets follow it, under the streets
+            std::vector<SheetPoint> p;
+            std::vector<double> z(8, 0.0); // four corners along, two across; all as low as the river's end
+            for (int t = 0; t < 3; ++t)
+                for (int y = 0; y <= 20; ++y)
+                    for (int x = 0; x <= 20; ++x) {
+                        const double bed = 60 - 20 * (t + x / 20.0), off = std::abs(y - 10) * 20.0;
+                        p.push_back({{t, t + 1, t + 4, t + 5}, x / 20.0, y / 20.0, y == 10 ? bed : bed + 4.6 + off * 0.05, y == 10});
+                    }
+            bend_sheets(z, std::vector<char>(8, 0), p);
+            double most = 0;
+            for (int c = 0; c < 4; ++c) most = (std::max)({most, std::fabs((z[static_cast<std::size_t>(c)] + z[static_cast<std::size_t>(c + 4)]) / 2 - (60 - 20 * c)), std::fabs(z[static_cast<std::size_t>(c)] - z[static_cast<std::size_t>(c + 4)])});
+            std::vector<double> held(8, 7.0);
+            bend_sheets(held, {1, 0, 0, 0, 1, 0, 0, 0}, p);
+            check("water: the sheets go down with the river", most < 0.6 && held[0] == 7.0 && held[4] == 7.0 && std::fabs(held[3]) < 6);
+        }
+        { // a monorail through a building is laid whole, as it is on its viaduct; one under the ground is not
+            OsmData d;
+            node(d, 1, -100, 0), node(d, 2, 0, 0), node(d, 3, 100, 0), node(d, 4, 200, 0);
+            street(d, 1, {1, 2}, {{"railway", "monorail"}, {"bridge", "viaduct"}, {"layer", "1"}});
+            street(d, 2, {2, 3}, {{"railway", "monorail"}, {"tunnel", "building_passage"}});
+            street(d, 3, {3, 4}, {{"railway", "monorail"}, {"tunnel", "yes"}, {"layer", "-1"}});
+            double laid = 0;
+            for (const auto& e : rail_paths(d, fr, [](V2d) { return true; }, {}, [](const OWay&) { return true; })) laid += e.length;
+            check("monorail: through a building and not under the ground", std::fabs(laid - 200) < 3);
+        }
+        const auto ax = signal_axes(a);
+        for (std::size_t i = 0; i < a.clusters.size(); ++i)
+            if (a.clusters[i].mid) check("light in a block: the street's time and the walkers'", ax[i].size() == 2 && std::fabs(ax[i][0].d.x) > 0.99 && ax[i][1].least > 12);
+        {
+            const auto wide = [&](Tags t) { // (a bay along the middle 40 m of three of a street's ways)
+                OsmData d;
+                node(d, 1, -100, 0), node(d, 2, 0, 0), node(d, 3, 40, 0), node(d, 4, 140, 0);
+                const Tags plain{{"highway", "secondary"}, {"name", "A"}, {"lanes", "2"}, {"oneway", "yes"}};
+                t.insert(t.begin(), plain.begin(), plain.end());
+                street(d, 1, {1, 2}, plain), street(d, 2, {2, 3}, t), street(d, 3, {3, 4}, plain);
+                std::pair<int, int> m{0, 0};
+                for (const auto& e : net_of(d).edges) m.first = (std::max)(m.first, e.cls.park_l_dm), m.second = (std::max)(m.second, e.cls.park_r_dm);
+                return m;
+            };
+            check("bus bay: none unless it is mapped", wide({}) == std::pair{0, 0});
+            check("bus bay: on its side only", wide({{"bus_bay", "right"}}) == std::pair{0, 30} && wide({{"bus_bay", "left"}}) == std::pair{30, 0} && wide({{"bus_bay", "yes"}}) == std::pair{0, 30});
+        }
+        // two pieces of one crossing: the same stages in the same order, whichever street is the wider at each
+        Network n;
+        const auto cl = [&](V2d p) { n.clusters.push_back({}), n.clusters.back().c = p, n.clusters.back().signals = true; };
+        cl({0, 0}), cl({34, 0}), cl({-200, 0}), cl({0, 200}), cl({0, -200}), cl({34, 200}), cl({34, -200}), cl({200, 0});
+        for (std::size_t i = 2; i < 8; ++i) n.clusters[i].signals = false;
+        const auto ed = [&](int p, int q, int lanes) {
+            Edge e;
+            e.a = p, e.b = q, e.pts = {n.clusters[static_cast<std::size_t>(p)].c, n.clusters[static_cast<std::size_t>(q)].c}, e.cut_a = e.cut_b = 8, e.cls.fwd = e.cls.back = lanes;
+            for (const int c : {p, q}) n.clusters[static_cast<std::size_t>(c)].edges.push_back(static_cast<int>(n.edges.size()));
+            n.edges.push_back(std::move(e));
+        };
+        ed(0, 1, 2), ed(2, 0, 2), ed(1, 7, 2), ed(0, 3, 1), ed(0, 4, 1), ed(1, 5, 3), ed(1, 6, 3);
+        const auto one = signal_axes(n);
+        const auto same = [](const std::vector<SignalAxis>& p, const std::vector<SignalAxis>& q) {
+            return p.size() == q.size() && std::equal(p.begin(), p.end(), q.begin(), [](const auto& x, const auto& y) { return x.d.x == y.d.x && x.d.y == y.d.y && x.share == y.share && x.least == y.least; });
+        };
+        check("lights: the pieces of one crossing change together", one[0].size() == 2 && same(one[0], one[1]) && std::fabs(one[0][0].d.y) > 0.99);
+        n.clusters[1].c = {80, 0}, n.edges[0].pts[1] = n.edges[2].pts[0] = {80, 0};
+        check("lights: two crossings a block apart keep their own", signal_axes(n)[0].empty());
+    }
+    { // Budapest: a bike lane "lanes" does not count, a sidewalk on one side only, the bus lane beside the one to turn off
+        const auto made = [](Tags t) {
+            OsmData d;
+            OWay w;
+            w.id = 1, w.tags = std::move(t), w.nodes = {1, 2};
+            d.nodes[1].lat = 47.5200, d.nodes[1].lon = 19.1130;
+            d.nodes[2].lat = 47.5215, d.nodes[2].lon = 19.1150;
+            d.ways[1] = w;
+            Frame fr;
+            fr.set_origin(47.52, 19.113);
+            const auto n = build_network(d, fr, {{1, 2}}, 400.0, false, [](const Edge&) { return 0.0; });
+            return n.edges.empty() ? Edge{} : n.edges.front();
+        };
+        const auto arrows = [&](const char* turns, const char* bikes) {
+            return turn_lanes(made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "2"}, {"turn:lanes", turns}, {"bicycle:lanes", bikes}}), false, false);
+        };
+        const std::vector<std::uint8_t> want{1, 2}; // the kerb's lane turns right, the other goes on
+        check("lanes: arrows beside a bike lane", arrows("through|right|", "yes|yes|designated") == want);
+        check("lanes: the bike lane in the middle", arrows("through||right", "yes|designated|yes") == want);
+        check("lanes: arrows as ever", arrows("through|right", "") == want);
+        check("lanes: too many, and no bike lane among them", arrows("left|through|right", "").empty());
+        const auto one = made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "2"}, {"sidewalk:left", "no"}, {"sidewalk:right", "separate"}}).cls;
+        check("sidewalk: only a kerb on the side without", one.side_l_dm == 3 && one.side_r_dm >= 30);
+        const auto right = made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "2"}, {"sidewalk", "right"}}).cls;
+        check("sidewalk: sidewalk=right", right.side_l_dm == 3 && right.side_r_dm >= 30);
+        const auto plain = made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "2"}}).cls;
+        check("sidewalk: untold, both", plain.side_l_dm >= 30 && plain.side_r_dm >= 30);
+        const auto bus = [&](const char* list) {
+            return made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "3"}, {"lanes:psv", "1"}, {"psv:lanes", list}}).cls.bus_f;
+        };
+        const auto lane = [&](const char* access, const char* psv) { return made({{"highway", "service"}, {"access", access}, {"oneway", "yes"}, {"psv", psv}}).cls.bus_lane; };
+        check("terminal: a private lane the buses may use", lane("private", "yes") && !lane("private", "no") && !lane("yes", "yes"));
+        check("bus lane: at the kerb", bus("yes|yes|designated") == 1);
+        check("bus lane: beside the one to turn off", bus("yes|designated|yes") == 2);
+        check("bus lane: by the middle", bus("designated|yes|yes") == 3);
+        check("bus lane: a list without one", bus("yes|yes|yes") == 0);
+        const auto hours = [&](const char* key, const char* v) {
+            return made({{"highway", "secondary"}, {"name", "A"}, {"oneway", "yes"}, {"lanes", "3"}, {key, v}}).cls.bus_f;
+        };
+        check("bus lane: by the clock", hours("bus:lanes:conditional", "yes|yes|designated @ (07:00-10:00,16:00-19:00)") == 1);
+        check("bus lane: by the clock, hours in the list", hours("bus:lanes:conditional", "yes|yes|designated @ (07:00-19:00); yes|yes|yes @ (PH)") == 1);
+        check("bus lane: by the clock, second clause", hours("bus:lanes:conditional", "yes|yes|yes @ (00:00-07:00); yes|designated @ (franchised)|yes") == 2);
+        check("bus lane: by the clock, open to all", hours("bus:lanes:conditional", "yes|yes|yes @ (franchised)") == 0);
+        check("bus lane: by the clock, counted", hours("lanes:bus:conditional", "1 @ (08:00-10:00;17:00-19:00)") == 1);
+        const auto both = made({{"highway", "secondary"}, {"name", "A"}, {"lanes", "4"}, {"lanes:backward", "2"}, {"lanes:forward", "2"}, {"psv:lanes:backward", "designated|yes"}}).cls;
+        check("bus lane: against, by the middle", both.bus_b == 2 && both.bus_f == 0 && both.stem().find("_busv2") != std::string::npos);
+        const auto own = bus_paths(both, false); // (from the left: against 2, along 2; sidewalks first and last)
+        check("bus lane: closed to the cars, that one alone", own == std::vector<int>{0, 0, 1, 0, 0, 0});
+    }
+    { // the wires of trams and trolleybuses: only where the map says so
+        const auto way = [](std::int64_t id, std::vector<std::int64_t> n, Tags t) {
+            OWay w;
+            w.id = id, w.nodes = std::move(n), w.tags = std::move(t);
+            return w;
+        };
+        const auto town = [&](Tags west, Tags east, bool line, const char* version = "2") { // two streets one after the other, a third across them
+            OsmData d;
+            const auto node = [&](std::int64_t id, double x, double y) { d.nodes[id].lat = 47.5 + y / 111195.0, d.nodes[id].lon = 19.1 + x / (111195.0 * std::cos(47.5 * 0.017453292519943295)); };
+            node(1, -150, 0), node(2, 0, 0), node(3, 150, 0), node(4, 0, 150), node(5, 0, -150);
+            for (auto* t : {&west, &east}) t->insert(t->begin(), {{"highway", "secondary"}, {"name", "A"}, {"lanes", "2"}});
+            d.ways[1] = way(1, {1, 2}, west), d.ways[2] = way(2, {2, 3}, east), d.ways[3] = way(3, {4, 2, 5}, {{"highway", "residential"}, {"name", "B"}});
+            if (line) {
+                ORelation r;
+                r.id = 9, r.tags = {{"type", "route"}, {"route", "trolleybus"}, {"public_transport:version", version}};
+                r.members = {{'w', 1, ""}, {'w', 2, ""}};
+                d.rels[9] = r;
+            }
+            return d;
+        };
+        const auto wired = [&](const OsmData& d) {
+            Frame fr;
+            fr.set_origin(47.5, 19.1);
+            auto n = build_network(d, fr, {}, 200, false, nullptr, {}, [](V2d) { return true; });
+            lay_pieces(n, [](V2d) { return 0.0; });
+            return wires::trolley_streets(d, n);
+        };
+        check("wires: none where the map has none", wired(town({}, {}, false)).on.empty());
+        const auto there = wired(town({}, {}, true)), both = wired(town({}, {}, true, "1"));
+        check("wires: a line's streets, the way it goes", there.on.size() == 2 && there.through.size() == 1);
+        check("wires: a line drawn once for both ways", both.on.size() == 4 && both.through.size() == 2);
+        const auto battery = wired(town({}, {{"trolley_wire", "no"}}, true));
+        check("wires: not where it runs without", battery.on.size() == 1 && battery.through.empty());
+        const auto told = wired(town({{"trolley_wire", "yes"}}, {{"trolley_wire", "yes"}}, false));
+        check("wires: a street said to have them, no line known", told.on.size() == 4 && told.through.size() == 2);
+        check("wires: one side only", wired(town({{"trolley_wire", "forward"}}, {}, false)).on.size() == 1);
+        check("wires: a tramway's, only if it is said", wires::tram_wired({{"railway", "tram"}, {"electrified", "contact_line"}}) && !wires::tram_wired({{"railway", "tram"}}) &&
+                                                            !wires::tram_wired({{"railway", "tram"}, {"electrified", "ground-level_power_supply"}}) && !wires::tram_wired({{"railway", "rail"}, {"electrified", "contact_line"}}));
+        RoadClass c;
+        c.fwd = 2, c.back = 1;
+        check("wires: over the kerb's lane", std::fabs(wires::lane_across(c, true, false) - 3.0) < 1e-6 && std::fabs(wires::lane_across(c, false, false) + 3.0) < 1e-6);
+        check("wires: and where one drives on the left", std::fabs(wires::lane_across(c, true, true) + 3.0) < 1e-6 && std::fabs(wires::lane_across(c, false, true) - 3.0) < 1e-6);
+        c.bus_f = 2;
+        check("wires: over the bus lane", std::fabs(wires::lane_across(c, true, false)) < 1e-6);
+        std::vector<double> h(101, wires::kContact);
+        h[50] = 4.5;
+        wires::lower(h, 2);
+        double steep = 0;
+        for (std::size_t i = 1; i < h.size(); ++i) steep = (std::max)(steep, std::fabs(h[i] - h[i - 1]) / 2);
+        check("wires: down under a bridge, and gently", h[50] == 4.5 && steep < wires::kFall + 1e-9 && h[0] == wires::kContact && h[100] == wires::kContact && h[45] < 4.81);
+        const auto arc = wires::bend({0, 0}, {0, 1}, {12, 12}, {1, 0});
+        double off = 0;
+        for (const V2d p : arc) off = (std::max)(off, std::fabs(len(p - V2d{12, 0}) - 12));
+        check("wires: a turn is an arc", off < 0.1 && len(arc.front()) < 1e-9 && len(arc.back() - V2d{12, 12}) < 1e-9);
+        struct P {
+            V2d p;
+            double z = 0;
+            double top() const { return z; }
+        };
+        std::vector<P> v;
+        for (int i = 0; i <= 50; ++i) v.push_back({{i * 2.0, 0}, 0});
+        check("wires: straight on needs two points", wires::corners(v, {}, 0.18, 0.12).size() == 2 && wires::corners(v, {20}, 0.18, 0.12).size() == 3);
+        for (std::size_t i = 25; i < v.size(); ++i) v[i].z = (static_cast<double>(i) - 25) * 0.2;
+        check("wires: they follow a ramp", wires::corners(v, {}, 0.18, 0.12).size() == 3);
+    }
+    { // a spline pack made here, as Hong Kong's are: halves of dual carriageways, one two-way street, a flyover, a sidewalk
+        const auto root = std::filesystem::temp_directory_path() / "feditor_pack_test";
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+        const auto dir = root / "Splines" / "prueba_hk";
+        std::filesystem::create_directories(dir / "texture", ec);
+        const auto grey = [&](const char* name, std::uint8_t r, std::uint8_t g, std::uint8_t b, int line) { // 32 x 32, its first columns white
+            std::ofstream o(dir / "texture" / name, std::ios::binary);
+            const std::uint8_t h[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 32, 0, 24, 0};
+            o.write(reinterpret_cast<const char*>(h), 18);
+            for (int i = 0; i < 1024; ++i) {
+                const char px[3] = {static_cast<char>(i % 32 < line ? 230 : b), static_cast<char>(i % 32 < line ? 230 : g), static_cast<char>(i % 32 < line ? 230 : r)};
+                o.write(px, 3);
+            }
+        };
+        grey("a.tga", 90, 90, 90, 0), grey("c.tga", 90, 90, 90, 1), grey("rojo.tga", 150, 60, 60, 0), grey("vereda.tga", 120, 100, 100, 0);
+        const auto piece = [&](const char* name, const std::vector<int>& ways, double lane, double from, const char* first) {
+            omsi::spline::SplineDefinition d;
+            d.textures = {first, "c.tga"}, d.texture_alpha = {0, 0};
+            for (std::size_t i = 0; i < ways.size(); ++i) {
+                const float x0 = static_cast<float>(from + lane * static_cast<double>(i)), x1 = static_cast<float>(x0 + lane);
+                d.profiles.push_back({{x0, 0.1f, 0.f, 0.167f, i ? 1 : 0}, {x1, 0.1f, 1.f, 0.167f, i ? 1 : 0}});
+                d.profile_comments.emplace_back();
+                omsi::spline::SliPath p;
+                p.typ = 0, p.lateral = (x0 + x1) / 2, p.height = 0.1f, p.width = 2.5f, p.direction = ways[i];
+                d.paths.push_back(p);
+            }
+            omsi::spline::write_sli(d, dir / name);
+        };
+        piece("2lanes.sli", {0, 1}, 3.5, 0, "a.tga"), piece("2lanes_wide.sli", {0, 1}, 5.5, 0, "a.tga");
+        piece("2lanes_half.sli", {0, 0}, 3.5, 7, "a.tga"), piece("3lanes_half.sli", {0, 0, 0}, 3.5, 3.5, "a.tga"), piece("3lanes_flyover.sli", {0, 0, 0}, 3.5, 0, "a.tga");
+        {
+            omsi::spline::SplineDefinition d;
+            d.textures = {"vereda.tga"}, d.texture_alpha = {0};
+            d.profiles.push_back({{-4.f, 0.25f, 0.f, 0.2f, 0}, {-0.15f, 0.25f, 0.94f, 0.2f, 0}});
+            d.profile_comments.emplace_back();
+            omsi::spline::SliPath p;
+            p.typ = 1, p.lateral = -2.f, p.height = 0.25f, p.width = 1.2f, p.direction = 2;
+            d.paths.push_back(p);
+            omsi::spline::write_sli(d, dir / "vereda.sli");
+        }
+        const auto pack = SplinePack::read(root, "prueba_hk");
+        check("pack: read", pack && pack->size() == 5);
+        if (pack) {
+            const auto name = [](const PackFit& f, std::size_t k) { return k < f.parts.size() ? f.parts[k].s->file.stem().string() : std::string("-"); };
+            check("pack: two ways, by the width of a lane", name(pack->like({{0, 1}, 3.3}), 0) == "2lanes" && name(pack->like({{0, 1}, 5.0}), 0) == "2lanes_wide");
+            const auto right = pack->like({{1, 0}, 3.3});
+            check("pack: the same street where one drives on the right", right.parts.size() == 1 && right.parts[0].mirror);
+            const auto back = pack->like({{1, 1}, 3.5});
+            check("pack: one way, against", name(back, 0) == "2lanes_half" && back.parts[0].round);
+            check("pack: a street, a motorway", name(pack->like({{0, 0, 0}, 3.5, 0, 0, 1}), 0) == "3lanes_half" && name(pack->like({{0, 0, 0}, 3.5, 0, 0, 3}), 0) == "3lanes_flyover");
+            const auto five = pack->like({{0, 0, 0, 1, 1}, 3.5, 0, 0, 2});
+            check("pack: a half for each way", five.parts.size() == 2 && name(five, 0) == "3lanes_half" && name(five, 1) == "2lanes_half" && !five.parts[0].round && five.parts[1].round && five.parts[1].first == 3);
+            const auto four = pack->like({{0, 0, 0, 0}, 3.5, 0, 0, 1});
+            check("pack: one lane more in the middle", four.parts.size() == 1 && four.parts[0].lanes == std::vector<int>({0, 1, 1, 2}));
+            check("pack: none so wide, none", !pack->like({{0, 1}, 9.0}).ok() && !pack->like({{}, 3.0}).ok());
+            // its lines on our lanes' edges, parked cars beside them or not
+            const PackWant want{{0, 0, 0}, 3.0, 2.2, 0, 1};
+            constexpr int W = 560;
+            std::vector<float> seen(W, 0.f);
+            const bool drawn = SplinePack::draw(pack->like(want), want, 24, W, 8, [&](int x, int, Rgb c, float a) { seen[static_cast<std::size_t>(x)] += (c.r - seen[static_cast<std::size_t>(x)]) * a; });
+            const auto at = [&](double m) { return seen[static_cast<std::size_t>(m / want.width() * W)]; };
+            check("pack: all of our width", drawn && std::all_of(seen.begin(), seen.end(), [](float v) { return v > 80; }));
+            check("pack: lines where our lanes meet", at(5.24) > 180 && at(8.24) > 180 && at(1.0) < 100 && at(3.7) < 100 && at(6.7) < 100);
+            int n = 0;
+            float red = 0;
+            check("pack: its sidewalk", pack->draw_walk(3.2, 64, [&](int, int, Rgb c) { ++n, red += c.r; }) && n == 64 * 64 && std::fabs(red / n - 120) < 1);
+            // the street itself is the same with a pack or without one: no step where two of them meet
+            RoadClass c;
+            c.fwd = 3, c.back = 2, c.lane_dm = 33, c.rank = 2, c.side_l_dm = c.side_r_dm = 30;
+            Palette plain, packed;
+            packed.pack = pack;
+            // (how often the picture repeats, a point's last number, is each one's own)
+            const auto text = [](const std::filesystem::path& f) {
+                std::ifstream in(f);
+                std::string all, line;
+                for (int after = 9; std::getline(in, line); ++after) {
+                    if (line.find("[profilepnt]") != std::string::npos) after = 0;
+                    if (after != 4) all += line + '\n';
+                }
+                return all;
+            };
+            const bool wrote = write_road(root / "x", c, {0, 1}, plain, true) && write_road(root / "y", c, {0, 1}, packed, true);
+            const std::string file = c.stem() + ".sli", deck = c.stem() + "_puente.sli";
+            check("pack: as wide and as high as ours", wrote && !text(root / "x" / file).empty() && text(root / "x" / file) == text(root / "y" / file) && text(root / "x" / deck) == text(root / "y" / deck));
+        }
+        // a terminal's bays
+        check("bays: in the order one counts", bay_before("2", "10") && !bay_before("10", "2") && bay_before("3a", "3b") && bay_before("9", "A") && !bay_before("4", "4"));
+        check("bays: the nearest places, along the street", seat_bays(3, {-40, 0, 16, 32}) == std::vector<int>({1, 2, 3}) && seat_bays(2, {40, 0, -16}) == std::vector<int>({2, 1}));
+        check("bays: neighbours share where there is no room", seat_bays(5, {0, 16}) == std::vector<int>({0, 0, 0, 1, 1}) && seat_bays(2, {}).empty());
+        {
+            const std::map<std::string, std::string> have{{bay_key("E2", "Lucca", "Verdi"), "1"}};
+            const auto n = number_bays({{"E1", "Pisa", "Verdi", 0, 0}, {"E2", "Lucca", "Verdi", 5, 0}, {"E1", "Pisa", "Verdi", 0, 0}, {"E3", "Barga", "Verdi", 0, 9}, {"E9", "Barga", "Altra", 0, 0}, {"E7", "Barga", "Verdi", 900, 0}}, have);
+            check("bays: a number each, the written ones kept", n.size() == 2 && n.at(bay_key("E1", "Pisa", "Verdi")) == "2" && n.at(bay_key("E3", "Barga", "Verdi")) == "3");
+        }
+        // Hong Kong's own: yellow at the kerb, the words, the railings
+        const auto st = street_style("hk", 22.3193, 114.1694, 0, {});
+        check("hong kong: its lines", st && st->cc == "HK" && st->paint.kerb_yellow == 2 && !st->paint.bus_red && std::string(st->paint.bus_far) == "BUS");
+        if (st) {
+            const auto yellow = [&](const char* cc, int rank, int side = 30) { // rows across with yellow in the first 0.6 m: how many separate lines
+                Palette pal;
+                pal.style = street_style(cc, 22.3193, 114.1694, 0, {});
+                RoadClass c;
+                c.fwd = 1, c.back = 1, c.lane_dm = 35, c.rank = rank, c.side_l_dm = c.side_r_dm = side, c.tone = 0;
+                write_road(root / cc, c, {0}, pal, true);
+                std::ifstream in(root / cc / "texture" / (c.road_stem() + ".dds"), std::ios::binary);
+                std::string b{std::istreambuf_iterator<char>(in), {}};
+                if (b.size() < 128) return -1;
+                const int w = *reinterpret_cast<const int*>(&b[16]);
+                int lines = 0;
+                bool on = false;
+                for (int x = 0; x < static_cast<int>(0.6 / 7.0 * w); x += 4) { // (DXT1: the lighter of each block's two colours)
+                    const auto* q = reinterpret_cast<const std::uint8_t*>(&b[128 + static_cast<std::size_t>(40 * (w / 4) + x / 4) * 8]);
+                    const int v = (std::max)(q[0] | q[1] << 8, q[2] | q[3] << 8), r = (v >> 11) * 8, bl = (v & 31) * 8;
+                    const bool lit = r > 130 && r - bl > 45;
+                    lines += lit && !on, on = lit;
+                }
+                return lines;
+            };
+            check("hong kong: two yellow lines at a busy kerb, one at a quiet one, none elsewhere", yellow("hk", 1) >= 1 && yellow("hk", 0) >= 1 && yellow("ar", 1) == 0);
+            check("hong kong: the picture a street without a sidewalk shares has them too", yellow("hk", 1, 0) == yellow("hk", 1));
+        }
+        check("hong kong: look right on both kerbs of a two-way street", look_right(-1, false) && look_right(1, true));
+        check("hong kong: a one-way street, right and left", look_right(-1, false) && !look_right(1, false) && !look_right(-1, true));
+        const auto rails = rail_panels(60, {{20, 40}});
+        bool clear = !rails.empty();
+        for (const auto& p : rails) clear = clear && p.at - p.length / 2 >= 2.999 && p.at + p.length / 2 <= 57.001 && (p.at + p.length / 2 <= 20.001 || p.at - p.length / 2 >= 39.999);
+        check("hong kong: railings open at the stop and the crossings", clear && rails.size() == 4 && rail_panels(9, {}).empty());
+        check("hong kong: its objects", write_hong_kong_scos(root / "hk") && std::filesystem::exists(root / "hk" / (std::string(kLookRight) + ".sco"), ec) && std::filesystem::file_size(root / "hk" / "texture" / "f4_mira_der.tga", ec) == 18 + 512 * 216 * 4);
+        if (!std::getenv("KEEP_PACK")) std::filesystem::remove_all(root, ec);
+    }
+    { // an object's path, however the game's folder is written
+        const auto low = [](std::string s) {
+            for (char& ch : s) ch = ch == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            return s;
+        };
+        const std::string want = "sceneryobjects\\trees\\a.sco";
+        check("list: the same root", low(object_path("C:\\OMSI 2", "C:\\OMSI 2\\Sceneryobjects\\Trees\\a.sco")) == want);
+        check("list: the root in other letters", low(object_path("c:/omsi 2/", "C:\\OMSI 2\\Sceneryobjects\\Trees\\a.sco")) == want);
+        check("list: by another drive", low(object_path("D:\\link", "C:\\OMSI 2\\Sceneryobjects\\Trees\\a.sco")) == want);
+    }
+    { // a picture out of memory: 2 x 1, red and blue
+        const std::vector<std::uint8_t> bmp{'B', 'M', 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+                                            40, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0,
+                                            8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                            0, 0, 255, 255, 0, 0, 0, 0};
+        const Image im = load_image(bmp);
+        check("picture: from memory", im.ok() && im.w == 2 && im.h == 1 && im.at(0, 0).r > 250 && im.at(1, 0).b > 250);
+        check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
+    }
+    std::printf("%d failed\n", bad);
+    return bad ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && !std::strcmp(argv[1], "selftest")) return self_test();
     if (argc >= 4 && !std::strcmp(argv[1], "times")) { // <zip> <line>: the departures of each of its ways
         std::string err;
         const auto v = search_gtfs(argv[2], argv[3], err);
@@ -417,7 +1043,7 @@ int main(int argc, char** argv) {
         tt::HofMap m;
         if (!tt::read_hof_map(argv[3], m)) return std::puts("no timetable"), 2;
         std::printf("map: %zu routes %zu stops %zu termini, depots:", m.routes.size(), m.stops.size(), m.termini.size());
-        for (const auto& d : m.depots) std::printf(" [%s]", tt::hof_utf8(d).c_str());
+        for (const auto& d : m.depots) std::printf(" [%s]", d.c_str());
         std::puts("");
         const auto bases = tt::find_hof_bases(argv[2], m, stop);
         for (std::size_t i = 0; i < bases.size() && i < 5; ++i) std::printf("base %d %s%s\n", bases[i].known, bases[i].file.string().c_str(), bases[i].same_name ? " (same name)" : "");
@@ -428,7 +1054,7 @@ int main(int argc, char** argv) {
         const bool has = argc > 5 && tt::read_hof(argv[5], base);
         const auto h = tt::suggest_hof(argv[2], m, has ? &base : nullptr, ann.empty() ? "" : ann[0].name, bl.empty() ? "" : bl[0].name);
         const auto c = h.count();
-        std::printf("hof %s: %d termini %d stops %d routes\n", tt::hof_utf8(h.name).c_str(), c.termini, c.stops, c.routes);
+        std::printf("hof %s: %d termini %d stops %d routes\n", h.name.c_str(), c.termini, c.stops, c.routes);
         for (const auto& w : tt::check_hof(h)) std::printf("check: %s\n", w.c_str());
         return tt::write_hof(h, argv[4], true) ? 0 : 3;
     }
@@ -451,6 +1077,29 @@ int main(int argc, char** argv) {
         for (const auto& l : v) std::printf("#%d %lld | %s | %s | %s -> %s | %s | %s\n", k++, static_cast<long long>(l.osm_id), l.ref.c_str(), l.name.c_str(), l.from.c_str(), l.to.c_str(), l.op.c_str(), l.gtfs_shape.c_str());
         std::printf("%zu lines %s\n", v.size(), err.c_str());
         return 0;
+    }
+    if (argc >= 6 && !std::strcmp(argv[1], "atlas")) { // <lat> <lon> <half a side, m> <cache>: the world atlas there, and with Overture's
+        const double la = std::atof(argv[2]), lo = std::atof(argv[3]), r = std::atof(argv[4]), dy = r / 110574, dx = r / (111320 * std::cos(la * 3.14159265 / 180));
+        Box b;
+        b.s = la - dy, b.n = la + dy, b.w = lo - dx, b.e = lo + dx;
+        std::vector<Footprint> v, w;
+        std::string err, err2;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = load_atlas({b}, argv[5], [] { return false; }, v, err);
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        double sum = 0, top = 0, off = 0;
+        int high = 0, both = 0;
+        for (const auto& f : v) high += f.guess > 0, sum += f.guess, top = (std::max)(top, f.guess);
+        std::printf("atlas %d: %zu buildings, %d with a height, mean %.1f m, highest %.1f, %.1f s %s\n", ok, v.size(), high, sum / (std::max)(1, high), top, s, err.c_str());
+        (void)load_footprints({b}, argv[5], [] { return false; }, w, err2);
+        std::erase_if(w, [&](const Footprint& f) { return f.outer.empty() || f.outer[0].first < b.s || f.outer[0].first > b.n || f.outer[0].second < b.w || f.outer[0].second > b.e; });
+        const auto had = w.size();
+        const auto bare = std::count_if(w.begin(), w.end(), [](const Footprint& f) { return f.height <= 0 && f.floors <= 0; });
+        const auto [n, more] = add_atlas(w, std::move(v));
+        for (std::size_t i = 0; i < had; ++i)
+            if (w[i].height > 0 && w[i].guess > 0) ++both, off += std::fabs(w[i].height - w[i].guess);
+        std::printf("Overture %zu, %td without a height; the atlas knows %d of them and has %d more; %d known to both, %.1f m apart %s\n", had, bare, n, more, both, both ? off / both : 0.0, err2.c_str());
+        return ok ? 0 : 2;
     }
     if (argc >= 6 && !std::strcmp(argv[1], "medidos")) { // <lat> <lon> <half a side, m> <cache> [<folder of .gml>]: the measured buildings there
         const double la = std::atof(argv[2]), lo = std::atof(argv[3]), r = std::atof(argv[4]), dy = r / 110574, dx = r / (111320 * std::cos(la * 3.14159265 / 180));

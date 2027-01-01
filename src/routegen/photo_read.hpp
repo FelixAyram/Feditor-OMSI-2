@@ -132,6 +132,8 @@ inline Greenery read_greenery(const Image& im, double side) {
         const float s = r[i] + gr[i] + b[i];
         plant[i] = 2 * gr[i] - r[i] - b[i] > 0.085f * s + 1.5f && gr[i] > r[i] * 0.98f && b[i] < r[i] * 1.05f + 7 && s > 12 && lum[i] < 165;
         uneven[i] = (std::sqrt((std::max)(0.f, square[i] - mean[i] * mean[i])) + 0.6f * fine[i]) / (std::max)(mean[i], 22.f);
+        // (leaves in their own shade, on a photo taken low in the sun or by a bluish lens: dark, uneven, far more green than red; a wall's shade is grey)
+        if (!plant[i] && mean[i] < 60 && uneven[i] > 0.16f && gr[i] > r[i] * 1.3f + 2 && b[i] < gr[i] * (mean[i] < 28 ? 1.7f : 1.12f) && s > 14) plant[i] = 2;
         if (!plant[i]) continue;
         ++plants;
         if (mean[i] >= 10 && mean[i] < 170) hist[static_cast<std::size_t>((mean[i] - 10) * 0.4f)] += 1;

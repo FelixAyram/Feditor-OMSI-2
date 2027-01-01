@@ -250,10 +250,16 @@
         }
         const auto* list = parked_list(index);
         if (!list) return -2;
-        if (list->empty()) return 0;
         const std::uint64_t h = (static_cast<std::uint64_t>(static_cast<std::int64_t>(o.id)) * 0x9E3779B97F4A7C15ull) >> 33;
         if (h % 4 == 0) return 0;
-        const auto car_path = cfg.omsi_root / std::filesystem::u8path((*list)[(h / 4) % list->size()]);
+        // (one of the editor's own cars, by the option)
+        if (own_cars_wait()) return -2;
+        std::string file = own_cars_parked(h);
+        if (file.empty()) {
+            if (list->empty()) return 0;
+            file = (*list)[(h / 4) % list->size()];
+        }
+        const auto car_path = cfg.omsi_root / std::filesystem::u8path(file);
         auto type = parked_type_read(car_path);
         if (!type) return -2;
         if (!type->ok) return 0;
@@ -381,6 +387,7 @@
     // The spaces and the still cars on them to the AI traffic, once a second when something changed; and the still cars
     // that have become cars of the traffic are taken away. Called with the traffic at rest (ai_life_step).
     ai_life_parking = [&](double now) {
+        own_cars_step(now);
         std::int64_t left[32];
         for (std::size_t k = 0, n = oo_traffic_parking_left(ai_traffic, left, 16); k < n; ++k)
             parked_leaving.push_back({static_cast<std::int32_t>(left[k * 2]), static_cast<std::uint64_t>(left[k * 2 + 1]), now});
@@ -471,6 +478,21 @@
                 }
             }
         }
+        // An object whose .sco was not at hand when its tile came in had no kind and showed as an ordinary one from
+        // then on (a long drive brings hundreds of tiles): looked over again, a few in every picture.
+        if (!scene_places.empty()) {
+            static std::size_t s_kind_at = 0;
+            const std::size_t looks = std::min<std::size_t>(scene_places.size(), 150);
+            for (std::size_t n = 0; n < looks; ++n) {
+                if (++s_kind_at >= scene_places.size()) s_kind_at = 0;
+                const auto& sp = scene_places[s_kind_at];
+                if (!sp.alive || sp.object_id == 0 || sp.chunk >= renderer.chunk_count() || renderer.chunk_editor_helper(sp.chunk) != 0) continue;
+                if (std::any_of(parked_revealed.begin(), parked_revealed.end(), [&](const auto& rv) { return rv.chunk == sp.chunk; })) continue;
+                const map::MapObjectInst* obj = find_object(world, sp.object_id);
+                const sco::SceneryObject* sco = obj ? cached_sco(obj->sco_path) : nullptr;
+                if (const auto hk = sco ? sco_helper_kinds(*sco) : std::uint8_t{0}) renderer.set_chunk_editor_helper(sp.chunk, hk);
+            }
+        }
         const auto t0 = std::chrono::steady_clock::now();
         auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); };
         if (!on) {
@@ -486,6 +508,9 @@
             }
             return;
         }
+        // (no still car of the map's list where one of ours is to stand a moment later)
+        if (own_cars_wait()) (void)oo_ready(); // (they come with the simulation, traffic or not)
+        if (own_cars.mode != 0) own_cars_put(glfwGetTime());
         float ex = 0.f, ey = 0.f, ez = 0.f;
         camera.eye_position(ex, ey, ez);
         // walk the object list a slice a picture: spaces near the view get their car, one begun being finished first

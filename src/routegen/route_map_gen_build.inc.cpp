@@ -13,8 +13,18 @@ bool Gen::load_routes() {
                 job.note(v.name + ": " + (err.empty() ? tr_lit("no se pudo bajar") : err));
                 continue;
             }
-            r.nodes = route_nodes(osm, osm.rels.at(v.osm_id));
+            r.rail = v.rail;
+            r.nodes = v.rail ? rail_nodes(osm, v) : route_nodes(osm, osm.rels.at(v.osm_id));
             if (r.nodes.size() < 2) continue; // (an OSM route without drivable ways is of no use)
+            if (v.rail) {
+                auto& file = tag(osm.ways.empty() ? Tags{} : osm.rels.at(v.osm_id).tags, "route") == "tram" ? opt.tram : opt.train;
+                if (file.empty()) // (some train of those installed: without one nothing but the player's would run)
+                    for (const auto& t : installed_trains(opt.omsi_root)) {
+                        const bool regio = plain_text(t.file).find(&file == &opt.tram ? "tram" : "regio") != std::string::npos;
+                        if (file.empty() || regio) file = t.file;
+                        if (regio) break;
+                    }
+            }
         } else {
             GtfsTrip g;
             if (!is_place(v)) job.set(std::string(tr_lit("Leyendo el recorrido del GTFS: ")) + v.name);
@@ -23,7 +33,7 @@ bool Gen::load_routes() {
                 continue;
             }
             if (!std::exchange(origin, true)) fr.set_origin(g.shape[g.shape.size() / 2].first, g.shape[g.shape.size() / 2].second);
-            for (const auto& s : g.stops) r.raw_stops.push_back({s.name, fr.to_plane(s.lat, s.lon)}), r.raw_at.push_back(s.at);
+            for (const auto& s : g.stops) r.raw_stops.push_back({s.name, fr.to_plane(s.lat, s.lon)}), r.raw_at.push_back(s.at), r.raw_bays.push_back(s.bay);
             for (std::size_t i = 1; i < g.shape.size(); ++i) r.whole += len(fr.to_plane(g.shape[i].first, g.shape[i].second) - fr.to_plane(g.shape[i - 1].first, g.shape[i - 1].second));
             gtfs_shapes[routes.size()] = std::move(g.shape);
         }
@@ -59,18 +69,26 @@ bool Gen::load_routes() {
                     if (k == 0) continue;
                     p = p * (1.0 / k);
                     t = &it->second.tags;
+                    if (r.rail && pl) {
+                        r.raw_plats.emplace_back();
+                        for (const auto id : it->second.nodes)
+                            if (const auto q = osm.nodes.find(id); q != osm.nodes.end()) r.raw_plats.back().push_back(fr.to_plane(q->second.lat, q->second.lon));
+                    }
                 } else {
                     continue;
                 }
                 (pl ? plats : halts).push_back({tag(*t, "name"), p});
             }
-            r.raw_stops = plats.size() >= halts.size() ? plats : halts;
+            r.raw_stops = r.rail ? (halts.size() >= 2 ? halts : plats) : plats.size() >= halts.size() ? plats : halts;
         }
     }
     return !routes.empty();
 }
 
 bool Gen::match_gtfs() {
+    std::vector<const std::vector<std::pair<double, double>>*> drawn;
+    for (const auto& [i, shape] : gtfs_shapes) drawn.push_back(&shape);
+    if (const int n = open_to_buses(osm, fr, drawn)) log::info("routegen: " + std::to_string(n) + " pedestrian streets the line drives along");
     for (auto& [i, shape] : gtfs_shapes) {
         const auto& v = routes[i].v;
         routes[i].nodes = is_place(v) ? street_by(osm, fr, v.lat, v.lon) : match_shape(osm, fr, shape, v.ref);
@@ -106,7 +124,8 @@ void Gen::find_country() {
     far_lights = cc.empty() ? lo < -30.0 : kFar.count(cc) > 0;
     pal.yellow_centre = cc.empty() ? lo < -30.0 : (lo < -30.0 || cc == "jp" || cc == "kr" || cc == "cn");
     if (opt.paint == 1) cc = "gb", la = 51.5, lo = -0.1, pal.yellow_centre = false;
-    british = cc == "gb" || cc == "im" || cc == "je" || cc == "gg";
+    hong_kong = cc == "hk";
+    british = hong_kong || cc == "gb" || cc == "im" || cc == "je" || cc == "gg";
     far_lights = far_lights || british; // (a second one past the crossing, as there)
     pal.style = street_style(cc, la, lo, opt.textures, opt.omsi_root, [&] { return job.cancelled(); });
     pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
@@ -493,6 +512,7 @@ void Gen::write_library() {
             if (decks) write_pillar_sco(sco_dir);
             if (opt.trees || british) write_place_scos(sco_dir);
             if (british) write_british_scos(sco_dir);
+            if (hong_kong) write_hong_kong_scos(sco_dir);
             if (std::any_of(v.begin(), v.end(), [](const auto& c) { return c.first.bus_lane; }))
                 for (const int dm : kStationWide)
                     for (const int l : kStationLens) write_station_sco(sco_dir, dm, l);
@@ -562,7 +582,7 @@ std::vector<fs::path> Gen::check_splines() const {
     for (const auto& e : bikes.edges) add(e);
     for (const auto& r : tracks)
         for (std::size_t i = 0; i < r.e.pieces.size(); ++i)
-            named.try_emplace(lib_dir / (r.in_road[i] == 2 ? "f4_via_puente.sli" : r.in_road[i] == 3 ? "f4_tranvia_losa.sli" : r.in_road[i] ? "f4_tranvia.sli" : "f4_via.sli"), nullptr, 0);
+            named.try_emplace(lib_dir / track_file(r, i), nullptr, 0);
     std::vector<fs::path> made_now;
     int gone = 0;
     for (const auto& [p, what] : named) {
@@ -1066,6 +1086,7 @@ void Gen::split_crossings(const std::function<void()>& make) {
             const auto arms = arms_of(ci);
             if (arms.size() < 3) return;
             editor::JunctionParams p;
+            p.drive_side = left_hand ? 1 : 0;
             int rank = 0, walks = 0;
             for (const int ei : c.edges) {
                 const auto& k = net.edges[static_cast<std::size_t>(ei)].cls;
@@ -1299,6 +1320,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     }
     if (arms.size() < (c.round ? 1u : 2u)) return false;
     editor::JunctionParams p;
+    p.drive_side = left_hand ? 1 : 0;
     {   // paved as most of its streets are
         int n[4] = {}, all = 0;
         for (const int ei : c.edges)
@@ -1319,7 +1341,9 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     int walks = 0;
     for (const int ei : c.edges) walks += net.edges[static_cast<std::size_t>(ei)].cls.side_dm() >= 10 ? 1 : 0;
     p.sidewalks = rank < 3 && walks >= 2;
-    p.crossings = p.sidewalks && arms.size() >= 3; // (also where a bus lane or a street with no sidewalk of its own comes in)
+    if (c.mid) p.refuges = p.turn_islands = false;
+    if (c.mid && rank < 3 && walks >= 1) p.sidewalks = true;
+    p.crossings = p.sidewalks && (arms.size() >= 3 || c.mid == 1); // (also where a bus lane or a street with no sidewalk of its own comes in)
     // zebras where there are some: on the roads the map has none on, none
     if (p.crossings)
         for (const int ei : c.edges) {
@@ -1333,10 +1357,25 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
                     p.arm_opts.push_back(o);
                 }
         }
+    if (c.mid == 1 && p.crossings) { // (its one zebra, in the middle of it, over a street that comes in)
+        p.arm_opts.clear();
+        bool has = false;
+        for (const int ei : c.edges) {
+            const auto& e = net.edges[static_cast<std::size_t>(ei)];
+            if (e.pieces.empty()) continue;
+            const bool b = e.b == ci;
+            editor::JunctionArmOpt o{};
+            o.spline_id = b ? e.pieces.back().id : e.pieces.front().id;
+            const bool here = !has && (b ? e.cls.fwd : e.cls.back) > 0;
+            o.zebra_dep = here ? static_cast<float>((std::max)(2.5, b ? e.cut_b : e.cut_a)) : -1.f;
+            has |= here;
+            p.arm_opts.push_back(o);
+        }
+    }
     p.centre_yellow = pal.yellow_centre;
     if (pal.style) p.bike_red = pal.style->paint.bike_red;
     p.yellow_box = yellow_box(ci);
-    p.british = british;
+    p.british = british, p.hong_kong = hong_kong;
     if (p.crossings && !c.signals) { // (a table under its zebras, where the map has a hump there)
         load_notes();
         for (const auto& z : road_notes) {
@@ -1357,6 +1396,32 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
             }
             p.raised_crossings = at;
             if (at) log::info("routegen crossing " + std::to_string(ci) + ": raised zebras");
+        }
+    }
+    // Without lights a line across the lanes stands where somebody mapped a stop or a give way, or where a lesser street
+    // comes to a bigger one: the bigger one has none, nor have like streets that meet, nor a dirt road.
+    if (!british && !pal.yellow_centre && !c.signals && !c.round && arms.size() >= 3) {
+        load_notes();
+        int top = 0;
+        for (const int ei : c.edges)
+            if (const auto& e = net.edges[static_cast<std::size_t>(ei)]; !e.pieces.empty()) top = (std::max)(top, e.cls.rank);
+        for (const int ei : c.edges) {
+            const auto& e = net.edges[static_cast<std::size_t>(ei)];
+            if (e.pieces.empty()) continue;
+            const bool told = std::any_of(road_notes.begin(), road_notes.end(), [&](const RoadNote& z) {
+                if (z.what > 1 || len(z.p - c.c) > 30) return false;
+                for (std::size_t j = 1; j < e.pts.size(); ++j)
+                    if (seg_dist(z.p, e.pts[j - 1], e.pts[j]) < 2.0) return true;
+                return false;
+            });
+            if (told || (e.cls.rank < top && e.cls.surf != 3 && e.highway != "service")) continue;
+            for (const bool b : {false, true}) {
+                if ((b ? e.b : e.a) != ci) continue;
+                const auto id = b ? e.pieces.back().id : e.pieces.front().id;
+                auto it = std::find_if(p.arm_opts.begin(), p.arm_opts.end(), [&](const auto& o) { return o.spline_id == id; });
+                if (it == p.arm_opts.end()) p.arm_opts.push_back({}), it = p.arm_opts.end() - 1, it->spline_id = id;
+                it->stop_dep = -1.f;
+            }
         }
     }
     if (british) { // the two streets of the highest kind go on, the others give way
@@ -1389,6 +1454,8 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         p.signals.min_green = 15.f;
         if (british) p.signals.yellow = 3.f, p.signals.red_yellow = 2.f; // (TSRGD 2016, schedule 14)
         p.signals.by_axis = true;
+        if (static_cast<std::size_t>(ci) < axes.size())
+            for (const auto& a : axes[static_cast<std::size_t>(ci)]) p.signals.axes.push_back({static_cast<float>(a.d.x), static_cast<float>(a.d.y), static_cast<float>(a.share), static_cast<float>(a.least)});
         p.signals.turn_arrows = false; // (turning across waits for a gap: two stages leave each street a long green)
         p.signals.bus_own = true; // (the metrobus: its own light, and who turns over it waits for the buses to stop)
     }
@@ -1448,7 +1515,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         n_added += pl.added;
         n_lost += pl.lost;
     }
-    if (arms.size() == 2 && c.nodes.size() == 1) ++n_taper;
+    if (arms.size() == 2 && c.nodes.size() == 1 && !c.mid) ++n_taper;
     p.quiet = true;
     r = editor::build_junction(arms, opt.omsi_root, p);
     if (!case_dir.empty() || cross_only) {
@@ -1749,6 +1816,7 @@ void Gen::add_crossing(map::MapTileData& t, int ci) {
     m.tile = {t.grid_x, t.grid_y};
     m.object = put(t, sco, at, r.cz, turn, {}, 0, true);
     close_bus_ways(ci, t.objects.back());
+    for (const auto& l : r.looks) put_look(t, c.c + V2d{l.x, l.y}, l.z, l.heading_deg, l.slope, l.right);
     // the lights: a head on a small mast behind it, as the crossing tool puts them
     const auto vz = opt.omsi_root / "Sceneryobjects" / "Verkehrszeichen_MC";
     const fs::path heads[3] = {vz / "Ampel_Kfz_1.sco", vz / "Ampel_VacArrow.sco", vz / "Ampel_Mensch_1.sco"};
@@ -1756,6 +1824,7 @@ void Gen::add_crossing(map::MapTileData& t, int ci) {
     const fs::path beam = opt.omsi_root / "Sceneryobjects" / "Streetobjects_RUE" / "gibbet_beam.sco";
     std::error_code ec;
     const bool have_beam = fs::exists(beam, ec) && fs::exists(over, ec);
+    if (r.signals.dark) log::info("routegen crossing " + std::to_string(ci) + ": " + std::to_string(r.signals.dark) + " streets whose light has no pole");
     for (const auto& pole : r.signals.poles) {
         const V2d w{c.c.x + pole.x, c.c.y + pole.y};
         if (below_deck(w, pole.z)) continue;
@@ -1844,6 +1913,7 @@ void Gen::add_lamps(map::MapTileData& t) {
 }
 
 void Gen::add_pillars(map::MapTileData& t) {
+    add_mono_pillars(t);
     const auto sco = sco_dir / "pilar.sco";
     std::error_code ec;
     if (!fs::exists(sco, ec)) return;
@@ -1931,13 +2001,14 @@ void Gen::place_stops() {
         if (!n.tags.empty() && tag(n.tags, "highway") == "bus_stop") all.push_back({tag(n.tags, "name"), fr.to_plane(n.lat, n.lon)});
     int made_up = 0;
     for (auto& r : routes) {
+        if (r.rail) continue;
         const double kerb = left_hand ? -1.0 : 1.0;
         std::vector<std::pair<std::string, V2d>> src = r.raw_stops;
         struct Cand {
             std::size_t step;
             double s;
             std::string name;
-            int at = -1;
+            int at = -1, raw = -1; // raw: which of its list
         };
         std::vector<Cand> cand;
         auto usable = [&](std::size_t k) {
@@ -2005,9 +2076,20 @@ void Gen::place_stops() {
             }
             for (int a = last_one; a >= 0; a = seats[static_cast<std::size_t>(a)].from) {
                 const auto& x = seats[static_cast<std::size_t>(a)];
-                cand.push_back({x.step, x.s, src[x.stop].first, x.stop < r.raw_at.size() ? r.raw_at[x.stop] : -1});
+                cand.push_back({x.step, x.s, src[x.stop].first, x.stop < r.raw_at.size() ? r.raw_at[x.stop] : -1, static_cast<int>(x.stop)});
                 seated[x.stop] = 1;
             }
+            for (std::size_t i = 0; i < src.size() && !r.nearby; ++i)
+                if (!seated[i]) {
+                    double away = 1e9, l = 0;
+                    std::size_t at = 0;
+                    for (std::size_t k = 0; k < r.steps.size(); ++k)
+                        if (r.steps[k].edge >= 0)
+                            for (const V2d q : net.edges[static_cast<std::size_t>(r.steps[k].edge)].pts)
+                                if (len(q - src[i].second) < away) away = len(q - src[i].second), at = k, l = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
+                    log::info("routegen: " + r.v.ref + ": no place for the stop " + src[i].first + ", " + std::to_string(static_cast<int>(away)) + " m from step " + std::to_string(at) + " of " +
+                              std::to_string(r.steps.size()) + ", a street of " + std::to_string(static_cast<int>(l)) + " m");
+                }
             // A terminal inside a hospital's or a station's yard, where every driveway is shorter than a stop: at the near
             // end of the closest street that has room for it. Without it the line ended a stop early, under another sign.
             for (const bool first : {true, false}) {
@@ -2020,7 +2102,7 @@ void Gen::place_stops() {
                     const double l = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
                     gone += l;
                     if (!usable(k)) continue;
-                    if (len(src[i].second - laid(r.steps[k], first ? 0.0 : l).first) < 250) cand.push_back({k, first ? 0.0 : l, src[i].first, i < r.raw_at.size() ? r.raw_at[i] : -1});
+                    if (len(src[i].second - laid(r.steps[k], first ? 0.0 : l).first) < 250) cand.push_back({k, first ? 0.0 : l, src[i].first, i < r.raw_at.size() ? r.raw_at[i] : -1, static_cast<int>(i)});
                     break;
                 }
             }
@@ -2036,7 +2118,23 @@ void Gen::place_stops() {
         double total = 0;
         for (std::size_t k = 0; k < r.steps.size(); ++k)
             if (usable(k)) total += net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
-        if (static_cast<double>(cand.size()) < total / 900.0 || cand.size() < 2) {
+        if (!r.raw_at.empty() && cand.size() == 1) {
+            // (of an agency's line the map has one stop alone: it stays, with one more at the far end. Lucca's E1 lost its
+            // terminal for made-up ones round the corner)
+            double before = 0;
+            for (std::size_t k = 0; k < cand[0].step; ++k)
+                if (usable(k)) before += net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
+            const bool on = before + cand[0].s < total * 0.5; // (the longer way is ahead)
+            for (std::size_t n = 0; n < r.steps.size(); ++n) {
+                const std::size_t k = on ? r.steps.size() - 1 - n : n;
+                if (!usable(k)) continue;
+                const double l = net.edges[static_cast<std::size_t>(r.steps[k].edge)].length;
+                if (l < 30) continue;
+                if (on) cand.push_back({k, l - 6, {}});
+                else cand.insert(cand.begin(), Cand{k, (std::min)(l * 0.5, 20.0), {}});
+                break;
+            }
+        } else if (cand.size() < 2 || (static_cast<double>(cand.size()) < total / 900.0 && (r.raw_at.empty() || cand.size() * 2 < src.size()))) { // (an agency's own list is right, however far apart: Lucca's 53)
             cand.clear();
             double since = 1e9;
             for (std::size_t k = 0; k < r.steps.size(); ++k) {
@@ -2115,6 +2213,7 @@ void Gen::place_stops() {
             stops[static_cast<std::size_t>(id)].start_only &= place;
             r.stops.push_back({static_cast<int>(c.step), id});
             r.stops_at.push_back(c.at);
+            r.stops_raw.push_back(c.raw);
         }
         for (std::size_t i = 0; i < r.stops.size(); ++i) {
             auto& s = stops[static_cast<std::size_t>(r.stops[i].second)];
@@ -2127,12 +2226,43 @@ void Gen::place_stops() {
     job.edit([&](Snapshot& s) { s.stops = static_cast<int>(real); });
 }
 
+// A stop in a bus station: said by its name, or in or beside a building the map has as one. It gets a row of shelters and
+// more people waiting, not the lone post of a street's stop.
+void Gen::find_stations() {
+    std::vector<std::vector<V2d>> halls;
+    for (const auto& [id, w] : osm.ways) {
+        if (tag(w.tags, "amenity") != "bus_station" && tag(w.tags, "public_transport") != "station") continue;
+        std::vector<V2d> v;
+        for (const auto n : w.nodes)
+            if (const auto i = osm.nodes.find(n); i != osm.nodes.end()) v.push_back(fr.to_plane(i->second.lat, i->second.lon));
+        if (v.size() > 3 && tag(w.tags, "train") != "yes" && tag(w.tags, "railway").empty()) halls.push_back(std::move(v));
+    }
+    int n = 0;
+    for (auto& s : stops) {
+        if (s.bare || s.start_only || s.depot || s.edge < 0) continue;
+        const std::string name = plain_text(s.name);
+        s.station = false;
+        for (const char* w : {"estacion de autobuses", "estacion de omnibus", "terminal de omnibus", "terminal de autobuses", "bus station", "busbahnhof", "autostazione", "gare routiere",
+                              "dworzec autobusowy", "autobusz-palyaudvar", "autobuszallomas", "autobusove nadrazi", "rodoviaria", "busstation"})
+            s.station = s.station || name.find(w) != std::string::npos;
+        for (const auto& h : halls) {
+            if (s.station) break;
+            s.station = in_ring(h, s.p);
+            for (std::size_t i = 1; i < h.size() && !s.station; ++i) s.station = seg_dist(s.p, h[i - 1], h[i]) < 25;
+        }
+        n += s.station;
+    }
+    if (n) log::info("routegen: " + std::to_string(n) + " stops in bus stations");
+}
+
 void Gen::add_stops(map::MapTileData& t) {
     const auto gen = opt.omsi_root / "Sceneryobjects" / "Generic", rue = opt.omsi_root / "Sceneryobjects" / "Streetobjects_RUE";
     double turn_shelter = 0, turn_sign = 0;
     const auto own_shelter = listed(ObjectKind::shelter, 0, turn_shelter), own_sign = listed(ObjectKind::stop_sign, 0, turn_sign);
-    const auto shelter = own_shelter.empty() ? opt.omsi_root / "Sceneryobjects" / "Ruede" / "hst_70er_wartehaus.sco" : own_shelter;
-    const auto sign = own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
+    const auto red = own_shelter.empty() && own_sign.empty() ? red_stops() : std::pair<fs::path, fs::path>{};
+    if (!red.second.empty()) turn_shelter = -90; // (its street before it)
+    const auto shelter = !red.second.empty() ? red.second : own_shelter.empty() ? opt.omsi_root / "Sceneryobjects" / "Ruede" / "hst_70er_wartehaus.sco" : own_shelter;
+    const auto sign = !red.first.empty() ? red.first : own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
     std::error_code ec;
     // (who chose signs of a country and no shelter wants no German one beside them)
     const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
@@ -2148,7 +2278,7 @@ void Gen::add_stops(map::MapTileData& t) {
         if (pc->radius != 0) hd += (q - pc->s0) / pc->radius * 180.0 / kPi;
         if (!s.fwd) hd += 180;
         const V2d d = dir_of_heading(hd), out = right_of(d) * kerb;
-        const std::string nm = to_ansi(s.name);
+        const std::string nm = game_name(s.name);
         const double zup = spot(e, q).z; // (from the street, not from the ground beside it)
         const bool up = true, deck = pc->kind != 0;
         // (its numbers: at most and at least how many get on, how many get off. "0 0 10", which stood here, is a stop
@@ -2185,6 +2315,19 @@ void Gen::add_stops(map::MapTileData& t) {
             const auto sl = two.find(" / ");
             two = sl == std::string::npos ? two : two.substr(0, sl) + "@" + two.substr(sl + 3);
             put(t, sign, s.p + out * 0.95 + d * 0.5, top, hd + turn_sign, {two}, 0, up);
+        }
+        if (s.station && !plat && !deck && own_shelter.empty() && add_bays(t, s.p + out * 0.4, d, out, top, room)) continue;
+        if (s.station && !plat && !deck) { // (one behind the other along the kerb, as far as the street goes and nothing else is there)
+            for (int i = 0; i < 4; ++i) {
+                const double back = 7.0 + 6.0 * i;
+                if (i > 0 && s.s - back < 3.0) break;
+                const V2d at = s.p + out * (0.4 + room - 0.9) - d * back;
+                const double z = spot(e, s.fwd ? q - back : q + back).z + (walk ? 0.25 : 0.0);
+                if (const Beside by = beside(at); by.side < 0.6) break;
+                if (have_shelter) put(t, shelter, at, z, hd + (left_hand ? 180.0 : 0.0) + turn_shelter, {nm.substr(0, 24)}, 0, up);
+                if (i > 0) put(t, gen / "people_standing_small.sco", s.p + out * (0.4 + room * 0.4) - d * back, z, hd, {}, 0, up);
+            }
+            continue;
         }
         if (have_shelter && !plat && walk_dm >= 20 && hash_of(s.id) % 3 == 0)
             put(t, shelter, s.p + out * (0.4 + room - 0.9) - d * 7.0, top, hd + (left_hand ? 180.0 : 0.0) + turn_shelter, {nm.substr(0, 24)}, 0, up);
@@ -2288,6 +2431,90 @@ void Gen::nearby_lines() {
     log::info("routegen nearby: " + std::to_string(refs.size()) + " lines, " + std::to_string(n) + " stretches");
 }
 
+// A crossing the line finds no way through (a stop's own lane beside the way out of a roundabout, a loop's hairpin) cut its
+// trip in two: half of the stops, and the place in the middle on the sign. It goes round instead, over streets whose
+// crossings do have the ways, back into its own way as soon as it can; a stop on what is left out counts as 300 m.
+void Gen::mend_ways(Route& r) const {
+    const auto edge = [&](int i) -> const Edge& { return net.edges[static_cast<std::size_t>(i)]; };
+    const auto open = [&](const Step& s) {
+        if (s.edge < 0) return false;
+        const auto& e = edge(s.edge);
+        return !e.pieces.empty() && !e.inner && !e.cls.bike && (s.fwd ? e.cls.fwd : e.cls.back) > 0 && (s.fwd || !e.oneway);
+    };
+    const auto end_of = [&](const Step& s) { return s.fwd ? edge(s.edge).b : edge(s.edge).a; };
+    const auto passes = [&](const Step& a, const Step& b) {
+        const auto &ea = edge(a.edge), &eb = edge(b.edge);
+        const int c = end_of(a);
+        if (c < 0 || c != (b.fwd ? eb.a : eb.b)) return false;
+        if (net.clusters[static_cast<std::size_t>(c)].joint) return a.edge != b.edge;
+        const auto from = a.fwd ? ea.pieces.back().id : ea.pieces.front().id, to = b.fwd ? eb.pieces.front().id : eb.pieces.back().id;
+        const auto ln = lanes_of(ea.cls, left_hand);
+        for (std::size_t i = 0; i < ln.size(); ++i)
+            if (ln[i].typ == 0 && ln[i].dir == (a.fwd ? 0 : 1) && !through(c, from, static_cast<int>(i), to, nullptr).empty()) return true;
+        return false;
+    };
+    for (std::size_t k = 1; k < r.steps.size(); ++k) {
+        if (!open(r.steps[k - 1]) || !open(r.steps[k]) || passes(r.steps[k - 1], r.steps[k])) continue;
+        const auto key = [](const Step& s) { return s.edge * 2 + (s.fwd ? 1 : 0); };
+        const auto step = [](int q) { return Step{q / 2, (q & 1) != 0}; };
+        const int from = key(r.steps[k - 1]);
+        std::map<int, std::pair<double, int>> got{{from, {0.0, -1}}};
+        std::set<std::pair<double, int>> todo{{0.0, from}};
+        while (!todo.empty()) {
+            const auto [d, q] = *todo.begin();
+            todo.erase(todo.begin());
+            if (d > 1500) break;
+            const Step a = step(q);
+            const int c = end_of(a);
+            if (c < 0) continue;
+            for (const int ei : net.clusters[static_cast<std::size_t>(c)].edges)
+                for (const bool fwd : {true, false}) {
+                    const Step b{ei, fwd};
+                    if (!open(b) || !passes(a, b)) continue;
+                    const double l = d + edge(ei).length + 25;
+                    const auto had = got.find(key(b));
+                    if (had != got.end() && had->second.first <= l) continue;
+                    if (had != got.end()) todo.erase({had->second.first, key(b)});
+                    got[key(b)] = {l, q};
+                    todo.insert({l, key(b)});
+                }
+        }
+        std::size_t back = 0; // the step of its own way it comes back to
+        double least = 1e18, own = 0;
+        int skipped = 0;
+        for (std::size_t j = k; j < r.steps.size() && j < k + 16 && r.steps[j].edge >= 0; ++j) {
+            if (std::none_of(r.stops.begin(), r.stops.end(), [&](const auto& s) { return static_cast<std::size_t>(s.first) >= j; })) break; // (its last stop is not left out)
+            const auto i = got.find(key(r.steps[j]));
+            own += edge(r.steps[j].edge).length + 25;
+            if (i != got.end() && key(r.steps[j]) != from)
+                if (const double cost = i->second.first + (std::max)(0.0, i->second.first - own) + 300.0 * skipped; cost < least) least = cost, back = j;
+            for (const auto& s : r.stops) skipped += static_cast<std::size_t>(s.first) == j;
+        }
+        if (!back) continue;
+        std::vector<Step> way;
+        for (int q = key(r.steps[back]); q != from && q >= 0; q = got.at(q).second) way.push_back(step(q));
+        std::reverse(way.begin(), way.end());
+        const auto shift = static_cast<std::ptrdiff_t>(k + way.size() - 1) - static_cast<std::ptrdiff_t>(back);
+        int left = 0;
+        for (std::size_t i = 0; i < r.stops.size();) {
+            const auto at = static_cast<std::size_t>(r.stops[i].first);
+            if (at >= k && at < back) {
+                r.stops.erase(r.stops.begin() + static_cast<std::ptrdiff_t>(i));
+                if (i < r.stops_at.size()) r.stops_at.erase(r.stops_at.begin() + static_cast<std::ptrdiff_t>(i));
+                ++left;
+                continue;
+            }
+            if (at >= back) r.stops[i].first += static_cast<int>(shift);
+            ++i;
+        }
+        log::info("routegen: " + r.v.name + " goes round a crossing without a way for it, " + edge(from / 2).name + ": " + std::to_string(way.size()) + " streets instead of " +
+                  std::to_string(back - k + 1) + ", " + std::to_string(left) + " stops left out");
+        r.steps.erase(r.steps.begin() + static_cast<std::ptrdiff_t>(k), r.steps.begin() + static_cast<std::ptrdiff_t>(back) + 1);
+        r.steps.insert(r.steps.begin() + static_cast<std::ptrdiff_t>(k), way.begin(), way.end());
+        k += way.size() - 1;
+    }
+}
+
 void Gen::write_timetable() {
     job.set(tr_lit("Escribiendo recorridos, viajes y horarios"));
     tt::TimeTableData d;
@@ -2321,10 +2548,15 @@ void Gen::write_timetable() {
         std::vector<int> minutes; // of its profiles
     };
     std::map<int, Real> real; // trip ->
-    DepotTrips way;           // the empty ones
+    std::map<int, DepotTrips> way;       // the empty ones, by Route::yard
+    std::map<std::string, int> yard_of; // line ->
+    std::map<int, std::int32_t> begins; // trip -> the first stop of its line's way, also where a street is missing after it
+    std::map<std::string, std::string> line_ref;
     std::set<std::pair<int, int>> goes_on; // trips that are parts of one way: (this one, the next)
     std::set<int> broken; // crossings
     for (auto& r : routes) {
+        if (r.stops.size() < 2) continue;
+        if (!r.nearby || r.depot) mend_ways(r);
         if (r.stops.size() < 2) continue;
         // the lane of every street of the route, so that each crossing has a way from one to the next: fewest changes,
         // the kerb lane where it can be
@@ -2478,7 +2710,7 @@ void Gen::write_timetable() {
         tp.name = nm;
         tp.path = d.root / (nm + ".ttp");
         tp.track_name = nm;
-        tp.line = to_ansi(r.v.ref.empty() ? line : r.v.ref);
+        tp.line = game_name(r.v.ref.empty() ? line : r.v.ref);
         tp.track_index = static_cast<std::int32_t>(d.tracks.size());
         double total = 0;
         auto entry = [&](std::int32_t id, int path, double l) {
@@ -2520,7 +2752,7 @@ void Gen::write_timetable() {
                     tt::TripStation ts;
                     ts.object_id = st.id;
                     ts.track_entry_index = static_cast<std::int32_t>(tr.entries.size()); // (counted from 1)
-                    ts.name = to_ansi(st.name);
+                    ts.name = game_name(st.name);
                     ts.tile_index = tile_index_of(st.id) >= 0 ? tile_index_of(st.id) : cfg_place[st.tile];
                     const double in = (std::clamp)(st.s - s, 0.0, pc.length);
                     ts.f1 = static_cast<float>(before + in);
@@ -2533,7 +2765,7 @@ void Gen::write_timetable() {
             }
         }
         if (tp.stations.size() < 2 || (r.depot && best->b - best->a != N)) continue;
-        tp.terminus = !r.v.turn.empty() ? to_ansi(r.v.turn) : best != parts.back() ? to_ansi(stops[static_cast<std::size_t>(r.stops.back().second)].name) : tp.stations.back().name;
+        tp.terminus = !r.v.turn.empty() ? game_name(r.v.turn) : best != parts.back() ? game_name(stops[static_cast<std::size_t>(r.stops.back().second)].name) : tp.stations.back().name;
         tt::TripProfile pf;
         pf.name = "standard";
         // 21 km/h between stops and 20 s at each
@@ -2541,11 +2773,12 @@ void Gen::write_timetable() {
         pf.minutes = static_cast<float>(mins);
         tp.profiles.push_back(pf);
         if (r.depot) {
-            (r.depot == 1 ? way.out : way.home).emplace(r.depot == 1 ? tp.stations.back().object_id : tp.stations.front().object_id, static_cast<int>(d.trips.size()));
+            (r.depot == 1 ? way[r.yard].out : way[r.yard].home).emplace(r.depot == 1 ? tp.stations.back().object_id : tp.stations.front().object_id, static_cast<int>(d.trips.size()));
             d.tracks.push_back(std::move(tr));
             d.trips.push_back(std::move(tp));
             continue;
         }
+        begins[static_cast<int>(d.trips.size())] = stops[static_cast<std::size_t>(r.stops.front().second)].id;
         trips_of[line].push_back(static_cast<int>(d.trips.size()));
         minutes[line].push_back(mins);
         if (const auto t = times.find(path_utf8(r.v.gtfs_zip.empty() ? opt.gtfs_zip : r.v.gtfs_zip) + "|" + r.v.gtfs_shape); t != times.end() && !t->second.v.empty() && !r.v.gtfs_shape.empty()) {
@@ -2603,18 +2836,37 @@ void Gen::write_timetable() {
             }
         }
         line_nearby[line] = r.nearby;
-        line_depot[line] = depot_of(r.v.ref);
+        yard_of[line] = r.yard;
+        line_depot[line] = depot_of(r.v.ref, r.yard);
+        line_ref[line] = r.v.ref;
         if (part_before >= 0) goes_on.insert({part_before, static_cast<int>(d.trips.size())});
         part_before = static_cast<int>(d.trips.size());
         d.tracks.push_back(std::move(tr));
         d.trips.push_back(std::move(tp));
         }
     }
+    // a bus's day, from its depot and back: that of its line, or of several the one nearest to its first stop
+    const bool several = std::any_of(yards.begin(), yards.end(), [](const auto& y) { return y.first > 0 && y.second.close_by; });
+    const auto leave = [&](tt::Tour& t, const std::string& line) {
+        int yard = yard_of[line];
+        if (several && yard == 0 && !t.trips.empty()) {
+            const auto trip = std::find_if(d.trips.begin(), d.trips.end(), [&](const tt::Trip& x) { return x.name == t.trips.front().trip_name; });
+            const std::int32_t id = trip == d.trips.end() || trip->stations.empty() ? -1 : trip->stations.front().object_id;
+            if (id >= 0) {
+                const auto its = [&](int y) { return yards.at(y).refs.count(line_ref[line]) > 0; };
+                int y = yard_near(id, [&](int q) { return its(q) && (way[q].out.count(id) > 0 || yards.at(q).here.count(id) > 0); });
+                if (y < 0 && !way[0].out.count(id)) y = yard_near(id, its);
+                if (const auto b = begins.find(static_cast<int>(trip - d.trips.begin())); y < 0 && !way[0].out.count(id) && b != begins.end()) y = yard_near(b->second, its);
+                if (y > 0) yard = y, t.depot_name = depot_of(line_ref[line], y);
+            }
+        }
+        from_depot(d, t, way[yard]);
+    };
     std::set<std::int32_t> listed;
     for (const auto& s : stops) {
         if (s.start_only) continue;
         tt::BusstopListEntry b;
-        b.name = to_ansi(s.name);
+        b.name = game_name(s.name);
         b.tile_index = tile_index_of(s.id) >= 0 ? tile_index_of(s.id) : cfg_place[s.tile];
         b.object_id = s.id;
         if (listed.insert(s.id).second) d.busstops.push_back(std::move(b));
@@ -2657,7 +2909,7 @@ void Gen::write_timetable() {
                         t.trips.push_back({d.trips[static_cast<std::size_t>(timed[static_cast<std::size_t>(leg.trip)])].name, static_cast<std::int32_t>(prof), static_cast<float>((std::max)(x.at / 60, free))});
                         free = (std::max)(x.at / 60, free) + x.run / 60;
                     }
-                    if (!line_nearby[line]) from_depot(d, t, way);
+                    if (!line_nearby[line]) leave(t, line);
                     l.tours.push_back(std::move(t));
                 }
             }
@@ -2685,7 +2937,7 @@ void Gen::write_timetable() {
                         x += mm[i] + (i + 1 < trips.size() && goes_on.count({trips[i], trips[i + 1]}) ? 0.0 : 5.0);
                     }
                 }
-                from_depot(d, t, way);
+                leave(t, line);
                 l.tours.push_back(std::move(t));
             }
         } else if (pair) {
@@ -2701,7 +2953,7 @@ void Gen::write_timetable() {
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[0])].name, 0, static_cast<float>(std::floor(at))});
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[1])].name, 0, static_cast<float>(std::floor(at + mm[0] + 5.0))});
                 }
-                if (!line_nearby[line]) from_depot(d, t, way);
+                if (!line_nearby[line]) leave(t, line);
                 l.tours.push_back(std::move(t));
             }
         }
@@ -2715,7 +2967,7 @@ void Gen::write_timetable() {
                 t.depot_name = line_depot[line];
                 for (double at = from + off + b * hw; at < to; at += buses * static_cast<double>(hw))
                     t.trips.push_back({d.trips[static_cast<std::size_t>(trips[i])].name, 0, static_cast<float>(at)});
-                if (!line_nearby[line]) from_depot(d, t, way);
+                if (!line_nearby[line]) leave(t, line);
                 l.tours.push_back(std::move(t));
             }
         }
@@ -2735,7 +2987,9 @@ void Gen::write_timetable() {
         if (t->second.to.size() >= 6) s += " (" + t->second.from.substr(4, 2) + "/" + t->second.from.substr(0, 4) + ")";
         job.note(s);
     }
+    write_rail_lines(d, names, first_path);
     write_trains(d, names, first_path);
+    write_rail_rules();
     SetLastError(0);
     if (!tt::save_ttdata(d)) not_written("TTData");
     else if (tt::write_map_hof(map_dir, map_dir / (map_dir.filename().wstring() + L".hof")))
@@ -2766,7 +3020,7 @@ void Gen::write_ai() {
     // one depot per kind of bus; every tour of the timetable names its line's
     int fleet = 0;
     for (const auto& d : depots()) {
-        f << "\r\n[aigroup_depot]\r\n" << d.name << "\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << to_ansi(d.bus) << "\r\n";
+        f << "\r\n[aigroup_depot]\r\n" << to_ansi(d.name) << "\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\n" << to_ansi(d.bus) << "\r\n";
         for (int i = 0; i < 24; ++i, ++fleet) f << 2530 + fleet << "\tGRN-V " << 30 + fleet << "\r\n";
         f << "[end]\r\n\r\n";
     }
@@ -2831,6 +3085,7 @@ void Gen::patch_global() {
     in.close();
     ground_layers(raw);
     real_grass(raw);
+    if (left_hand) (void)mark_left_hand(raw);
     const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
     std::wstring t;
     if (u16) t.assign(reinterpret_cast<const wchar_t*>(raw.data() + 2), (raw.size() - 2) / 2);
@@ -2895,7 +3150,7 @@ bool Gen::run() {
         case_dir = v;
     }
     cross_only = std::getenv("OMSI_CROSS_ONLY") != nullptr;
-    const std::string stem = file_stem(opt.folder, 32);
+    const std::string stem = folder_stem(opt.folder, opt.omsi_root);
     const bool aside = !aside_lib.empty();
     const std::string lib = aside ? aside_lib : "feditor_" + stem;
     map_dir = (aside ? aside_root : opt.omsi_root) / "maps" / fs::u8path(opt.folder);
@@ -2938,8 +3193,7 @@ bool Gen::run() {
     }
     auto kept_photo = [&](TileKey k) -> fs::path {
         if (const auto it = own_photos.find(k); it != own_photos.end()) return it->second;
-        return cache / "aerial" / ("t_" + std::to_string(k.first) + "_" + std::to_string(k.second) + "_" + std::to_string(opt.aerial_px) + "_" +
-                                   std::to_string(static_cast<int>(opt.satellite)) + "_b.jpg");
+        return cache / "aerial" / aerial_file(k.first, k.second, opt);
     };
     if (opt.aerials) photo_file = kept_photo;
     std::atomic<int> q_done{0}, q_all{0}, dems{-1}, got{0}, tried{0};
@@ -2948,7 +3202,7 @@ bool Gen::run() {
         std::lock_guard<std::mutex> lk(st_mu);
         char st[200];
         std::snprintf(st, sizeof(st), tr_lit("Bajando datos: calles %d/%d · fotos %d/%d · alturas %s"), q_done.load(), q_all.load(), tried.load(),
-                      static_cast<int>(tiles.size()), dems.load() < 0 ? "..." : "OK");
+                      static_cast<int>(tiles.size()), dems.load() < 0 ? "..." : dems.load() ? "OK" : tr_lit("sin datos"));
         job.set(st);
     };
     q_all = static_cast<int>((boxes.size() + 5) / 6);
@@ -3074,6 +3328,7 @@ bool Gen::run() {
     }
     inner = inner_edges(net);
     city_lights(cache);
+    axes = signal_axes(net);
     tone_streets();
     log::info("routegen: crossings judged " + std::to_string(secs()) + " s");
     if (job.cancelled()) return false;
@@ -3116,6 +3371,7 @@ bool Gen::run() {
         for (const auto& e : net.edges) s.streets += !e.pieces.empty();
     });
     for (auto& r : routes) {
+        if (r.rail) continue;
         r.steps = steps_of(net, r.nodes);
         for (std::size_t i = 0; i + 1 < r.nodes.size(); ++i) // (what the streets lack of it, for the log)
             if (!net.seg_edge.count({r.nodes[i], r.nodes[i + 1]})) {
@@ -3147,8 +3403,10 @@ bool Gen::run() {
     list_needs();
     made.resize(net.clusters.size());
     place_stops();
-    if (!cross_only) add_depot();
-    if (!cross_only) lay_bikes(), (void)write_bike_road(), lay_rails(), (void)write_rail_road();
+    part_bays();
+    if (!cross_only) find_stations(), add_depot();
+    if (!cross_only && std::any_of(yards.begin(), yards.end(), [](const auto& y) { return y.first > 0; })) write_ai(); // (the groups of the depots that are there now)
+    if (!cross_only) lay_bikes(), (void)write_bike_road(), lay_rails(), (void)write_rail_road(), place_rail_stops(), plan_rail_things();
     std::future<void> picture; // the map chooser's: there before the map can be opened
     if (!cross_only) picture = std::async(std::launch::async, [this] { write_picture(); });
     log::info("routegen: network " + std::to_string(net.edges.size()) + " edges, " + std::to_string(net.clusters.size()) + " crossings, " +
@@ -3235,19 +3493,10 @@ bool Gen::run() {
         }
         lap(t_cross);
         add_stops(t);
-        // where the player's bus starts: just before each line's first stop
-        for (const auto& r : routes) {
-            const bool home = r.depot == 1 && &r == &*std::find_if(routes.begin(), routes.end(), [](const Route& q) { return q.depot == 1; });
-            if (r.stops.empty() || (r.nearby && !home)) continue;
-            const Stop& s = stops[static_cast<std::size_t>(r.stops.front().second)];
-            if (s.tile != k) continue;
-            const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
-            double hd = e.pieces.front().heading;
-            for (const auto& pc : e.pieces)
-                if (pc.s0 <= (s.fwd ? s.s : e.length - s.s)) hd = pc.heading;
-            if (!s.fwd) hd += 180;
-            const V2d p = s.p - right_of(dir_of_heading(hd)) * ((left_hand ? -1.0 : 1.0) * 1.3);
-            const double ez = spot(e, s.fwd ? s.s : e.length - s.s).z + 0.2; // (over the asphalt: the ground is pressed down under it)
+        add_rail_stops(t);
+        add_tram_stops(t);
+        add_rail_things(t);
+        const auto enter = [&](V2d p, double ez, double hd, const std::string& name) {
             const auto id = put(t, opt.omsi_root / "Sceneryobjects" / "Generic" / "entrypoint_bus.sco", p, ez, hd, {}, 0, true);
             const auto& ob = t.objects.back();
             std::lock_guard<std::mutex> lk(map_mu);
@@ -3258,23 +3507,47 @@ bool Gen::run() {
             const double a = hd * kPi / 360.0;
             ep.rotation_quat = {0.f, static_cast<float>(std::sin(a)), 0.f, static_cast<float>(std::cos(a))};
             ep.category = (std::max)(0, map::get_kachel_index_with_coord(global, k.first, k.second));
-            ep.name = to_ansi((r.v.ref.empty() ? "" : r.v.ref + " ") + s.name);
+            ep.name = game_name(name);
             eps.push_back(ep);
             (void)map::save_global_entrypoints(map_dir / "global.cfg", eps);
+        };
+        for (const auto& r : routes)
+            if (!r.rail_at.empty())
+                if (const auto& s = rail_stops[static_cast<std::size_t>(r.rail_at.front())]; s.tile == k) enter(s.at.p, s.at.z + 0.2, heading_of(s.at.d), r.v.ref + " " + s.name);
+        // where the player's bus starts: just before each line's first stop
+        for (const auto& r : routes) {
+            const bool home = r.depot == 1 && &r == &*std::find_if(routes.begin(), routes.end(), [&](const Route& q) { return q.depot == 1 && q.yard == r.yard; });
+            if (r.stops.empty() || (r.nearby && !home)) continue;
+            const Stop& s = stops[static_cast<std::size_t>(r.stops.front().second)];
+            if (s.tile != k) continue;
+            const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
+            double hd = e.pieces.front().heading;
+            for (const auto& pc : e.pieces)
+                if (pc.s0 <= (s.fwd ? s.s : e.length - s.s)) hd = pc.heading;
+            if (!s.fwd) hd += 180;
+            const double back = (std::min)(4.0, (std::max)(0.0, s.s - 1.0)); // (the bus's middle: its front door at the sign)
+            const V2d p = s.p - right_of(dir_of_heading(hd)) * ((left_hand ? -1.0 : 1.0) * 1.3) - dir_of_heading(hd) * back;
+            const double ez = spot(e, s.fwd ? s.s : e.length - s.s).z + 0.2; // (over the asphalt: the ground is pressed down under it)
+            enter(p, ez, hd, (r.v.ref.empty() ? "" : r.v.ref + " ") + s.name);
         }
         if (opt.buildings) {
             add_houses(t);
             if (hong_kong && opt.hk_3d_buildings) add_hk_buildings(t);
         }
+        add_wires(t);
         lap(t_house);
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);
+        add_tunnels(t);
         if (opt.buildings) add_towers(t);
         add_illuminations(t);
+        if (opt.buildings) add_great_places(t);
+        if (opt.decor > 0) add_promenade(t);
         add_decor(t);
         add_zebras(t);
         add_marks(t);
+        add_hong_kong(t);
         add_arrows(t);
         add_piers(t);
         if (opt.trees) add_green(t);
@@ -3383,7 +3656,15 @@ bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
     if (at == std::string::npos || (at = t.find('\n', at)) == std::string::npos) return false;
     const auto e = t.find_first_of("\r\n", at + 1);
     if (e == std::string::npos) return false;
-    t.replace(at + 1, e - at - 1, to_ansi(bus));
+    // (each depot has a group of the same bus)
+    const std::string was = t.substr(at + 1, e - at - 1), is = to_ansi(bus);
+    for (at = 0; (at = t.find("[aigroup_depot_typgroup_2]", at)) != std::string::npos;) {
+        if ((at = t.find('\n', at)) == std::string::npos) break;
+        const auto q = t.find_first_of("\r\n", at + 1);
+        if (q == std::string::npos) break;
+        if (t.compare(at + 1, q - at - 1, was) == 0) t.replace(at + 1, q - at - 1, is);
+        ++at;
+    }
     fsutil::break_link(cfg); // (the edit copy shares its files with the map)
     return static_cast<bool>(std::ofstream(cfg, std::ios::binary | std::ios::trunc) << t);
 }

@@ -31,6 +31,8 @@ struct ObjectList {
 [[nodiscard]] std::vector<std::string> object_lists(const std::filesystem::path& omsi_root);
 [[nodiscard]] ObjectList load_object_list(const std::filesystem::path& omsi_root, const std::string& name);
 bool save_object_list(const std::filesystem::path& omsi_root, const ObjectList& l);
+// How a list names an installed object: from OMSI's folder on, however that folder was written ("" not one of its objects).
+[[nodiscard]] std::string object_path(const std::filesystem::path& omsi_root, const std::filesystem::path& sco);
 bool delete_object_list(const std::filesystem::path& omsi_root, const std::string& name);
 
 // Its lines ("ob ..."), in a file of its own or among others.

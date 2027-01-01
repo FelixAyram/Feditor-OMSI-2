@@ -1,12 +1,13 @@
 """Genera assets/two_wheels: motos, scooters, bicis y monopatines electricos con sus conductores. Todo propio: las mallas y las
 texturas salen de formulas (forma.py, tintas.py, gente.py, maquinas.py, hornea.py); el script y los sonidos, de extras.py.
-    python modelos.py ../../assets/two_wheels [modelo ...]  &&  python extras.py ../../assets/two_wheels
+    python modelos.py ../../assets/two_wheels [modelo ...]  &&  python lejanos.py ../../assets/two_wheels  &&  python extras.py ../../assets/two_wheels
     python ver.py ../../assets/two_wheels moto foto.png        (lo dibuja, sin el editor)
 Necesita numpy, scipy, numba, Pillow, scikit-image, fast-simplification y xatlas.
 
-Cada vehiculo lleva una sola textura (1024, DXT1) por pintura y tres niveles de detalle dentro del mismo [LOD], que elige la
-variable dosruedas_nivel (two_wheels.rs la pone por la distancia; sin nadie que la ponga queda 0, el de cerca):
-    0  cuerpo, frente, torso, dos ruedas, piernas          1  medio_cuerpo, medio_frente y las piernas de cerca          2  lejos"""
+Cada vehiculo lleva una sola textura (1024, DXT1) por pintura y cuatro niveles de detalle dentro del mismo [LOD], que elige la
+variable dosruedas_nivel (two_wheels.rs la pone por el alto en pantalla; sin nadie que la ponga queda 0, el de cerca):
+    0  cuerpo, frente, torso, dos ruedas, piernas          1  medio_cuerpo, medio_frente y las piernas de cerca          2  lejos
+    3  minimo (lejanos.py lo saca del lejos)"""
 import math, os, sys, json, glob
 import numpy as np
 import maquinas as Q, hornea as Ho

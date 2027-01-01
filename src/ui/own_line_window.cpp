@@ -576,10 +576,7 @@ void add_point(V2d p) {
     const auto g = geo(p);
     const auto& pts = s.line.way[s.way].points;
     if (pts.size() >= 1000) return;
-    if (!pts.empty()) {
-        const auto& last = s.at_start ? pts.front() : pts.back();
-        if (rg::len(s.town->fr.to_plane(last.first, last.second) - p) > 40000) return say(tr_lit("Ese punto está a más de 40 km del anterior: acercate o marcá uno en el medio."));
-    }
+
     change([&](rg::OwnLine& l) {
         auto& q = l.way[s.way].points;
         q.insert(s.at_start ? q.begin() : q.end(), g);
@@ -893,7 +890,7 @@ void draw_service() {
         tip(tr_lit("La hora del primer bus y la del último. Después de medianoche seguí contando: 25 es la una."));
     }
     ImGui::SetNextItemWidth(-1.f);
-    ImGui::SliderInt("##speed", &l.speed, 8, 70, tr_lit("%d km/h de promedio"), ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderInt("##speed", &l.speed, 8, 100, tr_lit("%d km/h de promedio"), ImGuiSliderFlags_AlwaysClamp);
     tip(tr_lit("Con las paradas incluidas: de acá sale a qué hora pasa por cada una. En una ciudad suele ser entre 12 y 20."));
 }
 

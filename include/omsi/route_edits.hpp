@@ -32,6 +32,14 @@ struct RouteEdits {
     std::map<std::string, std::string> line_bus;         // line (ref) -> "Vehicles\\...\\x.bus"; the others: Options::bus
     std::vector<std::int64_t> depot;                     // chosen by hand: the two nodes of its street, then the ones its way
                                                          // to where the line begins goes by. Empty: the generator chooses
+    std::map<std::string, std::vector<std::int64_t>> line_depot; // line (ref) -> a depot of its own, as `depot`; the others: that one
+    // More depots for the lines without one of their own, as `depot`: each bus's day goes from, and back to, the one nearest to
+    // its first stop by the streets (nearest_depot). near_depots: those OpenStreetMap has on the map, and the ones the lines
+    // themselves begin or end in, are among them too. 1 yes, 0 no, 2 where nobody chose any and the map has several.
+    std::vector<std::vector<std::int64_t>> more_depots;
+    int near_depots = 2;
+    [[nodiscard]] bool finds_depots() const { return near_depots == 1 || (near_depots == 2 && depot.size() < 2 && more_depots.empty()); }
+    std::map<std::string, std::string> bays;             // a terminal's bay for a line's way: bay_key(ref, to, stop) -> "4" (stop_bays.hpp)
     std::set<EditSeg> depot_add;                         // which of `add` are there for its ways
     std::set<std::pair<int, int>> depot_tiles;           // the same of add_tiles
     bool cycleways = true;                               // bike lanes as OpenStreetMap has them
@@ -39,6 +47,18 @@ struct RouteEdits {
     bool operator==(const RouteEdits&) const = default;
     [[nodiscard]] bool empty() const { return *this == RouteEdits{}; }
 };
+
+// Which depot a bus's day is of, by how far each is from its first stop (metres by the streets): the nearest one; -1: none is
+// that near.
+inline constexpr double kDepotReach = 20000;
+[[nodiscard]] inline int nearest_depot(const std::vector<double>& metres, double reach = kDepotReach) {
+    int best = -1;
+    for (std::size_t i = 0; i < metres.size(); ++i)
+        if (metres[i] <= reach && (best < 0 || metres[i] < metres[static_cast<std::size_t>(best)])) best = static_cast<int>(i);
+    return best;
+}
+// Is a stop of this name the depot itself ("Rimessa di Agliano", "Betriebshof Mitte"), and not one in Depot Street?
+[[nodiscard]] bool depot_stop(const std::string& name);
 
 // As text lines, each one starting with "ed " (the map's recipe keeps them; read_edits skips any other line).
 void write_edits(std::ostream& f, const RouteEdits& e);

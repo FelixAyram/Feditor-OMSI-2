@@ -43,7 +43,14 @@ struct LineVariant {
     int part = 0;
     std::string turn;        // it comes back to where it began: the place it goes to (what its sign says)
     std::string whole;       // what its agency calls all of it: "Lucca-A11-Viareggio-Forte Dei Marmi"
+    // a relation of a railway: its track is what is driven; only from one of its stations to another ("": all of it);
+    // turned: the same track the other way
+    bool rail = false, turned = false;
+    std::string cut_from, cut_to;
 };
+[[nodiscard]] inline bool same_way(const LineVariant& a, const LineVariant& b) {
+    return a.osm_id == b.osm_id && a.gtfs_shape == b.gtfs_shape && a.gtfs_zip == b.gtfs_zip && a.turned == b.turned && a.cut_from == b.cut_from && a.cut_to == b.cut_to;
+}
 [[nodiscard]] inline bool is_place(const LineVariant& v) { return v.around > 0; }
 
 struct Options {
@@ -92,6 +99,11 @@ struct Options {
     RouteEdits edits;                    // what was changed in the preview
 };
 
+// The name a tile's aerial is kept under, in the "aerial" folder of the downloads.
+[[nodiscard]] inline std::string aerial_file(int x, int y, const Options& o) {
+    return "t_" + std::to_string(x) + "_" + std::to_string(y) + "_" + std::to_string(o.aerial_px) + "_" + std::to_string(static_cast<int>(o.satellite)) + "_b.jpg";
+}
+
 struct Snapshot {
     bool running = false, done = false, failed = false, cancelled = false;
     bool openable = false;               // the first tile (with its streets and houses) is on disk
@@ -115,6 +127,9 @@ struct ReadyTile {
 // "39", "Buenos Aires" -> its directions. A pasted OpenStreetMap relation link / number works too (line empty or
 // not). Blocking: call it from a worker.
 [[nodiscard]] std::vector<LineVariant> search_lines(const std::string& city, const std::string& line, std::string& err);
+// A train's or a tram's line, by the link or the number of its relation in OpenStreetMap, whole or from one of its
+// stations to another ("": its ends): the way there and the way back.
+[[nodiscard]] std::vector<LineVariant> rail_line(const std::string& link, const std::string& from, const std::string& to, std::string& err);
 // The lines of a GTFS .zip whose short name matches (empty: all, at most 400).
 [[nodiscard]] std::vector<LineVariant> search_gtfs(const std::filesystem::path& zip, const std::string& line,
                                                    std::string& err);

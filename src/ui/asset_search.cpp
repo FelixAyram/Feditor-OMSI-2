@@ -295,6 +295,8 @@ struct UsedDir {
     std::int64_t last = 0;
 };
 
+std::atomic<bool> s_hold{false};
+
 class Hub {
 public:
     ~Hub() {
@@ -559,7 +561,13 @@ private:
         todo.push_back({0, root.native(), 0});
         auto shown = t0;
         bool opened_root = false;
+        int held = 0; // (never for more than two minutes in all)
         while (!todo.empty() && !stop_) {
+            if (s_hold.load(std::memory_order_relaxed) && held < 2400) {
+                ++held;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                continue;
+            }
             const Todo t = std::move(todo.back());
             todo.pop_back();
             WIN32_FIND_DATAW fd{};
@@ -861,6 +869,7 @@ Hub& hub() {
 std::shared_ptr<const Results> query(const Query& q, bool& pending) { return hub().query(q, pending); }
 Status status(const std::filesystem::path& root) { return hub().status(root); }
 void refresh(const std::filesystem::path& root) { hub().refresh(root); }
+void hold(bool on) { s_hold.store(on, std::memory_order_relaxed); }
 bool files_under(const std::filesystem::path& dir, bool spline, std::size_t max, std::vector<std::filesystem::path>& out) {
     return hub().files_under(dir, spline, max, out);
 }

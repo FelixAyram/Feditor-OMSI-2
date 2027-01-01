@@ -63,7 +63,7 @@ std::map<std::string, Service> services_of(Zip& z) {
 std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vector<std::string>& trips, const std::function<bool()>& stop) {
     std::map<std::string, LineTimes> out;
     std::error_code ec;
-    const std::string file = "salidas2|" + path_utf8(zip.filename()) + "|" + std::to_string(fs::file_size(zip, ec)) + "|" +
+    const std::string file = "salidas3|" + path_utf8(zip.filename()) + "|" + std::to_string(fs::file_size(zip, ec)) + "|" +
                              std::to_string(fs::last_write_time(zip, ec).time_since_epoch().count()) + "|"; // (a line of one's own changes and may weigh the same)
     std::set<std::string> want;
     for (const auto& t : trips) {
@@ -77,7 +77,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         std::string head;
         std::getline(in, head);
         if (const auto c = head.find(' '); c != std::string::npos) l.from = head.substr(0, c), l.to = head.substr(c + 1);
-        for (Departure d; in >> d.at >> d.run >> d.days;) l.v.push_back(d);
+        for (Departure d; in >> d.at >> d.run >> d.days >> d.block;) l.v.push_back(d);
         out[t] = std::move(l);
     }
     if (want.empty()) return out;
@@ -89,7 +89,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
     using Way = std::tuple<std::string, std::string, std::string>;
     std::map<Way, std::vector<std::string>> ways; // -> the trips asked for
     const auto nameless = [](const Way& w) { return std::get<1>(w).empty() && std::get<2>(w).empty(); }; // (there and back look alike: told apart by their ends)
-    const std::vector<std::string> cols = {"trip_id", "route_id", "direction_id", "shape_id", "trip_headsign", "service_id"};
+    const std::vector<std::string> cols = {"trip_id", "route_id", "direction_id", "shape_id", "trip_headsign", "service_id", "block_id"};
     const auto way_of = [](const std::vector<std::string>& r) { return Way{r[1], r[2], r[3].empty() ? r[4] : r[3]}; };
     z.table("trips.txt", cols, [&](const auto& r) {
         if (want.count(r[0])) ways[way_of(r)].push_back(r[0]);
@@ -99,6 +99,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         const Way* way;
         const Service* s;
         int lo = INT_MAX, hi = INT_MIN;
+        int block = 0;
         int q0 = INT_MAX, q1 = INT_MIN; // the numbers of its first and last stop
         std::string first, last;        // their ids, for the nameless
     };
@@ -109,6 +110,7 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         if (w != ways.end() && s != services.end() && s->second.days) {
             auto& x = runs[r[0]];
             x.way = &w->first, x.s = &s->second;
+            x.block = r[6].empty() ? 0 : 1 + static_cast<int>(std::hash<std::string>{}(r[6]) % 0x7FFFFFF0u);
         }
         return true;
     });
@@ -142,9 +144,9 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
             asked[r == runs.end() ? w : ends_of(r->second)].push_back(id);
         }
     std::map<Way, LineTimes> found;
-    const auto add = [&](const Run& r, int at) {
+    const auto add = [&](const Run& r, int at, int block = 0) {
         auto& l = found[ends_of(r)];
-        Departure d{at, (std::max)(60, r.hi - r.lo), r.s->days};
+        Departure d{at, (std::max)(60, r.hi - r.lo), r.s->days, block};
         for (; d.at >= 86400; d.at -= 86400) d.days = ((d.days << 1) | (d.days >> 6)) & 0x7F; // (the night after belongs to the next day)
         l.v.push_back(d);
         if (!r.s->from.empty() && (l.from.empty() || r.s->from < l.from)) l.from = r.s->from;
@@ -161,15 +163,15 @@ std::map<std::string, LineTimes> gtfs_times(const fs::path& zip, const std::vect
         return true;
     });
     for (const auto& [id, r] : runs)
-        if (r.hi >= r.lo && !often.count(id)) add(r, r.lo);
+        if (r.hi >= r.lo && !often.count(id)) add(r, r.lo, r.block);
     for (auto& [w, l] : found) {
         // (the same bus listed for several services is one)
-        std::map<std::pair<int, int>, int> one;
-        for (const auto& d : l.v) one[{d.at / 60, d.run / 60}] |= d.days;
+        std::map<std::array<int, 3>, int> one;
+        for (const auto& d : l.v) one[{d.at / 60, d.run / 60, d.block}] |= d.days;
         l.v.clear();
-        for (const auto& [k, days] : one) l.v.push_back({k.first * 60, k.second * 60, days});
+        for (const auto& [k, days] : one) l.v.push_back({k[0] * 60, k[1] * 60, days, k[2]});
         std::string t = l.from + " " + l.to + "\n";
-        for (const auto& d : l.v) t += std::to_string(d.at) + " " + std::to_string(d.run) + " " + std::to_string(d.days) + "\n";
+        for (const auto& d : l.v) t += std::to_string(d.at) + " " + std::to_string(d.run) + " " + std::to_string(d.days) + " " + std::to_string(d.block) + "\n";
         for (const auto& id : asked[w]) {
             keep_answer(file + id, t);
             out[id] = l;
@@ -205,18 +207,18 @@ std::vector<std::vector<TourLeg>> plan_tours(const std::vector<const LineTimes*>
     const auto dep = [&](const TourLeg& l) -> const Departure& { return ways[static_cast<std::size_t>(l.trip)]->v[static_cast<std::size_t>(l.departure)]; };
     std::stable_sort(all.begin(), all.end(), [&](const TourLeg& a, const TourLeg& b) { return dep(a).at < dep(b).at; });
     std::vector<std::vector<TourLeg>> out;
-    std::vector<int> free; // when each bus has ended its last way
+    std::vector<int> free, on; // when each bus has ended its last way; its block
     for (const auto& l : all) {
-        const int at = dep(l).at;
+        const int at = dep(l).at, block = dep(l).block;
         int best = -1; // the one that has waited longest
         int off = 1801;
         for (std::size_t b = 0; part && b < out.size(); ++b) // (the rest of a way: the bus that began it)
-            if (const int q = std::abs(free[b] - at); q < off && part(out[b].back().trip, l.trip)) best = static_cast<int>(b), off = q;
+            if (const int q = std::abs(free[b] - at); q < off && on[b] == block && part(out[b].back().trip, l.trip)) best = static_cast<int>(b), off = q;
         const bool same = best >= 0;
         for (std::size_t b = 0; b < out.size() && !same; ++b)
-            if (free[b] + 120 <= at && at - free[b] <= longest && (best < 0 || free[b] < free[static_cast<std::size_t>(best)]) && follows(out[b].back().trip, l.trip))
+            if (on[b] == block && (block ? free[b] <= at : free[b] + 120 <= at && at - free[b] <= longest) && (best < 0 || free[b] < free[static_cast<std::size_t>(best)]) && follows(out[b].back().trip, l.trip))
                 best = static_cast<int>(b);
-        if (best < 0) best = static_cast<int>(out.size()), out.emplace_back(), free.push_back(0);
+        if (best < 0) best = static_cast<int>(out.size()), out.emplace_back(), free.push_back(0), on.push_back(block);
         out[static_cast<std::size_t>(best)].push_back(l);
         free[static_cast<std::size_t>(best)] = at + dep(l).run;
     }

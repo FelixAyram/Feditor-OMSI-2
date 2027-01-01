@@ -348,6 +348,8 @@ void backdrop() {
     ImGui::Begin("##second_back", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing);
+    // (such a window made later goes behind the ones before it: the 3D view, made first, was painted over by this one)
+    ImGui::BringWindowToDisplayBack(ImGui::GetCurrentWindow());
     ImGui::End();
     ImGui::PopStyleVar(2);
 }

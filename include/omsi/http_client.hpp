@@ -18,6 +18,9 @@ struct HttpResponse {
     int retry_after = 0;
 };
 
+// Bytes a second of what came down lately, all the downloads at once (0: too little to tell).
+[[nodiscard]] double net_speed();
+
 [[nodiscard]] HttpResponse http_get(const std::wstring& url);
 // Optional extra request headers (e.g. L"Range: bytes=0-1023\r\n").
 [[nodiscard]] HttpResponse http_get(const std::wstring& url, const std::wstring& extra_headers);

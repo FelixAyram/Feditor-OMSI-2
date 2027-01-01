@@ -629,15 +629,16 @@ fs::path original_of(const fs::path& sli, const fs::path& omsi) {
 
 fs::path generated_ways(const fs::path& sli, int how, std::string& err) {
     namespace rg = routegen;
-    static const std::regex re(R"(calle_(\d+)_(\d+)_w(\d+)_e(\d+)_(\d+)_v(\d+)(?:-(\d+))?_t(\d+)(?:_bus(i?)(v?))?(_adoquin|_hormigon|_tierra)?(?:_bici(\d+)_(\d+))?(?:_a(\d+))?(?:_p(\d+))?(.*))");
+    static const std::regex re(R"(calle_(\d+)_(\d+)_w(\d+)_e(\d+)_(\d+)_v(\d+)(?:-(\d+))?_t(\d+)(?:_bus(i\d?)?(v\d?)?)?(_adoquin|_hormigon|_tierra)?(?:_bici(\d+)_(\d+))?(?:_a(\d+))?(?:_p(\d+))?(.*))");
     std::smatch m;
     const std::string stem = sli.stem().string();
     if (!std::regex_match(stem, m, re)) return {};
     const auto n = [&](int i) { return m[static_cast<std::size_t>(i)].matched && m[static_cast<std::size_t>(i)].length() ? std::stoi(m[static_cast<std::size_t>(i)].str()) : 0; };
+    const auto bus_at = [&](std::size_t i) { return m[i].length() == 0 ? 0 : m[i].length() == 1 ? 1 : m[i].str()[1] - '0'; };
     rg::RoadClass c;
     c.fwd = n(1), c.back = n(2), c.lane_dm = n(3), c.park_l_dm = n(4), c.park_r_dm = n(5), c.side_l_dm = n(6);
     c.side_r_dm = m[7].matched ? n(7) : c.side_l_dm;
-    c.rank = n(8), c.bus_f = m[9].length() > 0, c.bus_b = m[10].length() > 0;
+    c.rank = n(8), c.bus_f = bus_at(9), c.bus_b = bus_at(10);
     c.surf = m[11] == "_adoquin" ? 1 : m[11] == "_hormigon" ? 2 : m[11] == "_tierra" ? 3 : 0;
     c.cyc_l_dm = n(12), c.cyc_r_dm = n(13), c.tone = n(14), c.walk = n(15);
     int kind = -1;
@@ -652,8 +653,8 @@ fs::path generated_ways(const fs::path& sli, int how, std::string& err) {
     if (how == 0) c.fwd = all, c.back = 0;
     else if (how == 1) c.fwd = 0, c.back = all;
     else c.back = all / 2, c.fwd = all - c.back;
-    if (how == 0) c.bus_f = c.bus_f || c.bus_b, c.bus_b = false;
-    if (how == 1) c.bus_b = c.bus_f || c.bus_b, c.bus_f = false;
+    if (how == 0) c.bus_f = c.bus_f ? c.bus_f : c.bus_b, c.bus_b = 0;
+    if (how == 1) c.bus_b = c.bus_b ? c.bus_b : c.bus_f, c.bus_f = 0;
     const auto dir = sli.parent_path(), out = dir / (c.stem() + rg::kind_suffix(kind) + ".sli");
     std::error_code ec;
     if (fs::exists(out, ec)) return out;
@@ -671,7 +672,7 @@ fs::path generated_ways(const fs::path& sli, int how, std::string& err) {
                     r += p.r, g += p.g, b += p.b, ++k;
                 }
             if (k > 50) pal.asphalt = {static_cast<float>(r / k), static_cast<float>(g / k), static_cast<float>(b / k)};
-            pal.yellow_centre = yellow > 20 && c.bus_f == false && c.bus_b == false;
+            pal.yellow_centre = yellow > 20 && c.bus_f == 0 && c.bus_b == 0;
         }
     const bool there = fs::exists(dir / "texture" / (c.road_stem() + ".bmp"), ec) || fs::exists(dir / "texture" / (c.road_stem() + ".dds"), ec);
     if (!rg::write_road(dir, c, {kind}, pal, left, !there)) {

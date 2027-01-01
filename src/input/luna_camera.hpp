@@ -58,6 +58,8 @@ struct LunaCamera {
     //  MMB drag   → orbit
     //  LMB        → unused here (selection handled by app)
     bool editor_nav = false;
+    // The right-drag zoom the other way round, as the original OMSI editor has it.
+    bool invert_zoom = false;
     // UV canvas / other HUD: skip wheel zoom and MMB orbit this frame.
     bool suppress_pointer = false;
     // Text field focused (app sets it): WASDQE must type, not fly.

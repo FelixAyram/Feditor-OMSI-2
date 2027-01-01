@@ -243,7 +243,7 @@ void Gen::add_marks(map::MapTileData& t) {
                 stand(e, back ? e.length - 9 : 9, back, stem.c_str());
             }
             // (30 is what a lit street has: there it is not painted)
-            if (!british || lim.says == 30 || e.length < 70 || e.cls.surf || e.cls.rank >= 3) continue;
+            if (!british || lim.says == (hong_kong ? 50 : 30) || e.length < 70 || e.cls.surf || e.cls.rank >= 3) continue;
             const double q = back ? e.length - 20 : 20;
             const V2d p = spot(e, q).p;
             const auto by = [&](const auto& v) { return std::any_of(v.begin(), v.end(), [&](const auto& o) { return len(o.p - p) < 16; }); };
@@ -267,7 +267,7 @@ void Gen::add_marks(map::MapTileData& t) {
                 if (top >= 1 && e.cls.rank < top && !lanes_in(e, !at_b).empty()) stand(e, at_b ? e.length - 1.2 : 1.2, !at_b, "senal_ceda_gb");
                 continue;
             }
-            if (e.cls.rank < 1) continue;
+            if (e.cls.rank < 1 || hong_kong) continue; // (that has railings all along)
             for (const int side : {-1, 1})
                 for (const double from : {4.5, 10.6}) { // (its middle; past where they cross)
                     if (from + 4 > e.length * 0.5) break;
@@ -288,14 +288,14 @@ void Gen::add_marks(map::MapTileData& t) {
     }
     // Britain's bus stops: a box of broken yellow lines, BUS STOP written along the outer one
     for (const auto& s : stops) {
-        if (!british || s.edge < 0 || s.bare || s.depot || s.plat || s.start_only) continue;
+        if (!british || hong_kong || s.edge < 0 || s.bare || s.depot || s.plat || s.start_only) continue;
         const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
         const double q = s.fwd ? s.s : e.length - s.s, rh = e.cls.road_half();
         if (e.pieces.empty() || e.cls.bus_lane || e.cls.surf == 3 || rh < 2.8) continue;
         const Spot mid = spot(e, q);
         double hl = 0;
         for (const double h : {11.5, 9.5, 7.5}) {
-            if (hl > 0 || q - h < 1 || q + h > e.length - 1) continue;
+            if (hl > 0 || h > s.room || q - h < 1 || q + h > e.length - 1) continue;
             bool even = true;
             const double up = (spot(e, q + 1.5).z - spot(e, q - 1.5).z) / 3.0;
             for (const double o : {-h, h}) {
@@ -336,7 +336,7 @@ void Gen::add_marks(map::MapTileData& t) {
         const Spot mid = spot(e, q);
         double hl = 0;
         for (const double h : {9.0, 7.0, 5.0}) {
-            if (hl > 0 || q - h < 1 || q + h > e.length - 1) continue;
+            if (hl > 0 || h > s.room || q - h < 1 || q + h > e.length - 1) continue;
             bool even = true;
             const double up = (spot(e, q + 1.5).z - spot(e, q - 1.5).z) / 3.0;
             for (const double o : {-h, h}) {

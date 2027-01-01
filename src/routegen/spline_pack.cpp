@@ -176,14 +176,65 @@ bool read_street(const fs::path& file, const fs::path& root, PackStreet& s) {
         t.picture = it->second;
     }
     s.file = file, s.strips = std::move(all);
+    // halfway between two of them, and as far out again at the sides
+    for (std::size_t i = 0; i <= lanes.size(); ++i) {
+        const double half = lanes.size() < 2 ? 1e9 : (i == 0 ? lanes[1].x - lanes[0].x : lanes.back().x - lanes[lanes.size() - 2].x) / 2;
+        s.edges.push_back(i == 0 ? (std::max)(s.left, lanes[0].x - half) : i == lanes.size() ? (std::min)(s.right, lanes.back().x + half) : (lanes[i - 1].x + lanes[i].x) / 2);
+    }
     for (const auto& q : lanes) s.ways.push_back(q.way);
     return true;
 }
 
-std::vector<int> turned(std::vector<int> w) {
-    std::reverse(w.begin(), w.end());
-    for (int& k : w) k = 1 - k;
-    return w;
+// A sidewalk's level strip, with how far its picture reaches before it comes back.
+bool read_walk(const fs::path& file, const fs::path& root, fs::path& picture, double& across, double& along) {
+    const auto d = spline::load_sli(file);
+    if (!d || d->only_editor) return false;
+    for (const auto& p : d->paths) {
+        if (p.typ != 1) continue;
+        for (const auto& prof : d->profiles)
+            for (std::size_t i = 0; i + 1 < prof.size(); ++i) {
+                const auto &a = prof[i], &b = prof[i + 1];
+                const double x0 = (std::min)(a.x, b.x), x1 = (std::max)(a.x, b.x), wide = x1 - x0, u = std::fabs(b.uv_x - a.uv_x), v = std::fabs(a.y_tiling);
+                const int m = a.material_id;
+                if (wide < 1.2 || p.lateral < x0 - 0.01 || p.lateral > x1 + 0.01 || std::fabs(b.z - a.z) > 0.05 * wide || std::fabs((a.z + b.z) / 2 - p.height) > 0.3) continue;
+                if (u < 0.05 || v < 0.01 || m < 0 || m >= static_cast<int>(d->textures.size())) continue;
+                if (static_cast<std::size_t>(m) < d->texture_alpha.size() && d->texture_alpha[static_cast<std::size_t>(m)] != 0) continue;
+                picture = picture_of(file, root, d->textures[static_cast<std::size_t>(m)]);
+                across = wide / u, along = 1 / v;
+                return !picture.empty() && across > 0.3 && across < 12 && along > 0.3 && along < 12;
+            }
+    }
+    return false;
+}
+
+// A pack's piece as it lies in our street: its lanes from our left, and which way they go there.
+struct Laid {
+    const PackStreet* s;
+    bool round, mirror;
+    [[nodiscard]] bool back() const { return round != mirror; } // (its left is our right)
+    [[nodiscard]] int n() const { return static_cast<int>(s->ways.size()); }
+    [[nodiscard]] int way(int i) const { return s->ways[static_cast<std::size_t>(back() ? n() - 1 - i : i)] ^ (round ? 1 : 0); }
+    // a lane's two edges, the one to our left first
+    [[nodiscard]] std::pair<double, double> lane(int i) const {
+        const auto k = static_cast<std::size_t>(back() ? n() - 1 - i : i);
+        return back() ? std::pair{s->edges[k + 1], s->edges[k]} : std::pair{s->edges[k], s->edges[k + 1]};
+    }
+    [[nodiscard]] double kerb(bool right) const { return right != back() ? s->right : s->left; }
+};
+
+double name_cost(const PackStreet& s, const PackWant& want) {
+    const std::string name = low(s.file.stem().string());
+    const auto has = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* k) { return name.find(k) != std::string::npos; }); };
+    double cost = 0.01 * static_cast<double>(name.size());
+    for (const char* odd : {"cross", "zebra", "park", "stop", "halt", "tram", "gleis", "zone", "invis", "transition", "start", "end", "dirt", "gravel", "feldweg", "pflaster", "cobble"})
+        if (name.find(odd) != std::string::npos) cost += 4;
+    if (has({"bus"})) cost += want.bus ? -3 : 4;
+    // a flyover's, a motorway's: solid lines at its sides
+    const bool fast = has({"flyover", "corridor", "bridge", "bruecke", "viaduct", "tunnel", "highway", "motorway", "expressway", "autobahn", "autopista", "autostrad"});
+    if (fast) cost += want.rank >= 3 ? -1.5 : 4;
+    // the two ways of a busier street are kept apart by a solid line
+    if (std::count(want.ways.begin(), want.ways.end(), 1) % static_cast<std::ptrdiff_t>(want.ways.size()) != 0 && has({"double", "solid", "doppel"})) cost += want.rank >= 2 ? -1 : 2;
+    return cost;
 }
 
 } // namespace
@@ -198,91 +249,183 @@ std::shared_ptr<const SplinePack> SplinePack::read(const fs::path& root, const s
     auto p = std::make_shared<SplinePack>();
     std::error_code ec;
     int seen = 0;
+    std::map<fs::path, Walk> walks;
     for (auto it = fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (low(it->path().extension().string()) != ".sli" || ++seen > 3000) continue;
         PackStreet s;
         if (read_street(it->path(), root, s)) p->all_.push_back(std::move(s));
+        Walk w;
+        if (read_walk(it->path(), root, w.picture, w.across, w.along)) {
+            auto& q = walks[w.picture];
+            w.times = q.times + 1, q = w;
+        }
     }
+    for (const auto& [f, w] : walks)
+        if (w.times > p->walk_.times) p->walk_ = w;
     std::sort(p->all_.begin(), p->all_.end(), [](const auto& a, const auto& b) { return a.file < b.file; }); // (the same one every time)
     log::info("routegen: spline pack " + folder + ": " + std::to_string(p->all_.size()) + " streets of use in " + std::to_string(seen) + " splines");
     std::shared_ptr<const SplinePack> r = p->all_.empty() ? nullptr : std::shared_ptr<const SplinePack>(std::move(p));
     return made[dir] = r;
 }
 
-const PackStreet* SplinePack::like(const std::vector<int>& ways, double width, bool& round, bool& mirror) const {
-    const PackStreet* best = nullptr;
-    double least = 1e9;
-    std::vector<int> other = ways; // the same street where one drives on the other side
-    std::reverse(other.begin(), other.end());
-    for (const auto& s : all_) {
-        const double w = s.right - s.left, k = w / width;
-        if (s.ways.size() != ways.size() || k < 0.6 || k > 1.7) continue;
-        const std::string name = low(s.file.stem().string());
-        double cost = std::fabs(std::log(k)) * 10 + 0.01 * static_cast<double>(name.size());
-        for (const char* odd : {"bus", "cross", "zebra", "park", "stop", "halt", "bridge", "bruecke", "tunnel", "tram", "gleis", "zone", "invis", "transition", "start", "end", "dirt", "gravel", "feldweg", "pflaster", "cobble"})
-            if (name.find(odd) != std::string::npos) cost += 4;
-        for (const bool m : {false, true})
-            for (const bool r : {false, true}) {
-                const auto want = m ? other : ways;
-                if ((r ? turned(s.ways) : s.ways) != want) continue;
-                const double c = cost + (m ? 6 : 0) + (r ? 0.1 : 0);
-                if (c < least) least = c, best = &s, round = r, mirror = m;
-            }
+PackFit SplinePack::like(const PackWant& want) const {
+    const int n = static_cast<int>(want.ways.size());
+    if (n < 1) return {};
+    // the best piece for our lanes first..first+k-1
+    const auto best_for = [&](int first, int k, double& cost) {
+        PackFit::Part best;
+        cost = 1e9;
+        for (const auto& s : all_) {
+            const double named = name_cost(s, want);
+            for (const bool m : {false, true})
+                for (const bool r : {false, true}) {
+                    const Laid l{&s, r, m};
+                    const int has = l.n();
+                    // ours, the one at each side its own; the ones between them again, or not all of them
+                    std::vector<int> lanes;
+                    for (int i = 0; i < k; ++i) lanes.push_back(i == 0 ? 0 : i == k - 1 ? has - 1 : (std::min)(i, (std::max)(1, has - 2)));
+                    if (has != k) {
+                        if (k < 2 || has < 2 || (k > has && has < 3) || std::abs(k - has) > 3) continue;
+                        for (int i = 0; i < has; ++i)
+                            if (l.way(i) != l.way(0)) lanes.clear(); // (where its ways part would be anywhere)
+                        if (lanes.empty()) continue;
+                    }
+                    double wide = 0;
+                    bool same = true;
+                    for (int i = 0; i < k; ++i) {
+                        const auto [a, b] = l.lane(lanes[static_cast<std::size_t>(i)]);
+                        same = same && l.way(lanes[static_cast<std::size_t>(i)]) == want.ways[static_cast<std::size_t>(first + i)];
+                        wide += std::fabs(b - a) / k;
+                    }
+                    const double q = wide / want.lane;
+                    if (!same || q < 0.65 || q > 1.6) continue;
+                    const double c = named + std::fabs(std::log(q)) * 10 + (m ? 6 : 0) + (r ? 0.1 : 0) + (has != k ? 3 + std::abs(has - k) : 0);
+                    if (c < cost - 1e-9) cost = c, best = {&s, r, m, first, std::move(lanes)};
+                }
+        }
+        return best;
+    };
+    PackFit f;
+    double whole = 0;
+    if (auto p = best_for(0, n, whole); p.s) f.parts.push_back(std::move(p));
+    int turn = 1; // where the ways part
+    while (turn < n && want.ways[static_cast<std::size_t>(turn)] == want.ways[0]) ++turn;
+    if (turn < n && std::all_of(want.ways.begin() + turn, want.ways.end(), [&](int w) { return w != want.ways[0]; })) {
+        double a = 0, b = 0;
+        auto p = best_for(0, turn, a), q = best_for(turn, n - turn, b);
+        if (p.s && q.s && (std::max)(a, b) + 3 < whole) f.parts = {std::move(p), std::move(q)};
     }
-    return best;
+    f.bus = want.bus && f.ok() && std::any_of(f.parts.begin(), f.parts.end(), [](const auto& p) { return low(p.s->file.stem().string()).find("bus") != std::string::npos; });
+    return f;
 }
 
-bool SplinePack::draw(const PackStreet& s, bool round, bool mirror, double length, int w, int h, const std::function<void(int, int, Rgb, float)>& put) {
-    std::vector<PackPicture> pics;
-    for (const auto& p : s.pictures) pics.push_back(p.empty() ? PackPicture{} : read_picture(p));
-    for (const auto& t : s.strips)
-        if (!t.clear && pics[static_cast<std::size_t>(t.picture)].w < 1) return false;
-    const bool back = round != mirror; // (its left is our right)
-    const double wide = s.right - s.left;
-    for (std::size_t n = 0; n < s.strips.size(); ++n) {
-        const auto& t = s.strips[n];
-        const auto& q = pics[static_cast<std::size_t>(t.picture)];
-        if (q.w < 1) continue;
-        // (as many whole repeats as go into our length)
-        const double times = t.along == 0 ? 0 : std::copysign((std::max)(1.0, std::round(std::fabs(t.along) * length)), t.along);
-        constexpr int kSub = 2;
-        for (int x = 0; x < w; ++x) {
-            double us[kSub]{};
-            bool in = false;
-            for (int k = 0; k < kSub; ++k) {
-                double a = (x + (k + 0.5) / kSub) / w;
-                if (back) a = 1 - a;
-                const double at = s.left + a * wide;
-                in |= at >= t.x0 - 0.005 && at <= t.x1 + 0.005;
-                const double b = (std::clamp)((at - t.x0) / (t.x1 - t.x0), 0.0, 1.0);
-                us[k] = t.u0 + (t.u1 - t.u0) * b;
-            }
-            if (!in) continue;
-            for (int y = 0; y < h; ++y) {
-                double c[4]{};
-                for (int ky = 0; ky < kSub; ++ky) {
-                    double v = (y + (ky + 0.5) / kSub) / h;
-                    if (round) v = 1 - v;
-                    v *= times;
-                    const double py = (v - std::floor(v)) * q.h - 0.5;
-                    const int y0 = static_cast<int>(std::floor(py));
-                    for (const double u : us) {
-                        const double px = (u - std::floor(u)) * q.w - 0.5;
-                        const int x0 = static_cast<int>(std::floor(px));
-                        for (int j = 0; j < 2; ++j)
-                            for (int i = 0; i < 2; ++i) {
-                                const double g = (i ? px - x0 : 1 - (px - x0)) * (j ? py - y0 : 1 - (py - y0));
-                                const auto* p = &q.bgra[(static_cast<std::size_t>((y0 + j + q.h) % q.h) * q.w + static_cast<std::size_t>((x0 + i + q.w) % q.w)) * 4];
-                                const double a = t.clear ? p[3] / 255.0 : 1.0;
-                                c[0] += g * a * p[0], c[1] += g * a * p[1], c[2] += g * a * p[2], c[3] += g * a;
-                            }
-                    }
+bool SplinePack::draw(const PackFit& f, const PackWant& want, double length, int w, int h, const std::function<void(int, int, Rgb, float)>& put) {
+    if (!f.ok()) return false;
+    const double wide = want.width();
+    const int all = static_cast<int>(want.ways.size());
+    std::vector<std::vector<PackPicture>> pics(f.parts.size());
+    for (std::size_t k = 0; k < f.parts.size(); ++k) {
+        for (const auto& p : f.parts[k].s->pictures) pics[k].push_back(p.empty() ? PackPicture{} : read_picture(p));
+        for (const auto& t : f.parts[k].s->strips)
+            if (!t.clear && pics[k][static_cast<std::size_t>(t.picture)].w < 1) return false;
+    }
+    for (std::size_t part = 0; part < f.parts.size(); ++part) {
+        const auto& P = f.parts[part];
+        const auto& s = *P.s;
+        const Laid l{&s, P.round, P.mirror};
+        const int n = static_cast<int>(P.lanes.size());
+        // our place across (from the left kerb) as one across the pack's piece; NaN: another part's
+        const auto theirs = [&](double x) {
+            const double q = (x - want.before) / want.lane;
+            const int i = static_cast<int>(std::floor(q));
+            if ((i < P.first && P.first > 0) || (i >= P.first + n && P.first + n < all)) return std::nan("");
+            const int k = (std::clamp)(i - P.first, 0, n - 1);
+            const auto [a, b] = l.lane(P.lanes[static_cast<std::size_t>(k)]);
+            const bool lone = n < 2;
+            const double side = q - (P.first + k); // 0..1 in it; less, more: beside the street's first or last lane
+            for (const bool right : {false, true}) {
+                if (right ? k != n - 1 || P.first + n != all || (lone && side < 0.5) : k != 0 || P.first != 0 || (lone && side >= 0.5)) continue;
+                const double room = right ? want.after : want.before, edge = right ? b : a, kerb = l.kerb(right), inner = right ? a : b;
+                if (room < 0.05) { // (our lane goes up to the kerb: so does what they have beside theirs, a line as a rule)
+                    const double from = lone ? (a + b) / 2 : inner, t = lone ? std::fabs(side - 0.5) * 2 : right ? side : 1 - side;
+                    if (std::fabs(kerb - edge) < 0.8) return from + (kerb - from) * (std::clamp)(t, 0.0, 1.0);
+                    break;
                 }
-                if (c[3] < 0.02) continue;
-                put(x, y, {static_cast<float>(c[2] / c[3]), static_cast<float>(c[1] / c[3]), static_cast<float>(c[0] / c[3])}, static_cast<float>((std::min)(1.0, c[3] / (kSub * kSub))));
+                const double out = right ? side - 1 : -side; // (lanes)
+                if (out <= 0) break;
+                const double m = out * want.lane, theirs_ = std::fabs(kerb - edge), dir = kerb < edge || (kerb == edge && edge < inner) ? -1 : 1;
+                if (theirs_ > room * 0.6) return edge + dir * (std::min)(m / room, 1.0) * theirs_;
+                // no room for parked cars there: the lane's own asphalt again, back and forth between its lines
+                const double span = std::fabs(b - a) * 0.6, z = std::fmod(m, 2 * span);
+                return edge - dir * (std::fabs(b - a) * 0.2 + (z < span ? z : 2 * span - z));
+            }
+            return a + (b - a) * (std::clamp)(side, 0.0, 1.0);
+        };
+        constexpr int kSub = 2;
+        std::vector<double> at(static_cast<std::size_t>(w) * kSub);
+        for (std::size_t i = 0; i < at.size(); ++i) at[i] = theirs((static_cast<double>(i) + 0.5) / kSub / w * wide);
+        for (const auto& t : s.strips) {
+            const auto& q = pics[part][static_cast<std::size_t>(t.picture)];
+            if (q.w < 1) continue;
+            // (as many whole repeats as go into our length)
+            const double times = t.along == 0 ? 0 : std::copysign((std::max)(1.0, std::round(std::fabs(t.along) * length)), t.along);
+            for (int x = 0; x < w; ++x) {
+                double us[kSub]{};
+                int in = 0;
+                for (int k = 0; k < kSub; ++k) {
+                    const double a = at[static_cast<std::size_t>(x * kSub + k)];
+                    if (!(a >= t.x0 - 0.005 && a <= t.x1 + 0.005)) continue;
+                    us[in++] = t.u0 + (t.u1 - t.u0) * (std::clamp)((a - t.x0) / (t.x1 - t.x0), 0.0, 1.0);
+                }
+                if (!in) continue;
+                for (int y = 0; y < h; ++y) {
+                    double c[4]{};
+                    for (int ky = 0; ky < kSub; ++ky) {
+                        double v = (y + (ky + 0.5) / kSub) / h;
+                        if (P.round) v = 1 - v;
+                        v *= times;
+                        const double py = (v - std::floor(v)) * q.h - 0.5;
+                        const int y0 = static_cast<int>(std::floor(py));
+                        for (int iu = 0; iu < in; ++iu) {
+                            const double u = us[iu], px = (u - std::floor(u)) * q.w - 0.5;
+                            const int x0 = static_cast<int>(std::floor(px));
+                            for (int j = 0; j < 2; ++j)
+                                for (int i = 0; i < 2; ++i) {
+                                    const double g = (i ? px - x0 : 1 - (px - x0)) * (j ? py - y0 : 1 - (py - y0));
+                                    const auto* p = &q.bgra[(static_cast<std::size_t>((y0 + j + q.h) % q.h) * q.w + static_cast<std::size_t>((x0 + i + q.w) % q.w)) * 4];
+                                    const double a = t.clear ? p[3] / 255.0 : 1.0;
+                                    c[0] += g * a * p[0], c[1] += g * a * p[1], c[2] += g * a * p[2], c[3] += g * a;
+                                }
+                        }
+                    }
+                    if (c[3] < 0.02) continue;
+                    // (half of it another strip's: what was laid there first stays under it, never what lies under the pack)
+                    put(x, y, {static_cast<float>(c[2] / c[3]), static_cast<float>(c[1] / c[3]), static_cast<float>(c[0] / c[3])},
+                        static_cast<float>((std::min)(1.0, c[3] / (kSub * (t.clear ? kSub : in)))));
+                }
             }
         }
     }
+    return true;
+}
+
+bool SplinePack::draw_walk(double metres, int px, const std::function<void(int, int, Rgb)>& put) const {
+    if (walk_.times < 1) return false;
+    const auto q = read_picture(walk_.picture);
+    if (q.w < 1) return false;
+    const double nu = (std::max)(1.0, std::round(metres / walk_.across)), nv = (std::max)(1.0, std::round(metres / walk_.along));
+    const int su = (std::max)(1, static_cast<int>(std::ceil(q.w * nu / px))), sv = (std::max)(1, static_cast<int>(std::ceil(q.h * nv / px)));
+    for (int y = 0; y < px; ++y)
+        for (int x = 0; x < px; ++x) {
+            double c[3]{};
+            for (int j = 0; j < sv; ++j)
+                for (int i = 0; i < su; ++i) {
+                    const int a = static_cast<int>((x + (i + 0.5) / su) / px * nu * q.w) % q.w, b = static_cast<int>((y + (j + 0.5) / sv) / px * nv * q.h) % q.h;
+                    for (int k = 0; k < 3; ++k) c[k] += q.bgra[(static_cast<std::size_t>(b) * q.w + static_cast<std::size_t>(a)) * 4 + static_cast<std::size_t>(k)];
+                }
+            const double n = su * sv;
+            put(x, y, {static_cast<float>(c[2] / n), static_cast<float>(c[1] / n), static_cast<float>(c[0] / n)});
+        }
     return true;
 }
 

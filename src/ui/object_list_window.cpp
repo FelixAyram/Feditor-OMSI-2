@@ -261,18 +261,18 @@ bool draw_window(rg::Options& opt) {
             for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
                 const auto& h = res->hits[static_cast<std::size_t>(i)];
                 ImGui::PushID(i);
-                const std::string rel = utf8(h.path.lexically_relative(s.root));
+                const std::string rel = rg::object_path(s.root, h.path);
                 const bool in = std::any_of(mine.begin(), mine.end(), [&](const auto& o) { return o.path == rel; });
                 if (h.dir) {
                     if (ImGui::Selectable((h.name + "  [" + std::to_string(h.files) + "]").c_str())) {
                         std::vector<fs::path> v;
                         if (asset_search::files_under(h.path, false, 200, v))
                             for (const auto& f : v)
-                                if (const std::string r = utf8(f.lexically_relative(s.root)); std::none_of(mine.begin(), mine.end(), [&](const auto& o) { return o.path == r; })) mine.push_back({r, -1});
+                                if (const std::string r = rg::object_path(s.root, f); !r.empty() && std::none_of(mine.begin(), mine.end(), [&](const auto& o) { return o.path == r; })) mine.push_back({r, -1});
                     }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Una carpeta: suma todos sus objetos"));
                 } else {
-                    if (ImGui::Selectable((h.name + "   " + h.where).c_str(), in) && !in) mine.push_back({rel, -1});
+                    if (ImGui::Selectable((h.name + "   " + h.where).c_str(), in) && !in && !rel.empty()) mine.push_back({rel, -1});
                     thumb_tip(h.path);
                 }
                 ImGui::PopID();
@@ -294,7 +294,7 @@ bool draw_window(rg::Options& opt) {
     const float list_tall = ImGui::GetContentRegionAvail().y * 0.5f;
     ImGui::BeginChild("##rows", ImVec2(0.f, s.look.empty() ? 0.f : list_tall));
     int gone = -1;
-    const bool turns = houses || s.kind == static_cast<int>(rg::ObjectKind::lamp) || s.kind == static_cast<int>(rg::ObjectKind::shelter);
+    const bool turns = houses || s.kind == static_cast<int>(rg::ObjectKind::lamp) || s.kind == static_cast<int>(rg::ObjectKind::shelter) || s.kind == static_cast<int>(rg::ObjectKind::stop_sign);
     for (std::size_t i = 0; i < mine.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         if (ImGui::SmallButton("x")) gone = static_cast<int>(i);
@@ -339,7 +339,9 @@ bool draw_window(rg::Options& opt) {
             changed = true;
             ImGui::CloseCurrentPopup();
         } else {
-            s.said = tr_lit("No se pudo guardar la lista.");
+            opt.objects = s.edit; // (this map has it all the same)
+            changed = true;
+            s.said = tr_lit("No se pudo guardar la lista en el disco: este mapa la usa igual, pero no queda para otro.");
         }
     }
     ImGui::SameLine();

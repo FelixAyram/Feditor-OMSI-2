@@ -240,6 +240,7 @@
             pump_undo_remesh_queue(6); // amortize leftover undo GPU work (~12ms/frame)
             undo_keep_redo_after_cancel();
             pump_catalog_reload_queue(stream_busy() ? 3 : 10);
+            ui::asset_search::hold(stream_busy());
             (void)poll_spline_environment_job();
             pump_catalog_scan_job(); // async "Escanear carpeta" apply (never blocks hud_build)
         }
@@ -805,7 +806,7 @@
         }
         const HWND glfw_hwnd = glfwGetWin32Window(window);
         const bool editor_keys_live = [&]() {
-            if (bus_drive_active || ui::g_speed_test.block_keys) return false;
+            if (bus_drive_active || play_shared.on || ui::g_speed_test.block_keys) return false;
             if (omsi::ui::map_hub::route_preview_is_open()) return false; // (Ctrl+Z, Esc... are that window's)
             // pedestrian mode owns WASD / space; walk-edit (F7) keeps the rest of the editor's keys
             if (coop_walk_active && !(coop_walk_edit && !coop_walk_cursor)) return false;
@@ -821,7 +822,7 @@
         }();
         editor_shortcuts.input_live = editor_keys_live;
         // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y also while walking (walk-only mode has the other editor keys off)
-        const bool walk_undo_live = coop_walk_active && !bus_drive_active && !typing_ui &&
+        const bool walk_undo_live = coop_walk_active && !play_shared.on && !bus_drive_active && !typing_ui &&
                                     GetForegroundWindow() == glfw_hwnd;
         // (each key asked of Windows once per frame: the shortcuts asked GetAsyncKeyState dozens of times a frame)
         std::array<signed char, 256> key_memo;
@@ -1907,7 +1908,34 @@
                         ++touched;
                         continue;
                     }
-                    if (find_attach_for_child(o.id)) { ++skipped_attach_obj; continue; } // pose comes from its parent object
+                    if (auto* att = find_attach_mut(o.id)) { // its place comes from its parent object; its own turn is in the [attachObj]
+                        const float was[3] = {att->extra_rot_x, att->extra_rot_y2, att->extra_rot_z};
+                        if (ev.group_list_apply) {
+                            const auto it = row_by_key.find(o.id);
+                            if (it == row_by_key.end()) continue;
+                            att->extra_rot_y2 = it->second->v[3], att->extra_rot_x = it->second->v[4], att->extra_rot_z = it->second->v[5];
+                        } else if (ev.group_apply_delta) {
+                            bool rides = false; // (with a parent that turns too)
+                            for (std::int32_t up = att->parent_id, guard = 0; guard < 64 && !rides; ++guard) {
+                                for (int k : oi) rides = rides || (k >= 0 && static_cast<std::size_t>(k) < edit_objects.size() && edit_objects[static_cast<std::size_t>(k)].id == up);
+                                const auto* b = find_attach_for_child(up);
+                                if (!b) break;
+                                up = b->parent_id;
+                            }
+                            if (!rides) att->extra_rot_x += ev.group_delta[3], att->extra_rot_y2 += ev.group_delta_pb[0], att->extra_rot_z += ev.group_delta_pb[1];
+                        }
+                        if (was[0] == att->extra_rot_x && was[1] == att->extra_rot_y2 && was[2] == att->extra_rot_z) {
+                            ++skipped_attach_obj;
+                            continue;
+                        }
+                        sync_object_gpu(o);
+                        upsert_transient_object(o);
+                        persist_editor_xy(o.position.x, o.position.y);
+                        persist_attached(o.id);
+                        settle.push_back({0, o.id});
+                        ++touched;
+                        continue;
+                    }
                     if (ev.group_sco_flags) continue; // flags only exist for spline attachments
                     if (ev.group_list_apply) {
                         const auto it = row_by_key.find(o.id);
@@ -3958,7 +3986,7 @@
                         auto& o = edit_objects[static_cast<std::size_t>(group_grab_index[i])];
                         o.position.x = group_pivot_x + group_off_x[i];
                         o.position.y = group_pivot_y + group_off_y[i];
-                        if (i < group_start_yaw.size()) o.rotation_deg.x = group_start_yaw[i];
+                        if (i < group_start_yaw.size()) turn_object_yaw(o, group_start_yaw[i], &group_grab_ids);
                         sync_object_gpu(o);
                     } else {
                         auto& s = edit_splines[static_cast<std::size_t>(group_grab_index[i])];
@@ -4073,7 +4101,7 @@
                     o.position.x = grab_start_x;
                     o.position.y = grab_start_y;
                     o.position.z = grab_start_z;
-                    o.rotation_deg.x = grab_start_yaw;
+                    turn_object_yaw(o, grab_start_yaw);
                     sync_object_gpu(o);
                     show_object_at(static_cast<std::size_t>(selected_object));
                 }
@@ -4108,7 +4136,11 @@
             log::info("editor edit cancelled");
         };
 
-        if (bus_drive_active && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
+        if (play_shared.on) { // (playing, Escape only pauses and opens the menu: mod_play_mode)
+            const bool esc = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS && GetForegroundWindow() == glfw_hwnd;
+            if (esc && !esc_was) play_escape();
+            esc_was = esc;
+        } else if (bus_drive_active && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
             if (!esc_was) {
                 ui::show_editor_ui(); // (hidden for the drive: back with it)
                 if (sim_paused) {

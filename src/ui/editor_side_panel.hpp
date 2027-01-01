@@ -519,6 +519,7 @@ struct EditorSidePanelImGuiState {
     float conform_clearance_cm = 1.f;
     bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;      // Vista: window fade/slide, shadows, click ripples
+    bool invert_zoom = false;       // right-drag zoom the other way round
     bool ui_sounds = true;          // Vista: soft click on controls / menus // arrows along the object / spline rotation (F8) instead of world X/Y/Z
     bool hint_visible = false;
     int hint_id = 0;

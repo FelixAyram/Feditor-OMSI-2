@@ -39,6 +39,8 @@ namespace omsi::tt {
 
 // Persist whole TimeTableData into root. Like TTimeTableMan.Save it also removes *.ttr/*.ttp/*.ttl
 // files that no longer exist in memory (after the new files were written successfully).
+// The file of a track, trip or line of that name (UTF-8), in TTData
+[[nodiscard]] std::filesystem::path ttdata_file(const std::string& name, const char* ext);
 [[nodiscard]] bool save_ttdata(const TimeTableData& data);
 
 // Copy a saved TTData folder to another map folder (original map / "cambios"), including the

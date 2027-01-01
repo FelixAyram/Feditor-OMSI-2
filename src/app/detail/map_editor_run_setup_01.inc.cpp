@@ -219,6 +219,8 @@
             s.gfx.reflect_px = p.reflect_px;
             s.gfx.reflect_every = p.reflect_every;
             s.gfx.tree_density = p.tree_density;
+            s.gfx.street_water = p.street_water < 0 ? 0 : 1;
+            s.gfx.street_water_quality = (std::max)(0, p.street_water);
             s.gfx.simple_shading = omsi::quality_simple(q);
             s.gfx.fixed_reflections = !omsi::quality_simple(q);
             s.show_sun_shadows = p.shadows;
@@ -1690,6 +1692,11 @@
                                    const std::filesystem::path& sco_path = {}) -> std::optional<std::size_t> {
         std::string key = o3d_gpu_key(src_path, matl);
         const sco::SceneryObject* sco = sco_path.empty() ? nullptr : cached_sco(sco_path);
+        // (a building with its faces the wrong way round: both their sides, and a copy on the card of its own)
+        const bool faces_later = sco && o3d_defer_if_unready && !sco::sco_faces_known(sco_path) &&
+                                 !o3d::prepared_vertex_cache().ready(src_path);
+        const bool both_sides = sco && !faces_later && sco::sco_faces_turned(*sco, sco_path);
+        if (both_sides) key += "|2s";
         const std::vector<o3d::Vertex>* vert_override = nullptr;
         std::vector<o3d::Vertex> deformed;
         sco::CrossingMeshDeformStats deform_stats{};
@@ -1743,6 +1750,7 @@
         }
         if (unique_tex) {
             if (!renderer.append_o3d(mapped, matl, vert_override)) return std::nullopt;
+            if (both_sides) renderer.set_chunk_double_sided(renderer.chunk_count() - 1, true);
             return renderer.chunk_count() - 1;
         }
         if (const auto it = o3d_gpu_proto.find(key); it != o3d_gpu_proto.end()) {
@@ -1750,6 +1758,7 @@
         }
         if (!renderer.append_o3d(mapped, matl, vert_override)) return std::nullopt;
         const std::size_t chunk = renderer.chunk_count() - 1;
+        if (both_sides) renderer.set_chunk_double_sided(chunk, true); // (its copies take it from here)
         remember_gpu_proto(o3d_gpu_proto, key, chunk);
         return chunk;
     };
@@ -1867,7 +1876,7 @@
                     return m.use_text_texture.has_value() || m.freetex_label.has_value() || m.is_matl_change;
                 }))
                 continue;
-            if (o3d_gpu_proto.count(o3d_gpu_key(mesh_ref.mesh_file, &matl))) continue;
+            if (o3d_gpu_proto.count(o3d_gpu_key(mesh_ref.mesh_file, &matl) + (sco::sco_faces_turned(sco, sco_path) ? "|2s" : ""))) continue;
             if (sco_ahead_spent >= ms) return false;
             const auto t0 = std::chrono::steady_clock::now();
             const auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file);

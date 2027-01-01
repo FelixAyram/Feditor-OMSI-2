@@ -36,11 +36,46 @@ formatos originales. Con el editor abierto podés poner un bus de tu instalació
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.46](#novedades-de-la-146) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.47](#novedades-de-la-147) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.47
+
+- **Conducir:** un botón arriba de todo para jugar en vez de editar. Elegís a pie, en coche, con trabajo o en una línea, y Escape abre la pausa con su menú.
+- **Celular nuevo:** pantalla de inicio, aplicaciones, modo claro y oscuro y sonidos suaves propios (Ctrl+T).
+- **Pack de vehículos (opcional):** se baja aparte, desde el botón Tráfico. 30 coches sin marca, con interior, conductor y puertas que se abren al estacionar, y que también podés manejar. Reemplazan a los coches del tráfico del mapa, o se mezclan con ellos.
+- **Personas:** si las atropellan caen con el cuerpo suelto y después se levantan. Andar en la calle es más suave para gente, coches y trenes.
+- **Lluvia en las calles:** el agua corre hacia el cordón, forma charcos y, si lo activás, inunda la calle. Las ruedas la apartan y el agua honda frena al bus.
+- **Mano izquierda:** en los mapas del Reino Unido, Hong Kong y otros, la gente espera y sube de su lado. Los mapas ya hechos se corrigen al actualizarlos.
+- **Estaciones y terminales:** los mapas nuevos llevan los andenes del tren, las calles internas de las terminales y las paradas de tranvía, y las vías cruzan por sus puentes.
+- **Cruces y carriles:** las avenidas con calles laterales conservan su curva, los carriles de bus salen también en el medio de la calle, y los semáforos sin lugar en la esquina se ubican cerca.
+- **Lugares propios:** las grandes terminales de tren llevan fachada, torres y nave vidriada; las estaciones chicas, las terminales de buses y las paradas rojas de Asturias tienen su modelo, y Blackpool su torre, su arco y sus luces.
+- **Edificios a los que les faltaban paredes:** los modelos con las caras al revés, como algunos de Hong Kong, se ven enteros en el editor. En OMSI les van a seguir faltando: el registro dice cuáles son.
+- **Editor:** girar un objeto enganchado a otro desde el panel ahora funciona, hay botones para marcar todas las líneas o ninguna, y «Conducir» en cada mapa de la lista, también en los de otros.
+- **Edificios:** ya no se inventan casas sobre estaciones, obras y vías, y un edificio con rampa de estacionamiento ya no desaparece.
+- **Túneles y alturas:** los túneles bajo un cerro llevan su techo, y las alturas se usan aunque Windows no deje guardarlas en el disco.
+- **Letras de otros países:** los nombres de calles y paradas ya no salen como «???». Los mapas que ya los tienen así hay que generarlos de nuevo. Todavía no se ven los emoji, el hindi sale con letras sueltas, y el árabe y el hebreo se leen al revés en algunas ventanas.
+- **OpenGL:** ya no se cierra al abrir un mapa.
+- **Manejar trenes:** pegá el link de un ramal de OpenStreetMap en el paso de la línea, con la estación de salida y la de llegada, y Feditor hace el mapa con sus vías, estaciones, horarios y viaje de vuelta. Los `.zug` instalados aparecen en la lista de buses, en «Trenes»: siguen los rieles y paran en las estaciones. Por ahora las señales son solo decorado, y los tramos en túnel van sobre el suelo.
+- **Vías que parecen vías:** los mapas generados con trenes ahora llevan desvíos de verdad (durmientes largos, agujas, corazón, motor y farol), cables con sus postes donde OpenStreetMap dice que la línea los tiene, postes de telégrafo donde no, señales, y cruces con barreras donde una calle cruza la vía.
+- **Trenes sobre sus rieles:** las ruedas golpean en cada junta, más fuerte y más seguido según el peso y la velocidad, cada vagón se mueve con su propia suspensión, y las curvas cerradas tomadas rápido chirrían y sacan chispas. El minimapa muestra el recorrido del tren.
+- **Tráfico con carácter:** hay conductores pacientes y otros apurados que tocan más bocina. Ven antes al que se les cruza, lo esquivan, y retroceden si no queda otra o si les tocás bocina dos veces. Algunas motos y bicis pasan en rojo.
+- **Gente a pie:** ante un bocinazo vuelve atrás o se apura, corre en vez de caminar acelerada, a veces te hace señas para que pases, y le agradece al que la deja cruzar.
+- **Micros de larga distancia:** en «Armá tu línea» dos puntos seguidos pueden estar a cientos de kilómetros. La ruta entre ellos se pide a los servidores públicos de OSRM, con datos de OpenStreetMap. Un viaje así no entra en un solo mapa: se genera por etapas.
+- **Puentes y túneles:** en los mapas nuevos, las autopistas y calles elevadas suben por sus rampas sobre pilares, y los túneles y pasos bajo nivel van por debajo del suelo con su boca y su techo. Las calles de distinto nivel ya no se cruzan entre sí.
+- **Edificios de todo el mundo:** donde ni OpenStreetMap ni las otras fuentes tienen casas, o les falta la altura, se usa el GlobalBuildingAtlas de la Universidad Técnica de Múnich (CC BY-NC 4.0: uso no comercial).
+- **Objetos con tus fotos:** en Herramientas, «Crear un objeto con tus fotos» arma un edificio o un cartel con las medidas y fotos que elijas, y lo deja listo para colocar. Usá fotos tuyas o de uso libre.
+- **Cruces:** las calles de tierra y los pasajes ya no llevan sendas, líneas de pare ni rampas amarillas inventadas, y dos cruces cercanos ya no se funden en una sola mancha de asfalto.
+- **Árboles:** los jardines y las calles arboladas tienen sus árboles también donde el mapa no los marca uno por uno. El lector de la foto aérea ahora reconoce las copas oscuras, y los jardines y campos llevan pasto y tierra en vez de cemento.
+- **Volante:** si ya lo tenés configurado, manejás con él desde el arranque. La palanca de cambios, la pedalera y el freno de mano aparte ya no mueven el mouse.
+- **Salida del bus:** en los mapas nuevos arranca en la parada, no unos metros más adelante.
+- **Carga:** la búsqueda de objetos espera a que termine de cargar el mapa, para no pelear por el disco.
+- **Si la placa de video se reinicia:** Feditor guarda lo que estabas haciendo y se vuelve a abrir solo, en lugar de quedar congelado.
+
+Los mapas hechos con versiones anteriores hay que actualizarlos o generarlos de nuevo para ver los cambios de calles y edificios.
 
 ## Novedades de la 1.46
 
@@ -48,7 +83,7 @@ está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 - **Texturas reales de los edificios:** PLATEAU, de Japón, publica muchos de sus edificios fotografiados desde el aire. Feditor te avisa cuando la zona las tiene, las baja y pone esos edificios con su forma y sus fachadas. Para otras ciudades que las publican, dejá el archivo CityGML con sus imágenes en la misma carpeta. Se puede apagar.
 - **Unir mapas:** ya no sale el aviso de que los mapas están demasiado lejos para unir el terreno: se unen a cualquier distancia, y un objeto perdido a kilómetros ya no molesta.
 - **Al abrir:** un mensaje corto recuerda que Feditor es gratis, que recomendarlo ayuda y cómo donar si podés. Con un clic seguís.
-- **Líneas de otros años:** buscá una línea como era en otro año, aunque ya no exista. Desde 2012 sale de la historia de OpenStreetMap; de antes, como 2007, sólo lo que alguien guardó en OpenHistoricalMap o en un archivo de horarios viejo. Las calles son las de hoy y el horario es inventado.
+- **Líneas de otros años:** buscá una línea como era en otro año, aunque ya no exista. Desde 2012 sale de la historia de OpenStreetMap; de antes, como 2007, sólo lo que alguien guardó en OpenHistoricalMap o en un archivo de horarios viejo. Las calles son las de hoy y el horario es inventado. Lucca y Viareggio de 2005 vienen incluidas, con sus paradas y sus horarios reales (gracias, Luciano).
 - **Mapas generados:** alturas más parejas en lomas, terrazas y autopistas elevadas, lado de manejo a elección, y las calles de un pack de splines instalado en lugar del dibujo de Feditor.
 - **Lista de objetos:** «Guardar y usar» funciona también si no le pusiste nombre.
 - **Proton Bus:** la ventana ya no se congela al elegir una carpeta, y podés pegar una ruta para que busque ahí. Tiene su propia tarjeta junto a crear, fusionar y desde una línea, y encuentra los mapas de mods que ya tenga Proton. También va el suelo pintado (adoquín, asfalto). Los objetos con archivos protegidos por su autor no se copian: van otros simples del mismo tamaño hechos por Feditor (casas, faroles, carteles, refugios), y los cruces los arma el generador de cruces de Feditor. Cada línea puede llevar buses de IA con la frecuencia de su horario, y las salidas van en la imagen del recorrido y en `horarios.txt`. Los mapas que trae Proton adentro no se pueden convertir, y Proton no permite fijar un modelo de bus de IA por línea.
@@ -817,6 +852,12 @@ Feditor es gratis y va a seguir siendo gratis. Si te ahorra horas de trabajo y q
 
 Donar es opcional y no desbloquea nada: el editor es el mismo para todos. ¡Gracias!
 
+### Donadores destacados
+
+Gracias por ayudar a que Feditor siga adelante:
+
+- **Hristofor**
+
 ## Contacto y sugerencias
 
 Ideas, sugerencias, una función que te falta o simplemente para saludar — leo todo:
@@ -829,6 +870,8 @@ Ideas, sugerencias, una función que te falta o simplemente para saludar — leo
 - **Errores:** abrí un [issue](https://github.com/FelixAyram/Feditor-OMSI-2/issues) con el `logfile.log` adjunto.
 
 Si Feditor te sirve, una estrella en GitHub ayuda a que más gente de la comunidad de OMSI lo encuentre.
+
+Los coches del tráfico parten de modelos de [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), modificados para Feditor; la lista completa está en `assets/own_cars/creditos.txt`.
 
 ## Licencia
 

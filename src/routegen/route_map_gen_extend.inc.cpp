@@ -141,6 +141,7 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             std::size_t i = 2;
             for (auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) *t = v[i++];
             l.gtfs_zip = fs::u8path(v[i]);
+            if (v.size() > i + 3 && !v[i + 1].empty()) l.rail = true, l.turned = v[i + 1] == "2", l.cut_from = v[i + 2], l.cut_to = v[i + 3];
             r.whole.lines.push_back(std::move(l));
         } else if (k == "recorrido") {
             r.routes.emplace_back();
@@ -349,7 +350,9 @@ bool Gen::write_recipe() const {
     for (const auto& l : opt.lines) {
         o << "linea \t" << l.osm_id << ' ' << l.stops << ' ' << l.km << ' ' << l.lat << ' ' << l.lon << ' ' << l.around << ' ' << l.part;
         for (const auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) o << '\t' << one_line(*t);
-        o << '\t' << path_utf8(l.gtfs_zip) << '\n';
+        o << '\t' << path_utf8(l.gtfs_zip);
+        if (l.rail) o << '\t' << (l.turned ? 2 : 1) << '\t' << one_line(l.cut_from) << '\t' << one_line(l.cut_to);
+        o << '\n';
     }
     o << "calles " << path_utf8(lib_dir.filename()) << '\n';
     for (const auto& r : routes) {
@@ -873,9 +876,9 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     far_lights = rec.far_lights;
     pal = rec.pal;
     pal.style = kept_style(lib_dir); // (null: a map made before there were any)
-    hong_kong = pal.style && pal.style->cc == "HK";
     pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
-    british = pal.style && pal.style->cc == "GB";
+    hong_kong = pal.style && pal.style->cc == "HK";
+    british = hong_kong || (pal.style && pal.style->cc == "GB");
     apart = rec.apart, mouths = rec.mouths, corner_r = rec.corner_r;
     const auto cfg = map_dir / "global.cfg";
     const auto have = map::load_global_map(cfg);
@@ -1060,6 +1063,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     open_mouths(make_net);
     inner = inner_edges(net);
     city_lights(cache);
+    axes = signal_axes(net);
     if (job.cancelled()) return false;
     tone_streets();
     library();
@@ -1135,12 +1139,15 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             add_houses(t);
             if (hong_kong && opt.hk_3d_buildings) add_hk_buildings(t);
         }
+        add_wires(t);
         if (opt.lamps) add_lamps(t);
         if (opt.parked) add_parked(t);
         add_pillars(t);
+        add_tunnels(t);
         add_decor(t);
         add_zebras(t);
         add_marks(t);
+        add_hong_kong(t);
         add_piers(t);
         if (opt.trees) add_green(t);
         if (job.cancelled()) return;
@@ -1185,6 +1192,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     std::string cfg_text = before;
     const auto was = layers; // (the masks' numbers; the editor may have added a texture meanwhile)
     ground_layers(cfg_text);
+    if (left_hand) (void)mark_left_hand(cfg_text); // (maps made up to 1.47 lack it)
     const auto is = layers;
     const auto wide_text = [&](const std::string& s) {
         std::string w;
@@ -1471,6 +1479,16 @@ TileNumbers find_tile_numbers(const fs::path& map_dir) {
         out.files.push_back({rel, t.bytes, std::move(is)});
     };
     look("global.cfg");
+    if (Recipe r; read_recipe(map_dir / kRecipe, r) && r.left_hand) { // (made up to 1.47: nothing says they drive on the left)
+        const bool had = !out.files.empty();
+        const std::string was = had ? out.files.back().was : read_bytes(map_dir / "global.cfg");
+        std::string is = had ? out.files.back().is : was;
+        if (mark_left_hand(is)) {
+            ++out.wrong;
+            if (had) out.files.back().is = std::move(is);
+            else out.files.push_back({"global.cfg", was, std::move(is)});
+        }
+    }
     // The stops up to 1.33: "0 0 10", at most none get on. Only where the map has no other kind (somebody may have meant it).
     {
         struct Mute {

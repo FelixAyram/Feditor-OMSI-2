@@ -342,6 +342,7 @@ void EditorSidePanel::apply_ui_settings(const map::EditorUiSettings& ui) {
     imgui_state_.conform_clearance_cm = ui.conform_clearance_cm;
     imgui_state_.spline_set_mode = ui.spline_set_mode;
     imgui_state_.ui_animations = ui.ui_animations;
+    imgui_state_.invert_zoom = ui.invert_zoom;
     imgui_state_.ui_sounds = ui.ui_sounds;
     i18n::set_language(i18n::lang_from_int(ui.language));
     if (s_chk_ends_)
@@ -495,6 +496,7 @@ void EditorSidePanel::collect_ui_settings(map::EditorUiSettings& out) const {
         out.conform_clearance_cm = imgui_state_.conform_clearance_cm;
         out.spline_set_mode = imgui_state_.spline_set_mode;
         out.ui_animations = imgui_state_.ui_animations;
+        out.invert_zoom = imgui_state_.invert_zoom;
         out.ui_sounds = imgui_state_.ui_sounds;
         out.language = static_cast<int>(i18n::language());
         return;
@@ -933,7 +935,7 @@ void EditorSidePanel::sync_imgui_live_spline(const EditorSplineProps& p) {
 
 void EditorSidePanel::sync_imgui_live_object(const EditorObjectProps& p) {
     if (!p.valid || !imgui_object_.valid || imgui_object_.id != p.id) return;
-    if (imgui_object_.attach_kind != EditorObjectProps::AttachKind{}) return; // (attached: panel coords are the parent's)
+    if (imgui_object_.attach_kind == EditorObjectProps::AttachKind::SplineAttach) return; // (panel coords are the street's)
     imgui_object_.x = p.x;
     imgui_object_.y = p.y;
     imgui_object_.z = p.z;

@@ -1,10 +1,13 @@
 // What a bus line's map will have, before it is generated: the lines, the streets round them (only the ones that will be
 // made in colour), the tiles and the aerial photo. Streets, lanes, bike lanes, tiles, houses, AI lines and buses are
 // chosen here (omsi::routegen::RouteEdits); nothing is written until "Generar mapa".
+#include "omsi/game_text.hpp"
+#include "omsi/gen_speed.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/route_map_gen.hpp"
 #include "routegen/osm_data.hpp"
 #include "routegen/route_preview.hpp"
+#include "routegen/stop_bays.hpp"
 #include "ui/i18n.hpp"
 #include "ui/imgui_overlay.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
@@ -27,10 +30,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <cstdlib>
 #include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace omsi::ui::map_hub {
@@ -127,9 +132,13 @@ struct PreviewState {
     char stop_filter[64]{};
     std::future<std::pair<std::vector<rg::BusDepot>, std::string>> asking; // the depots round here
     std::vector<rg::BusDepot> depots;
+    std::string yard; // the line whose own depot is being chosen; empty: that of all the others; more_key(): one of several
     bool asked = false;
     std::string depots_say;
     int going = -1; // the one chosen, while its streets come
+    int fill = 0;   // each line from the nearest one: 1 the city's are asked for, 2 their streets come
+    std::vector<int> fill_with;
+    bool filled = false; // looked at once whether it is done by itself
     V2d ring{}; // the stop last looked up, marked for a while
     double ring_until = 0;
     std::string say;
@@ -154,7 +163,7 @@ void say(const char* t) {
 
 std::string line_key(const rg::LineVariant& v) {
     if (rg::is_place(v)) return "@" + std::to_string(v.lat) + "," + std::to_string(v.lon);
-    return std::to_string(v.osm_id) + "|" + v.gtfs_shape;
+    return std::to_string(v.osm_id) + "|" + v.gtfs_shape + (v.rail ? "|" + v.cut_from + "|" + v.cut_to + (v.turned ? "|<" : "") : std::string());
 }
 
 std::string lines_key(const std::vector<rg::LineVariant>& l) {
@@ -167,7 +176,7 @@ std::string lines_key(const std::vector<rg::LineVariant>& l) {
 
 const rg::PreviewLine* find_line(const rg::Preview& p, const rg::LineVariant& v) {
     for (const auto& l : p.lines)
-        if (l.v.osm_id == v.osm_id && l.v.gtfs_shape == v.gtfs_shape) return &l;
+        if (rg::same_way(l.v, v)) return &l;
     return nullptr;
 }
 
@@ -398,20 +407,84 @@ V2d mid_of(const EditSeg& q) {
 
 // Houses from the line's side of the street up to the block at `at`; none on the rest of it.
 // The depot and what its ways need: their streets, and the tiles these lie on.
-void set_depot(std::vector<std::int64_t> to) {
+// Each line may have one of its own (RouteEdits::line_depot); the one looked at is that of PreviewState::yard.
+// RouteEdits::more_depots go by "\n0", "\n1"... there; the one after the last is a new one.
+std::string more_key(std::size_t i) { return "\n" + std::to_string(i); }
+int more_of(const std::string& yard) { return !yard.empty() && yard[0] == '\n' ? std::atoi(yard.c_str() + 1) : -1; }
+const std::vector<std::int64_t>& depot_in(const rg::RouteEdits& e, const std::string& yard) {
+    static const std::vector<std::int64_t> none;
+    if (yard.empty()) return e.depot;
+    if (const int k = more_of(yard); k >= 0) return static_cast<std::size_t>(k) < e.more_depots.size() ? e.more_depots[static_cast<std::size_t>(k)] : none;
+    const auto i = e.line_depot.find(yard);
+    return i == e.line_depot.end() ? none : i->second;
+}
+const std::vector<std::int64_t>& depot_now() { return depot_in(ps().edits, ps().yard); }
+// The depot each line of the preview leaves from: its own, else the nearest of several to where it begins.
+struct Served {
+    std::string yard;      // as PreviewState::yard
+    double metres = 1e18;  // by the streets; 1e18: not known
+    bool chosen = false;   // false: none of those there are; the generator looks for one
+};
+const std::vector<Served>& served(const rg::Preview& p, const rg::RouteEdits& e) {
+    static std::vector<Served> s_out;
+    static rg::RouteEdits s_of;
+    static const rg::Preview* s_in = nullptr;
+    static std::uint64_t s_no = 0;
+    if (s_in == &p && s_no == p.edits_no && s_out.size() == p.lines.size() && s_of.depot == e.depot && s_of.line_depot == e.line_depot && s_of.more_depots == e.more_depots) return s_out;
+    s_in = &p, s_no = p.edits_no, s_of.depot = e.depot, s_of.line_depot = e.line_depot, s_of.more_depots = e.more_depots;
+    std::vector<std::string> keys;
+    std::vector<std::vector<std::int64_t>> at;
+    for (std::size_t i = 0; i < e.more_depots.size(); ++i) keys.push_back(more_key(i)), at.push_back(e.more_depots[i]);
+    if (e.depot.size() >= 2) keys.emplace_back(), at.push_back(e.depot);
+    const std::size_t several = at.size();
+    for (const auto& [ref, d] : e.line_depot) keys.push_back(ref), at.push_back(d);
+    const auto far_ = rg::depot_metres(p, at);
+    s_out.assign(p.lines.size(), {});
+    for (std::size_t l = 0; l < p.lines.size(); ++l) {
+        auto& o = s_out[l];
+        for (std::size_t k = several; k < keys.size(); ++k)
+            if (at[k].size() >= 2 && keys[k] == p.lines[l].v.ref) o = {keys[k], far_[l][k], true};
+        if (o.chosen || !several) continue;
+        if (const int k = rg::nearest_depot({far_[l].begin(), far_[l].begin() + static_cast<std::ptrdiff_t>(several)}); k >= 0) o = {keys[static_cast<std::size_t>(k)], far_[l][static_cast<std::size_t>(k)], true};
+        else if (e.depot.size() >= 2) o = {{}, 1e18, true};
+    }
+    return s_out;
+}
+std::vector<EditSeg> ways_of_depot(const rg::Preview& p, const rg::RouteEdits& e, const std::string& yard) {
+    const auto own = [&](const std::string& ref) {
+        const auto i = e.line_depot.find(ref);
+        return i != e.line_depot.end() && i->second.size() >= 2;
+    };
+    const int more = more_of(yard);
+    if (more < 0) return rg::depot_ways(p, depot_in(e, yard), [&](const rg::PreviewLine& l) { return (yard.empty() ? !own(l.v.ref) : l.v.ref == yard) ? 3 : 0; });
+    // one of several: the lines that begin nearest to it, and wherever those end
+    const auto& of = served(p, e);
+    std::set<std::string> some;
+    const auto close_by = [&](const rg::PreviewLine& l) { return of[static_cast<std::size_t>(&l - p.lines.data())].yard == yard; };
+    for (const auto& l : p.lines)
+        if (close_by(l)) some.insert(l.v.ref);
+    return rg::depot_ways(p, depot_in(e, yard), [&](const rg::PreviewLine& l) { return close_by(l) ? 3 : some.count(l.v.ref) ? 2 : 0; });
+}
+
+// puts `next`'s depots in place of those there are, with the streets and the tiles their ways need
+void use_depots(const rg::RouteEdits& next) {
     auto& s = ps();
-    if (!s.pv) return;
     const auto& p = *s.pv;
     std::vector<EditSeg> ways;
-    if (to.size() >= 2) {
-        ways = rg::depot_ways(p, to);
-        if (ways.empty()) return say(tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio."));
+    if (next.depot.size() >= 2) ways = ways_of_depot(p, next, {});
+    for (const auto& [ref, d] : next.line_depot) {
+        const auto w = ways_of_depot(p, next, ref);
+        ways.insert(ways.end(), w.begin(), w.end());
+    }
+    for (std::size_t i = 0; i < next.more_depots.size(); ++i) {
+        const auto w = ways_of_depot(p, next, more_key(i));
+        ways.insert(ways.end(), w.begin(), w.end());
     }
     change([&](rg::RouteEdits& e) {
         for (const auto& q : e.depot_add) e.add.erase(q);
         for (const auto& t : e.depot_tiles) e.add_tiles.erase(t);
         e.depot_add.clear(), e.depot_tiles.clear();
-        e.depot = std::move(to);
+        e.depot = next.depot, e.line_depot = next.line_depot, e.more_depots = next.more_depots;
         for (const auto& q : ways) {
             const auto it = s.seg_at.find(q);
             if (it == s.seg_at.end()) continue;
@@ -425,6 +498,30 @@ void set_depot(std::vector<std::int64_t> to) {
             }
         }
     });
+}
+
+bool set_depot(std::vector<std::int64_t> to) {
+    auto& s = ps();
+    if (!s.pv) return false;
+    const auto& p = *s.pv;
+    rg::RouteEdits next = s.edits; // (as it will be: the ways of all the depots are worked out again)
+    const int more = more_of(s.yard);
+    if (more >= 0) {
+        auto& m = next.more_depots;
+        const auto k = static_cast<std::size_t>(more);
+        if (k >= m.size() && !to.empty()) m.push_back(to), s.yard = more_key(m.size() - 1);
+        else if (k < m.size() && to.empty()) m.erase(m.begin() + more), s.yard.clear();
+        else if (k < m.size()) m[k] = to;
+    } else if (s.yard.empty()) next.depot = to;
+    else if (to.empty()) next.line_depot.erase(s.yard);
+    else next.line_depot[s.yard] = to;
+    if (to.size() >= 2 && ways_of_depot(p, next, s.yard).empty()) {
+        if (more >= 0) say(tr_lit("Ninguna línea que empiece a menos de 20 km por calle tiene a ese depósito como el más cercano, o no se llega por las calles que hay."));
+        else say(tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio."));
+        return false;
+    }
+    use_depots(next);
+    return true;
 }
 
 void houses_until(V2d at) {
@@ -929,13 +1026,13 @@ void draw_canvas(ImVec2 size) {
     if (s.tool == 3 && !s.until) {
         if (click && h.ok) {
             const auto& st = p.streets[h.street];
-            auto d = s.edits.depot;
+            auto d = depot_now();
             if (d.size() < 2) d = {st.nodes[h.seg], st.nodes[h.seg + 1]};
             else d.push_back(rg::len(m - st.pts[h.seg]) < rg::len(m - st.pts[h.seg + 1]) ? st.nodes[h.seg] : st.nodes[h.seg + 1]);
             set_depot(std::move(d));
         }
-        if (rclick && !s.edits.depot.empty()) { // the last place drawn; then the depot itself
-            auto d = s.edits.depot;
+        if (rclick && !depot_now().empty()) { // the last place drawn; then the depot itself
+            auto d = depot_now();
             d.size() > 2 ? d.pop_back() : d.clear();
             set_depot(std::move(d));
         }
@@ -1012,12 +1109,17 @@ void draw_canvas(ImVec2 size) {
         const bool fixed = p.route_tiles.count(t) > 0;
         dl->AddRectFilled(v.at({o.x, o.y + p.fr.tile_span()}), v.at({o.x + p.fr.tile_span(), o.y}), col(fixed ? theme::muted : s.tiles.count(t) ? theme::danger : theme::success, 0.18f));
     }
-    if (s.edits.depot.size() >= 2) {
-        if (s.tool == 3) {
-            static std::vector<std::int64_t> s_of;
+    const auto draw_depot = [&](const std::string& yard, const std::vector<std::int64_t>& d) {
+        if (d.size() < 2) return;
+        const bool now = s.tool == 3 && yard == s.yard;
+        const std::string label = yard.empty() ? std::string(tr_lit("Depósito")) : std::string(tr_lit("Depósito")) + " " + (more_of(yard) >= 0 ? std::to_string(more_of(yard) + 2) : yard);
+        if (now) {
+            static rg::RouteEdits s_of;
+            static std::string s_yard;
             static const rg::Preview* s_in = nullptr;
             static std::vector<EditSeg> s_ways;
-            if (s_of != s.edits.depot || s_in != &p) s_of = s.edits.depot, s_in = &p, s_ways = rg::depot_ways(p, s_of);
+            if (s_of.depot != s.edits.depot || s_of.line_depot != s.edits.line_depot || s_of.more_depots != s.edits.more_depots || s_yard != yard || s_in != &p)
+                s_of.depot = s.edits.depot, s_of.line_depot = s.edits.line_depot, s_of.more_depots = s.edits.more_depots, s_yard = yard, s_in = &p, s_ways = ways_of_depot(p, s.edits, yard);
             draw_segs(dl, v, s_ways, col(theme::warning, 0.9f), 4.f, buf);
         }
         const auto node = [&](std::int64_t n, V2d& q) {
@@ -1026,26 +1128,30 @@ void draw_canvas(ImVec2 size) {
             return false;
         };
         V2d a, b;
-        for (std::size_t k = 2; k < s.edits.depot.size() && s.tool == 3; ++k)
-            if (node(s.edits.depot[k], a)) dl->AddCircleFilled(v.at(a), 5.f, col(theme::warning), 14);
-        if (node(s.edits.depot[0], a) && node(s.edits.depot[1], b)) {
-            const ImVec2 c = v.at((a + b) * 0.5), z = ImGui::CalcTextSize(tr_lit("Depósito"));
+        for (std::size_t k = 2; k < d.size() && now; ++k)
+            if (node(d[k], a)) dl->AddCircleFilled(v.at(a), 5.f, col(theme::warning), 14);
+        if (node(d[0], a) && node(d[1], b)) {
+            const ImVec2 c = v.at((a + b) * 0.5), z = ImGui::CalcTextSize(label.c_str());
             dl->AddCircleFilled(c, 8.f, col(theme::crust), 18);
             dl->AddCircleFilled(c, 6.f, col(theme::warning), 18);
             dl->AddRectFilled(ImVec2(c.x + 11.f, c.y - z.y * 0.5f - 3.f), ImVec2(c.x + z.x + 21.f, c.y + z.y * 0.5f + 3.f), col(theme::crust, 0.88f), 5.f);
-            dl->AddText(ImVec2(c.x + 16.f, c.y - z.y * 0.5f), col(theme::warning), tr_lit("Depósito"));
+            dl->AddText(ImVec2(c.x + 16.f, c.y - z.y * 0.5f), col(theme::warning), label.c_str());
         }
-    }
+    };
+    draw_depot({}, s.edits.depot);
+    for (const auto& [ref, d] : s.edits.line_depot) draw_depot(ref, d);
+    for (std::size_t i = 0; i < s.edits.more_depots.size(); ++i) draw_depot(more_key(i), s.edits.more_depots[i]);
     if (ImGui::GetTime() < s.ring_until) {
         const ImVec2 c = v.at(s.ring);
         dl->AddCircle(c, 15.f, col(theme::crust, 0.8f), 28, 6.f);
         dl->AddCircle(c, 15.f, col(theme::accent_hi), 28, 3.f);
     }
-    if (!stop_tip.empty() && !(act && dragged)) ImGui::SetTooltip("%s", stop_tip.c_str());
+    if (!stop_tip.empty() && !(act && dragged)) ImGui::SetTooltip("%s", omsi::text::on_screen(stop_tip).c_str());
     else if (h.ok && !(act && dragged)) hover_tip(h);
 
     // over the map
-    const auto box = [&](const std::string& t, ImVec2 at, std::uint32_t c, float wrap) {
+    const auto box = [&](const std::string& said, ImVec2 at, std::uint32_t c, float wrap) {
+        const std::string t = omsi::text::on_screen(said);
         const ImVec2 z = ImGui::CalcTextSize(t.c_str(), nullptr, false, wrap);
         dl->AddRectFilled(at, ImVec2(at.x + z.x + 16.f, at.y + z.y + 10.f), col(theme::crust, 0.88f), 8.f);
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(at.x + 8.f, at.y + 5.f), col(c), t.c_str(), nullptr, wrap);
@@ -1125,7 +1231,8 @@ void find_stop() {
     ImGui::EndChild();
 }
 // text cut to the width left, whole in its tooltip
-void short_text(const std::string& t, float w, ImU32 c) {
+void short_text(const std::string& said, float w, ImU32 c) {
+    const std::string t = omsi::text::on_screen(said);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float h = ImGui::GetTextLineHeight();
     ImGui::Dummy(ImVec2((std::max)(w, 1.f), h));
@@ -1224,12 +1331,239 @@ bool edits_box(const char* label, bool rg::RouteEdits::*m) {
 
 bool is_place_map() { return !ps().lines.empty() && rg::is_place(ps().lines[0].v); }
 
+// The streets a depot may open on, once they are here: the nearest one, a service way before any other.
+struct DepotStreet {
+    double cost;
+    std::int64_t a, b;
+};
+std::vector<DepotStreet> streets_of_depot(const rg::BusDepot& d) {
+    auto& s = ps();
+    const V2d p = s.pv->fr.to_plane(d.lat, d.lon);
+    std::vector<DepotStreet> ways;
+    for (const auto& w : s.pv->streets) {
+        if (w.path || w.tunnel) continue;
+        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+            const V2d a = w.pts[i], v = w.pts[i + 1] - a;
+            const double l = rg::len(v), q = l > 0 ? (std::clamp)(((p.x - a.x) * v.x + (p.y - a.y) * v.y) / (l * l), 0.0, 1.0) : 0.0, off = rg::len(a + v * q - p);
+            if (off < 250) ways.push_back({off + (w.highway == "service" ? 0.0 : 60.0) + (l < 14 ? 40.0 : 0.0), w.nodes[i], w.nodes[i + 1]});
+        }
+    }
+    std::sort(ways.begin(), ways.end(), [](const DepotStreet& a, const DepotStreet& b) { return a.cost < b.cost; });
+    return ways;
+}
+
+std::string depot_name(const std::string& yard) {
+    auto& s = ps();
+    const auto& d = depot_in(s.edits, yard);
+    if (d.size() >= 2 && s.pv)
+        if (const auto i = s.seg_at.find(rg::edit_seg(d[0], d[1])); i != s.seg_at.end()) {
+            const V2d at = s.pv->streets[i->second.street].pts[i->second.seg];
+            const rg::BusDepot* best = nullptr;
+            double off = 350;
+            for (const auto& q : s.depots)
+                if (const double l = rg::len(s.pv->fr.to_plane(q.lat, q.lon) - at); !q.name.empty() && l < off) off = l, best = &q;
+            if (best) return best->name;
+        }
+    if (yard.empty()) return tr_lit("Depósito de todas las líneas");
+    return std::string(tr_lit("Depósito")) + " " + (more_of(yard) >= 0 ? std::to_string(more_of(yard) + 2) : yard);
+}
+
+// Each line from the city's depot nearest to where it begins (PreviewState::fill): the ones that may be it, their streets,
+// and the nearest of them by those.
+void fill_depots() {
+    auto& s = ps();
+    if (s.fill == 1) {
+        if (!s.asked || rg::preview_job().busy()) return;
+        std::set<int> some;
+        for (const auto& l : s.pv->lines) {
+            if (l.pts.empty()) continue;
+            std::vector<std::pair<double, int>> by;
+            for (std::size_t i = 0; i < s.depots.size(); ++i)
+                if (const double d = rg::len(s.pv->fr.to_plane(s.depots[i].lat, s.depots[i].lon) - l.pts.front()); d < rg::kDepotReach) by.push_back({d, static_cast<int>(i)});
+            std::sort(by.begin(), by.end());
+            for (std::size_t i = 0; i < by.size() && i < 2; ++i) some.insert(by[i].second);
+        }
+        s.fill_with.assign(some.begin(), some.end());
+        s.fill = some.empty() ? 0 : 2;
+        if (some.empty()) {
+            if (s.depots_say.empty()) s.depots_say = tr_lit("Ningún depósito está a menos de 20 km de donde empiezan las líneas.");
+            return;
+        }
+        for (const int i : some) rg::preview_job().look_at(s.depots[static_cast<std::size_t>(i)].lat, s.depots[static_cast<std::size_t>(i)].lon);
+        return;
+    }
+    if (rg::preview_job().busy()) return;
+    s.fill = 0;
+    std::vector<std::vector<std::int64_t>> at;
+    for (const int i : s.fill_with) {
+        if (static_cast<std::size_t>(i) >= s.depots.size()) continue;
+        const auto ways = streets_of_depot(s.depots[static_cast<std::size_t>(i)]);
+        for (std::size_t k = 0; k < ways.size() && k < 8; ++k)
+            if (!rg::depot_ways(*s.pv, {ways[k].a, ways[k].b}).empty()) {
+                at.push_back({ways[k].a, ways[k].b});
+                break;
+            }
+    }
+    std::map<int, int> lines; // depot -> how many begin nearest to it
+    for (const auto& m : rg::depot_metres(*s.pv, at))
+        if (const int k = rg::nearest_depot(m); k >= 0) ++lines[k];
+    if (lines.empty()) {
+        s.depots_say = tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio.");
+        return;
+    }
+    const int most = std::max_element(lines.begin(), lines.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+    rg::RouteEdits next = s.edits;
+    next.depot = at[static_cast<std::size_t>(most)];
+    next.more_depots.clear();
+    for (const auto& [k, n] : lines)
+        if (k != most) next.more_depots.push_back(at[static_cast<std::size_t>(k)]);
+    s.yard.clear();
+    use_depots(next);
+    char b[160];
+    std::snprintf(b, sizeof(b), tr_lit("Depósitos elegidos: %d. Debajo de cada línea dice cuál le toca."), static_cast<int>(lines.size()));
+    say(b);
+}
+
+// Under a line: the depot it leaves from. A click changes it, for all the ways of that line.
+void line_depot_row(const rg::LineVariant& v) {
+    auto& s = ps();
+    if (!s.pv || v.ref.empty()) return;
+    const auto* q = find_line(*s.pv, v);
+    if (!q) return;
+    const Served at = served(*s.pv, s.edits)[static_cast<std::size_t>(q - s.pv->lines.data())];
+    std::string t = std::string(tr_lit("Sale de:")) + " " + (at.chosen ? depot_name(at.yard) : std::string(tr_lit("se elige al generar")));
+    if (at.chosen && at.metres < 1e17) {
+        char b[32];
+        std::snprintf(b, sizeof(b), " (%.1f km)", at.metres / 1000.0);
+        t += b;
+    }
+    if (ImGui::Selectable((t + "##yard_of").c_str())) ImGui::OpenPopup("##line_yard");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Clic para cambiar el depósito de esta línea"));
+    if (!ImGui::BeginPopup("##line_yard")) return;
+    const auto give = [&](std::vector<std::int64_t> d) {
+        const std::string was = s.yard;
+        s.yard = v.ref;
+        set_depot(std::move(d));
+        s.yard = was;
+    };
+    const bool own = s.edits.line_depot.count(v.ref) > 0;
+    if (ImGui::Selectable(tr_lit("El más cercano a donde empieza"), !own) && own) give({});
+    if (s.edits.depot.size() >= 2 && ImGui::Selectable((depot_name({}) + "##all").c_str())) give(std::vector<std::int64_t>(s.edits.depot));
+    for (std::size_t i = 0; i < s.edits.more_depots.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        const bool picked = ImGui::Selectable(depot_name(more_key(i)).c_str());
+        ImGui::PopID();
+        if (!picked) continue;
+        give(std::vector<std::int64_t>(s.edits.more_depots[i]));
+        break;
+    }
+    ImGui::Separator();
+    if (ImGui::Selectable(tr_lit("Otro: marcarlo en el mapa"))) s.yard = v.ref, s.tool = 3, s.until = false;
+    ImGui::EndPopup();
+}
+
+// Under a line: the bay it leaves from where it begins (RouteEdits::bays). A click: one for any of its stops.
+void line_bay_row(const rg::LineVariant& v) {
+    auto& s = ps();
+    const auto* q = s.pv && !v.rail ? find_line(*s.pv, v) : nullptr;
+    if (!q || q->stop_names.empty()) return;
+    const auto bay = [&](std::size_t i) {
+        const auto b = s.edits.bays.find(rg::bay_key(v.ref, v.to, q->stop_names[i]));
+        return b == s.edits.bays.end() ? std::string() : b->second;
+    };
+    const std::string now = bay(0);
+    if (ImGui::Selectable((std::string(tr_lit("Dársena:")) + " " + (now.empty() ? std::string(tr_lit("sin número")) : now) + "##bay_of").c_str())) ImGui::OpenPopup("##line_bays");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Clic para escribir de qué dársena sale esta línea en la terminal, como dice su cartel. Las líneas que comparten parada quedan cada una en la suya."));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(1e9f, ImGui::GetFrameHeightWithSpacing() * 14.f));
+    if (!ImGui::BeginPopup("##line_bays")) return;
+    static bool s_typing = false;
+    const float w = ImGui::GetFontSize() * 4.f;
+    for (std::size_t i = 0; i < q->stop_names.size(); ++i) {
+        if (q->stop_names[i].empty()) continue;
+        ImGui::PushID(static_cast<int>(i));
+        char b[12];
+        std::snprintf(b, sizeof(b), "%s", bay(i).c_str());
+        ImGui::SetNextItemWidth(w);
+        if (ImGui::InputText("##bay", b, sizeof(b))) {
+            const std::string k = rg::bay_key(v.ref, v.to, q->stop_names[i]);
+            change([&](rg::RouteEdits& e) {
+                if (b[0]) e.bays[k] = b;
+                else e.bays.erase(k);
+            }, true, s_typing);
+            s_typing = true;
+        }
+        if (ImGui::IsItemDeactivated() && std::exchange(s_typing, false)) send_edits();
+        ImGui::SameLine();
+        ImGui::TextUnformatted(omsi::text::on_screen(q->stop_names[i]).c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndPopup();
+}
+
+// Where several lines begin at the same stop: a bay for each, numbered in their order.
+void number_all_bays() {
+    auto& s = ps();
+    if (!s.pv || s.lines.size() < 2) return;
+    if (ImGui::Button(tr_lit("Una dársena por línea en las terminales"), ImVec2(-1.f, 0.f))) {
+        std::vector<rg::BayCall> begins;
+        for (const auto& l : s.pv->lines)
+            if (!l.v.rail && !l.stops.empty() && !l.stop_names.empty() && !l.stop_names[0].empty()) begins.push_back({l.v.ref, l.v.to, l.stop_names[0], l.stops[0].x, l.stops[0].y});
+        const auto more = rg::number_bays(begins, s.edits.bays);
+        if (more.empty()) say(tr_lit("No hay líneas que empiecen en la misma parada y estén sin dársena."));
+        else {
+            change([&](rg::RouteEdits& e) { e.bays.insert(more.begin(), more.end()); });
+            say(tr_lit("Listo: cada línea tiene su dársena. Cambiá el número debajo de cada una."));
+        }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("A las líneas que empiezan en la misma parada les da una dársena a cada una, numeradas en orden. Las que ya tengan número lo conservan."));
+}
+
 // The city's bus depots, as the map has them: one is chosen, its streets come, and the ways to the lines are worked out.
 void find_depot() {
     auto& s = ps();
     if (!s.pv || is_place_map()) return;
-    ImGui::BeginDisabled(s.asking.valid());
-    if (ImGui::Button(s.asking.valid() ? tr_lit("Buscando...") : tr_lit("Buscar los depósitos de la ciudad"), ImVec2(-1.f, 0.f))) {
+    std::set<std::string> refs;
+    for (const auto& l : s.lines)
+        if (!l.v.ref.empty()) refs.insert(l.v.ref);
+    const std::size_t several = s.edits.more_depots.size();
+    if (const int k = more_of(s.yard); k >= 0 ? static_cast<std::size_t>(k) > several : !refs.count(s.yard)) s.yard.clear();
+    const auto more_name = [&](std::size_t i) { return i < several ? std::string(tr_lit("Depósito")) + " " + std::to_string(i + 2) : std::string(tr_lit("Agregar otro depósito")); };
+    if (!refs.empty()) {
+        ImGui::SetNextItemWidth(-1.f);
+        const std::string now = s.yard.empty() ? std::string(tr_lit("Depósito de todas las líneas")) : more_of(s.yard) >= 0 ? more_name(static_cast<std::size_t>(more_of(s.yard))) : std::string(tr_lit("Depósito de la línea")) + " " + s.yard;
+        if (ImGui::BeginCombo("##yard", now.c_str())) {
+            if (ImGui::Selectable(tr_lit("Depósito de todas las líneas"), s.yard.empty())) s.yard.clear();
+            for (std::size_t i = 0; i <= several; ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(more_name(i).c_str(), s.yard == more_key(i))) s.yard = more_key(i);
+                ImGui::PopID();
+            }
+            for (const auto& ref : refs) {
+                if (refs.size() < 2) break;
+                const std::string t = std::string(tr_lit("Depósito de la línea")) + " " + ref + (s.edits.line_depot.count(ref) ? " *" : "");
+                if (ImGui::Selectable(t.c_str(), s.yard == ref)) s.yard = ref;
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Elegí una línea para darle un depósito propio: el que marques o busques acá será sólo de ella. Las demás siguen con el de todas.\nCon varios depósitos, cada turno sale del más cercano a su primera parada y vuelve ahí."));
+        if (more_of(s.yard) >= 0) note(tr_lit("Marcá su calle con la herramienta Depósito o buscalo abajo. Cada turno sale del depósito más cercano a su primera parada, hasta a 20 km por calle. Las líneas con depósito propio no cambian."));
+        if (const int k = more_of(s.yard); k >= 0 && static_cast<std::size_t>(k) < several && ImGui::Button(tr_lit("Quitar este depósito"), ImVec2(-1.f, 0.f))) set_depot({});
+        if (!s.yard.empty() && s.edits.line_depot.count(s.yard) && ImGui::Button(tr_lit("Que use el de todas"), ImVec2(-1.f, 0.f))) set_depot({});
+        if (bool b = s.edits.finds_depots(); ImGui::Checkbox(tr_lit("Usar los depósitos de OpenStreetMap"), &b)) change([&](rg::RouteEdits& e) { e.near_depots = b ? 1 : 0; });
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Los depósitos de colectivos que OpenStreetMap tenga junto a las calles del mapa se suman a los tuyos, y cada turno sale del más cercano a su primera parada."));
+    }
+    // (lines that begin in towns far apart: one depot does not do for all, and nobody has chosen any)
+    if (!s.filled && !rg::preview_job().busy() && !s.pv->lines.empty()) {
+        s.filled = true;
+        const auto& e = s.edits;
+        if (e.depot.empty() && e.more_depots.empty() && e.line_depot.empty() && e.near_depots == 2)
+            for (const auto& l : s.pv->lines)
+                if (!l.pts.empty() && !s.pv->lines[0].pts.empty() && rg::len(l.pts.front() - s.pv->lines[0].pts.front()) > 9000) s.fill = 1, s.asked = false;
+    }
+    ImGui::BeginDisabled(s.asking.valid() || s.fill);
+    if (!refs.empty() && ImGui::Button(s.fill ? tr_lit("Buscando...") : tr_lit("Que cada línea salga del más cercano"), ImVec2(-1.f, 0.f))) s.fill = 1, s.asked = false;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tr_lit("Busca los depósitos de la zona y le da a cada línea el más cercano por calle a donde empieza. Reemplaza a los que haya, menos a los propios de una línea."));
+    if (ImGui::Button(s.asking.valid() ? tr_lit("Buscando...") : tr_lit("Buscar los depósitos de la ciudad"), ImVec2(-1.f, 0.f)) || (s.fill == 1 && !s.asked && !s.asking.valid())) {
         double a = 0, b = 0, c = 0, d = 0;
         s.pv->fr.to_latlon({s.pv->lo.x - 6000, s.pv->lo.y - 6000}, a, b);
         s.pv->fr.to_latlon({s.pv->hi.x + 6000, s.pv->hi.y + 6000}, c, d);
@@ -1258,27 +1592,15 @@ void find_depot() {
         }
         ImGui::PopID();
     }
+    if (s.fill) fill_depots();
     if (s.going < 0 || static_cast<std::size_t>(s.going) >= s.depots.size() || rg::preview_job().busy()) return;
-    // its streets are here: the nearest one, a service way before any other
-    const auto& d = s.depots[static_cast<std::size_t>(s.going)];
-    const V2d p = s.pv->fr.to_plane(d.lat, d.lon);
+    const auto ways = streets_of_depot(s.depots[static_cast<std::size_t>(s.going)]);
     s.going = -1;
-    struct Way {
-        double cost;
-        std::int64_t a, b;
-    };
-    std::vector<Way> ways;
-    for (const auto& w : s.pv->streets) {
-        if (w.path || w.tunnel) continue;
-        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
-            const V2d a = w.pts[i], v = w.pts[i + 1] - a;
-            const double l = rg::len(v), q = l > 0 ? (std::clamp)(((p.x - a.x) * v.x + (p.y - a.y) * v.y) / (l * l), 0.0, 1.0) : 0.0, off = rg::len(a + v * q - p);
-            if (off < 250) ways.push_back({off + (w.highway == "service" ? 0.0 : 60.0) + (l < 14 ? 40.0 : 0.0), w.nodes[i], w.nodes[i + 1]});
-        }
-    }
-    std::sort(ways.begin(), ways.end(), [](const Way& a, const Way& b) { return a.cost < b.cost; });
     for (std::size_t i = 0; i < ways.size() && i < 8; ++i)
-        if (!rg::depot_ways(*s.pv, {ways[i].a, ways[i].b}).empty()) return set_depot({ways[i].a, ways[i].b}), say(tr_lit("Listo: las líneas salen de ese depósito."));
+        if (!rg::depot_ways(*s.pv, {ways[i].a, ways[i].b}, [&](const rg::PreviewLine& l) { return s.yard.empty() || more_of(s.yard) >= 0 || l.v.ref == s.yard ? 3 : 0; }).empty()) {
+            if (set_depot({ways[i].a, ways[i].b})) say(more_of(s.yard) >= 0 ? tr_lit("Listo: los turnos que empiezan cerca salen de ese depósito.") : s.yard.empty() ? tr_lit("Listo: las líneas salen de ese depósito.") : tr_lit("Listo: esa línea sale de ese depósito."));
+            return;
+        }
     s.depots_say = tr_lit("Desde ese depósito no se llega a la línea por las calles que hay: elegí otra calle o ampliá el radio.");
 }
 
@@ -1327,6 +1649,8 @@ void draw_left() {
         if (q && !q->error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", q->error.c_str());
         ImGui::PopTextWrapPos();
         times_popup(l.v);
+        line_depot_row(l.v);
+        line_bay_row(l.v);
         ImGui::PopID();
     }
     const auto again = [&] { // with other lines, or another size of the place
@@ -1341,7 +1665,7 @@ void draw_left() {
         s.lines.erase(s.lines.begin() + gone);
         again();
     }
-    if (!place) find_stop();
+    if (!place) number_all_bays(), find_stop();
 
     ImGui::SeparatorText(tr_lit("Zona"));
     int r = s.radius;
@@ -1629,6 +1953,29 @@ void draw_right_street() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Marcás un punto en el mapa: desde la línea hasta ahí hay casas, más allá no."));
 }
 
+// How long the map would take, from what this PC and its internet gave so far.
+omsi::GenTime how_long(omsi::GenSpeed& speed) {
+    auto& s = ps();
+    if (!s.pv) return {};
+    static std::set<TileXY> of;
+    static std::vector<fs::path> photos;
+    static fs::path where;
+    const auto dir = (s.opt.cache_dir.empty() ? s.opt.omsi_root / ".feditor" / "osm" : s.opt.cache_dir) / "aerial";
+    if (of != s.tiles || where != dir / rg::aerial_file(0, 0, s.opt)) {
+        of = s.tiles;
+        where = dir / rg::aerial_file(0, 0, s.opt); // (the provider and the size are in the name)
+        photos.clear();
+        for (const auto& t : of) photos.push_back(dir / rg::aerial_file(t.first, t.second, s.opt));
+    }
+    omsi::GenWork w;
+    w.tiles = static_cast<int>(s.tiles.size());
+    w.crossings = s.pv->crossings;
+    w.photos = omsi::gen_speed::missing(photos);
+    w.data = w.photos > 0;
+    speed = omsi::gen_speed::now(s.opt.omsi_root);
+    return omsi::gen_time(w, speed);
+}
+
 void close(bool generate) {
     auto& s = ps();
     s.kept[s.key] = {s.edits, s.radius};
@@ -1639,6 +1986,8 @@ void close(bool generate) {
         go.lines.clear();
         for (const auto& l : s.lines) go.lines.push_back(l.v);
         const auto f = s.start;
+        omsi::GenSpeed speed;
+        omsi::gen_speed::began(s.opt.omsi_root, how_long(speed).total());
         if (f) f(go);
     }
     rg::preview_job().close();
@@ -1667,6 +2016,12 @@ void draw_bottom(float w) {
     }
     if (b.empty() && s.tiles.size() > 150 && s.pv) b = tr_lit("Son muchos tiles: va a tardar y el mapa va a pesar."), cb = theme::warning;
     const bool busy = job.busy();
+    if (s.pv && job.error().empty()) { // (and how long it would take, on this PC and with this internet)
+        omsi::GenSpeed speed;
+        const auto t = how_long(speed);
+        if (b.empty()) cb = theme::muted;
+        b += (b.empty() ? "" : "  ") + omsi::gen_speed::told(t, speed);
+    }
     if (busy) {
         const ImVec2 c0 = ImGui::GetCursorScreenPos();
         const float r = ImGui::GetTextLineHeight() * 0.38f, t = static_cast<float>(ImGui::GetTime() * 6.0);
@@ -1737,6 +2092,7 @@ void open_route_preview(const rg::Options& opt, std::function<void(const rg::Opt
     auto& s = ps();
     s.open = s.focus = true;
     s.fitted = false;
+    s.fill = 0, s.filled = s.asked = false, s.depots.clear(), s.depots_say.clear(), s.going = -1;
     s.opt = opt;
     s.start = std::move(start);
     s.lines.clear();

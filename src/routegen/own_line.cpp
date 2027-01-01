@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "omsi/http_client.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "routegen/osm_data.hpp"
@@ -168,11 +169,56 @@ V2d at_along(const std::vector<V2d>& p, double s, V2d* dir = nullptr) {
     return p.empty() ? V2d{} : p.back();
 }
 
-OwnDrawn::Way draw_way(StreetRouter& r, const OwnMap& m, const std::vector<std::pair<double, double>>& points, bool loose) {
+FarEnds far_ends(const std::pair<double, double>& a, const std::pair<double, double>& b) {
+    const auto k = [](double v) { return static_cast<int>(std::lround(v * 1e5)); };
+    return {k(a.first), k(a.second), k(b.first), k(b.second)};
+}
+
+// The road a coach takes between two far points, from the public OSRM servers. Empty: none, or nobody answered.
+std::vector<std::pair<double, double>> far_road(const FarEnds& e) {
+    std::vector<std::pair<double, double>> out;
+    char q[160];
+    std::snprintf(q, sizeof(q), "/route/v1/driving/%.5f,%.5f;%.5f,%.5f?overview=full&geometries=polyline6&steps=false", e[1] * 1e-5, e[0] * 1e-5, e[3] * 1e-5, e[2] * 1e-5);
+    for (const char* host : {"https://router.project-osrm.org", "https://routing.openstreetmap.de/routed-car"}) {
+        const std::string url = std::string(host) + q;
+        const auto r = http::http_get(std::wstring(url.begin(), url.end()), L"User-Agent: Feditor (OMSI map editor)\r\n");
+        if (r.status != 200) continue;
+        const std::string t(r.body.begin(), r.body.end());
+        constexpr std::string_view kKey = "\"geometry\":\"";
+        const auto at = t.find(kKey);
+        if (at == std::string::npos) continue;
+        std::int64_t v[2] = {0, 0}, n = 0;
+        int which = 0, shift = 0;
+        for (std::size_t i = at + kKey.size(); i < t.size() && t[i] != '"'; ++i) {
+            if (t[i] == '\\' && i + 1 < t.size()) ++i;
+            const int c = static_cast<unsigned char>(t[i]) - 63;
+            if (c < 0 || c > 63 || shift > 40) break;
+            n |= static_cast<std::int64_t>(c & 31) << shift, shift += 5;
+            if (c & 32) continue;
+            v[which] += n & 1 ? ~(n >> 1) : n >> 1;
+            n = shift = 0, which ^= 1;
+            if (!which && on_earth(v[0] * 1e-6, v[1] * 1e-6)) out.emplace_back(v[0] * 1e-6, v[1] * 1e-6);
+        }
+        // (it must begin and end where it was asked to: an island is not reached by road)
+        if (out.size() > 1 && metres_of(e[0] * 1e-5, e[1] * 1e-5, out.front().first, out.front().second) < 2000 &&
+            metres_of(e[2] * 1e-5, e[3] * 1e-5, out.back().first, out.back().second) < 2000)
+            return out;
+        out.clear();
+    }
+    return out;
+}
+
+OwnDrawn::Way draw_way(StreetRouter& r, const OwnMap& m, const std::vector<std::pair<double, double>>& points, bool loose, const FarRoads* by_road) {
     OwnDrawn::Way w;
     std::vector<V2d> at;
     for (const auto& p : points) at.push_back(m.fr.to_plane(p.first, p.second));
     w.legs = r.through(at, loose);
+    if (by_road)
+        for (std::size_t i = 0; i < w.legs.size() && i + 1 < points.size(); ++i)
+            if (const auto f = by_road->find(far_ends(points[i], points[i + 1])); f != by_road->end() && f->second.size() > 1) {
+                w.legs[i].pts.clear(), w.legs[i].ok = true;
+                for (const auto& p : f->second) w.legs[i].pts.push_back(m.fr.to_plane(p.first, p.second));
+            }
     for (const auto& l : w.legs) {
         if (!l.ok) ++w.broken;
         for (const V2d p : l.pts)
@@ -261,14 +307,14 @@ std::vector<OwnDrawn::Stop> stops_back(const OwnDrawn::Way& there, const OwnDraw
 }
 } // namespace
 
-OwnDrawn draw_own(const OwnLine& l, StreetRouter& r, const OwnMap& m) {
+OwnDrawn draw_own(const OwnLine& l, StreetRouter& r, const OwnMap& m, const FarRoads* by_road) {
     OwnDrawn d;
     d.fr = m.fr;
     d.left = left_hand_in(l.cc) > 0;
     const bool es = says_y(l.cc);
     for (int k = 0; k < 2; ++k) {
         if (k == 1 && l.back != OwnLine::kDrawn) break;
-        auto& w = d.way[k] = draw_way(r, m, l.way[k].points, false);
+        auto& w = d.way[k] = draw_way(r, m, l.way[k].points, false, by_road);
         for (std::size_t i = 0; i < l.way[k].stops.size(); ++i) {
             const auto& s = l.way[k].stops[i];
             OwnDrawn::Stop o;
@@ -284,7 +330,7 @@ OwnDrawn draw_own(const OwnLine& l, StreetRouter& r, const OwnMap& m) {
     if (l.back != OwnLine::kMade || d.way[0].shape.size() < 2) return d;
     auto pts = l.way[0].points;
     std::reverse(pts.begin(), pts.end());
-    auto& w = d.way[1] = draw_way(r, m, pts, true);
+    auto& w = d.way[1] = draw_way(r, m, pts, true, by_road);
     w.stops = stops_back(d.way[0], w, m, d.left, es);
     return d;
 }
@@ -613,7 +659,7 @@ std::set<Cell> cells_along(const OwnLine& l) {
             cells_round(p[i].first, p[i].second, 400, out);
             if (!i) continue;
             const double gap = metres_of(p[i - 1].first, p[i - 1].second, p[i].first, p[i].second);
-            if (gap > 40000) continue; // (its road may go anywhere: a point between them is needed)
+            if (gap > kFarLeg) continue; // (its road may go anywhere: far_road)
             const double r = (std::clamp)(gap * 0.2, 400.0, 2000.0); // (how far round the road between them may go)
             const int n = static_cast<int>(gap / 500) + 1;
             for (int q = 1; q < n; ++q) {
@@ -621,6 +667,18 @@ std::set<Cell> cells_along(const OwnLine& l) {
                 cells_round(p[i - 1].first + (p[i].first - p[i - 1].first) * t, p[i - 1].second + (p[i].second - p[i - 1].second) * t, r, out);
             }
         }
+    }
+    return out;
+}
+
+std::set<FarEnds> far_legs(const OwnLine& l) {
+    std::set<FarEnds> out;
+    for (int k = 0; k < 2; ++k) {
+        auto p = l.way[k].points;
+        if (k == 1 && l.back == OwnLine::kNone) break;
+        if (k == 1 && l.back == OwnLine::kMade) p.assign(l.way[0].points.rbegin(), l.way[0].points.rend());
+        for (std::size_t i = 1; i < p.size(); ++i)
+            if (metres_of(p[i - 1].first, p[i - 1].second, p[i].first, p[i].second) > kFarLeg) out.insert(far_ends(p[i - 1], p[i]));
     }
     return out;
 }
@@ -645,6 +703,8 @@ struct OwnLineJob::Impl {
     int epoch = 0; // open() begins another
     Frame fr;
     std::set<Cell> have, failed, for_line, for_view;
+    std::set<FarEnds> far_want, far_failed;
+    FarRoads far_got; // (kept from one line to the next)
     bool fetching = false;
     std::string error;
     std::shared_mutex data_mu; // of what `data` points to
@@ -659,6 +719,25 @@ struct OwnLineJob::Impl {
     void fetch() {
         std::unique_lock<std::mutex> lk(mu);
         while (!stop) {
+            const auto leg = std::find_if(far_want.begin(), far_want.end(), [&](const FarEnds& e) { return !far_got.count(e) && !far_failed.count(e); });
+            if (leg != far_want.end()) {
+                const FarEnds e = *leg;
+                const int of = epoch;
+                fetching = true;
+                lk.unlock();
+                std::vector<std::pair<double, double>> v;
+                try {
+                    v = far_road(e);
+                } catch (...) {
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000)); // (what those servers ask: one question a second)
+                lk.lock();
+                if (!v.empty()) far_got[e] = std::move(v);
+                else if (of == epoch) far_failed.insert(e), error = tr_lit("No se pudo averiguar por qué ruta se va entre dos puntos lejanos: probá de nuevo en un rato o marcá puntos en el medio.");
+                routed = -1;
+                cv.notify_all();
+                continue;
+            }
             std::vector<Cell> go;
             for (const auto* from : {&for_line, &for_view})
                 for (const auto& c : *from)
@@ -722,6 +801,11 @@ struct OwnLineJob::Impl {
             for_line = need;
             bool waiting = false;
             for (const auto& c : need) waiting |= !have.count(c) && !failed.count(c);
+            far_want = far_legs(l);
+            FarRoads roads;
+            for (const auto& e : far_want)
+                if (const auto f = far_got.find(e); f != far_got.end()) roads.insert(*f);
+                else waiting |= !far_failed.count(e);
             cv.notify_all(); // (the other thread: what the line needs)
             lk.unlock();
             std::shared_ptr<OwnDrawn> o;
@@ -732,13 +816,16 @@ struct OwnLineJob::Impl {
                     r = std::make_unique<StreetRouter>(*d, m->fr);
                     r_version = ver, r_epoch = of;
                 }
-                o = std::make_shared<OwnDrawn>(draw_own(l, *r, *m));
+                o = std::make_shared<OwnDrawn>(draw_own(l, *r, *m, &roads));
                 o->waiting = waiting, o->no = no;
             } catch (...) {
             }
             lk.lock();
             if (of != epoch) continue;
-            done = no, routed = ver;
+            done = no;
+            bool more = false; // (a road that came while this was drawn)
+            for (const auto& e : far_want) more |= far_got.count(e) && !roads.count(e);
+            routed = more ? -1 : ver;
             if (o) drawn = o;
         }
     }
@@ -764,6 +851,7 @@ void OwnLineJob::open(double lat, double lon) {
     s.fr = m->fr;
     s.data = std::make_shared<OsmData>();
     s.have.clear(), s.failed.clear(), s.for_line.clear(), s.for_view.clear();
+    s.far_want.clear(), s.far_failed.clear();
     s.error.clear();
     s.map = std::move(m);
     s.drawn.reset();
@@ -798,7 +886,7 @@ std::uint64_t OwnLineJob::set(const OwnLine& l) {
 
 void OwnLineJob::retry() {
     std::lock_guard<std::mutex> lk(p_->mu);
-    p_->failed.clear();
+    p_->failed.clear(), p_->far_failed.clear();
     p_->error.clear();
     p_->routed = -1; // (the line waits for them again)
     p_->cv.notify_all();

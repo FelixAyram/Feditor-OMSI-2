@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 
@@ -522,6 +523,10 @@ bool load_footprints(const std::vector<Box>& boxes, const fs::path& cache, const
     log::info("routegen: footprints: " + std::to_string(out.size()) + " buildings of Overture " + release + " in " + std::to_string(tiles.size()) + " tiles" + (err.empty() ? "" : "; " + err));
     return true;
 }
+
+} // namespace omsi::routegen
+#include "world_atlas.inc.cpp"
+namespace omsi::routegen {
 
 // ---- the heights: GeoTIFFs of 12.5 km a side with a value every half metre, in a folder for each S2 cell of level 7 ----
 

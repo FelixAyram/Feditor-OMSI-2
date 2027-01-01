@@ -410,6 +410,17 @@
                             }
                         }
                     }
+                } else if (auto* att = find_attach_mut(o.id)) {
+                    // on another object: its place is the parent's point, and the turn is its own, in the [attachObj]
+                    att->extra_rot_x = ev.object_edit.rot;
+                    att->extra_rot_y2 = ev.object_edit.pitch;
+                    att->extra_rot_z = ev.object_edit.bank;
+                    if (att->align_terrain != ev.object_edit.spline_align_terrain) {
+                        att->align_terrain = o.align_terrain = ev.object_edit.spline_align_terrain;
+                        terrain_align_gpu_dirty = true;
+                    }
+                    sync_object_gpu(o);
+                    persist_attached(o.id);
                 } else {
                     {
                         const auto [wx, wy] = editor_to_world_xy(o.position.x, o.position.y);
@@ -1462,7 +1473,7 @@
                     spawn_t = std::chrono::steady_clock::now();
                     step = 1;
                 }
-                if (omsi_bus && step > 0 && !test_autopilot && !(test_track && *test_track) && !test_ai && !(test_trip && *test_trip)) {
+                if (omsi_bus && step > 0 && !std::getenv("FEDITOR_STORY_HERE") && !std::getenv("FEDITOR_PHONE") && !std::getenv("FEDITOR_STORY_TOUR") && !test_autopilot && !(test_track && *test_track) && !test_ai && !(test_trip && *test_trip)) {
                     const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - spawn_t).count();
                     const struct { float at; const char* action; bool down; } seq[] = {
                         {2.f, "horn", true},     {3.f, "horn", false},          {22.f, "brake", true},
@@ -1482,7 +1493,7 @@
         pump_editor_lists(0.7, false);
         pad_frame(static_cast<float>(script_raw_dt)); // (mod_controllers: before the bus's tick and the camera's)
         if (!sim_paused) traffic_sound_frame(script_dt);
-        if (!omsi_bus) {
+        if (!omsi_bus && !(play_shared.menu && sim_paused)) {
             {
                 auto _pb = frame_profiler.scope(MapEditorFrameProfiler::BusTick);
                 tick_omsi_bus(script_dt); // (a bus being read on a worker is put up here once it is ready)
@@ -1544,6 +1555,7 @@
             // picture on every step of the right button.
             const bool ride = bus_drive_active && omsi_bus && !camera.editor_nav;
             const float th0 = camera.theta, ph0 = camera.phi, r0 = camera.radius;
+            camera.invert_zoom = panel.imgui_state().invert_zoom;
             camera.update(window);
             if (ride) {
                 bus_cam_look_dth -= camera.theta - th0;
@@ -1589,7 +1601,45 @@
             }
             s_key_was = key;
             ui::display::tick(window); // (Ajustes > Pantalla)
+            const bool full_was = fst.fullscreen_on;
             fst.fullscreen_on = ui::monitors::full() || ui::display::exclusive();
+            // Issue 15 (the view stays put after F11 on some PCs): what the first drags after it did, for the log.
+            static int s_drags = 0;
+            static bool s_drag_was = false;
+            static float s_from[3]{};
+            static std::uint64_t s_from_frame = 0;
+            static double s_from_t = 0.0;
+            static int s_fronts = 0; // (and where the camera is when another program comes to the front and when it goes: "the view jumps")
+            static bool s_front_was = true;
+            if (fst.fullscreen_on && !full_was) s_drags = 5, s_drag_was = false, s_fronts = 6, s_front_was = focused;
+            if (s_fronts > 0 && focused != s_front_was) {
+                s_front_was = focused;
+                --s_fronts;
+                char b[200];
+                std::snprintf(b, sizeof(b), "FULLSCREEN focused %d: camera %.3f %.3f zoom %.2f at %.2f %.2f %.2f", focused ? 1 : 0, camera.theta, camera.phi, camera.radius, camera.target_x, camera.target_y, camera.target_z);
+                log::info(b);
+            }
+            if (s_drags > 0) {
+                const bool drag = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+                if (drag != s_drag_was) {
+                    s_drag_was = drag;
+                    const ImGuiWindow* const hov = ImGui::GetCurrentContext() ? ImGui::GetCurrentContext()->HoveredWindow : nullptr;
+                    int ww = 0, wh = 0;
+                    glfwGetWindowSize(window, &ww, &wh);
+                    char b[420];
+                    if (drag) {
+                        s_from[0] = camera.theta, s_from[1] = camera.phi, s_from[2] = camera.radius;
+                        s_from_frame = static_cast<std::uint64_t>(editor_frame_serial), s_from_t = glfwGetTime();
+                        std::snprintf(b, sizeof(b), "FULLSCREEN drag begins: front %d focused %d over_ui %d held_by_ui %d capture %d hovered \"%.60s\" window %dx%d drawn %dx%d paused %d", GetForegroundWindow() == glfwGetWin32Window(window) ? 1 : 0,
+                                      focused ? 1 : 0, over_ui_cam ? 1 : 0, camera.suppress_pointer ? 1 : 0, ImGui::GetIO().WantCaptureMouse ? 1 : 0, hov ? hov->Name : "", ww, wh, fbw, fbh, sim_paused ? 1 : 0);
+                    } else {
+                        std::snprintf(b, sizeof(b), "FULLSCREEN drag ends: turned %.3f %.3f zoom %.3f in %llu frames, %.2f s", camera.theta - s_from[0], camera.phi - s_from[1], s_from[2] > 0.f ? camera.radius / s_from[2] : 0.f,
+                                      static_cast<unsigned long long>(static_cast<std::uint64_t>(editor_frame_serial) - s_from_frame), glfwGetTime() - s_from_t);
+                        --s_drags;
+                    }
+                    log::info(b);
+                }
+            }
         }
         {
             // World sound listener = editor camera (OMSI space, Z up). See omsi/sound/world_sound_scene.hpp.
@@ -3184,7 +3234,7 @@
                                         o.position.x = group_pivot_x + rx;
                                         o.position.y = group_pivot_y + ry;
                                         if (i < group_start_yaw.size())
-                                            o.rotation_deg.x = group_start_yaw[i] + delta;
+                                            turn_object_yaw(o, group_start_yaw[i] + delta, &group_grab_ids);
                                         sync_object_gpu(o);
                                     } else {
                                         auto& sp = edit_splines[static_cast<std::size_t>(group_grab_index[i])];
@@ -3209,7 +3259,7 @@
                         const float dx = hit->x - o.position.x;
                         const float dy = hit->y - o.position.y;
                         if (dx * dx + dy * dy > 1.e-4f) {
-                            o.rotation_deg.x = snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f));
+                            turn_object_yaw(o, snap_yaw(std::atan2(dx, dy) * (180.f / 3.14159265f)));
                             sync_object_gpu(o);
                         }
                     } else if (selected_spline >= 0 &&

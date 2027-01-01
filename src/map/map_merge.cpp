@@ -1,3 +1,4 @@
+#include "omsi/game_text.hpp"
 #include "omsi/map_merge.hpp"
 
 #include "omsi/fs_cow.hpp"
@@ -51,7 +52,7 @@ bool read_wlines(const fs::path& p, WLines& out, bool* utf16 = nullptr) {
         if (!w.empty()) std::memcpy(w.data(), b.data() + 2, w.size() * 2);
     } else {
         std::size_t off = 0;
-        UINT cp = 1252;
+        UINT cp = CP_ACP; // (as the game reads it)
         if (b.size() >= 3 && static_cast<unsigned char>(b[0]) == 0xEF && static_cast<unsigned char>(b[1]) == 0xBB &&
             static_cast<unsigned char>(b[2]) == 0xBF) {
             off = 3;
@@ -88,9 +89,7 @@ bool write_wlines(const fs::path& p, const WLines& lines, bool utf16) {
         f.put(static_cast<char>(0xFE));
         f.write(reinterpret_cast<const char*>(all.data()), static_cast<std::streamsize>(all.size() * 2));
     } else {
-        const int n = WideCharToMultiByte(1252, 0, all.data(), static_cast<int>(all.size()), nullptr, 0, nullptr, nullptr);
-        std::string b(static_cast<std::size_t>((std::max)(0, n)), '\0');
-        if (n > 0) WideCharToMultiByte(1252, 0, all.data(), static_cast<int>(all.size()), b.data(), n, nullptr, nullptr);
+        const std::string b = text::utf8_to_page(wide_to_utf8(all), text::game_page());
         f.write(b.data(), static_cast<std::streamsize>(b.size()));
     }
     return static_cast<bool>(f);
@@ -1805,9 +1804,9 @@ void run_merge(const Plan& plan, Progress& pr) {
                         }
                 }
                 moved_lines += static_cast<int>(D.lines.size());
-                for (auto& t : D.tracks) { t.path = M.root / (t.name + ".ttr"); M.tracks.push_back(std::move(t)); }
-                for (auto& t : D.trips) { t.path = M.root / (t.name + ".ttp"); M.trips.push_back(std::move(t)); }
-                for (auto& l : D.lines) { l.path = M.root / (l.name + ".ttl"); M.lines.push_back(std::move(l)); }
+                for (auto& t : D.tracks) { t.path = M.root / tt::ttdata_file(t.name, ".ttr"); M.tracks.push_back(std::move(t)); }
+                for (auto& t : D.trips) { t.path = M.root / tt::ttdata_file(t.name, ".ttp"); M.trips.push_back(std::move(t)); }
+                for (auto& l : D.lines) { l.path = M.root / tt::ttdata_file(l.name, ".ttl"); M.lines.push_back(std::move(l)); }
                 for (auto& b : D.busstops) M.busstops.push_back(std::move(b));
                 for (auto& l : D.stn_links) M.stn_links.push_back(std::move(l));
             }

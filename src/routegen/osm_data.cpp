@@ -667,7 +667,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
-                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge)$\"]" + x + ";node[crossing=traffic_signals]" + x +
+                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge|monorail)$\"]" + x + ";way[railway~\"^(platform|platform_edge)$\"]" + x + ";node[railway=tram_stop]" + x + ";node[railway~\"^(station|halt)$\"][building]" + x + ";rel[type=multipolygon][building=train_station]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
                     ";way[\"area:highway\"=traffic_island]" + x +
                     ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
@@ -678,7 +678,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v12");
+        const fs::path file = named("v14");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -696,6 +696,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                 t = overpass(ask, err, &job, spare ? 1 : 3);
                 const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
                     if (stale) return file;
+                    if (const auto near_ = named("v12"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the platforms and tram stops)
                     if (const auto near_ = named("v11"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     if (const auto near_ = named("v10"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     const auto last = named("v9");
@@ -714,7 +715,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
-            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
+            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v12")) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
                 err.clear(); // (nobody answers: as it was fetched before, without the beaches, or the kerbs and islands)
             } else if (from_region(err)) {
                 err.clear();
@@ -1177,6 +1178,75 @@ std::int64_t pasted_relation(const std::string& s) {
     if (at != std::string::npos) return std::strtoll(s.c_str() + at + 9, nullptr, 10);
     if (s.size() >= 6 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) return std::strtoll(s.c_str(), nullptr, 10);
     return 0;
+}
+
+std::vector<LineVariant> rail_line(const std::string& link, const std::string& from, const std::string& to, std::string& err) {
+    err.clear();
+    const std::int64_t id = pasted_relation(link);
+    OsmData d;
+    if (id <= 0) return err = tr_lit("Falta pegar el link o el número de la relación."), std::vector<LineVariant>{};
+    if (!fetch_relation(id, d, err, nullptr)) return {};
+    if (tag(d.rels.at(id).tags, "type") == "route_master") return err = tr_lit("Esa relación junta varios recorridos: pegá el link de uno de ellos."), std::vector<LineVariant>{};
+    if (!rail_route(d.rels.at(id))) return err = tr_lit("Ese link no es de un tren ni de un tranvía."), std::vector<LineVariant>{};
+    const auto metres_of = [](const OsmData& o, const std::vector<std::int64_t>& n) {
+        double m = 0;
+        for (std::size_t i = 1; i < n.size(); ++i) m += metres(o.nodes.at(n[i - 1]).lat, o.nodes.at(n[i - 1]).lon, o.nodes.at(n[i]).lat, o.nodes.at(n[i]).lon);
+        return m;
+    };
+    const auto say = [&](LineVariant& v, const OsmData& o, const std::vector<std::int64_t>& n) {
+        v.rail = true;
+        v.km = metres_of(o, n) / 1000;
+        if (v.ref.empty()) v.ref = tr_lit("Tren");
+        if (!v.cut_from.empty() || v.turned) v.from = v.cut_from.empty() ? v.from : v.cut_from;
+        if (!v.cut_to.empty()) v.to = v.cut_to;
+        if (!v.from.empty() && !v.to.empty()) v.name = v.ref + ": " + v.from + " -> " + v.to;
+        const auto& q = o.nodes.at(n[n.size() / 2]);
+        v.lat = q.lat, v.lon = q.lon;
+    };
+    auto there = variant_of(d.rels.at(id));
+    there.cut_from = from, there.cut_to = to;
+    std::vector<std::string> stations;
+    const auto n = rail_nodes(d, there, &stations);
+    if (n.empty()) {
+        err = tr_lit("Ese recorrido no va de una de esas estaciones a la otra. Las que tiene, en su orden: ");
+        for (std::size_t i = 0; i < stations.size(); ++i) err += (i ? ", " : "") + stations[i];
+        return {};
+    }
+    say(there, d, n);
+    // the way back: another way of the same line that goes from the one to the other, else the same track turned
+    LineVariant back = there;
+    bool own = false;
+    std::string e2;
+    if (const auto t = overpass_quick("[out:json][timeout:30];relation(" + std::to_string(id) + ");relation(br)[type=route_master];relation(r);out body;", e2); !t.empty()) {
+        OsmData m;
+        (void)parse_osm_json(t, m);
+        const std::string a = plain_text(there.from), b = plain_text(there.to);
+        double best = 0.25;
+        int asked = 0;
+        for (const auto& [k, r] : m.rels) {
+            auto v = variant_of(r);
+            const std::string all = plain_text(v.name + " " + v.from + " " + v.to + " " + tag(r.tags, "via"));
+            if (k == id || a.empty() || b.empty() || all.find(a) == std::string::npos || all.find(b) == std::string::npos || asked >= 5) continue;
+            OsmData o;
+            ++asked;
+            if (!fetch_relation(k, o, e2, nullptr)) continue;
+            v.cut_from = to.empty() && plain_text(v.from).find(b) != std::string::npos ? std::string() : there.to;
+            v.cut_to = from.empty() && plain_text(v.to).find(a) != std::string::npos ? std::string() : there.from;
+            const auto w = rail_nodes(o, v);
+            if (w.empty()) continue;
+            const double off = std::fabs(metres_of(o, w) / 1000 / there.km - 1);
+            if (off >= best) continue;
+            best = off, own = true;
+            say(v, o, w);
+            back = std::move(v);
+        }
+    }
+    if (!own) {
+        back.turned = true;
+        std::swap(back.from, back.to); // (the cut stays as it is: it is the track that is turned)
+        back.name = back.ref + ": " + back.from + " -> " + back.to;
+    }
+    return {std::move(there), std::move(back)};
 }
 
 std::vector<LineVariant> search_lines(const std::string& city, const std::string& line, std::string& err) {
@@ -2761,11 +2831,31 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         }
         return seq.empty() || ++since < 200000;
     });
+    if (seq.empty() && !shape.empty()) { // (the United Kingdom's file: one trip in five has no times. Another one of the same way)
+        std::string route, dir, other;
+        std::unordered_map<std::string, std::pair<std::string, std::string>> same;
+        z.table("trips.txt", {"trip_id", "shape_id", "route_id", "direction_id"}, [&](const auto& r) {
+            if (r[1] != shape) return true;
+            if (r[0] == trip_id) route = r[2], dir = r[3];
+            else same[r[0]] = {r[2], r[3]};
+            return true;
+        });
+        since = 0;
+        z.table("stop_times.txt", {"trip_id", "stop_id", "stop_sequence", "departure_time", "arrival_time"}, [&](const auto& r) {
+            if (other.empty())
+                if (const auto i = same.find(r[0]); i != same.end() && i->second.first == route && i->second.second == dir) other = r[0];
+            if (!other.empty() && r[0] == other) {
+                const std::string& t = r[3].empty() ? r[4] : r[3];
+                seq.push_back({std::atoi(r[2].c_str()), seconds_of(t.data(), t.data() + t.size()), r[1], 0, 0}), since = 0;
+            }
+            return seq.empty() || ++since < 200000;
+        });
+    }
     std::map<std::string, GtfsStop> stops;
     std::set<std::string> need;
     for (const auto& s : seq) need.insert(s.id);
-    z.table("stops.txt", {"stop_id", "stop_name", "stop_lat", "stop_lon"}, [&](const auto& r) {
-        if (need.count(r[0])) stops[r[0]] = {r[1], std::strtod(r[2].c_str(), nullptr), std::strtod(r[3].c_str(), nullptr)};
+    z.table("stops.txt", {"stop_id", "stop_name", "stop_lat", "stop_lon", "platform_code"}, [&](const auto& r) {
+        if (need.count(r[0])) stops[r[0]] = {r[1], std::strtod(r[2].c_str(), nullptr), std::strtod(r[3].c_str(), nullptr), -1, r[4]};
         return true;
     });
     std::erase_if(seq, [&](Halt& s) {

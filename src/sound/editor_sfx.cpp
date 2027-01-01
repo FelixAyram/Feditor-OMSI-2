@@ -50,6 +50,16 @@ const char* cue_filename(SfxCue c) {
         return "error.wav";
     case SfxCue::StreamTick:
         return "stream_tick.wav";
+    case SfxCue::PhoneTap:
+        return "phone_tap.wav";
+    case SfxCue::PhoneKey:
+        return "phone_key.wav";
+    case SfxCue::PhoneSlide:
+        return "phone_slide.wav";
+    case SfxCue::PhoneNotice:
+        return "phone_notice.wav";
+    case SfxCue::PhoneLock:
+        return "phone_lock.wav";
     default:
         return "hint.wav";
     }
@@ -213,7 +223,6 @@ bool EditorSfx::init(const std::filesystem::path& assets_dir) {
     }
     engine_ = se;
     ready_ = true;
-    ma_engine_set_volume(&se->eng, volume_);
     log::info("EditorSfx ready dir=" + assets_dir.string() + " pack=" + pack_);
     return true;
 }
@@ -253,26 +262,32 @@ void EditorSfx::shutdown() {
 }
 
 void EditorSfx::set_volume(float v01) {
-    volume_ = std::clamp(v01, 0.f, 1.f);
-    if (auto* se = as_eng(engine_)) ma_engine_set_volume(&se->eng, volume_);
+    volume_ = std::clamp(v01, 0.f, 1.f); // (each voice takes it when it starts: the phone has its own)
 }
 
 void EditorSfx::play(SfxCue cue, float pan, float pitch_mul, float vol_mul) {
-    if (!ready_ || !enabled_ || !engine_) return;
-    const int ci = static_cast<int>(cue);
-    if (ci < 0 || ci >= static_cast<int>(SfxCue::Count)) return;
-    const double t = now_s();
+    if (!enabled_) return;
     // Longer cooldowns so place/edit bursts do not machine-gun.
     const double cool = (cue == SfxCue::UiClick)       ? 0.08
                         : (cue == SfxCue::StreamTick)  ? 0.35
                         : (cue == SfxCue::WoodClick)   ? 0.18
                         : (cue == SfxCue::StonePlace)  ? 0.16
                                                       : 0.14;
+    start_(cue, std::clamp(pan, -0.4f, 0.4f), std::clamp(pitch_mul, 0.85f, 1.2f), std::clamp(vol_mul * 0.55f, 0.f, 1.0f) * volume_, cool);
+}
+
+void EditorSfx::play_own(SfxCue cue, float vol01, float pitch_mul) {
+    if (vol01 <= 0.f) return;
+    start_(cue, 0.f, std::clamp(pitch_mul, 0.7f, 1.4f), std::clamp(vol01, 0.f, 1.f), 0.03);
+}
+
+void EditorSfx::start_(SfxCue cue, float pan, float pitch_mul, float vol, double cool) {
+    if (!ready_ || !engine_) return;
+    const int ci = static_cast<int>(cue);
+    if (ci < 0 || ci >= static_cast<int>(SfxCue::Count)) return;
+    const double t = now_s();
     if (t - last_play_s_[ci] < cool) return;
     last_play_s_[ci] = t;
-    pan = std::clamp(pan, -0.4f, 0.4f);
-    pitch_mul = std::clamp(pitch_mul, 0.85f, 1.2f);
-    vol_mul = std::clamp(vol_mul * 0.55f, 0.f, 1.0f);
 
     auto* se = as_eng(engine_);
     int slot = -1;
@@ -304,13 +319,12 @@ void EditorSfx::play(SfxCue cue, float pan, float pitch_mul, float vol_mul) {
     // Sync decode: avoids race with set_pack / shutdown while ASYNC decode is in flight.
     if (ma_sound_init_from_file(&se->eng, path.c_str(), MA_SOUND_FLAG_DECODE, nullptr, nullptr,
                                 &se->voices[slot]) != MA_SUCCESS) {
-        (void)ma_engine_play_sound(&se->eng, path.c_str(), nullptr);
         return;
     }
     se->voice_alive[slot] = true;
     ma_sound_set_pitch(&se->voices[slot], pitch_d(rng) * pitch_mul);
     ma_sound_set_pan(&se->voices[slot], pan);
-    ma_sound_set_volume(&se->voices[slot], vol_mul);
+    ma_sound_set_volume(&se->voices[slot], vol);
     ma_sound_start(&se->voices[slot]);
 }
 

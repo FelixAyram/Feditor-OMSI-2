@@ -18,6 +18,7 @@ struct GuideTarget {
     ImVec2 a, b;
 };
 inline GuideTarget g_guide_target;
+inline bool g_support_again = false; // the window of how to support the editor, once more
 inline int g_settings_page_request = -1; // Ajustes opens this page
 
 // Right after a control the guide may point at.

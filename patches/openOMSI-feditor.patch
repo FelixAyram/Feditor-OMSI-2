@@ -1,5 +1,5 @@
 diff --git a/crates/omsi-audio/src/mixer.rs b/crates/omsi-audio/src/mixer.rs
-index e614844..7407f3f 100644
+index e614844ac..7407f3f79 100644
 --- a/crates/omsi-audio/src/mixer.rs
 +++ b/crates/omsi-audio/src/mixer.rs
 @@ -642,6 +642,13 @@ impl AudioEngine {
@@ -43,7 +43,7 @@ index e614844..7407f3f 100644
  mod distance_tests {
      #[test]
 diff --git a/crates/omsi-audio/src/mixer/render.rs b/crates/omsi-audio/src/mixer/render.rs
-index e10ecfa..8ab96fb 100644
+index e10ecfaa3..8ab96fbeb 100644
 --- a/crates/omsi-audio/src/mixer/render.rs
 +++ b/crates/omsi-audio/src/mixer/render.rs
 @@ -4,7 +4,7 @@
@@ -134,7 +134,7 @@ index e10ecfa..8ab96fb 100644
          v.pos += step;
      }
 diff --git a/crates/omsi-audio/src/soundset.rs b/crates/omsi-audio/src/soundset.rs
-index c5db6c6..faf46ec 100644
+index c5db6c6f6..faf46ec20 100644
 --- a/crates/omsi-audio/src/soundset.rs
 +++ b/crates/omsi-audio/src/soundset.rs
 @@ -109,6 +109,39 @@ impl RuntimeSound {
@@ -324,7 +324,7 @@ index c5db6c6..faf46ec 100644
  
      fn eval(c: &Ctx, def: SoundEntry, var: &dyn Fn(&str) -> Option<f32>) -> Eval {
 diff --git a/crates/omsi-input/src/controllers.rs b/crates/omsi-input/src/controllers.rs
-index b62e2a8..1708fa1 100644
+index b62e2a84d..1708fa111 100644
 --- a/crates/omsi-input/src/controllers.rs
 +++ b/crates/omsi-input/src/controllers.rs
 @@ -22,7 +22,7 @@ use std::path::Path;
@@ -579,7 +579,7 @@ index b62e2a8..1708fa1 100644
  /// moved further (two wheels, or pedals on their own device).
  fn set(slot: &mut Option<f32>, v: f32) {
 diff --git a/crates/omsi-input/src/controllers/ffb.rs b/crates/omsi-input/src/controllers/ffb.rs
-index 91d08fc..80f4162 100644
+index 91d08fc06..80f4162f2 100644
 --- a/crates/omsi-input/src/controllers/ffb.rs
 +++ b/crates/omsi-input/src/controllers/ffb.rs
 @@ -237,19 +237,25 @@ fn lattice(i: i32) -> f32 {
@@ -619,7 +619,7 @@ index 91d08fc..80f4162 100644
  fn settle(settled: &mut Vec<f32>, travel: &[f32], dt: f32) -> Vec<f32> {
      if settled.len() != travel.len() {
 diff --git a/crates/omsi-input/src/controllers/hot_reload_tests.rs b/crates/omsi-input/src/controllers/hot_reload_tests.rs
-index e5e5fc0..3abef96 100644
+index e5e5fc031..3abef9699 100644
 --- a/crates/omsi-input/src/controllers/hot_reload_tests.rs
 +++ b/crates/omsi-input/src/controllers/hot_reload_tests.rs
 @@ -31,6 +31,7 @@ fn no_hardware() -> Devices {
@@ -631,7 +631,7 @@ index e5e5fc0..3abef96 100644
  }
  
 diff --git a/crates/omsi-sim/src/ai_motion.rs b/crates/omsi-sim/src/ai_motion.rs
-index 8fa5c40..4b45db3 100644
+index 8fa5c40a6..4b45db3c3 100644
 --- a/crates/omsi-sim/src/ai_motion.rs
 +++ b/crates/omsi-sim/src/ai_motion.rs
 @@ -420,6 +420,35 @@ impl AiBody {
@@ -689,10 +689,10 @@ index 8fa5c40..4b45db3 100644
              low.push(deeper);
              contacts.push((w.lat, w.long, drawn.unwrap_or(path_z)));
 diff --git a/crates/omsi-sim/src/ai_traffic.rs b/crates/omsi-sim/src/ai_traffic.rs
-index cf37649..717b000 100644
+index cf3764991..4566e8fde 100644
 --- a/crates/omsi-sim/src/ai_traffic.rs
 +++ b/crates/omsi-sim/src/ai_traffic.rs
-@@ -12,7 +12,10 @@ pub mod berths;
+@@ -12,27 +12,34 @@ pub mod berths;
  pub mod blocks;
  pub mod bus_service;
  pub mod control;
@@ -703,7 +703,10 @@ index cf37649..717b000 100644
  pub mod fixed_step;
  pub mod horn;
  pub mod density;
-@@ -22,17 +25,20 @@ pub mod junctions;
++pub mod doors;
+ pub mod dormant;
+ pub mod emergency;
+ pub mod junctions;
  pub mod lateral;
  pub mod light_paths;
  pub mod lights;
@@ -724,7 +727,7 @@ index cf37649..717b000 100644
  pub mod viewer;
  pub mod waving;
  #[cfg(test)]
-@@ -42,6 +48,18 @@ mod scenario_tests;
+@@ -42,6 +49,18 @@ mod scenario_tests;
  #[cfg(test)]
  mod junction_tests;
  #[cfg(test)]
@@ -743,17 +746,28 @@ index cf37649..717b000 100644
  pub(crate) mod service_tests;
  #[cfg(test)]
  mod population_tests;
-@@ -115,6 +133,9 @@ pub struct TrafficSim {
+@@ -115,6 +134,11 @@ pub struct TrafficSim {
      /// not loaded yet (a road spline often starts in the next tile). Most stand in car parks
      /// and stay here.
      pub parked_waiting: Vec<DVec3>,
 +    /// (Feditor) The bike lane painted beside a lane, by the lane's spline, path and direction: its two
 +    /// edges from the lane's middle, + to the right (m). See `two_wheels`.
 +    pub bike_strips: HashMap<(i64, u16, bool), (f32, f32)>,
++    /// (Feditor) Doors of parked cars that stand open now (`doors`).
++    pub doors: Vec<doors::DoorInWay>,
      /// A car drives on through a parked car standing in the middle of its lane, as Omsi.exe's
      /// traffic does - only when asked (`--ai-drive-through-parked`, `server.cfg`'s
      /// `ai_drive_through_parked = 1`). By default it stops behind it and goes round it when it
-@@ -198,6 +219,8 @@ pub struct TrafficSim {
+@@ -174,6 +198,8 @@ pub struct TrafficSim {
+     /// aboard wants to get off, the stops where somebody waits. None without passengers:
+     /// every bus then serves every stop.
+     pub stop_wishes: Option<(hashbrown::HashSet<u64>, hashbrown::HashSet<i64>)>,
++    /// (Feditor) The cars the player has run into since the people last looked.
++    pub player_hits: Vec<u64>,
+     /// How full each timetable bus is (`PeopleSim::bus_loads`), for the departure displays.
+     pub bus_loads: hashbrown::HashMap<u64, f32>,
+     /// Seconds the player's vehicle has been standing.
+@@ -198,6 +224,8 @@ pub struct TrafficSim {
      /// the road round an obstacle or squeezed past a bus at its stop (`--follow pass`).
      pub first_red: Option<(u64, f32)>,
      pub first_yield: Option<(u64, f32)>,
@@ -762,7 +776,16 @@ index cf37649..717b000 100644
      pub first_passer: Option<(u64, f32)>,
      /// `[trafficdensity_road]` curve of the map: (hour, factor).
      pub density_curve: Vec<(f32, f32)>,
-@@ -359,6 +382,10 @@ pub struct TrafficSim {
+@@ -328,6 +356,8 @@ pub struct TrafficSim {
+     /// vehicle. The stock cars' sounds have nothing on `ev_AI_Horn`, so the game plays
+     /// OMSI's own AI horn for them.
+     pub honked: Vec<(u64, bool)>,
++    /// (Feditor) Every horn of the last seconds, the player's too: where and when (`time`), for the people.
++    pub heard: Vec<(DVec2, f32)>,
+     /// The LAN players' vehicles as of this tick (`others` is taken for the tick's scene):
+     /// the lane changes look at them (`players_on`).
+     pub others_now: Vec<PlayerBox>,
+@@ -359,6 +389,10 @@ pub struct TrafficSim {
      pub scenery_probe: Option<lateral::SceneryProbe>,
      /// The stops' berths: which timetable bus holds which, who queues for it (`berths`).
      pub berths: berths::Berths,
@@ -774,7 +797,7 @@ index cf37649..717b000 100644
      pub removals: [u64; Removal::COUNT],
      /// The requests to put vehicles on the road, and their answers (`admission`).
 diff --git a/crates/omsi-sim/src/ai_traffic/bus_service.rs b/crates/omsi-sim/src/ai_traffic/bus_service.rs
-index d06e922..e0ef023 100644
+index d06e922fc..e0ef023fe 100644
 --- a/crates/omsi-sim/src/ai_traffic/bus_service.rs
 +++ b/crates/omsi-sim/src/ai_traffic/bus_service.rs
 @@ -555,7 +555,7 @@ impl BusService {
@@ -787,7 +810,7 @@ index d06e922..e0ef023 100644
          self.last_stop == Some(front.id) || (self.stops.len() == 1 && !self.route_open)
      }
 diff --git a/crates/omsi-sim/src/ai_traffic/control.rs b/crates/omsi-sim/src/ai_traffic/control.rs
-index f7ee94b..3ce45f4 100644
+index f7ee94b20..0b03f6af1 100644
 --- a/crates/omsi-sim/src/ai_traffic/control.rs
 +++ b/crates/omsi-sim/src/ai_traffic/control.rs
 @@ -213,6 +213,9 @@ impl TrafficSim {
@@ -800,12 +823,30 @@ index f7ee94b..3ce45f4 100644
                  // Moving, and with a mass of its own: a car that runs into the bus is no
                  // bulldozer. Use the model heading so reversed vehicles and buses agree
                  // with their visible body and impact zones.
+@@ -259,6 +262,17 @@ impl TrafficSim {
+                 impact.mass,
+                 car.vehicle.physics.mass_kg,
+             );
++            // (Feditor) a two-wheeler goes over; whoever drives a car will want to see the dent
++            if impact.speed > 1.2 {
++                match car.rider.as_deref_mut() {
++                    Some(r) => {
++                        r.fall(id);
++                        car.state.stay = car.state.stay.max(super::two_wheels::DOWN + 1.0);
++                    }
++                    None if self.player_hits.len() < 16 => self.player_hits.push(id),
++                    None => {}
++                }
++            }
+             let inverse = car.vehicle.body_rotation().inverse();
+             let point = inverse.transform_point3((impact.point - car.vehicle.position).as_vec3());
+             let push = inverse.transform_vector3(impact.push.as_vec3());
 diff --git a/crates/omsi-sim/src/ai_traffic/curb.rs b/crates/omsi-sim/src/ai_traffic/curb.rs
 new file mode 100644
-index 0000000..77b889b
+index 000000000..e5aa9da63
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/curb.rs
-@@ -0,0 +1,2057 @@
+@@ -0,0 +1,2102 @@
 +//! (Feditor) Life at the kerb: drivers who look for a free place among the parked cars, go into
 +//! it and drive off again later; parked cars of the map that leave; cars left double-parked with
 +//! the hazards on. And the mood of the traffic (`temper`).
@@ -1096,6 +1137,51 @@ index 0000000..77b889b
 +            tidy: d(55) < 0.5,
 +            ease: if d(56) < 0.4 { 0.0 } else { 6.0 + 22.0 * d(57) },
 +            nose: d(58),
++        }
++    }
++}
++
++/// (Feditor) What sort of driver he is, for good.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Character {
++    /// Close up, hard on the pedals, quick with the horn, over on amber.
++    Rough,
++    Usual,
++    /// Keeps his distance, lets others go, hardly ever sounds his horn.
++    Kind,
++}
++
++pub fn character(seed: u64) -> Character {
++    match dice(seed, 91) {
++        x if x < 0.14 => Character::Rough,
++        x if x > 0.78 => Character::Kind,
++        _ => Character::Usual,
++    }
++}
++
++/// His own numbers bent by his character, after `temper`.
++pub fn bend(st: &mut AiState, seed: u64) {
++    match character(seed) {
++        Character::Usual => {}
++        Character::Rough => {
++            st.min_gap *= 0.72;
++            st.headway = (st.headway * 0.65).max(0.6);
++            st.desire = (st.desire * 1.14).min(1.45);
++            st.accel *= 1.3;
++            st.decel *= 1.2;
++            st.accept_gap = (st.accept_gap * 0.75).max(1.6);
++            st.lat_accel *= 1.12;
++            st.amber_factor *= 1.6;
++            st.honk_factor = (st.honk_factor * 0.4).max(0.2);
++        }
++        Character::Kind => {
++            st.min_gap *= 1.15;
++            st.headway = (st.headway * 1.2).min(2.8);
++            st.desire *= 0.95;
++            st.accel *= 0.9;
++            st.accept_gap *= 1.15;
++            st.amber_factor *= 0.4;
++            st.honk_factor *= 2.0;
 +        }
 +    }
 +}
@@ -2863,8 +2949,214 @@ index 0000000..77b889b
 +fn car_double(p: Phase) -> bool {
 +    matches!(p, Phase::Double | Phase::DoubleOut)
 +}
+diff --git a/crates/omsi-sim/src/ai_traffic/doors.rs b/crates/omsi-sim/src/ai_traffic/doors.rs
+new file mode 100644
+index 000000000..36bbed47c
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/doors.rs
+@@ -0,0 +1,200 @@
++//! (Feditor) The door of a parked car that stands open into the road. Whoever comes sees it - the attentive ones from
++//! further off - and moves over for it inside the lane, slows down where that leaves little room, and stops before it
++//! where it leaves none. The editor hands the open doors over before each step (`TrafficSim::set_doors`); without any
++//! this costs a look at an empty list.
++
++use super::*;
++
++/// An open door as it lies in a lane.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct DoorInWay {
++    /// The parked car it belongs to (it is in nobody else's way for itself).
++    pub car: u64,
++    pub lane: usize,
++    /// Along the lane (m), and across it from its middle, + = right.
++    pub s0: f32,
++    pub s1: f32,
++    pub lat0: f32,
++    pub lat1: f32,
++}
++
++/// Room below which nobody drives by (m), and from which on nobody slows down for it.
++const TIGHT: f32 = 0.12;
++const EASY: f32 = 0.6;
++/// Stood this long before a door that does not close (s): past it at a crawl.
++const FED_UP: f32 = 12.0;
++/// How gently they slow down for it (m/s²).
++const GENTLE: f32 = 1.7;
++
++/// What a door ahead asks of a driver.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Round {
++    /// Where to drive across the lane (m off its middle).
++    pub x: f32,
++    /// The room that leaves (m), and from the origin how far the door begins (m).
++    pub clear: f32,
++    pub begins: f32,
++}
++
++/// How far ahead a driver takes notice of a door (m).
++pub fn notices(speed: f32, care: f32) -> f32 {
++    10.0 + 18.0 * care + speed.max(0.0) * (1.3 + 1.5 * care)
++}
++
++/// Round a door that lies across the lane between `lat0` and `lat1`: from the place the driver likes (`bias`), with
++/// `room` to spare, not further than `most` off the middle. None: it is in nobody's way there.
++pub fn round(lat0: f32, lat1: f32, half_width: f32, bias: f32, room: f32, most: f32) -> Option<(f32, f32)> {
++    let right = lat0 + lat1 > 0.0;
++    let (edge, sign) = if right { (lat0, 1.0) } else { (-lat1, -1.0) };
++    // (mirrored, a door on the left is one on the right)
++    let want = edge - half_width - room;
++    if bias * sign <= want {
++        return None;
++    }
++    let x = want.max(-most);
++    Some((x * sign, edge - half_width - x))
++}
++
++/// How fast past it with `clear` metres to spare (m/s); None: as fast as before.
++pub fn pace(clear: f32, care: f32) -> Option<f32> {
++    (clear < EASY).then(|| if clear < TIGHT { 1.0 } else { 2.5 + (clear - TIGHT) * (16.0 - 8.0 * care) })
++}
++
++impl TrafficSim {
++    /// The open doors as they are now: (car, middle, the way they point, half their length, half their thickness).
++    pub fn set_doors(&mut self, open: impl IntoIterator<Item = (u64, DVec3, DVec2, f32, f32)>) {
++        self.doors.clear();
++        for (car, at, fwd, half_len, half_w) in open {
++            let Some((lane, s, d)) = self.net.nearest_lane_near(at, LaneKind::Street) else { continue };
++            if d > 6.0 {
++                continue;
++            }
++            let (q, h) = self.net.lanes[lane].at(s);
++            let hr = (h as f64).to_radians();
++            let (along, right) = (DVec2::new(hr.sin(), hr.cos()), DVec2::new(hr.cos(), -hr.sin()));
++            let side = DVec2::new(fwd.y, -fwd.x);
++            let rel = (at - q).truncate();
++            let reach = |axis: DVec2| (fwd.dot(axis).abs() * half_len as f64 + side.dot(axis).abs() * half_w as f64) as f32;
++            let (a, x, da, dx) = (s + rel.dot(along) as f32, rel.dot(right) as f32, reach(along), reach(right));
++            self.doors.push(DoorInWay { car, lane, s0: a - da, s1: a + da, lat0: x - dx, lat1: x + dx });
++        }
++    }
++
++    /// The door car `i` has to go round first, on `way`, its lanes ahead.
++    pub fn door_ahead(&self, i: usize, way: &[(usize, f32)]) -> Option<Round> {
++        if self.doors.is_empty() {
++            return None;
++        }
++        let c = &self.cars[i];
++        let st = &c.state;
++        if c.is_rail() || c.at_curb() {
++            return None;
++        }
++        let reach = st.front + notices(st.speed, c.care);
++        let kind = if c.nature == curb::Character::Kind { 0.15 } else { 0.0 };
++        let room = 0.25 + 0.35 * c.care + kind;
++        let mut first: Option<Round> = None;
++        for &(l, d) in way {
++            if d > reach {
++                break;
++            }
++            // (a little over the line at the most: who comes the other way is not looked at here)
++            let most = (self.net.lanes[l].width.max(2.4) * 0.5 + 0.35 - c.half_width).max(0.25);
++            for o in self.doors.iter().filter(|o| o.lane == l && o.car != c.id) {
++                if d + o.s1 < -st.rear - 0.5 || d + o.s0 > reach {
++                    continue;
++                }
++                let Some((x, clear)) = round(o.lat0, o.lat1, c.half_width, c.lane_bias, room, most) else { continue };
++                let r = Round { x, clear, begins: d + o.s0 };
++                if first.is_none_or(|f| r.begins < f.begins) {
++                    first = Some(r);
++                }
++            }
++        }
++        first
++    }
++
++    /// The speed past an open door into the step's cap, and a stop before one that leaves no room.
++    pub fn door_stop(&mut self, i: usize, way: &[(usize, f32)], stop_at: Option<f32>, why: (&'static str, f32)) -> (Option<f32>, (&'static str, f32)) {
++        let Some(r) = self.door_ahead(i, way) else { return (stop_at, why) };
++        let now = self.time;
++        let c = &mut self.cars[i];
++        // (the room it has now counts as long as it is not over yet)
++        let over = (c.state.lateral - r.x).abs();
++        let ahead = (r.begins - c.state.front).max(0.0);
++        if c.stopped > FED_UP {
++            c.door_past = now + 10.0;
++        }
++        if r.clear < TIGHT && ahead > 0.3 && now > c.door_past {
++            let line = r.begins - 0.8;
++            return if stop_at.is_none_or(|s| line < s) { (Some(line), ("door", (line - c.state.front).max(0.0))) } else { (stop_at, why) };
++        }
++        let clear = if ahead < 6.0 { r.clear - over } else { r.clear };
++        if let Some(v) = pace(clear, c.care) {
++            let cap = (v * v + 2.0 * GENTLE * ahead).sqrt();
++            c.state.speed_cap = Some(c.state.speed_cap.map_or(cap, |s| s.min(cap)));
++        }
++        (stop_at, why)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::super::scenario_tests::{add_car, street, traffic, Fixture};
++    use super::*;
++
++    #[test]
++    fn round_it_on_the_free_side() {
++        // a door from 1.0 m to 1.9 m right of the middle, a car 1.8 m wide with 0.4 m to spare
++        let (x, clear) = round(1.0, 1.9, 0.9, 0.0, 0.4, 1.0).unwrap();
++        assert!((x + 0.3).abs() < 1e-5 && (clear - 0.4).abs() < 1e-5);
++        // the same mirrored
++        let (x, clear) = round(-1.9, -1.0, 0.9, 0.0, 0.4, 1.0).unwrap();
++        assert!((x - 0.3).abs() < 1e-5 && (clear - 0.4).abs() < 1e-5);
++        assert!(round(2.0, 2.8, 0.9, 0.0, 0.4, 1.0).is_none(), "in nobody's way");
++        // too far in: as far over as the lane lets it, and that much too little room
++        let (x, clear) = round(-0.2, 1.5, 0.9, 0.0, 0.4, 0.8).unwrap();
++        assert!((x + 0.8).abs() < 1e-5 && clear < TIGHT);
++        assert!(notices(12.0, 1.0) > notices(12.0, 0.0) + 15.0);
++        assert!(pace(0.7, 0.5).is_none() && pace(0.2, 1.0).unwrap() < pace(0.2, 0.0).unwrap());
++    }
++
++    fn drive(lat: f64, secs: f32) -> (f32, f32, f32) {
++        let f = Fixture::new();
++        let mut net = Network { lanes: vec![street(DVec3::ZERO, 0.0, 600.0)], ..Default::default() };
++        net.link(1.5);
++        let mut t = traffic(&f, net);
++        add_car(&mut t, &f, 0, 40.0, 0x21, Some(10.0));
++        let (mut most, mut slowest, mut last) = (0.0f32, f32::MAX, 40.0f32);
++        for _ in 0..(secs / 0.02) as usize {
++            t.set_doors([(999, DVec3::new(lat, 120.0, 0.0), DVec2::X, 0.45, 0.05)]);
++            t.tick(0.02, None);
++            // (gone: at the end of the road, or taken off where it stood - `last` tells which)
++            let Some(c) = t.cars.first() else { break };
++            last = c.state.s;
++            if (110.0..121.0).contains(&c.state.s) {
++                most = most.min(c.state.lateral);
++            }
++            if c.state.s > 60.0 {
++                slowest = slowest.min(c.state.speed);
++            }
++        }
++        (most, slowest, last)
++    }
++
++    #[test]
++    fn a_car_moves_over_for_a_door_and_drives_on() {
++        // (its edge a metre right of the middle)
++        let (most, _, s) = drive(1.45, 25.0);
++        assert!(most < -0.1, "it stayed at {most}");
++        assert!(s > 200.0, "it got no further than {s}");
++    }
++
++    #[test]
++    fn before_a_door_across_the_lane_it_stops_and_gets_by_in_the_end() {
++        let (_, slowest, _) = drive(0.0, 20.0);
++        assert!(slowest < 0.5, "it drove through at {slowest}");
++        let (.., s) = drive(0.0, 90.0);
++        assert!(s > 550.0, "it never got to the end of the road, only to {s}");
++    }
++}
 diff --git a/crates/omsi-sim/src/ai_traffic/emergency.rs b/crates/omsi-sim/src/ai_traffic/emergency.rs
-index 3225a36..def02dc 100644
+index 3225a3610..def02dcad 100644
 --- a/crates/omsi-sim/src/ai_traffic/emergency.rs
 +++ b/crates/omsi-sim/src/ai_traffic/emergency.rs
 @@ -19,7 +19,9 @@
@@ -3148,7 +3440,7 @@ index 3225a36..def02dc 100644
          if ts.debug {
              log::info!("t={:.1}: car {} makes way for emergency vehicle {} ({:.1} m behind): to {target:+.2} m{}", self.time, car.id, req.from, req.gap, if w.drive_on { ", driving on" } else { "" });
 diff --git a/crates/omsi-sim/src/ai_traffic/emergency_tests.rs b/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
-index d33e8c5..b22019c 100644
+index d33e8c5d8..b22019ca0 100644
 --- a/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
 +++ b/crates/omsi-sim/src/ai_traffic/emergency_tests.rs
 @@ -702,38 +702,45 @@ fn two_way() -> Network {
@@ -3205,10 +3497,10 @@ index d33e8c5..b22019c 100644
  
 diff --git a/crates/omsi-sim/src/ai_traffic/face_off.rs b/crates/omsi-sim/src/ai_traffic/face_off.rs
 new file mode 100644
-index 0000000..e4b1732
+index 000000000..d00139dc7
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/face_off.rs
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,345 @@
 +//! (Feditor) Nose to nose. Two who meet where only one gets through - a street with cars parked along
 +//! it, a bus over the middle, a motorbike that stopped in the way - used to look at each other for good.
 +//! One of them now makes room by himself: backwards into the nearest place he fits in beside the way of
@@ -3221,7 +3513,7 @@ index 0000000..e4b1732
 +//!
 +//! A bicycle may get out of the way onto the pavement; the others stay below the kerb.
 +
-+use super::curb::{move_on, Leg};
++use super::curb::{move_on, Character, Leg};
 +use super::two_wheels::Ride;
 +use super::*;
 +
@@ -3230,6 +3522,7 @@ index 0000000..e4b1732
 +const STANDS: f32 = 4.0;
 +const RIDER_STANDS: f32 = 2.0;
 +const HIS_TURN: f32 = 14.0;
++const KIND_TURN: f32 = 7.0;
 +/// He looks again so often (s), backs up so far at most looking for a place (m), and waits there so long (s).
 +const LOOKS: f32 = 1.0;
 +const BACK: f32 = 14.0;
@@ -3314,8 +3607,13 @@ index 0000000..e4b1732
 +                continue;
 +            };
 +            let mine = self.rank_of(i);
-+            let his_turn = (mine, u64::MAX - id) < (o.rank, u64::MAX - o.id) || (o.rank != 4 && self.cars[i].stopped > HIS_TURN);
++            let c = &self.cars[i];
++            // (one asked for it twice does it at once; a kind one does not stand on his right for long)
++            let pressed = c.horn.asked.0 >= 2 && now - c.horn.asked.1 < 10.0;
++            let patient = if c.nature == Character::Kind { KIND_TURN } else { HIS_TURN };
++            let his_turn = pressed || (mine, u64::MAX - id) < (o.rank, u64::MAX - o.id) || (o.rank != 4 && c.stopped > patient);
 +            if !his_turn {
++                self.ask_for_room(i, o.id);
 +                continue;
 +            }
 +            let out = self.way_aside(i, &o.foot, ts);
@@ -3335,11 +3633,33 @@ index 0000000..e4b1732
 +                let c = &mut self.cars[i];
 +                c.room = None;
 +                c.gap = None;
++                c.horn.asked = (0, now);
 +                c.aside = Some((o.id, now + if beside { WAITS } else { BACKED }, beside));
 +                if omsi_cfg::flags::OMSI_DEBUG_TRAFFIC.is_set() {
 +                    log::info!("t={now:.1}: car {id} makes room for {}", if o.id == PLAYER { "the player".into() } else { o.id.to_string() });
 +                }
 +            }
++        }
++    }
++
++    /// Car `i` has the right of way over `id`, which stands before its nose: a toot, a second one if that does not help.
++    fn ask_for_room(&mut self, i: usize, id: u64) {
++        let now = self.time;
++        let Some(j) = self.index_of.get(&id).copied().filter(|&j| j < self.cars.len() && self.cars[j].id == id) else { return };
++        let (n, last) = self.cars[j].horn.asked;
++        let wait = match self.cars[i].nature {
++            Character::Rough => 3.1,
++            Character::Kind => 6.0,
++            Character::Usual => 4.0,
++        };
++        if now - last < wait || self.cars[j].aside.is_some() {
++            return;
++        }
++        self.cars[i].horn.reply_at = Some(now);
++        let n = if now - last > 14.0 { 1 } else { n.saturating_add(1) };
++        self.cars[j].horn.asked = (n, now);
++        if n >= 2 {
++            self.cars[j].face_at = now;
 +        }
 +    }
 +
@@ -3528,7 +3848,7 @@ index 0000000..e4b1732
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs
 new file mode 100644
-index 0000000..62100b3
+index 000000000..62100b320
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_curb_tests.rs
 @@ -0,0 +1,463 @@
@@ -3997,7 +4317,7 @@ index 0000000..62100b3
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_face_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_face_tests.rs
 new file mode 100644
-index 0000000..9c5f284
+index 000000000..9c5f284fb
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_face_tests.rs
 @@ -0,0 +1,76 @@
@@ -4079,7 +4399,7 @@ index 0000000..9c5f284
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_make_way_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_make_way_tests.rs
 new file mode 100644
-index 0000000..f1a8245
+index 000000000..f1a8245cb
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_make_way_tests.rs
 @@ -0,0 +1,279 @@
@@ -4364,7 +4684,7 @@ index 0000000..f1a8245
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_push_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_push_tests.rs
 new file mode 100644
-index 0000000..c6d858a
+index 000000000..c6d858af3
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_push_tests.rs
 @@ -0,0 +1,442 @@
@@ -4812,7 +5132,7 @@ index 0000000..c6d858a
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs
 new file mode 100644
-index 0000000..9ce69e4
+index 000000000..9ce69e482
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_ring_tests.rs
 @@ -0,0 +1,186 @@
@@ -5004,7 +5324,7 @@ index 0000000..9ce69e4
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_tangle_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_tangle_tests.rs
 new file mode 100644
-index 0000000..3ab040f
+index 000000000..3ab040fde
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/feditor_tangle_tests.rs
 @@ -0,0 +1,77 @@
@@ -5085,11 +5405,53 @@ index 0000000..3ab040f
 +    assert!(past_one_standing(0.35), "it waits for one that it gets by");
 +    assert!(!past_one_standing(4.0), "it goes through one that stands across");
 +}
+diff --git a/crates/omsi-sim/src/ai_traffic/horn.rs b/crates/omsi-sim/src/ai_traffic/horn.rs
+index 5aa73820b..dd35290e6 100644
+--- a/crates/omsi-sim/src/ai_traffic/horn.rs
++++ b/crates/omsi-sim/src/ai_traffic/horn.rs
+@@ -50,11 +50,13 @@ pub struct Horn {
+     /// When he answers a honk (sim time), and how many honks he has been given.
+     pub reply_at: Option<f32>,
+     pub honked_at: u32,
++    /// (Feditor) How often somebody nose to nose with him has asked for room, and when last.
++    pub asked: (u8, f32),
+ }
+ 
+ impl Default for Horn {
+     fn default() -> Horn {
+-        Horn { last: f32::MIN, honks: 0, stuck: 0.0, again: f32::MAX, sharp: false, reply_at: None, honked_at: 0 }
++        Horn { last: f32::MIN, honks: 0, stuck: 0.0, again: f32::MAX, sharp: false, reply_at: None, honked_at: 0, asked: (0, f32::MIN) }
+     }
+ }
+ 
+@@ -131,6 +133,14 @@ impl TrafficSim {
+     /// Every driver's horn this step (see the module), in the order of their ids.
+     pub fn sound_horns(&mut self, player: Option<PlayerBox>, player_standing: f32) {
+         let dt = self.last_dt;
++        let now = self.time;
++        self.heard.retain(|h| now - h.1 < 3.0);
++        if let Some(p) = player.filter(|_| self.makes_room.horn) {
++            // (held down it is one horn, not one a step)
++            let at = p.0.truncate();
++            self.heard.retain(|h| (h.0 - at).length() > 4.0 || now - h.1 > 1.0);
++            self.heard.push((at, now));
++        }
+         let mut order: Vec<usize> = (0..self.cars.len()).collect();
+         order.sort_unstable_by_key(|&i| self.cars[i].id);
+         for i in order {
+@@ -191,6 +201,7 @@ impl TrafficSim {
+             let _ = self.cars[i].vehicle.trigger("ev_AI_Horn");
+             let heavy = self.cars[i].is_bus() || matches!(self.cars[i].state.veh_type, 2 | 3) || self.cars[i].state.length > 7.0;
+             self.honked.push((self.cars[i].id, heavy));
++            self.heard.push((self.cars[i].vehicle.position.truncate(), now));
+             // (nobody asks without sound: the oldest go)
+             if self.honked.len() > 64 {
+                 self.honked.remove(0);
 diff --git a/crates/omsi-sim/src/ai_traffic/junctions.rs b/crates/omsi-sim/src/ai_traffic/junctions.rs
-index 3bbedc5..a90d9be 100644
+index 3bbedc593..71c642f75 100644
 --- a/crates/omsi-sim/src/ai_traffic/junctions.rs
 +++ b/crates/omsi-sim/src/ai_traffic/junctions.rs
-@@ -645,14 +645,21 @@ impl TrafficSim {
+@@ -645,14 +645,25 @@ impl TrafficSim {
          // end (`deadlock`): the right of way does not hold it (bodies, people, the lights
          // and a full exit still do)
          // (and a driver who let somebody in that way takes his right of way back)
@@ -5110,10 +5472,14 @@ index 3bbedc5..a90d9be 100644
 +        // for the one ahead of it, round the whole ring, and nobody ever moved again
 +        let ring_on = self.net.lanes[jn.lanes[0].0].ring && jn.exit.is_none_or(|e| self.net.lanes[e.0].ring);
 +        let (exit_full, exit_car) = if jn.inside || ring_on { (false, None) } else { self.exit_room(i, jn, way, lead, on_lane, book, need, committed, started || cannot_stop_comfortably, &mut why) };
++        // (Feditor: let go by its patience, it does not wait for room others only have claimed: nobody
++        // stands there, the car ahead is well over the junction)
++        let exit_full = exit_full && !(self.cars[i].yield_pass > self.time && lead.is_none_or(|l| l.gap > (entry - st.front).max(0.0) + jn.lanes.iter().map(|l| self.net.lanes[l.0].length()).sum::<f32>().min(18.0) + 2.0));
++        let exit_car = exit_car.filter(|_| exit_full);
          if let Some(id) = exit_car {
              holds.push((id, Hold::Exit));
          }
-@@ -753,6 +760,27 @@ impl TrafficSim {
+@@ -753,6 +764,27 @@ impl TrafficSim {
          None
      }
  
@@ -5141,7 +5507,7 @@ index 3bbedc5..a90d9be 100644
      /// Is there room for car `i` beyond junction `jn`? None in the way: (false, None).
      /// Otherwise (true, the vehicle it waits for). The exit must take the whole car (`need`)
      /// besides what has been promised to the cars let in before it, up to the first
-@@ -1074,6 +1102,13 @@ impl TrafficSim {
+@@ -1074,6 +1106,13 @@ impl TrafficSim {
                                  .unwrap_or(false));
                      // (it arrives in `t_j` seconds)
                      let t_j = crossing_arrival(&o.state, theirs, claimed, waits_short, stalled);
@@ -5155,7 +5521,7 @@ index 3bbedc5..a90d9be 100644
                      if is_on && theirs <= 0.3 {
                          // in the meeting place right now: unless this car is further in
                          // already (then it is the other one that has to wait)
-@@ -1167,7 +1202,11 @@ impl TrafficSim {
+@@ -1167,7 +1206,11 @@ impl TrafficSim {
                      // follow this car in: it need not be clear of the joint first, it must be
                      // there well ahead of the other - the gap a driver takes to turn into a
                      // road's traffic, not the one to cross it)
@@ -5168,7 +5534,7 @@ index 3bbedc5..a90d9be 100644
                      if ring_queue || t_j < gap * patience {
                          if !ring_queue && (t_j == f32::MAX || o.state.speed < 0.3) {
                              soft.push(j);
-@@ -1248,3 +1287,77 @@ fn vehicles_toward<'a>(
+@@ -1248,3 +1291,77 @@ fn vehicles_toward<'a>(
          .map(move |&(j, dj)| (j, dj + other_at, false));
      on.chain(near)
  }
@@ -5247,7 +5613,7 @@ index 3bbedc5..a90d9be 100644
 +    }
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/lateral.rs b/crates/omsi-sim/src/ai_traffic/lateral.rs
-index 9244ab3..0bd0d7d 100644
+index 9244ab3a0..0bd0d7da0 100644
 --- a/crates/omsi-sim/src/ai_traffic/lateral.rs
 +++ b/crates/omsi-sim/src/ai_traffic/lateral.rs
 @@ -18,7 +18,10 @@
@@ -5534,7 +5900,7 @@ index 9244ab3..0bd0d7d 100644
  }
 diff --git a/crates/omsi-sim/src/ai_traffic/lateral/overtake.rs b/crates/omsi-sim/src/ai_traffic/lateral/overtake.rs
 new file mode 100644
-index 0000000..c1d60c6
+index 000000000..c1d60c6e2
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/lateral/overtake.rs
 @@ -0,0 +1,1027 @@
@@ -6566,7 +6932,7 @@ index 0000000..c1d60c6
 +    c.sideways.pass.passed.is_some_and(|p| now - p.0 < 0.15)
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/lateral_tests.rs b/crates/omsi-sim/src/ai_traffic/lateral_tests.rs
-index 8748b08..aeab34d 100644
+index 8748b0866..aeab34d6f 100644
 --- a/crates/omsi-sim/src/ai_traffic/lateral_tests.rs
 +++ b/crates/omsi-sim/src/ai_traffic/lateral_tests.rs
 @@ -460,14 +460,14 @@ fn somebody_on_the_other_half_of_the_road_forbids_the_pass() {
@@ -6989,9 +7355,35 @@ index 8748b08..aeab34d 100644
 +    let dare = (0..1000).filter(|&s| Drive::of(s, 1.0).dares).count();
 +    assert!((450..800).contains(&dare), "{dare} of 1000 overtake on a road with a lane each way");
 +}
+diff --git a/crates/omsi-sim/src/ai_traffic/lights.rs b/crates/omsi-sim/src/ai_traffic/lights.rs
+index 0b6ed9fef..3c7a45b08 100644
+--- a/crates/omsi-sim/src/ai_traffic/lights.rs
++++ b/crates/omsi-sim/src/ai_traffic/lights.rs
+@@ -79,6 +79,8 @@ impl TrafficSim {
+         let waited_here = car.light_hold;
+         let mut current_light = car.current_light;
+         let mut ad = car.amber_decision;
++        let stood = car.stopped;
++        let rider = car.rider.as_deref().map(|r| (r.ride == super::two_wheels::Ride::Bike, r.rush));
+         for (k, &(_, d)) in way.iter().enumerate().skip(1) {
+             if d > 150.0 {
+                 break;
+@@ -126,6 +128,12 @@ impl TrafficSim {
+                 // decided to go on yellow and too close to stop now, or past stopping at all
+                 // (a car that stands cannot fail to stop: with its nose over the line it
+                 // stays where it is)
++                // (Feditor: some on two wheels look left and right and go; whoever comes has the right of way still)
++                Aspect::Red | Aspect::RedYellow if gap < 4.0 && stood > 2.0 + 3.0 * ad && rider.is_some_and(|(bike, rush)| ad < if bike { 0.3 } else { 0.5 * rush }) => {
++                    amber = Some((c, li));
++                    started = true;
++                    true
++                }
+                 Aspect::Red | Aspect::RedYellow => {
+                     let go = (amber == Some((c, li)) && on_its_way && gap < comfortable)
+                         || (v > 1.0 && gap < possible - 0.5)
 diff --git a/crates/omsi-sim/src/ai_traffic/make_way.rs b/crates/omsi-sim/src/ai_traffic/make_way.rs
 new file mode 100644
-index 0000000..2c5f613
+index 000000000..2c5f613ce
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/make_way.rs
 @@ -0,0 +1,1023 @@
@@ -8019,10 +8411,10 @@ index 0000000..2c5f613
 +    }
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/model.rs b/crates/omsi-sim/src/ai_traffic/model.rs
-index 160e733..72417ef 100644
+index 160e73342..aae6a694e 100644
 --- a/crates/omsi-sim/src/ai_traffic/model.rs
 +++ b/crates/omsi-sim/src/ai_traffic/model.rs
-@@ -82,6 +82,12 @@ pub struct AiCar {
+@@ -82,6 +82,18 @@ pub struct AiCar {
      pub bus: Option<Box<BusService>>,
      /// Half the vehicle's width (m).
      pub half_width: f32,
@@ -8030,12 +8422,18 @@ index 160e733..72417ef 100644
 +    /// car, to one side a motorbike or a bicycle. `set_in_lane` goes back to it whenever
 +    /// nothing else moves the vehicle aside; the others see `AiState::lateral`.
 +    pub lane_bias: f32,
++    /// (Feditor) What sort of driver he is (`curb::character`, unless the editor knows better), and how much he has his
++    /// eyes on the road: 0 the head elsewhere .. 1.
++    pub nature: super::curb::Character,
++    pub care: f32,
++    /// (Feditor) Until this time it creeps past an open door that leaves it no room (`doors`).
++    pub door_past: f32,
 +    /// (Feditor) A two-wheeler's rider (`two_wheels`), None for everything else.
 +    pub rider: Option<Box<super::two_wheels::Rider>>,
      /// Waiting at a junction for someone with the right of way this frame.
      pub yielding: bool,
      /// It waited at its junction's line last frame for room on the exit.
-@@ -164,6 +170,8 @@ pub struct AiCar {
+@@ -164,6 +176,8 @@ pub struct AiCar {
      /// until this time the right of way does not hold it at its junction (bodies, people,
      /// lights and a full exit still do).
      pub yield_pass: f32,
@@ -8044,7 +8442,7 @@ index 160e733..72417ef 100644
      /// Junction lanes it has driven off whose claim it keeps while its tail is still on
      /// them: (lane, odometer reading when its origin left the lane).
      pub tail_claims: Vec<(usize, f32)>,
-@@ -183,6 +191,34 @@ pub struct AiCar {
+@@ -183,6 +197,34 @@ pub struct AiCar {
      pub horn: super::horn::Horn,
      /// Making way for an emergency vehicle coming up behind (`emergency`).
      pub make_way: Option<super::emergency::MakeWay>,
@@ -8079,7 +8477,7 @@ index 160e733..72417ef 100644
  }
  
  /// A free parking space beside a lane that a car means to park in: the space of parked car
-@@ -201,6 +237,15 @@ pub struct ParkPlan {
+@@ -201,6 +243,15 @@ pub struct ParkPlan {
  }
  
  impl AiCar {
@@ -8095,7 +8493,7 @@ index 160e733..72417ef 100644
      /// A timetable bus (in service or on its way off after its trip).
      pub fn is_bus(&self) -> bool {
          self.bus.is_some()
-@@ -634,9 +679,10 @@ impl TrafficSim {
+@@ -634,9 +685,10 @@ impl TrafficSim {
          state.lat_accel = if kind == LaneKind::Air {
              50.0
          } else if heavy {
@@ -8108,16 +8506,19 @@ index 160e733..72417ef 100644
          };
          if bus.is_some() {
              // it brakes for its stops the way the town's drivers brake for a light: with
-@@ -717,6 +763,8 @@ impl TrafficSim {
+@@ -717,6 +769,11 @@ impl TrafficSim {
              progress: (0.0, 0.0),
              bus: bus.map(|b| Box::new(BusService::new(b.stops))),
              half_width,
 +            lane_bias: 0.0,
++            nature: super::curb::character(seed),
++            care: 0.5,
++            door_past: f32::MIN,
 +            rider: super::two_wheels::rider_for(&ty.def, kind, seed),
              yielding: false,
              exit_wait: false,
              light_hold: false,
-@@ -750,6 +798,7 @@ impl TrafficSim {
+@@ -750,6 +807,7 @@ impl TrafficSim {
              yield_to: None,
              sideways: Default::default(),
              yield_pass: f32::MIN,
@@ -8125,7 +8526,7 @@ index 160e733..72417ef 100644
              tail_claims: Vec::new(),
              tail: 0.0,
              exit_claim: None,
-@@ -757,11 +806,29 @@ impl TrafficSim {
+@@ -757,11 +815,29 @@ impl TrafficSim {
              courtesy: false,
              horn: Default::default(),
              make_way: None,
@@ -8156,7 +8557,7 @@ index 160e733..72417ef 100644
              let i = self.cars.len() - 1;
              if let Some(gap) = self.red_ahead(i) {
 diff --git a/crates/omsi-sim/src/ai_traffic/obstacles.rs b/crates/omsi-sim/src/ai_traffic/obstacles.rs
-index b4712b3..c08531f 100644
+index b4712b368..c08531f9d 100644
 --- a/crates/omsi-sim/src/ai_traffic/obstacles.rs
 +++ b/crates/omsi-sim/src/ai_traffic/obstacles.rs
 @@ -2,6 +2,15 @@
@@ -8302,7 +8703,7 @@ index b4712b3..c08531f 100644
          // (the player's own bus bends its reach along its turn; a LAN player's goes straight)
          let turn = if own { self.player_turn } else { 0.0 };
 diff --git a/crates/omsi-sim/src/ai_traffic/planning.rs b/crates/omsi-sim/src/ai_traffic/planning.rs
-index 0da3323..05f27f9 100644
+index 0da332314..05f27f926 100644
 --- a/crates/omsi-sim/src/ai_traffic/planning.rs
 +++ b/crates/omsi-sim/src/ai_traffic/planning.rs
 @@ -20,6 +20,31 @@ pub fn pass_time(dist: f32, creep: f32, st: &AiState, v_cap: f32) -> f32 {
@@ -8803,7 +9204,7 @@ index 0da3323..05f27f9 100644
          let st = &car.state;
 diff --git a/crates/omsi-sim/src/ai_traffic/player_gap.rs b/crates/omsi-sim/src/ai_traffic/player_gap.rs
 new file mode 100644
-index 0000000..587ca21
+index 000000000..587ca215a
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/player_gap.rs
 @@ -0,0 +1,521 @@
@@ -9329,18 +9730,27 @@ index 0000000..587ca21
 +    }
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/setup.rs b/crates/omsi-sim/src/ai_traffic/setup.rs
-index bc78fc0..19f483d 100644
+index bc78fc0d6..f473c41cf 100644
 --- a/crates/omsi-sim/src/ai_traffic/setup.rs
 +++ b/crates/omsi-sim/src/ai_traffic/setup.rs
-@@ -83,6 +83,7 @@ impl TrafficSim {
+@@ -83,6 +83,8 @@ impl TrafficSim {
              street_weight: 0.0,
              parked,
              parked_waiting: Vec::new(),
 +            bike_strips: HashMap::new(),
++            doors: Vec::new(),
              drive_through_parked: false,
              lane_tiles: lane_tiles.into_iter().collect(),
              lanes_generation: 0,
-@@ -129,6 +130,7 @@ impl TrafficSim {
+@@ -117,6 +119,7 @@ impl TrafficSim {
+             root: root.to_path_buf(),
+             held_at_red: 0,
+             stop_wishes: None,
++            player_hits: Vec::new(),
+             bus_loads: hashbrown::HashMap::new(),
+             player_still: 0.0,
+             day_time: 0.0,
+@@ -129,6 +132,7 @@ impl TrafficSim {
              first_turner: None,
              first_red: None,
              first_yield: None,
@@ -9348,7 +9758,15 @@ index bc78fc0..19f483d 100644
              first_passer: None,
              density_curve,
              unsched_factor,
-@@ -192,6 +194,8 @@ impl TrafficSim {
+@@ -181,6 +185,7 @@ impl TrafficSim {
+             lan_eyes: Vec::new(),
+             retired: Vec::new(),
+             honked: Vec::new(),
++            heard: Vec::new(),
+             stats: stats::TrafficStats::from_env(),
+             scenery_through: Vec::new(),
+             sim_accum: 0.0,
+@@ -192,6 +197,8 @@ impl TrafficSim {
              scenery_probe: None,
              others_now: Vec::new(),
              berths: Default::default(),
@@ -9359,7 +9777,7 @@ index bc78fc0..19f483d 100644
          };
 diff --git a/crates/omsi-sim/src/ai_traffic/tangle.rs b/crates/omsi-sim/src/ai_traffic/tangle.rs
 new file mode 100644
-index 0000000..ceaca2c
+index 000000000..ceaca2ccd
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/tangle.rs
 @@ -0,0 +1,86 @@
@@ -9450,7 +9868,7 @@ index 0000000..ceaca2c
 +    }
 +}
 diff --git a/crates/omsi-sim/src/ai_traffic/tick.rs b/crates/omsi-sim/src/ai_traffic/tick.rs
-index 2bba089..c645f40 100644
+index 2bba0896a..768ab5ead 100644
 --- a/crates/omsi-sim/src/ai_traffic/tick.rs
 +++ b/crates/omsi-sim/src/ai_traffic/tick.rs
 @@ -40,6 +40,7 @@ type BodyWork<'a> = (
@@ -9494,7 +9912,19 @@ index 2bba089..c645f40 100644
      let rail = body.kind == MotionKind::Rail;
      if rail {
          record_rail_trail(trail, state.odometer as f64, state.way_point(net, 0.0));
-@@ -146,6 +173,7 @@ impl TrafficSim {
+@@ -80,6 +107,11 @@ fn step_body(net: &Network, dt: f32, scripts: bool, profile: bool, w: &mut BodyW
+         // (a road trailer, an articulated bus's rear section: with its front in every step)
+         vehicle.step_ai_trailers(dt);
+     }
++    if rail {
++        // (Feditor) its bogies along the rails, its bodies on their springs
++        let draw = state.lane as u64 * 7919 + state.s.to_bits() as u64 + state.odometer.to_bits() as u64;
++        vehicle.rail_ride_ai(dt, state.speed, draw, &|d| Some(behind(d)));
++    }
+     state.body = link;
+     frame.steer_deg = body.steer;
+     let t1 = std::time::Instant::now();
+@@ -146,6 +178,7 @@ impl TrafficSim {
              c.tail = body_tail(c);
          }
          self.berths_begin_step();
@@ -9502,7 +9932,7 @@ index 2bba089..c645f40 100644
          let (by_lane, coming, mut reservations) = self.occupancy();
          self.request_lights(player);
          let walkers = self.walker_requests();
-@@ -164,6 +192,8 @@ impl TrafficSim {
+@@ -164,6 +197,8 @@ impl TrafficSim {
          let ts = TickScene { dt, debug, player, player_standing, others, feet, by_lane, coming, walkers };
          // the emergency vehicles, who makes way for them and the junctions kept for them
          self.emergency_begin_step(&ts);
@@ -9511,7 +9941,7 @@ index 2bba089..c645f40 100644
          // (the cars plan one after the other, in the order of their ids: in the order they
          // stand in the list, which a removal reshuffles, two runs of one session decided
          // differently where one car's plan reads what another's did this step)
-@@ -183,6 +213,7 @@ impl TrafficSim {
+@@ -183,6 +218,7 @@ impl TrafficSim {
          self.set_visibility();
          let t_par = std::time::Instant::now();
          self.step_bodies(dt, &mut frames);
@@ -9519,7 +9949,7 @@ index 2bba089..c645f40 100644
          self.tick_split = [
              (t_plan - t_start).as_secs_f64(),
              (t_par - t_plan).as_secs_f64(),
-@@ -208,10 +239,20 @@ impl TrafficSim {
+@@ -208,10 +244,20 @@ impl TrafficSim {
          let mut coming: HashMap<usize, Vec<(usize, f32)>> = HashMap::new();
          let mut reservations = ClaimBook::default();
          for (i, c) in self.cars.iter().enumerate() {
@@ -9541,7 +9971,7 @@ index 2bba089..c645f40 100644
              // the rear of the vehicle still stands in the lane it came from: whoever crosses
              // or follows that lane waits until it is out (a bus that had turned into the next
              // lane with its front used to count as gone from the junction it still filled)
-@@ -272,6 +313,10 @@ impl TrafficSim {
+@@ -272,6 +318,10 @@ impl TrafficSim {
                      }
                  }
              }
@@ -9552,7 +9982,7 @@ index 2bba089..c645f40 100644
              for (l, d) in self
                  .way_lanes(&c.state, LOOK_AHEAD + 30.0)
                  .into_iter()
-@@ -286,6 +331,16 @@ impl TrafficSim {
+@@ -286,6 +336,16 @@ impl TrafficSim {
          (by_lane, coming, reservations)
      }
  
@@ -9569,7 +9999,7 @@ index 2bba089..c645f40 100644
      /// The light programs' requests: of every car, of the player's bus and the other
      /// players' vehicles.
      fn request_lights(&mut self, player: Option<PlayerBox>) {
-@@ -308,6 +363,9 @@ impl TrafficSim {
+@@ -308,6 +368,9 @@ impl TrafficSim {
          let rail_reach = reach.max(crate::traffic::RAIL_ASK_DISTANCE);
          let mut indicating: Vec<(PlayerBox, u8)> = Vec::new();
          for c in &self.cars {
@@ -9579,7 +10009,7 @@ index 2bba089..c645f40 100644
              // (a car indicating stands on the paths marked with its turn: the rear sections
              // of an articulated bus too)
              if matches!(c.state.blinker, 1 | 2) {
-@@ -501,17 +559,41 @@ impl TrafficSim {
+@@ -501,17 +564,42 @@ impl TrafficSim {
      /// Car `i`'s plan for this tick and its drive: its frame for the body and the scripts,
      /// None when it ran out of road (it is taken off).
      fn plan_car(&mut self, i: usize, ts: &TickScene, reservations: &mut ClaimBook) -> Option<AiFrame> {
@@ -9618,10 +10048,11 @@ index 2bba089..c645f40 100644
 +        let (stop_at, why) = self.room_stop(i, lead, stop_at, why);
 +        let (stop_at, why) = self.stay_stop(i, ts, stop_at, why);
 +        let (stop_at, why) = self.aside_stop(i, ts, stop_at, why);
++        let (stop_at, why) = self.door_stop(i, &way, stop_at, why);
          let (stop_at, why) = self.scenery_stop(i, ts, stop_at, why);
          self.drive_car(i, ts, lead, stop_at, why, light, yield_at, merge_wait)
      }
-@@ -575,6 +657,18 @@ impl TrafficSim {
+@@ -575,6 +663,18 @@ impl TrafficSim {
                  lead = Some((l, Some(j)));
              }
          }
@@ -9640,7 +10071,7 @@ index 2bba089..c645f40 100644
          if let Some((_, Some(j))) = lead {
              if j < self.cars.len() && self.cars[i].ignore_lead.is_some_and(|(id, until)| id == self.cars[j].id && (self.time as f64) < until) {
                  lead = None;
-@@ -597,7 +691,12 @@ impl TrafficSim {
+@@ -597,7 +697,12 @@ impl TrafficSim {
              let car = &self.cars[i];
              let st = &car.state;
              let near_way = self.way_lanes(st, 100.0);
@@ -9654,7 +10085,7 @@ index 2bba089..c645f40 100644
              let mut swerve: Option<f32> = None;
              let mut stand: Option<(f32, usize, f32, f32)> = None;
              let mut check = |along: f32, lat: f32, lane: usize, at: f32| {
-@@ -619,16 +718,17 @@ impl TrafficSim {
+@@ -619,16 +724,17 @@ impl TrafficSim {
                              stand = Some((gap, lane, at, lat));
                          }
                      }
@@ -9675,11 +10106,17 @@ index 2bba089..c645f40 100644
                              .unwrap_or(need),
                      );
                  }
-@@ -714,6 +814,14 @@ impl TrafficSim {
+@@ -714,6 +820,20 @@ impl TrafficSim {
                      parked_box = Some(Obb::vehicle(centre, h as f64, 2.3, 2.3, 0.9));
                  }
              }
-+            // (Feditor) room for the bicycles it passes
++            // (Feditor) round an open door, and room for the bicycles it passes
++            // (a rider picks the place across the road otherwise: `rider_near` has the doors)
++            if let Some(r) = car.rider.is_none().then(|| self.door_ahead(i, &near_way)).flatten() {
++                if swerve.map(|v| r.x.abs() > v.abs()).unwrap_or(true) {
++                    swerve = Some(r.x);
++                }
++            }
 +            if car.rider.is_none() {
 +                if let Some(w) = self.room_for_riders(i, &near_way, by_lane) {
 +                    if swerve.map(|v| w.abs() > v.abs()).unwrap_or(true) {
@@ -9690,7 +10127,7 @@ index 2bba089..c645f40 100644
              kerb_swerve = swerve;
          }
          if squeeze.is_some()
-@@ -730,6 +838,10 @@ impl TrafficSim {
+@@ -730,6 +850,10 @@ impl TrafficSim {
      /// Something standing ahead: how long it is, whether it is a queue at a stop, and how
      /// far behind it car `i` stops to be able to pull out round it later.
      fn keep_back(&mut self, i: usize, lead: LeadOf, parked_ahead: bool, player: Option<PlayerBox>, player_standing: f32) -> (bool, f32, bool, Option<f32>) {
@@ -9701,7 +10138,7 @@ index 2bba089..c645f40 100644
          let standing = self.standing_obstacle(i, lead, parked_ahead, player_standing);
          // (a queue at a stop is passed as a whole)
          let (obstacle_len, at_stop) = match lead.and_then(|l| l.1) {
-@@ -1112,7 +1224,8 @@ impl TrafficSim {
+@@ -1112,7 +1236,8 @@ impl TrafficSim {
              .and_then(|l| l.1)
              .filter(|&j| j < self.cars.len())
              .map(|j| self.cars[j].id);
@@ -9711,7 +10148,7 @@ index 2bba089..c645f40 100644
          let car = &mut self.cars[i];
          car.lead_car = lead_id;
          if car.state.speed.abs() < 0.1 && !car.at_stop() {
-@@ -1212,7 +1325,14 @@ impl TrafficSim {
+@@ -1212,7 +1337,14 @@ impl TrafficSim {
              let up: Vec<usize> = car.state.upcoming().take(4).collect();
              log::info!("t={:.2} car {}: v {:.2} lane {} s {:.1}/{:.1} upcoming {:?} bend {:.2} desired {:.2} lead {:?} stop {:?} why {:?}", self.time, car.id, car.state.speed, car.state.lane, car.state.s, self.net.lanes[car.state.lane].length(), up, car.state.curve_speed(&self.net), car.state.desired_accel(&self.net, lead_now, stop_at), lead_now.map(|l| l.gap), stop_at.map(|x| x - car.state.front), car.why);
          }
@@ -9727,7 +10164,7 @@ index 2bba089..c645f40 100644
              if debug {
                  // (where, and the nearest lane start beyond the end: a network gap the map's
                  // paths do not close shows here)
-@@ -1244,6 +1364,10 @@ impl TrafficSim {
+@@ -1244,6 +1376,10 @@ impl TrafficSim {
              self.first_turner = Some((car.id, self.time));
          }
          car.state.update_blinker(&self.net);
@@ -9738,7 +10175,7 @@ index 2bba089..c645f40 100644
          if matches!(car.bus.as_ref().map(|b| b.phase), Some(Phase::Boarding | Phase::Waiting)) {
              // waiting at a stop: dark until it is about to pull away
              car.state.blinker = 0;
-@@ -1302,7 +1426,7 @@ impl TrafficSim {
+@@ -1302,7 +1438,7 @@ impl TrafficSim {
              .zip(frames.iter_mut())
              .filter_map(|(c, f)| {
                  let f = f.as_mut()?;
@@ -9749,10 +10186,10 @@ index 2bba089..c645f40 100644
          // (the slowest first, by what each took the step before: the last ones taken are
 diff --git a/crates/omsi-sim/src/ai_traffic/two_wheels.rs b/crates/omsi-sim/src/ai_traffic/two_wheels.rs
 new file mode 100644
-index 0000000..503cea3
+index 000000000..07018341b
 --- /dev/null
 +++ b/crates/omsi-sim/src/ai_traffic/two_wheels.rs
-@@ -0,0 +1,1176 @@
+@@ -0,0 +1,1210 @@
 +//! (Feditor) Motorbikes, scooters and bicycles in the traffic. They keep to a lane for their
 +//! way (the route, the lights, the right of way are those of any AI vehicle) but not across
 +//! it: every tenth of a second a rider looks at the bodies around and picks the place across
@@ -9853,6 +10290,27 @@ index 0000000..503cea3
 +    lean: f32,
 +    /// Aside for the bus behind until then (`TrafficSim::time`).
 +    aside_until: f32,
++    /// (Feditor) Knocked over: seconds until it stands and rides again, and to which side it lies.
++    down: f32,
++    down_side: f32,
++}
++
++/// How long somebody knocked off their bike takes (s): over, down on the road, up with it again.
++pub const DOWN: f32 = 6.5;
++
++impl Rider {
++    pub fn fall(&mut self, id: u64) {
++        if self.down <= 0.0 {
++            (self.down, self.down_side) = (DOWN, if id % 2 == 0 { 1.0 } else { -1.0 });
++        }
++    }
++
++    /// How far over it lies now (deg).
++    fn lies(&self) -> f32 {
++        let t = DOWN - self.down;
++        let k = if t < 0.5 { (t / 0.5).powi(2) } else { (self.down / 1.6).min(1.0) };
++        self.down_side * 78.0 * k
++    }
 +}
 +
 +/// A two-wheeler: a bicycle by its name, or a body narrower and shorter than any car's.
@@ -9898,6 +10356,8 @@ index 0000000..503cea3
 +        leans: false,
 +        lean: 0.0,
 +        aside_until: 0.0,
++        down: 0.0,
++        down_side: 1.0,
 +    }))
 +}
 +
@@ -10603,6 +11063,10 @@ index 0000000..503cea3
 +                    out.push(Near { back: along - 2.3, front: along + 2.3, x0: lat * kerb - 0.9, x1: lat * kerb + 0.9, v: 0.0, vx: 0.0, out0: if lat * kerb > 0.0 { 0.4 } else { 0.0 }, out1: 0.0, turning: 0, at_stop: false, facing: false });
 +                }
 +            }
++            for o in self.doors.iter().filter(|o| o.lane == l && at + o.s1 > -6.0 && at + o.s0 < look) {
++                let (a, b) = (o.lat0 * kerb, o.lat1 * kerb);
++                out.push(Near { back: at + o.s0 - 0.3, front: at + o.s1 + 0.3, x0: a.min(b), x1: a.max(b), v: 0.0, vx: 0.0, out0: 0.0, out1: 0.0, turning: 0, at_stop: false, facing: false });
++            }
 +        }
 +        out
 +    }
@@ -10779,6 +11243,11 @@ index 0000000..503cea3
 +    pub fn lean_riders(&mut self, dt: f32) {
 +        let kerb = self.kerb_sign();
 +        for c in self.cars.iter_mut() {
++            if let Some(r) = c.rider.as_deref_mut().filter(|r| r.down > 0.0) {
++                r.down -= dt;
++                c.vehicle.bank += r.lies();
++                continue;
++            }
 +            let Some(r) = c.rider.as_deref_mut().filter(|r| r.leans) else { continue };
 +            let v = c.state.speed;
 +            let to = if v < 0.3 {
@@ -10827,6 +11296,8 @@ index 0000000..503cea3
 +            leans: false,
 +            lean: 0.0,
 +            aside_until: 0.0,
++            down: 0.0,
++            down_side: 1.0,
 +        }));
 +        (t.cars[i].half_width, t.cars[i].state.front, t.cars[i].state.rear) = (0.36, 1.05, 1.0); // (the fixture is a car)
 +        t.rider_born(i);
@@ -10929,8 +11400,31 @@ index 0000000..503cea3
 +        assert!(p.x - 0.38 > -2.3, "{p:?}");
 +    }
 +}
+diff --git a/crates/omsi-sim/src/ai_traffic/viewer.rs b/crates/omsi-sim/src/ai_traffic/viewer.rs
+index 13a56dc93..b28b594ec 100644
+--- a/crates/omsi-sim/src/ai_traffic/viewer.rs
++++ b/crates/omsi-sim/src/ai_traffic/viewer.rs
+@@ -37,6 +37,8 @@ pub const UNSEEN_NEAR: f64 = 80.0;
+ pub const MIRROR_REACH: f64 = 250.0;
+ /// Beyond this distance a car out of the view runs its script only a few times a second (m).
+ pub const UNSEEN_SCRIPT_RANGE: f64 = 150.0;
++/// (Feditor) Beyond this one in the view runs its script 20 times a second, beyond twice that 8 times (m).
++pub const FAR_SCRIPT_RANGE: f64 = 140.0;
+ 
+ /// How far above where a LAN player's vehicle stands their eye is taken to be (m): a
+ /// driver's in a bus.
+@@ -167,6 +169,9 @@ impl TrafficSim {
+                 // runs do not all fall in one frame; a bus keeps its stop handshake)
+                 c.vehicle.ai_script_period = if !c.vehicle.ai_visuals && d > UNSEEN_SCRIPT_RANGE && c.bus.is_none() {
+                     0.2 + 0.05 * (c.id % 5) as f32
++                } else if c.vehicle.ai_visuals && d > FAR_SCRIPT_RANGE && c.bus.is_none() && !c.is_rail() {
++                    // ((Feditor) in the picture, but a few pixels of it: nobody sees its wheels turn)
++                    if d > 2.0 * FAR_SCRIPT_RANGE { 0.12 } else { 0.05 }
+                 } else {
+                     0.0
+                 };
 diff --git a/crates/omsi-sim/src/collision.rs b/crates/omsi-sim/src/collision.rs
-index 0e1c60b..95e691c 100644
+index 0e1c60b4c..95e691c72 100644
 --- a/crates/omsi-sim/src/collision.rs
 +++ b/crates/omsi-sim/src/collision.rs
 @@ -229,7 +229,7 @@ impl Box3 {
@@ -10951,9 +11445,31 @@ index 0e1c60b..95e691c 100644
      let mut out: Vec<DVec2> = subject.to_vec();
      // the corners run clockwise seen from above: "inside" is to the right of each edge
      let n = clipper.len();
+diff --git a/crates/omsi-sim/src/host/mod.rs b/crates/omsi-sim/src/host/mod.rs
+index 0edae9d2d..c629a4d66 100644
+--- a/crates/omsi-sim/src/host/mod.rs
++++ b/crates/omsi-sim/src/host/mod.rs
+@@ -45,6 +45,9 @@ pub struct VehicleHost {
+     /// `WetLane_2.wav` over 1 … 2, and `spray.osc` raises the wheel spray while it is
+     /// between 1 and 2.
+     pub street_cond: f32,
++    /// (Feditor) How deep the water is each of its wheels stands in (m; in the order of the body's wheels, front left, front
++    /// right, ...), empty = none: it holds that wheel back and carries its tyre.
++    pub water_depth: Vec<f32>,
+     /// How much of the vehicle rolls off the road (0..1): its wheels' share on grass, earth
+     /// or gravel, a muddy one counted whole (set from what the wheels roll on, see
+     /// `omsi_scene::wheel_surface`). The body soils with it (`update_dirt`).
+@@ -322,6 +325,7 @@ impl VehicleHost {
+             precip_rate: self.precip_rate,
+             wind: self.wind,
+             street_cond: self.street_cond,
++            water_depth: self.water_depth.clone(),
+             offroad: self.offroad,
+             temperature: self.temperature,
+             abs_humidity: self.abs_humidity,
 diff --git a/crates/omsi-sim/src/hull.rs b/crates/omsi-sim/src/hull.rs
 new file mode 100644
-index 0000000..2665d82
+index 000000000..2665d82f9
 --- /dev/null
 +++ b/crates/omsi-sim/src/hull.rs
 @@ -0,0 +1,316 @@
@@ -11274,7 +11790,7 @@ index 0000000..2665d82
 +    }
 +}
 diff --git a/crates/omsi-sim/src/human_omsi.rs b/crates/omsi-sim/src/human_omsi.rs
-index 7f6f9e4..39f27bd 100644
+index 7f6f9e4c9..39f27bd13 100644
 --- a/crates/omsi-sim/src/human_omsi.rs
 +++ b/crates/omsi-sim/src/human_omsi.rs
 @@ -285,10 +285,46 @@ pub struct AnimInput {
@@ -11366,7 +11882,7 @@ index 7f6f9e4..39f27bd 100644
      fn curves_as_set_up_in_sub_624820() {
          assert_eq!(curve(&THIGH_CURVE, 0.0), 0.75);
 diff --git a/crates/omsi-sim/src/lib.rs b/crates/omsi-sim/src/lib.rs
-index 3594348..370cfe9 100644
+index 3594348c8..370cfe9ca 100644
 --- a/crates/omsi-sim/src/lib.rs
 +++ b/crates/omsi-sim/src/lib.rs
 @@ -11,6 +11,7 @@ pub mod door_keys;
@@ -11378,7 +11894,7 @@ index 3594348..370cfe9 100644
  pub mod image_decode;
  pub mod human;
 diff --git a/crates/omsi-sim/src/people.rs b/crates/omsi-sim/src/people.rs
-index db6299c..45d8c03 100644
+index db6299cd7..45d8c0368 100644
 --- a/crates/omsi-sim/src/people.rs
 +++ b/crates/omsi-sim/src/people.rs
 @@ -56,6 +56,7 @@ use std::sync::Arc;
@@ -11397,8 +11913,34 @@ index db6299c..45d8c03 100644
  use model::*;
  use pax::*;
  use pednet::*;
+diff --git a/crates/omsi-sim/src/people/brt_tests.rs b/crates/omsi-sim/src/people/brt_tests.rs
+index ed84787b7..2282bc756 100644
+--- a/crates/omsi-sim/src/people/brt_tests.rs
++++ b/crates/omsi-sim/src/people/brt_tests.rs
+@@ -393,3 +393,21 @@ fn full_bus_detection_respects_all_four_settings_combinations() {
+         }
+     }
+ }
++
++/// (Feditor) A bus with its doors on the other side of the road only: the timetable's takes nobody, the player's does.
++#[test]
++fn the_players_bus_is_boarded_even_when_its_doors_are_on_the_wrong_side() {
++    let (mut h, mut bus) = setup("wrong-side", None);
++    Arc::get_mut(&mut bus.cabin).unwrap().entries.retain(|d| d.side > 0.0);
++    bus.entry_open = vec![true; bus.cabin.entries.len()];
++    bus.id = BusId::Player;
++    bus.served = None;
++    // (its middle three metres off the stop's point: a step from the kerb)
++    bus.pos = DVec3::new(-1.0, 0.0, 0.0);
++    h.register_buses(std::slice::from_ref(&bus), 0.0);
++    assert!(h.in_stop_box(42, bus.id));
++    let ix = [(bus.id, 0)].into_iter().collect();
++    assert!(h.bus_for(0, 42, std::slice::from_ref(&bus), &ix).is_some());
++    h.pax_mut(0).unwrap().bus = Some(bus.id);
++    choose(&mut h, &bus);
++}
 diff --git a/crates/omsi-sim/src/people/buses.rs b/crates/omsi-sim/src/people/buses.rs
-index beb0d2c..bebeed4 100644
+index beb0d2c15..bebeed45b 100644
 --- a/crates/omsi-sim/src/people/buses.rs
 +++ b/crates/omsi-sim/src/people/buses.rs
 @@ -326,7 +326,14 @@ impl PeopleSim {
@@ -11430,7 +11972,7 @@ index beb0d2c..bebeed4 100644
                      served,
 diff --git a/crates/omsi-sim/src/people/car_doors.rs b/crates/omsi-sim/src/people/car_doors.rs
 new file mode 100644
-index 0000000..d4046cf
+index 000000000..d4046cf1b
 --- /dev/null
 +++ b/crates/omsi-sim/src/people/car_doors.rs
 @@ -0,0 +1,174 @@
@@ -11609,7 +12151,7 @@ index 0000000..d4046cf
 +    }
 +}
 diff --git a/crates/omsi-sim/src/people/model.rs b/crates/omsi-sim/src/people/model.rs
-index 0864d03..709626f 100644
+index 0864d0351..88a46839f 100644
 --- a/crates/omsi-sim/src/people/model.rs
 +++ b/crates/omsi-sim/src/people/model.rs
 @@ -83,6 +83,8 @@ pub enum State {
@@ -11629,7 +12171,16 @@ index 0864d03..709626f 100644
              State::Pax(p) => p.task.name(),
          }
      }
-@@ -407,6 +410,16 @@ pub struct PeopleSim {
+@@ -243,6 +246,8 @@ pub struct PeopleSim {
+     pub next_id: u32,
+     /// Seconds since the start.
+     pub time: f64,
++    /// (Feditor) Who is thanking a driver that let them cross, and since when (`time`).
++    pub thanks: HashMap<u32, f64>,
+     /// The walls of `keep_out_of_walls` by cell, with the time each cell was made (each is
+     /// made again 2 s after, on its own: all made again in one frame was a step every 2 s).
+     pub wall_cells: HashMap<(i32, i32, i32), WallCell>,
+@@ -407,6 +412,19 @@ pub struct PeopleSim {
      pub stamped: Vec<(BusId, Option<usize>)>,
      /// Pedestrians to keep strolling near the player (scaled by `density`).
      pub pedestrians: usize,
@@ -11641,16 +12192,36 @@ index 0864d03..709626f 100644
 +    /// (Feditor) So many walk the pavements near the player, whatever the map's own numbers
 +    /// make of `pedestrians`. None: the map's.
 +    pub crowd_walking: Option<usize>,
++    /// (Feditor) What somebody is like by their number, 0..1 each: patience, hurry, kindness, attention, boldness.
++    /// None: all alike.
++    pub nature: Option<fn(u32) -> [f32; 5]>,
 +    /// (Feditor) Those out of a car who are on their way to a bus stop, if they pass one.
 +    pub to_stop: HashSet<u32>,
      /// Omsi.exe's people (`[AIMaxCountRandom]`'s second line, the `ai_max_humans` setting):
      /// it makes that many at the start (0x709274) and draws everybody waiting at a stop,
      /// walking the pavements or riding from them - never more; at most half of them walk
 diff --git a/crates/omsi-sim/src/people/pax.rs b/crates/omsi-sim/src/people/pax.rs
-index 5d95e1f..401a0f0 100644
+index 5d95e1f0e..f48c99143 100644
 --- a/crates/omsi-sim/src/people/pax.rs
 +++ b/crates/omsi-sim/src/people/pax.rs
-@@ -344,6 +344,9 @@ pub fn place_floor(sp: &WaitSpot, stop_z: f64) -> f64 {
+@@ -204,6 +204,8 @@ pub struct Pax {
+     /// Late for a bus pulling in to the stop: walking up to it, then hurrying for it (see
+     /// `runners`).
+     pub late: Option<Late>,
++    /// (Feditor) The driver lets them out at the front.
++    pub front_door: bool,
+ }
+ 
+ impl Pax {
+@@ -277,6 +279,7 @@ impl Pax {
+             bad_at: [0.0; 3],
+             moved: 0.0,
+             late: None,
++            front_door: false,
+         }
+     }
+ 
+@@ -344,6 +347,9 @@ pub fn place_floor(sp: &WaitSpot, stop_z: f64) -> f64 {
      }
  }
  
@@ -11661,7 +12232,7 @@ index 5d95e1f..401a0f0 100644
  pub struct PaxStop {
      pub name: String,
 diff --git a/crates/omsi-sim/src/people/pax/tests.rs b/crates/omsi-sim/src/people/pax/tests.rs
-index 1c0d82a..cbecf5a 100644
+index 1c0d82a48..cbecf5a4c 100644
 --- a/crates/omsi-sim/src/people/pax/tests.rs
 +++ b/crates/omsi-sim/src/people/pax/tests.rs
 @@ -656,4 +656,8 @@ fn the_people_waiting_keep_the_floor_of_their_place() {
@@ -11674,10 +12245,42 @@ index 1c0d82a..cbecf5a 100644
 +    assert_eq!(h.waiting_height(0), None, "on its way there: the ground");
  }
 diff --git a/crates/omsi-sim/src/people/pax_stops.rs b/crates/omsi-sim/src/people/pax_stops.rs
-index a07e09d..3a5ec26 100644
+index a07e09ddd..65c78801a 100644
 --- a/crates/omsi-sim/src/people/pax_stops.rs
 +++ b/crates/omsi-sim/src/people/pax_stops.rs
-@@ -209,10 +209,13 @@ impl PeopleSim {
+@@ -2,6 +2,9 @@
+ 
+ use super::*;
+ 
++/// (Feditor) How far across from the stop's point the middle of the player's bus may stand (m).
++const PLAYER_OFF: f64 = 3.4;
++
+ // For a two-sided stop, choose the passenger's physical side before the doors
+ // open. A stop box may lie on the centreline or behind a platform.
+ fn platform_side(local_x: f32) -> Option<f32> {
+@@ -61,7 +64,10 @@ impl PeopleSim {
+     pub(super) fn preferred_entry_side(&self, stop: i64, bn: &BusNow, position: DVec3) -> Option<f32> {
+         let s = self.stops.get(&stop)?;
+         let left = LEFT_HAND.load(std::sync::atomic::Ordering::Relaxed);
+-        boarding_side(s.side, left, bn.to_local(position).x)
++        let side = boarding_side(s.side, left, bn.to_local(position).x);
++        // (Feditor: the player may drive a bus made for the other side of the road - one with its doors on the right on
++        // a British map. It has no door there: nobody ever got on, the whole trip long. They walk round it)
++        side.filter(|&w| bn.id != BusId::Player || bn.cabin.entries.iter().any(|d| d.point.is_some() && d.side == w))
+     }
+ 
+     /// The passenger of person `i`, if it is one.
+@@ -153,7 +159,8 @@ impl PeopleSim {
+                     let lateral = d.truncate().dot(s_right);
+                     let along = d.truncate().dot(s_fwd);
+                     let in_box = scheduled_here
+-                        || (lateral.abs() < 2.0 && along.abs() < (s.length as f64 - 5.0).max(0.0));
++                        // (Feditor: the player who stops a step off the kerb is at the stop too)
++                        || (lateral.abs() < if bn.id == BusId::Player { PLAYER_OFF } else { 2.0 } && along.abs() < (s.length as f64 - 5.0).max(0.0));
+                     self.stops.get_mut(id).unwrap().buses.push((bn.id, in_box));
+                 }
+             }
+@@ -209,10 +216,13 @@ impl PeopleSim {
              return None;
          }
          let s = self.stops.get(&p.stop?)?;
@@ -11695,8 +12298,49 @@ index a07e09d..3a5ec26 100644
      }
  
      /// Whether the bus stands in the stop's box (the flag of its entry, sub_61ee18).
+diff --git a/crates/omsi-sim/src/people/pax_task.rs b/crates/omsi-sim/src/people/pax_task.rs
+index dd48c91f1..7adc2e6bb 100644
+--- a/crates/omsi-sim/src/people/pax_task.rs
++++ b/crates/omsi-sim/src/people/pax_task.rs
+@@ -170,6 +170,7 @@ impl PeopleSim {
+                 let here = p.pos.as_vec3();
+                 // the nearest exit (sub_62a49c / sub_62a5a8), of the sections they are in
+                 let exits = bn.cabin.in_group(exits, bn.cabin.group_at(start));
++                let exits = at_the_front(p.front_door, bn, exits);
+                 p.pt_target = bn.cabin.omsi_nearest(here, &exits, false, false, None, None);
+                 p.door = p.pt_target.and_then(|t| exits.iter().position(|e| *e == Some(t)));
+                 if let Some(d) = p.door {
+@@ -646,7 +647,7 @@ impl PeopleSim {
+                 let here = pp.pos.as_vec3();
+                 // (the exits of the sections they are in)
+                 let group = bn.cabin.group_at(pp.pt.or_else(|| bn.cabin.omsi_nearest(here, &all, false, false, None, None)));
+-                let exits = bn.cabin.in_group(bn.cabin.exit_points(), group);
++                let exits = at_the_front(pp.front_door, bn, bn.cabin.in_group(bn.cabin.exit_points(), group));
+                 let open: Vec<bool> = (0..exits.len()).map(|k| bn.exit_open.get(k).copied().unwrap_or(false)).collect();
+                 // (with every exit still shut - the bus rolling in - the nearest exit, not the
+                 // first of the list: the people of the whole saloon gathered at one door while
+@@ -815,6 +816,19 @@ impl PeopleSim {
+     }
+ }
+ 
++/// (Feditor) Of `exits` only the foremost, for whoever may get off there.
++fn at_the_front(front: bool, bn: &BusNow, mut exits: Vec<Option<usize>>) -> Vec<Option<usize>> {
++    let y = |k: usize| bn.cabin.exits.get(k).map_or(f32::MIN, |e| e.inside.y);
++    if let Some(best) = (0..exits.len()).filter(|&k| front && exits[k].is_some()).max_by(|&a, &b| y(a).total_cmp(&y(b))) {
++        for (k, e) in exits.iter_mut().enumerate() {
++            if k != best {
++                *e = None;
++            }
++        }
++    }
++    exits
++}
++
+ /// The heading (degrees, 0 along +y) of somebody stepping out at `at` of a bus standing at
+ /// `bus` with its front along `fwd`: straight away from the side of the bus they are on.
+ /// `h` when they are not beside it (on its axis).
 diff --git a/crates/omsi-sim/src/people/pax_tick.rs b/crates/omsi-sim/src/people/pax_tick.rs
-index 32392ad..2a460a3 100644
+index 32392ad2d..2a460a34c 100644
 --- a/crates/omsi-sim/src/people/pax_tick.rs
 +++ b/crates/omsi-sim/src/people/pax_tick.rs
 @@ -463,9 +463,12 @@ impl PeopleSim {
@@ -11715,7 +12359,7 @@ index 32392ad..2a460a3 100644
              }
          }
 diff --git a/crates/omsi-sim/src/people/pednet.rs b/crates/omsi-sim/src/people/pednet.rs
-index 662f28f..f22e7eb 100644
+index 662f28f0b..f22e7eb83 100644
 --- a/crates/omsi-sim/src/people/pednet.rs
 +++ b/crates/omsi-sim/src/people/pednet.rs
 @@ -35,6 +35,22 @@ pub fn crosses_street(net: &Network, a: DVec2, b: DVec2) -> bool {
@@ -11742,7 +12386,7 @@ index 662f28f..f22e7eb 100644
  pub fn segments_cross(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> bool {
      let side = |p: DVec2, q: DVec2, r: DVec2| (q - p).perp_dot(r - p);
 diff --git a/crates/omsi-sim/src/people/populate.rs b/crates/omsi-sim/src/people/populate.rs
-index c0dfef7..a662d07 100644
+index c0dfef7cb..a662d07c2 100644
 --- a/crates/omsi-sim/src/people/populate.rs
 +++ b/crates/omsi-sim/src/people/populate.rs
 @@ -112,8 +112,16 @@ impl PeopleSim {
@@ -11969,7 +12613,7 @@ index c0dfef7..a662d07 100644
                  }
              }
 diff --git a/crates/omsi-sim/src/people/pose_facts.rs b/crates/omsi-sim/src/people/pose_facts.rs
-index 0c88333..fe6087e 100644
+index 0c88333c0..fe6087ec2 100644
 --- a/crates/omsi-sim/src/people/pose_facts.rs
 +++ b/crates/omsi-sim/src/people/pose_facts.rs
 @@ -70,11 +70,16 @@ impl Person {
@@ -11990,7 +12634,7 @@ index 0c88333..fe6087e 100644
          };
          PoseFacts { activity, seat, reach, floor_lift, hold, seated_level }
 diff --git a/crates/omsi-sim/src/people/spawn.rs b/crates/omsi-sim/src/people/spawn.rs
-index 7d2f01e..f22423b 100644
+index 7d2f01ee0..09688c3db 100644
 --- a/crates/omsi-sim/src/people/spawn.rs
 +++ b/crates/omsi-sim/src/people/spawn.rs
 @@ -6,6 +6,23 @@ use super::*;
@@ -12017,18 +12661,27 @@ index 7d2f01e..f22423b 100644
  impl PeopleSim {
      /// LAN uses the room id as the shared source of randomness.  This keeps the
      /// initial pedestrian selection and their generated identities identical on
-@@ -154,6 +171,10 @@ impl PeopleSim {
+@@ -82,6 +99,7 @@ impl PeopleSim {
+             rng: 0x1234_5678_9ABC_DEF1,
+             next_id: 1,
+             time: 0.0,
++            thanks: HashMap::new(),
+             wall_cells: HashMap::new(),
+             wall_key: (0, 0, 0, 0.0),
+             cabins: HashMap::new(),
+@@ -154,6 +172,11 @@ impl PeopleSim {
              duty: None,
              stamped: Vec::new(),
              pedestrians: 14,
 +            crowd_share: 0.0,
 +            crowd_people: 0.0,
 +            crowd_walking: None,
++            nature: None,
 +            to_stop: HashSet::new(),
              max_people: people_limit,
              stroll_timer: 0.0,
              defer_populate: false,
-@@ -358,6 +379,21 @@ impl PeopleSim {
+@@ -358,6 +381,21 @@ impl PeopleSim {
          }
      }
  
@@ -12050,7 +12703,7 @@ index 7d2f01e..f22423b 100644
      /// The cabin of a vehicle with the parts coupled behind it.
      pub fn cabin_for(&mut self, v: &VehicleInstance) -> Option<Arc<Cabin>> {
          let parts = train_parts(v);
-@@ -495,6 +531,8 @@ impl PeopleSim {
+@@ -495,6 +533,8 @@ impl PeopleSim {
          // sub_7f08b0(0.2, 1.1)); `[walk_param]` holds the stride, not a speed
          let pace = 1.1 + (self.rand_f() * 2.0 - 1.0) * 0.2;
          let age = ty.def.age.map(|a| a as f32).unwrap_or(40.0);
@@ -12059,7 +12712,7 @@ index 7d2f01e..f22423b 100644
          let id = self.next_id;
          self.next_id += 1;
          // (the meshes and instances come when the view catches up: `view_sync::apply_people`)
-@@ -677,7 +715,7 @@ impl PeopleSim {
+@@ -677,7 +717,7 @@ impl PeopleSim {
              let counts = match &p.state {
                  State::Pax(x) => x.task == Task::WaitingForBus,
                  State::Strolling(_) | State::Standing | State::Leaving { .. } => true,
@@ -12069,10 +12722,20 @@ index 7d2f01e..f22423b 100644
              if p.place != Place::Ground || !counts {
                  continue;
 diff --git a/crates/omsi-sim/src/people/tick.rs b/crates/omsi-sim/src/people/tick.rs
-index b534458..4c58839 100644
+index b53445805..755e66a66 100644
 --- a/crates/omsi-sim/src/people/tick.rs
 +++ b/crates/omsi-sim/src/people/tick.rs
-@@ -118,6 +118,7 @@ impl PeopleSim {
+@@ -3,6 +3,9 @@
+ 
+ use super::*;
+ 
++/// (Feditor) Seconds between two moments of somebody out of view (`animate`).
++const UNSEEN: f32 = 0.2;
++
+ impl PeopleSim {
+     /// What follows the step and the drawing of what it did (omsi-app's `Humans::tick`
+     /// runs `tick_inner`, then the view, then this): the slow ticks logged, the checks and
+@@ -118,6 +121,7 @@ impl PeopleSim {
                  if !self.mirror {
                      if !self.players_only {
                          self.populate_on_foot(world, n, 1.0);
@@ -12080,7 +12743,7 @@ index b534458..4c58839 100644
                      }
                      self.populate_lan_centers(world, n);
                  }
-@@ -278,7 +279,7 @@ impl PeopleSim {
+@@ -278,7 +282,7 @@ impl PeopleSim {
              if gone[i] || p.puppet.is_some() || p.remote || p.place != Place::Ground {
                  continue;
              }
@@ -12089,7 +12752,7 @@ index b534458..4c58839 100644
              let w = &wants[i];
              walkers.push(Walker {
                  pos: p.position.truncate(),
-@@ -307,11 +308,15 @@ impl PeopleSim {
+@@ -307,11 +311,15 @@ impl PeopleSim {
          let mut moved = std::mem::take(&mut self.scratch.moved);
          moved.clear();
          moved.resize(self.people.len(), false);
@@ -12107,7 +12770,7 @@ index b534458..4c58839 100644
              moved[i] = true;
              self.apply(i, &w, &wants[i], dt, world, net, buses, &bus_ix);
          }
-@@ -324,6 +329,7 @@ impl PeopleSim {
+@@ -324,6 +332,7 @@ impl PeopleSim {
          }
          self.scratch.moved = moved;
          self.scratch.wants = wants;
@@ -12115,15 +12778,44 @@ index b534458..4c58839 100644
          self.animate(dt, world, buses, &bus_ix);
          remove.sort_unstable();
          remove.dedup();
-@@ -375,6 +381,7 @@ impl PeopleSim {
+@@ -344,8 +353,23 @@ impl PeopleSim {
+     /// says (`PAX_State`, speed, the room height, the seat, the hand and the head), the
+     /// pedestrians from their walk.
+     pub fn animate(&mut self, dt: f32, world: &dyn World, buses: &[BusNow], bus_ix: &HashMap<BusId, usize>) {
+-        let dt_ms = dt * 1000.0;
++        let step = dt;
+         for i in 0..self.people.len() {
++            // (Feditor: whoever nobody sees moves their limbs five times a second, not every step; each at a moment of
++            // their own. A longer step of the same motion: nothing jumps when they come into view)
++            let mut dt = step;
++            if self.eye.is_some() && step > 0.0 && step < UNSEEN && self.people[i].puppet.is_none() {
++                let at = self.people[i].position;
++                if self.eye.is_some_and(|e| (e.pos - at).length_squared() > 900.0) && !self.seen(at) {
++                    let t = self.time + self.people[i].id as f64 * 0.037;
++                    let every = UNSEEN as f64;
++                    if (t / every).floor() == ((t - step as f64) / every).floor() {
++                        continue;
++                    }
++                    dt = UNSEEN;
++                }
++            }
++            let dt_ms = dt * 1000.0;
+             if let Some(pp) = self.people[i].puppet {
+                 if pp.mode == PuppetMode::Avatar {
+                     self.animate_avatar(i, dt, world, buses, bus_ix);
+@@ -375,9 +399,10 @@ impl PeopleSim {
                      };
                      (
                          AnimInput {
 +                            car: None,
                              kind,
                              speed: x.speed,
-                             moved: x.moved,
-@@ -388,6 +395,7 @@ impl PeopleSim {
+-                            moved: x.moved,
++                            moved: if dt == step { x.moved } else { x.moved * dt / step },
+                             room_height: x.room,
+                             seat_height: x.seat_h,
+                             reach,
+@@ -388,6 +413,7 @@ impl PeopleSim {
                          pack,
                      )
                  }
@@ -12132,10 +12824,28 @@ index b534458..4c58839 100644
                      let v = p.vel.length() as f32;
                      (
 diff --git a/crates/omsi-sim/src/people/walk.rs b/crates/omsi-sim/src/people/walk.rs
-index a9375c6..0681dc0 100644
+index a9375c621..a953f8013 100644
 --- a/crates/omsi-sim/src/people/walk.rs
 +++ b/crates/omsi-sim/src/people/walk.rs
-@@ -200,7 +200,7 @@ impl PeopleSim {
+@@ -8,6 +8,17 @@ const STEP_AWAY_S: f32 = 3.0;
+ /// ...and is gone this long after getting off, looked at or not (Omsi.exe: at once).
+ const GONE_AFTER_S: f32 = 10.0;
+ 
++/// (Feditor) Why somebody at the kerb stands though they could cross: they wave a driver on.
++pub const WAVES_ON: &str = "waves a car on";
++
++/// The nearest vehicle within `r` that has stopped or crawls up, somebody with a driver to look at.
++pub fn waits_for(cars: &[(DVec2, DVec2, f64)], traffic: Option<&TrafficSim>, at: DVec2, r: f64) -> Option<DVec2> {
++    // (nobody sits in a parked one)
++    let empty = |p: DVec2| traffic.is_some_and(|t| t.cars.iter().any(|c| (c.at_curb() || c.is_rail()) && (c.vehicle.position.truncate() - p).length_squared() < 0.01));
++    let near = |c: &&(DVec2, DVec2, f64)| (c.0 - at).length() < r + c.2 && c.1.length() < 3.0 && !empty(c.0);
++    cars.iter().filter(near).min_by(|a, b| (a.0 - at).length().total_cmp(&(b.0 - at).length())).map(|c| c.0)
++}
++
+ /// Continue from a stop in the middle or at either end of a pavement lane.
+ /// A zero-length first leg at the start of a lane must not turn into another
+ /// zero-length leg: the passenger would stand motionless after disembarking.
+@@ -200,7 +211,7 @@ impl PeopleSim {
              let seen = self.seen(self.people[i].position);
              // (a stroller goes only once well out of everybody's range and out of sight -
              // not somebody put out to run for a bus, `runners`, which may be that far off)
@@ -12144,26 +12854,305 @@ index a9375c6..0681dc0 100644
              let Some(net) = net else {
                  remove.push(i);
                  return Want::stand(None, Activity::Stand);
-@@ -434,6 +434,15 @@ impl PeopleSim {
+@@ -333,15 +344,34 @@ impl PeopleSim {
+                 }
+             }
+             let next = walk.legs[walk.leg + 1];
+-            match self.may_cross(
++            // (Feditor: the bold take the gap others take only after a long wait; the timid wait for it longer)
++            let nature = self.nature.map(|f| f(self.people[i].id));
++            let waited = match nature {
++                Some(n) if n[4] > 0.72 && walk.held < 45.0 => walk.held.max(20.5),
++                Some(n) if n[4] < 0.25 && walk.held < 90.0 => walk.held * 0.5,
++                _ => walk.held,
++            };
++            let may = self.may_cross(
+                 ped.as_deref_mut(),
+                 net,
+                 &next,
+                 traffic,
+                 cars,
+                 pace,
+-                walk.held,
+-            ) {
++                waited,
++            );
++            // (Feditor: some let a car that has stopped for them, or crawls up, go first)
++            let id = self.people[i].id;
++            let polite = match nature {
++                Some(n) => n[2] > 0.6 && n[1] < 0.7,
++                None => (id.wrapping_mul(2_654_435_761) >> 16) % 10 < 3,
++            };
++            let may = if may.is_ok() && polite && walk.held < 4.0 && walk.roam && next.from_end(net) && waits_for(cars, traffic, pos2, 13.0).is_some() && ped.as_ref().is_some_and(|p| net.lanes[next.lane].traffic_light.is_some() || p.crossings.get(&next.lane).is_some_and(|x| !x.is_empty())) {
++                Err(WAVES_ON)
++            } else {
++                may
++            };
++            match may {
+                 Ok(()) => {
+                     if walk.held > 0.0 && debug_pax() {
+                         let light = net.lanes[next.lane].traffic_light.and_then(|(c, li)| {
+@@ -398,6 +428,11 @@ impl PeopleSim {
+                     let spread = ((id % 5) as f64 - 2.0) * 0.45;
+                     let back = 0.25 + (id % 3) as f64 * 0.45;
+                     let spot = end.truncate() + right * spread - fwd * back;
++                    // (whoever waves a driver on looks at them)
++                    let h = match (self.people[i].why == WAVES_ON).then(|| waits_for(cars, traffic, pos2, 16.0)).flatten() {
++                        Some(c) => (c.x - pos2.x).atan2(c.y - pos2.y).to_degrees().rem_euclid(360.0) as _,
++                        None => h,
++                    };
+                     return Want {
+                         vel: arrive(pos2, spot, pace * 0.6),
+                         face: Some(h),
+@@ -408,6 +443,21 @@ impl PeopleSim {
+                 }
+             }
+         }
++        // (Feditor: a horn close by while they are on the road - hardly on it, back to the kerb; else across at a run)
++        let mut startled = false;
++        if let Some(t) = traffic.filter(|t| !t.heard.is_empty()) {
++            let leg = walk.legs[walk.leg];
++            let road = net.lanes[leg.lane].traffic_light.is_some() || ped.as_ref().is_some_and(|p| p.crossings.get(&leg.lane).is_some_and(|x| !x.is_empty()));
++            startled = road && walk.s > 0.3 && t.heard.iter().any(|(at, _)| at.distance(pos2) < 22.0);
++            if startled && walk.roam && leg.from_end(net) && walk.s < leg.len() * 0.35 {
++                let here = leg.a + (leg.b - leg.a).signum() * walk.s;
++                walk.legs.truncate(walk.leg + 1);
++                walk.legs.push(Leg { lane: leg.lane, a: here, b: leg.a });
++                walk.leg += 1;
++                walk.s = 0.0;
++                walk.held = 0.0;
++            }
++        }
+         let leg = walk.legs[walk.leg];
+         let len = leg.len();
+         let (p, h) = leg.at(net, (walk.s + 1.3).min(len));
+@@ -434,6 +484,30 @@ impl PeopleSim {
          let hr = h.to_radians();
          let right = DVec2::new(hr.cos(), -hr.sin());
          let target = p.truncate() + right * side;
 +        // (Feditor: caught on the road with the green gone, or by a car that comes: across at a run)
-+        let hurry = crossing && walk.s > 0.3 && {
++        // (Feditor: a palm up for the driver that stands and lets them go over)
++        if crossing && walk.s > 0.8 && walk.s < leg.len() * 0.6 && !startled {
++            let id = self.people[i].id;
++            let thankful = match self.nature {
++                Some(f) => f(id)[2] > 0.35,
++                None => (id.wrapping_mul(0x9E37_79B1) >> 16) % 10 < 7,
++            };
++            if !self.thanks.contains_key(&id) && thankful {
++                let dir = (p.truncate() - pos2).normalize_or_zero();
++                let let_by = |c: &(DVec2, DVec2, f64)| (c.0 - pos2).length() < 8.0 + c.2 && c.1.length() < 0.8 && (c.0 - pos2).dot(dir) > -1.0;
++                if cars.iter().any(let_by) {
++                    self.thanks.insert(id, self.time);
++                }
++            }
++        }
++        let hurry = startled || crossing && walk.s > 0.3 && {
 +            let red = lane.traffic_light.is_some_and(|(c, li)| traffic.and_then(|t| t.light_state(c, li)).is_some_and(|(st, _)| !crate::traffic::TrafficLightController::allows_go(st)));
 +            red || cars.iter().any(|(p, v, _)| {
 +                let (rel, speed) = (pos2 - *p, v.length());
 +                speed > 2.0 && rel.length() < speed * 3.5 && rel.dot(*v) > 0.8 * rel.length() * speed
 +            })
 +        };
-+        let pace = if hurry { pace.max(2.6) } else { pace };
++        let pace = if hurry { pace.max(3.1) } else { pace };
          let vel = (target - pos2).normalize_or_zero() * pace;
          // stay on the path: the lane locally, as wide as it is
          let (a, _) = leg.at(net, (walk.s - 2.0).max(0.0));
+diff --git a/crates/omsi-sim/src/rail/body.rs b/crates/omsi-sim/src/rail/body.rs
+index cdca44b21..fc2aa4295 100644
+--- a/crates/omsi-sim/src/rail/body.rs
++++ b/crates/omsi-sim/src/rail/body.rs
+@@ -37,6 +37,10 @@ pub struct BodyParams {
+     pub quality: f32,
+     /// Track in a bend is canted (a railway's outer rail is raised; street track is flat).
+     pub canted: bool,
++    /// Wavelength of the wheelsets' own run from rail to rail (m, Klingel), 0: none.
++    pub weave: f32,
++    /// How far the springs are pressed down by the people aboard (m).
++    pub sag: f32,
+ }
+ 
+ impl BodyParams {
+@@ -44,12 +48,48 @@ impl BodyParams {
+         let span = bogie_span.clamp(4.0, 24.0);
+         match class {
+             // rubber-spring bogies, hydraulic dampers, the rails of a street
+-            RailClass::Tram => BodyParams { h_cg: 0.95, bogie_span: span, spring_gauge: 1.5, heave_hz: 1.25, pitch_hz: 1.45, roll_hz: 1.15, damping: 0.3, r_pitch: span * 0.35, r_roll: 1.0, quality: 1.8, canted: false },
+-            RailClass::Metro => BodyParams { h_cg: 1.1, bogie_span: span, spring_gauge: 1.9, heave_hz: 1.0, pitch_hz: 1.15, roll_hz: 0.95, damping: 0.3, r_pitch: span * 0.35, r_roll: 1.1, quality: 1.0, canted: true },
++            RailClass::Tram => BodyParams { h_cg: 0.95, bogie_span: span, spring_gauge: 1.5, heave_hz: 1.25, pitch_hz: 1.45, roll_hz: 1.15, damping: 0.3, r_pitch: span * 0.35, r_roll: 1.0, quality: 1.8, canted: false, weave: 14.0, sag: 0.0 },
++            RailClass::Metro => BodyParams { h_cg: 1.1, bogie_span: span, spring_gauge: 1.9, heave_hz: 1.0, pitch_hz: 1.15, roll_hz: 0.95, damping: 0.3, r_pitch: span * 0.35, r_roll: 1.1, quality: 1.3, canted: true, weave: 18.0, sag: 0.0 },
+             // air or coil springs, a long soft ride, anti-roll bars stiffen the roll
+-            RailClass::Train => BodyParams { h_cg: 1.5, bogie_span: span, spring_gauge: 2.0, heave_hz: 0.9, pitch_hz: 1.0, roll_hz: 1.0, damping: 0.35, r_pitch: span * 0.35, r_roll: 1.2, quality: 1.0, canted: true },
++            RailClass::Train => BodyParams { h_cg: 1.5, bogie_span: span, spring_gauge: 2.0, heave_hz: 0.9, pitch_hz: 1.0, roll_hz: 1.0, damping: 0.35, r_pitch: span * 0.35, r_roll: 1.2, quality: 1.5, canted: true, weave: 22.0, sag: 0.0 },
+         }
+     }
++
++    /// (Feditor) The same of one car, with what its file says of it: where its bogies are, how its wheels run
++    /// (`[sinus]`: radius, gauge, taper, damping) and how its body swings (`[rail_body_osc]`: the arm to the centre of
++    /// gravity, then angular frequency and damping of roll, pitch and heave).
++    pub fn of_car(class: RailClass, def: &omsi_vehicle::Vehicle) -> BodyParams {
++        let longs = def.axles.iter().map(|a| a.long);
++        let (lo, hi) = longs.fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
++        let span = def.boogies.map(|b| b.abs() * 2.0).filter(|s| *s > 1.0).or((hi - lo > 1.0).then_some(hi - lo)).unwrap_or(14.0);
++        let mut p = BodyParams::of(class, span);
++        // (many files name springs so stiff that nothing moves: never stiffer than a real coach's)
++        let hz = |w: f32, or: f32, most: f32| if w > 0.5 { (w / std::f32::consts::TAU).clamp(0.6, most) } else { or };
++        if let Some([arm, roll, _, pitch, _, heave, _]) = def.rail_body_osc {
++            if (0.2..3.0).contains(&arm) {
++                p.h_cg = arm.max(0.9);
++            }
++            (p.roll_hz, p.pitch_hz, p.heave_hz) = (hz(roll, p.roll_hz, 1.1), hz(pitch, p.pitch_hz, 1.4), hz(heave, p.heave_hz, 1.5));
++        }
++        if let Some([r, gauge, taper, _]) = def.sinus.filter(|s| s[0] > 0.1 && s[1] > 0.5 && s[2] > 1e-3) {
++            p.weave = (std::f32::consts::TAU * (r * gauge * 0.5 / taper).sqrt()).clamp(8.0, 60.0);
++        }
++        p
++    }
++
++    /// (Feditor) With people aboard, `share` of the empty car's weight: heavier on the same springs it swings slower,
++    /// sits lower and leans farther.
++    pub fn loaded(mut self, share: f32) -> BodyParams {
++        let share = share.clamp(0.0, 0.8);
++        let slow = 1.0 / (1.0 + share).sqrt();
++        // (half of it: the valves of the air springs, or stiffer steel, give the rest back)
++        self.sag = (0.5 * share * G / (std::f32::consts::TAU * self.heave_hz).powi(2)).min(0.045);
++        self.heave_hz *= slow;
++        self.pitch_hz *= slow;
++        self.roll_hz *= slow;
++        self.damping *= slow;
++        self
++    }
+ }
+ 
+ /// The car's motion this step.
+@@ -59,6 +99,8 @@ pub struct BodyOut {
+     pub heave: f32,
+     pub pitch_deg: f32,
+     pub roll_deg: f32,
++    /// The body's way to the right over its bogies (m).
++    pub side: f32,
+     /// What a passenger feels, m/s²: along, sideways (positive to the right) and vertically
+     /// beside the 1 g.
+     pub a_long: f32,
+@@ -74,6 +116,8 @@ pub struct Body {
+     thv: f32,
+     ph: f32,
+     phv: f32,
++    x: f32,
++    xv: f32,
+     /// Distance run, for the track's unevenness.
+     s: f64,
+     /// The base motions of the last step (to take their rates).
+@@ -101,7 +145,7 @@ impl Body {
+             x ^= x << 17;
+             *p = (x >> 11) as f64 / (1u64 << 53) as f64 * std::f64::consts::TAU;
+         }
+-        Body { z: 0.0, zv: 0.0, th: 0.0, thv: 0.0, ph: 0.0, phv: 0.0, s: 0.0, u_prev: None, phase, out: BodyOut::default() }
++        Body { z: 0.0, zv: 0.0, th: 0.0, thv: 0.0, ph: 0.0, phv: 0.0, x: 0.0, xv: 0.0, s: 0.0, u_prev: None, phase, out: BodyOut::default() }
+     }
+ 
+     /// Height of one rail (m) at distance `s` along the track: components over the
+@@ -117,6 +161,14 @@ impl Body {
+         z as f32 * quality * 0.55
+     }
+ 
++    /// (Feditor) A blow through the wheels, a joint of the rails: how it changes the body's rise (m/s), its pitch and its
++    /// roll (rad/s, nose up and to the right).
++    pub fn kick(&mut self, heave: f32, pitch: f32, roll: f32) {
++        self.zv = (self.zv + heave).clamp(-0.3, 0.3);
++        self.thv = (self.thv + pitch).clamp(-0.1, 0.1);
++        self.phv = (self.phv + roll).clamp(-0.2, 0.2);
++    }
++
+     /// One step. `a_long` is the car's acceleration along the track, `yaw_rate` how fast its
+     /// heading turns to the right (rad/s, negative to the left), both known to the caller.
+     pub fn step(&mut self, p: &BodyParams, dt: f32, speed: f32, a_long: f32, yaw_rate: f32) -> BodyOut {
+@@ -151,8 +203,14 @@ impl Body {
+             };
+             self.u_prev = Some(u);
+             // heave: base excitation through spring and damper
+-            let az = -2.0 * zeta * wz * (self.zv - du[0]) - wz * wz * (self.z - u[0]);
++            let az = -2.0 * zeta * wz * (self.zv - du[0]) - wz * wz * (self.z + p.sag - u[0]);
+             a_vert = az;
++            // sideways: the track's alignment, the wheelsets' run from rail to rail (it grows with the speed) and what
++            // the bend throws outwards, on soft springs up to the bump stops
++            let line = 0.9 * self.rail_height(self.s + 7.3, 1, p.quality);
++            let weave = if p.weave > 1.0 { 0.0022 * (speed.abs() / 20.0).min(1.6) * p.quality.min(1.0) * (self.s * std::f64::consts::TAU / p.weave as f64).sin() as f32 } else { 0.0 };
++            let wx = 6.2832 * 0.75;
++            let ax = -2.0 * 0.3 * wx * self.xv - wx * wx * (self.x - line - weave) - a_side;
+             // pitch: the same, and the moment of the acceleration about the springs' plane
+             // (static: theta = a h / (r^2 w^2), nose up under traction)
+             let m_pitch = a_long * p.h_cg / (p.r_pitch * p.r_pitch);
+@@ -165,8 +223,14 @@ impl Body {
+             self.z += self.zv * h;
+             self.thv += ath * h;
+             self.th += self.thv * h;
+-            self.phv += aph * h;
++            self.phv += (aph - ax * 0.12) * h;
+             self.ph += self.phv * h;
++            self.xv += ax * h;
++            self.x += self.xv * h;
++            if self.x.abs() > 0.05 {
++                self.x = self.x.clamp(-0.05, 0.05);
++                self.xv = 0.0;
++            }
+         }
+         // what is felt: the body's integrated vertical acceleration (the springs act on the
+         // body's motion relative to the rails, base excitation included) plus the lean's share
+@@ -175,6 +239,7 @@ impl Body {
+             heave: self.z,
+             pitch_deg: self.th.to_degrees(),
+             roll_deg: self.ph.to_degrees(),
++            side: self.x,
+             a_long,
+             a_side: a_side + G * self.ph.sin(),
+             a_vert,
+@@ -280,6 +345,33 @@ mod tests {
+         assert!(out.a_vert.abs() < 1e-3, "settled on its springs: {}", out.a_vert);
+     }
+ 
++    #[test]
++    fn a_full_car_sits_lower_and_swings_slower() {
++        let p = smooth();
++        let full = p.loaded(0.3);
++        let out = settle(&mut Body::new(1), &full, 12.0, 0.0, 0.0, 0.0);
++        assert!(out.heave < -0.01 && out.heave > -0.05, "{}", out.heave);
++        assert!(full.heave_hz < p.heave_hz && full.heave_hz > 0.8 * p.heave_hz);
++        assert_eq!(p.loaded(0.0), p);
++    }
++
++    #[test]
++    fn a_joint_shakes_the_car_and_it_calms_down() {
++        let p = smooth();
++        let mut b = Body::new(1);
++        settle(&mut b, &p, 1.0, 20.0, 0.0, 0.0);
++        b.kick(-0.03, 0.004, 0.01);
++        let (mut low, mut lean) = (0.0f32, 0.0f32);
++        for _ in 0..100 {
++            let o = b.step(&p, 0.01, 0.0, 0.0, 0.0);
++            low = low.min(o.heave);
++            lean = lean.max(o.roll_deg.abs());
++        }
++        assert!(low < -0.001 && low > -0.02 && lean > 0.02 && lean < 1.0, "{low} {lean}");
++        let after = settle(&mut b, &p, 8.0, 0.0, 0.0, 0.0);
++        assert!(after.heave.abs() < 1e-4 && after.roll_deg.abs() < 0.01);
++    }
++
+     #[test]
+     fn a_disturbance_dies_away_and_does_not_ring_for_ever() {
+         let p = smooth();
 diff --git a/crates/omsi-sim/src/rigid/body.rs b/crates/omsi-sim/src/rigid/body.rs
-index cc8a6e7..e6fcc0b 100644
+index cc8a6e7f3..b0c412cc3 100644
 --- a/crates/omsi-sim/src/rigid/body.rs
 +++ b/crates/omsi-sim/src/rigid/body.rs
+@@ -37,7 +37,7 @@ impl RigidBody {
+             let tyre_c = TYRE_C * (tyre_k / TYRE_K).sqrt();
+             for side in [-1.0f32, 1.0] {
+                 let inertia_inv = if a.inertia_inv > 0.0 { a.inertia_inv } else { DEFAULT_INERTIA_INV };
+-                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: 1.0, strut: Strut::from_block(omsi_vehicle::vehicle::Suspension::for_axle(&def.suspensions, ai)), rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, turned: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, lat_defl: 0.0, surface: 0, surface_now: 0, surface_was: 0, surface_mix: 1.0, mu_scale: 1.0, rough: 0.0 });
++                wheels.push(RigidWheel { spin: 0.0, slipping: false, locked: false, inertia_inv, attach: Vec3::new(side * inner, a.long, z), lever: side * (outer - inner), radius: r, driven: a.driven, steered: (a.long - front_long).abs() < 0.01, steer: 0.0, tyre_k, tyre_c, spring: k, damper: c, max_force, spring_factor: 1.0, strut: Strut::from_block(omsi_vehicle::vehicle::Suspension::for_axle(&def.suspensions, ai)), rest_load: 0.0, compression: 0.0, compression_rate: 0.0, touch: None, on_ground: true, rotation_deg: 0.0, turned: 0.0, rpm: 0.0, load: 0.0, ground_z: 0.0, ground_seen: false, walls: Vec::new(), step_force: 0.0, lat_defl: 0.0, surface: 0, surface_now: 0, surface_was: 0, surface_mix: 1.0, mu_scale: 1.0, rough: 0.0, water: 0.0, water_now: 0.0 });
+                 wheel_axle.push(ai);
+             }
+         }
 @@ -52,7 +52,7 @@ impl RigidBody {
          let inv_min_turn_radius = if def.inv_min_turn_radius > 0.0 { def.inv_min_turn_radius } else { max_steer_deg.to_radians().tan() / s };
          let springs: f32 = def.axles.iter().map(|a| 2.0 * if a.spring > 0.0 { a.spring } else { 150.0 }).sum();
@@ -12263,12 +13252,52 @@ index cc8a6e7..e6fcc0b 100644
 +    pub(super) fn air_and_road(&mut self, rot: Quat, h: f32) -> (Vec3, Vec3) {
          let inv = rot.inverse();
 -        let (mut force, mut torque) = (Vec3::ZERO, Vec3::ZERO);
-+        let force;
++        let mut force;
 +        let mut torque = Vec3::ZERO;
          if self.realistic {
              // (every OMSI 2 bus already has its still-air drag in its brake script - bremse.osc
              // adds 9.5 m2 x cw 0.8 x 0.6 v2 to every wheel's brake force - so only what the weather
-@@ -577,7 +630,7 @@ impl RigidBody {
+@@ -530,19 +583,37 @@ impl RigidBody {
+             let area = (self.mass / 2200.0).clamp(2.0, 8.5);
+             force = -v * v.length() * (0.5 * 1.2 * 0.6 * area);
+         }
++        let over_ground = Vec3::new(self.velocity.x, self.velocity.y, 0.0);
++        let speed = over_ground.length();
++        let share = 1.0 / self.wheels.len().max(1) as f32;
+         // where on the road's unevenness the body stands (a reversing bus retraces it)
+         let ds = self.velocity.dot(rot.mul_vec3(Vec3::Y)) as f64 * h as f64;
+         self.road_s += ds;
+         for w in self.wheels.iter_mut() {
++            // (Feditor) the water it stands in holds back this wheel, not the vehicle as a whole: a puddle on one side
++            // pulls that way, and takes the grip on that side only
++            let mut afloat = 1.0;
++            if w.water > 0.0 || w.water_now > 0.0 {
++                w.water_now += (w.water - w.water_now) * (h * 12.0).min(1.0);
++                if w.water_now < 1e-4 {
++                    w.water_now = 0.0;
++                }
++                if speed > 0.01 {
++                    let f = over_ground * (-share * realism::water_drag(w.water_now, speed, self.mass) / speed);
++                    force += f;
++                    torque += (w.attach - self.cog + Vec3::Z * (w.compression - w.radius)).cross(inv.mul_vec3(f));
++                }
++                afloat = realism::water_grip(w.water_now, speed, self.mass);
++            }
+             w.surface_mix = (w.surface_mix + ds.abs() as f32).min(1.0);
+             if w.surface != w.surface_now {
+                 (w.surface_was, w.surface_now, w.surface_mix) = (w.surface_now, w.surface, 0.0);
+             }
+             if !self.realistic {
+-                (w.mu_scale, w.rough) = (1.0, 0.0);
++                (w.mu_scale, w.rough) = (afloat, 0.0);
+                 continue;
+             }
+-            w.mu_scale = realism::grip_scale(w.surface_now, self.wetness);
++            w.mu_scale = realism::grip_scale(w.surface_now, self.wetness) * afloat;
+             // the road under each tyre, eased from the old surface's over a metre
+             let side = (w.attach.x > 0.0) as u8;
+             let at = self.road_s + w.attach.y as f64;
+@@ -577,7 +648,7 @@ impl RigidBody {
  
      /// What each tyre finds this substep: the hub height it needs (with how steeply that
      /// rises and where), and the faces it cannot climb, which it keeps.
@@ -12277,7 +13306,7 @@ index cc8a6e7..e6fcc0b 100644
          let position = self.position;
          // What each tyre finds under and around it: the hub height it needs, how steeply
          // that rises as the wheel rolls on, and the faces it cannot climb. Steps up to
-@@ -612,7 +665,7 @@ impl RigidBody {
+@@ -612,7 +683,7 @@ impl RigidBody {
      }
  
      /// Stop the hubs at the faces the tyres meet (see `step_slice`).
@@ -12286,7 +13315,7 @@ index cc8a6e7..e6fcc0b 100644
          // A face stops the hub at once: whatever would close on it within the substep is
          // taken away by an impulse at the hub, as the body's own collisions do (and it is
          // a crash like theirs). A spring alone gave way - a front wheel met at 30 km/h
-@@ -834,7 +887,8 @@ impl RigidBody {
+@@ -834,7 +905,8 @@ impl RigidBody {
          let mut answered: Vec<usize> = Vec::new();
          {
              let me = self.body_box(bb);
@@ -12296,7 +13325,7 @@ index cc8a6e7..e6fcc0b 100644
              match self.spawned_inside.as_mut() {
                  None => self.spawned_inside = Some(touching),
                  // (once out of one, it counts again)
-@@ -845,12 +899,25 @@ impl RigidBody {
+@@ -845,12 +917,25 @@ impl RigidBody {
          let start_position = self.position;
          for _ in 0..4 {
              let me = self.body_box(bb);
@@ -12324,7 +13353,7 @@ index cc8a6e7..e6fcc0b 100644
                  // An obstacle with no number (its box at NaN) gives a NaN depth that no test
                  // here throws out: the push put the bus at NaN after the step's own guard, and
                  // the next step kept it there - a black picture with the game running (#3161).
-@@ -864,10 +931,10 @@ impl RigidBody {
+@@ -864,10 +949,10 @@ impl RigidBody {
                      continue;
                  }
                  if deepest.map(|d| c.depth > d.1.depth).unwrap_or(true) {
@@ -12337,7 +13366,7 @@ index cc8a6e7..e6fcc0b 100644
              answered.push(i);
              let o = &obstacles[i];
              let n = Vec3::new(c.normal.x as f32, c.normal.y as f32, 0.0);
-@@ -875,7 +942,9 @@ impl RigidBody {
+@@ -875,7 +960,9 @@ impl RigidBody {
              // real front is stiffest down at the frame; the middle of a double-decker's face
              // tipped it onto its rear wheels); a low bollard or a high beam acts where it is.
              let z = self.position.z.clamp(c.z0, c.z1.max(c.z0));
@@ -12348,7 +13377,7 @@ index cc8a6e7..e6fcc0b 100644
              // A moving obstacle (an AI car) has a mass of its own, which shares the impulse and
              // the way out of the overlap. But the AI moves it by itself and never gives up its
              // speed: answered with its full approach, it came back every frame and shoved the
-@@ -902,12 +971,18 @@ impl RigidBody {
+@@ -902,12 +989,18 @@ impl RigidBody {
                  let stop = -vn / k_n / dt.max(1e-3);
                  if -vn > CRASH_SPEED && stop > load_kn.max(0.1) * 1000.0 {
                      let m_pole = (mass_t * 1000.0).max(5.0);
@@ -12369,7 +13398,7 @@ index cc8a6e7..e6fcc0b 100644
              // (a car leaving the body fast goes out of it by itself)
              if o.mass > 0.0 && vn_full > CRASH_SPEED {
                  continue;
-@@ -924,7 +999,7 @@ impl RigidBody {
+@@ -924,7 +1017,7 @@ impl RigidBody {
                  continue;
              }
              // a gentle push is dead, a real blow gives a little back
@@ -12378,7 +13407,7 @@ index cc8a6e7..e6fcc0b 100644
              let j = -(1.0 + e) * vn.min(0.0) / k_n;
              let mut p = n * j;
              let vt = v_c - n * vn;
-@@ -934,7 +1009,7 @@ impl RigidBody {
+@@ -934,7 +1027,7 @@ impl RigidBody {
                  let jt = (vt.length() / (self.inv_mass_at(r, t) + inv_other)).min(SCRAPE_FRICTION * j);
                  p -= t * jt;
              }
@@ -12388,7 +13417,7 @@ index cc8a6e7..e6fcc0b 100644
              // (the bus alone may even gain energy when the other one does the hitting)
              let energy = (before - self.kinetic_energy()).max(0.5 * vn_full * vn_full * (1.0 - e * e) / k_n);
 diff --git a/crates/omsi-sim/src/rigid/mod.rs b/crates/omsi-sim/src/rigid/mod.rs
-index 8d63859..24f247d 100644
+index 8d6385938..de86d7cac 100644
 --- a/crates/omsi-sim/src/rigid/mod.rs
 +++ b/crates/omsi-sim/src/rigid/mod.rs
 @@ -26,9 +26,13 @@ use omsi_vehicle::Vehicle;
@@ -12427,7 +13456,18 @@ index 8d63859..24f247d 100644
  const SCRAPE_FRICTION: f32 = 0.4;
  /// Below this closing speed (m/s) a touch is a push, not a crash.
  pub const CRASH_SPEED: f32 = 0.4;
-@@ -520,6 +539,8 @@ pub struct RigidBody {
+@@ -230,6 +249,10 @@ pub struct RigidWheel {
+     pub surface_mix: f32,
+     pub mu_scale: f32,
+     pub rough: f32,
++    /// (Feditor) How deep the water is it stands in (m; the host's `water_depth`), and what is felt of it: a puddle's edge
++    /// comes over a tenth of a second (see [`realism::water_drag`]).
++    pub water: f32,
++    pub water_now: f32,
+     /// Horizontal push (N) of a step the tyre climbs or a wall it stands against.
+     pub step_force: f32,
+     /// How far the contact patch lags behind the wheel across (m, positive to the right): the
+@@ -520,6 +543,8 @@ pub struct RigidBody {
      /// as OMSI's do - its wheels know no faces - and a step nobody sees (a height profile
      /// over the drawn road, a helper object's collision box) is no invisible wall.
      pub wheel_walls: bool,
@@ -12436,7 +13476,7 @@ index 8d63859..24f247d 100644
      /// How the air meets the vehicle (see [`realism::Aero`]), its density (kg/m³) and the
      /// wind (world, m/s).
      pub aero: realism::Aero,
-@@ -534,6 +555,16 @@ pub struct RigidBody {
+@@ -534,6 +559,16 @@ pub struct RigidBody {
      /// roughness by surface, wind. Off, the body is OMSI 2's (follows its wheels until the grip
      /// is passed, one grip, no unevenness, its old air drag).
      pub realistic: bool,
@@ -12453,8 +13493,61 @@ index 8d63859..24f247d 100644
  }
  
  static REALISTIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+diff --git a/crates/omsi-sim/src/rigid/realism.rs b/crates/omsi-sim/src/rigid/realism.rs
+index 3b3bc6a9f..d2c446368 100644
+--- a/crates/omsi-sim/src/rigid/realism.rs
++++ b/crates/omsi-sim/src/rigid/realism.rs
+@@ -155,6 +155,26 @@ pub fn rolling_scale(id: u8, speed: f32, load_ratio: f32) -> f32 {
+     surface(id).rolling * (1.0 + v * v) * load_ratio.clamp(0.2, 2.0)
+ }
+ 
++/// (Feditor) The force (N) water `depth` m deep holds a vehicle of `mass` kg back with at `speed` m/s: what its tyres and,
++/// from 30 cm on, its front push aside. Never more than a hard brake's 2 m/s2.
++pub fn water_drag(depth: f32, speed: f32, mass: f32) -> f32 {
++    let d = depth.clamp(0.0, 1.5);
++    let (tyres, front) = if mass > 5000.0 { (0.7, 2.3) } else { (0.45, 1.6) };
++    let area = tyres * d + (front - tyres) * (d - 0.3).max(0.0);
++    (500.0 * area * speed * speed).min(2.0 * mass)
++}
++
++/// (Feditor) What a tyre keeps of its grip with water before it that it has to push away. The water carries a share of the
++/// load that grows with the speed squared; all of it at Horne's speed (NASA), 6.36 km/h times the root of the tyre's
++/// pressure in kPa: 180 km/h for a bus on 8 bar, 95 for a car on 2.2. The tread deals with 2 mm by itself; 15 mm is deep.
++/// At 100 km/h a bus has 0.7 left and a car a tenth. (The pressure is guessed from the `mass`, kg.)
++pub fn water_grip(depth: f32, speed: f32, mass: f32) -> f32 {
++    let t = ((depth - 0.002) / 0.013).clamp(0.0, 1.0);
++    let kpa = (220.0 + (mass - 1500.0) * 0.055).clamp(220.0, 800.0);
++    let swims = 6.36 / 3.6 * kpa.sqrt();
++    1.0 - t * t * (3.0 - 2.0 * t) * (speed / swims).powi(2).min(0.9)
++}
++
+ /// A hashed value in -1..1 (splitmix64).
+ fn hash(i: i64, seed: u32) -> f32 {
+     let mut z = (i as u64).wrapping_add((seed as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_add(0x9e37_79b9_7f4a_7c15);
+@@ -251,6 +271,21 @@ mod tests {
+         assert!(air_density(15.0, 1500.0) < air_density(15.0, 0.0) * 0.9);
+     }
+ 
++    #[test]
++    fn water_holds_back_softly() {
++        assert_eq!(water_drag(0.0, 20.0, 12_000.0), 0.0);
++        assert_eq!(water_grip(0.0, 30.0, 12_000.0), 1.0);
++        assert!(water_grip(0.2, 8.0, 12_000.0) > 0.95);
++        let puddle = water_drag(0.05, 10.0, 12_000.0) / 12_000.0;
++        assert!(puddle > 0.05 && puddle < 0.3, "{puddle} m/s2");
++        assert!(water_drag(0.4, 10.0, 12_000.0) > 3.0 * water_drag(0.15, 10.0, 12_000.0));
++        assert!(water_drag(5.0, 40.0, 12_000.0) <= 24_000.0);
++        // at 100 km/h a bus still steers, a car swims
++        assert!((water_grip(0.05, 27.8, 12_000.0) - 0.69).abs() < 0.01);
++        assert!((water_grip(0.05, 27.8, 1_300.0) - 0.1).abs() < 1e-3);
++        assert!(water_grip(0.002, 40.0, 1_300.0) == 1.0);
++    }
++
+     #[test]
+     fn a_bus_is_blunter_than_a_car() {
+         let bus = Aero::of(Some([2.55, 12.0, 3.0]), 12_000.0);
 diff --git a/crates/omsi-sim/src/rigid/tests.rs b/crates/omsi-sim/src/rigid/tests.rs
-index 384e387..bfb813b 100644
+index 384e38747..80f2d433a 100644
 --- a/crates/omsi-sim/src/rigid/tests.rs
 +++ b/crates/omsi-sim/src/rigid/tests.rs
 @@ -747,7 +747,7 @@ fn a_car_strike_counts_once() {
@@ -12466,12 +13559,42 @@ index 384e387..bfb813b 100644
      assert!((hits[0].energy - want).abs() < 0.15 * want, "{} J, want about {want}", hits[0].energy);
      assert!(hits[0].energy < 100_000.0, "{hits:?}");
  }
+@@ -1089,6 +1089,29 @@ fn the_weather_changes_the_drag_the_scripts_give() {
+     assert!(coast(realism::SCRIPT_DENSITY, Vec3::new(0.0, 12.0, 0.0)) > calm, "a tailwind takes less");
+ }
+ 
++/// (Feditor) Water under the wheels of one side holds that side back: the bus turns towards it. Under all of them it only
++/// slows down.
++#[test]
++fn a_puddle_on_one_side_pulls_that_way() {
++    let through = |left: f32, right: f32| {
++        let mut rb = realistic_body();
++        rb.place(DVec3::ZERO, 0.0);
++        let g = road(1e9, 0.0);
++        run(&mut rb, 2.0, 0.0, 0.0, &g);
++        rb.velocity = rb.orientation.mul_vec3(Vec3::Y) * 15.0;
++        for w in rb.wheels.iter_mut() {
++            w.spin = 15.0 / w.radius;
++            w.water = if w.attach.x > 0.0 { right } else { left };
++        }
++        run(&mut rb, 2.0, 0.0, 0.0, &g);
++        (rb.orientation.mul_vec3(Vec3::Y).x, rb.forward_speed())
++    };
++    let ((dry, v_dry), (both, v_both), (right, v_right), (left, _)) = (through(0.0, 0.0), through(0.15, 0.15), through(0.0, 0.15), through(0.15, 0.0));
++    assert!((both - dry).abs() < 1e-3, "straight on: {dry} {both}");
++    assert!(right - dry > 2e-3 && left - dry < -2e-3, "to its side: {right} {left}");
++    assert!(v_both < v_right && v_right < v_dry - 0.3, "{v_both} {v_right} {v_dry}");
++}
++
+ /// The OMSI 2 model (the setting off) is as it was: a bus follows its wheels at any speed
+ /// short of the grip, asphalt is smooth, and the old drag (the mass-guessed area) acts.
+ #[test]
 diff --git a/crates/omsi-sim/src/rigid/thread.rs b/crates/omsi-sim/src/rigid/thread.rs
 new file mode 100644
-index 0000000..e7d3a87
+index 000000000..54dd84c2c
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/thread.rs
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,521 @@
 +//! The player's rigid body on a thread of its own (Feditor): fixed steps of 1/240 s by the
 +//! wall clock, whatever the picture does. The frame hands over its controls and takes a
 +//! body interpolated between two of the last steps, a few milliseconds behind; it never
@@ -12516,6 +13639,8 @@ index 0000000..e7d3a87
 +    /// Per wheel: `Axle_Springfactor` and the surface it rolls on.
 +    pub springs: Vec<f32>,
 +    pub surfaces: Vec<u8>,
++    /// (Feditor) Per wheel: the water it stands in (m).
++    pub waters: Vec<f32>,
 +    pub friction: f32,
 +    pub wetness: f32,
 +    pub air_density: f32,
@@ -12542,6 +13667,7 @@ index 0000000..e7d3a87
 +            steer,
 +            springs: Vec::new(),
 +            surfaces: Vec::new(),
++            waters: Vec::new(),
 +            friction: 0.85,
 +            wetness: 0.0,
 +            air_density: 1.2,
@@ -12851,6 +13977,7 @@ index 0000000..e7d3a87
 +            for (i, w) in rb.wheels.iter_mut().enumerate() {
 +                w.spring_factor = inp.springs.get(i).copied().unwrap_or(1.0);
 +                w.surface = inp.surfaces.get(i).copied().unwrap_or(0);
++                w.water = inp.waters.get(i).copied().unwrap_or(0.0);
 +            }
 +            let probe = |x: f64, y: f64, top: f64| cache.borrow_mut().probe(&inp.ground, x, y, top);
 +            let mut hits = Hits::default();
@@ -12991,7 +14118,7 @@ index 0000000..e7d3a87
 +}
 diff --git a/crates/omsi-sim/src/rigid/volume.rs b/crates/omsi-sim/src/rigid/volume.rs
 new file mode 100644
-index 0000000..44f520f
+index 000000000..44f520faf
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/volume.rs
 @@ -0,0 +1,1536 @@
@@ -14533,7 +15660,7 @@ index 0000000..44f520f
 +}
 diff --git a/crates/omsi-sim/src/rigid/volume_tests.rs b/crates/omsi-sim/src/rigid/volume_tests.rs
 new file mode 100644
-index 0000000..e3c7ad2
+index 000000000..e3c7ad2d0
 --- /dev/null
 +++ b/crates/omsi-sim/src/rigid/volume_tests.rs
 @@ -0,0 +1,824 @@
@@ -15362,7 +16489,7 @@ index 0000000..e3c7ad2
 +    assert!(after < 0.02, "{after} m from one step to the next");
 +}
 diff --git a/crates/omsi-sim/src/timetable_run.rs b/crates/omsi-sim/src/timetable_run.rs
-index 2468235..8d0546e 100644
+index 246823560..8d0546ef7 100644
 --- a/crates/omsi-sim/src/timetable_run.rs
 +++ b/crates/omsi-sim/src/timetable_run.rs
 @@ -7,7 +7,7 @@
@@ -15375,10 +16502,10 @@ index 2468235..8d0546e 100644
  mod times;
  mod tours;
 diff --git a/crates/omsi-sim/src/traffic/ai_state.rs b/crates/omsi-sim/src/traffic/ai_state.rs
-index cb65ee6..e422c45 100644
+index cb65ee625..52c4b0b93 100644
 --- a/crates/omsi-sim/src/traffic/ai_state.rs
 +++ b/crates/omsi-sim/src/traffic/ai_state.rs
-@@ -64,6 +64,11 @@ pub struct AiState {
+@@ -64,6 +64,13 @@ pub struct AiState {
      pub lateral_target: f32,
      /// The S-curve in progress: (from, to, odometer at its start, its length in m).
      pub lateral_ramp: (f32, f32, f32, f32),
@@ -15387,10 +16514,12 @@ index cb65ee6..e422c45 100644
 +    pub lateral_lean: (f32, f32),
 +    /// Driven as before that, for comparison (jolts measured).
 +    pub rough: bool,
++    /// (Feditor) It stands still for so many seconds more, whatever the road says.
++    pub stay: f32,
      /// A turn the car has taken a turn lane for (1 left, 2 right): the way out of the
      /// junction is chosen to match.
      pub turn_wish: i32,
-@@ -133,6 +138,45 @@ pub struct AiState {
+@@ -133,6 +140,45 @@ pub struct AiState {
      /// `P / (m v)` once the starting effort is no longer what limits it. None for a road vehicle.
      pub rail_power: Option<f32>,
      pub bend: BendCache,
@@ -15436,7 +16565,7 @@ index cb65ee6..e422c45 100644
  }
  
  #[derive(Debug, Clone, Default)]
-@@ -291,6 +335,10 @@ const BEND_DECEL: f32 = 1.2;
+@@ -291,6 +337,10 @@ const BEND_DECEL: f32 = 1.2;
  /// Braking gentler than this (m/s²) is put on at `BRAKE_JERK`, not in one step.
  const GENTLE_BRAKE: f32 = 2.5;
  const BRAKE_JERK: f32 = 5.0;
@@ -15447,7 +16576,7 @@ index cb65ee6..e422c45 100644
  
  /// A lane change: the car moves over from its lane to `to` along `length` metres of road
  /// (by distance, not by time: a car that has to stop halfway stands still, and so does its
-@@ -318,6 +366,18 @@ pub(super) fn smooth01(t: f32) -> f32 {
+@@ -318,6 +368,18 @@ pub(super) fn smooth01(t: f32) -> f32 {
      t * t * (3.0 - 2.0 * t)
  }
  
@@ -15466,16 +16595,16 @@ index cb65ee6..e422c45 100644
  /// A short sequence of lanes the way runs along, with the lane the car is on at `cur`.
  struct LaneSeq {
      lanes: [usize; PLAN_LANES + 2],
-@@ -386,7 +446,7 @@ const TRAP_DEPTH: u32 = 3;
+@@ -386,7 +448,7 @@ const TRAP_DEPTH: u32 = 3;
  
  impl AiState {
      pub fn new(lane: usize, s: f32, seed: u64) -> AiState {
 -        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, honk_factor: 1.0, amber_factor: 0.03, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, rail_power: None, bend: BendCache::default() }
-+        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), lateral_lean: (f32::MIN, 0.0), rough: false, turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, honk_factor: 1.0, amber_factor: 0.03, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, rail_power: None, bend: BendCache::default(), recent: Vec::new() }
++        AiState { traffic_pool: None, veh_type: 0, lane, s, speed: 0.0, max_speed_kmh: 50.0, accel: 1.2, decel: 3.0, length: 5.0, rng: seed | 1, blinker: 0, braking: false, brake_lamp: 0.0, odometer: 0.0, planned_next: None, ahead: Vec::new(), change_plan: Vec::new(), prev_lane: None, yield_time: 0.0, route: Vec::new(), route_index: 0, change: None, change_cooldown: 5.0, lateral: 0.0, lateral_target: 0.0, lateral_ramp: (0.0, 0.0, 0.0, 1.0), lateral_lean: (f32::MIN, 0.0), rough: false, stay: 0.0, turn_wish: 0, signal: 0, signal_time: 0.0, lat_accel: 2.8, desire: 1.0, headway: 1.4, min_gap: 2.0, accept_gap: 4.0, reaction: 0.7, honk_factor: 1.0, amber_factor: 0.03, front: 2.5, rear: 2.5, held: false, start_timer: 0.0, acc: 0.0, accel_cap: None, ordinary_brake: ORDINARY_BRAKE, emergency_brake: MAX_BRAKE, jerk: JERK, cmd: 0.0, emergency: false, emergency_began: false, body: BodyLink::default(), nudge_ramp: (0.0, 0.0, 0.0, 1.0), priority_drive: false, speed_cap: None, rail_power: None, bend: BendCache::default(), recent: Vec::new() }
      }
  
      fn rand(&mut self) -> u64 {
-@@ -407,7 +467,41 @@ impl AiState {
+@@ -407,7 +469,41 @@ impl AiState {
      /// no_cars, bus, trucks: `Lane::allows`) and lanes whose traffic density is zero are not driven
      /// into - filtering them only at spawn still let cars turn into a pedestrian street or a
      /// depot yard from next door. A car that has taken a turn lane takes the turn.
@@ -15517,7 +16646,7 @@ index cb65ee6..e422c45 100644
          let l = &net.lanes[lane];
          // (a car of a traffic pool - the trucks of a map that keeps them to its port roads -
          // takes only the ways its pool may go, as it was put on one. A forbidden exit
-@@ -449,13 +543,24 @@ impl AiState {
+@@ -449,13 +545,24 @@ impl AiState {
          if !way_on.is_empty() {
              choices = way_on;
          }
@@ -15549,7 +16678,7 @@ index cb65ee6..e422c45 100644
              }
          }
          // Nothing open on but lanes of density 0 (a junction whose paths the map gives no
-@@ -478,6 +583,18 @@ impl AiState {
+@@ -478,6 +585,18 @@ impl AiState {
                  })
                  .collect();
          }
@@ -15568,7 +16697,7 @@ index cb65ee6..e422c45 100644
          if self.turn_wish != 0 {
              let wished: Vec<usize> = choices.iter().copied().filter(|&n| net.lanes[n].turn == self.turn_wish).collect();
              if !wished.is_empty() {
-@@ -485,6 +602,11 @@ impl AiState {
+@@ -485,6 +604,11 @@ impl AiState {
                  self.turn_wish = 0;
              }
          }
@@ -15580,7 +16709,7 @@ index cb65ee6..e422c45 100644
          if choices.is_empty() {
              None
          } else {
-@@ -534,7 +656,7 @@ impl AiState {
+@@ -534,7 +658,7 @@ impl AiState {
          let mut dist = rest + plan.iter().map(|&l| net.lanes[l].length()).sum::<f32>();
          while dist < PLAN_AHEAD && plan.len() <= PLAN_LANES {
              let last = plan.last().copied().unwrap_or(from);
@@ -15589,7 +16718,7 @@ index cb65ee6..e422c45 100644
                  Some(n) => {
                      dist += net.lanes[n].length();
                      plan.push(n);
-@@ -544,6 +666,26 @@ impl AiState {
+@@ -544,6 +668,26 @@ impl AiState {
          }
      }
  
@@ -15616,7 +16745,7 @@ index cb65ee6..e422c45 100644
      /// Put the car on a fixed route starting at its first lane.
      pub fn set_route(&mut self, net: &Network, route: Vec<usize>, s: f32) {
          self.route = route;
-@@ -804,9 +946,27 @@ impl AiState {
+@@ -804,9 +948,27 @@ impl AiState {
      }
  
      /// The sideways offset of the way when the odometer reads `x`.
@@ -15646,7 +16775,7 @@ index cb65ee6..e422c45 100644
      }
  
      /// The body's nudge within the lane when the odometer reads `x` (see `nudge_ramp`).
-@@ -855,7 +1015,9 @@ impl AiState {
+@@ -855,7 +1017,9 @@ impl AiState {
              c.dir
          } else if self.signal != 0 && self.signal_time > 0.0 {
              self.signal
@@ -15657,7 +16786,7 @@ index cb65ee6..e422c45 100644
              if self.lateral_target > self.lateral { 2 } else { 1 }
          } else {
              let within = (self.speed * 4.0).clamp(25.0, 60.0);
-@@ -1003,7 +1165,9 @@ impl AiState {
+@@ -1003,7 +1167,9 @@ impl AiState {
          self.emergency = want < limit || (was && want < limit + EMERGENCY_HYSTERESIS);
          self.emergency_began = self.emergency && !was;
          if self.emergency {
@@ -15668,7 +16797,7 @@ index cb65ee6..e422c45 100644
          }
          let mut target = want.max(limit);
          let from = if was { want.max(self.cmd) } else { self.cmd };
-@@ -1028,10 +1192,14 @@ impl AiState {
+@@ -1028,10 +1194,14 @@ impl AiState {
              // never left the side road's car a gap. Gentle braking is eased into - the
              // throttle let go at once, the brake pressed over a moment - else every small
              // correction was a jolt)
@@ -15686,7 +16815,7 @@ index cb65ee6..e422c45 100644
          }
          from + (target - from).clamp(-step, step)
      }
-@@ -1051,7 +1219,9 @@ impl AiState {
+@@ -1051,7 +1221,9 @@ impl AiState {
          // or stands off its way, the command starts from the body's own speed, and the
          // plan goes no further than `BODY_MAX_LEAD` ahead of it.
          let body = self.body;
@@ -15697,7 +16826,20 @@ index cb65ee6..e422c45 100644
              self.speed = self.speed.min(body.speed.max(0.0));
          }
          let room = if body.known { (BODY_MAX_LEAD - body.lead).max(0.0) } else { f32::INFINITY };
-@@ -1152,7 +1322,13 @@ impl AiState {
+@@ -1081,6 +1253,12 @@ impl AiState {
+         } else if self.speed > 0.5 {
+             self.held = false;
+         }
++        // (Feditor) it stands there for a while: its driver is out looking at the dent
++        if self.stay > 0.0 {
++            self.stay -= dt;
++            acc = if self.speed > 0.05 { acc.min(-5.0) } else { -5.0 };
++            self.held = true;
++        }
+         self.cmd = acc;
+         let v0 = self.speed;
+         let mut v1 = (v0 + acc * dt).max(0.0);
+@@ -1152,7 +1330,13 @@ impl AiState {
          if (self.lateral_target - self.lateral_ramp.1).abs() > 1e-3 {
              let from = self.lateral_at(self.odometer - ds);
              let len = ((self.lateral_target - from).abs() * 8.0).clamp(8.0, 30.0);
@@ -15712,7 +16854,7 @@ index cb65ee6..e422c45 100644
          }
          self.lateral = self.lateral_at(self.odometer);
          if self.planned_next.is_none() {
-@@ -1182,6 +1358,10 @@ impl AiState {
+@@ -1182,6 +1366,10 @@ impl AiState {
                  self.lateral = self.lateral_at(self.odometer);
              }
              self.s -= l.length();
@@ -15724,7 +16866,7 @@ index cb65ee6..e422c45 100644
              self.lane = next;
              if self.route.is_empty() {
 diff --git a/crates/omsi-sim/src/traffic/mod.rs b/crates/omsi-sim/src/traffic/mod.rs
-index 5a3e9a4..5ecf77e 100644
+index 5a3e9a4d8..5ecf77e2d 100644
 --- a/crates/omsi-sim/src/traffic/mod.rs
 +++ b/crates/omsi-sim/src/traffic/mod.rs
 @@ -61,6 +61,12 @@ pub struct Network {
@@ -15741,7 +16883,7 @@ index 5a3e9a4..5ecf77e 100644
  
  /// `Network::reach` is counted up to this far (m).
 diff --git a/crates/omsi-sim/src/traffic/network.rs b/crates/omsi-sim/src/traffic/network.rs
-index 94a9164..be57614 100644
+index 94a916461..be5761496 100644
 --- a/crates/omsi-sim/src/traffic/network.rs
 +++ b/crates/omsi-sim/src/traffic/network.rs
 @@ -350,7 +350,18 @@ impl Network {
@@ -15765,7 +16907,7 @@ index 94a9164..be57614 100644
  
      /// The lane beside `lane` at `s` that carries the traffic the other way (the other half
 diff --git a/crates/omsi-sim/src/vehicle/damage.rs b/crates/omsi-sim/src/vehicle/damage.rs
-index fe1ccf1..144f337 100644
+index fe1ccf11d..144f3374c 100644
 --- a/crates/omsi-sim/src/vehicle/damage.rs
 +++ b/crates/omsi-sim/src/vehicle/damage.rs
 @@ -60,6 +60,66 @@ impl VehicleInstance {
@@ -15845,10 +16987,18 @@ index fe1ccf1..144f337 100644
          }
          let influence_radius = (0.45 + (energy / 100_000.0).sqrt() * 0.45).clamp(0.6, 1.5);
 diff --git a/crates/omsi-sim/src/vehicle/drive.rs b/crates/omsi-sim/src/vehicle/drive.rs
-index 0217564..602c2e4 100644
+index 021756419..a26ef20f6 100644
 --- a/crates/omsi-sim/src/vehicle/drive.rs
 +++ b/crates/omsi-sim/src/vehicle/drive.rs
-@@ -391,6 +391,40 @@ impl VehicleInstance {
+@@ -74,6 +74,7 @@ impl VehicleInstance {
+         // resistance's share is the physics' own)
+         let n = (self.v_wheels.len() * 2).max(1) as f32;
+         let shared = self.get(self.v_brakeforce).max(0.0) / n;
++        let (m_wheel, shared) = self.own_drive.map_or((m_wheel, shared), |(m, b)| (m, b / n));
+         let brakes: Vec<f32> = self
+             .v_wheels
+             .iter()
+@@ -391,10 +392,46 @@ impl VehicleInstance {
              .collect()
      }
  
@@ -15874,6 +17024,7 @@ index 0217564..602c2e4 100644
 +        inp.springs = rb.wheels.iter().map(|w| w.spring_factor).collect();
 +        inp.surfaces = rb.wheels.iter().map(|w| w.surface).collect();
 +        (inp.friction, inp.wetness, inp.air_density, inp.wind) = (rb.friction, rb.wetness, rb.air_density, rb.wind);
++        inp.waters.clone_from(&self.host.water_depth);
 +        inp.wheel_walls = self.wheel_walls;
 +        inp.hulls = self.hulls.clone();
 +        inp.coupled = std::mem::take(&mut rb.coupled);
@@ -15889,7 +17040,12 @@ index 0217564..602c2e4 100644
      pub(super) fn step_rigid(&mut self, dt: f32, m_wheel: f32, brakes: &[f32], steer: f32) {
          let mut rb = self.rigid.take().unwrap();
          for (i, w) in rb.wheels.iter_mut().enumerate() {
-@@ -407,7 +441,9 @@ impl VehicleInstance {
+             w.spring_factor = self.spring_factor(i / 2, i % 2);
++            w.water = self.host.water_depth.get(i).copied().unwrap_or(0.0);
+             // what each tyre rolls on (the map tells the scripts, and so us, every frame)
+             let side = usize::from(w.attach.x >= 0.0);
+             if let Some(k) = self.v_surface.get(rb.wheel_axle.get(i).copied().unwrap_or(0)).and_then(|a| a[side]) {
+@@ -407,7 +444,9 @@ impl VehicleInstance {
          rb.wind = self.host.wind;
          rb.coupled = self.coupled_parts();
          let v0 = rb.forward_speed();
@@ -15900,7 +17056,7 @@ index 0217564..602c2e4 100644
              let ground = self.ground.clone();
              let flat = |_: f64, _: f64, _: f64| crate::rigid::GroundProbe {
                  below: Some(0.0),
-@@ -436,6 +472,7 @@ impl VehicleInstance {
+@@ -436,6 +475,7 @@ impl VehicleInstance {
                      (None, None) => &flat,
                  };
              rb.wheel_walls = self.wheel_walls;
@@ -15908,7 +17064,7 @@ index 0217564..602c2e4 100644
              let rail_turns: Option<Vec<(f32, f32)>> = self.on_rails().then(|| rb.wheels.iter().map(|w| (w.rotation_deg, w.turned)).collect());
              rb.step(dt, m_wheel, brakes, steer, probe);
              for (w, (r, t)) in rb.wheels.iter_mut().zip(rail_turns.into_iter().flatten()) {
-@@ -443,7 +480,9 @@ impl VehicleInstance {
+@@ -443,7 +483,9 @@ impl VehicleInstance {
              }
          }
          // a rail vehicle's speed is the rails', not the road tyres'
@@ -15919,7 +17075,7 @@ index 0217564..602c2e4 100644
          // what the crashes of this step destroyed, and the worst of them
          let mut energy = 0.0f32;
          let mut worst: Option<crate::rigid::Impact> = None;
-@@ -464,23 +503,35 @@ impl VehicleInstance {
+@@ -464,23 +506,35 @@ impl VehicleInstance {
          if let Some(bb) = self.ty.def.bounding_box {
              let me = rb.body_box(bb);
              let mut obstacles: Vec<crate::collision::Obb> = Vec::new();
@@ -15966,7 +17122,7 @@ index 0217564..602c2e4 100644
              let touching: Vec<i64> = impacts
                  .iter()
                  .map(|h| &obstacles[h.obstacle])
-@@ -525,7 +576,9 @@ impl VehicleInstance {
+@@ -525,7 +579,9 @@ impl VehicleInstance {
                      worst = Some(*hit);
                  }
              }
@@ -15977,7 +17133,7 @@ index 0217564..602c2e4 100644
          }
          if let Some(hit) = worst {
              if omsi_cfg::flags::OMSI_DEBUG_PHYSICS.is_set() {
-@@ -543,11 +596,13 @@ impl VehicleInstance {
+@@ -543,11 +599,13 @@ impl VehicleInstance {
              // 100-1000 for the electrics and 1-10 for a lamp - in joules a bump at
              // walking pace took the electrics out
              self.host.coll_pos = hit.point.to_array();
@@ -15994,10 +17150,10 @@ index 0217564..602c2e4 100644
          }
          self.position = rb.origin();
 diff --git a/crates/omsi-sim/src/vehicle/instance.rs b/crates/omsi-sim/src/vehicle/instance.rs
-index 1c01607..6c0c18a 100644
+index 1c0160738..22b3f6853 100644
 --- a/crates/omsi-sim/src/vehicle/instance.rs
 +++ b/crates/omsi-sim/src/vehicle/instance.rs
-@@ -233,6 +233,11 @@ impl VehicleInstance {
+@@ -233,8 +233,14 @@ impl VehicleInstance {
              rest_sag,
              ai_lift,
              contact: None,
@@ -16008,8 +17164,11 @@ index 1c01607..6c0c18a 100644
 +            physics_thread: None,
              knocked: Vec::new(),
              knocked_now: Vec::new(),
++            own_drive: None,
              touching: Vec::new(),
-@@ -279,6 +284,8 @@ impl VehicleInstance {
+             v_velocity: v("Velocity"),
+             v_velocity_ground: v("Velocity_Ground"),
+@@ -279,6 +285,8 @@ impl VehicleInstance {
              collided: false,
              last_crash: 0.0,
              wheel_walls: true,
@@ -16018,11 +17177,38 @@ index 1c01607..6c0c18a 100644
              radio_text: None,
              radio_frequency: None,
              crashes: 0,
+@@ -310,6 +318,8 @@ impl VehicleInstance {
+             rail_env: None,
+             rail_scripted: false,
+             rail_out: None,
++            rail_ride: Default::default(),
++            rail_slip: 0.0,
+             rail_log: 0.0,
+             rail_brake_sys: None,
+             rail_chain: None,
 diff --git a/crates/omsi-sim/src/vehicle/mod.rs b/crates/omsi-sim/src/vehicle/mod.rs
-index 13c5b9e..da1ce1f 100644
+index 13c5b9e08..858d0abd3 100644
 --- a/crates/omsi-sim/src/vehicle/mod.rs
 +++ b/crates/omsi-sim/src/vehicle/mod.rs
-@@ -136,6 +136,14 @@ pub struct VehicleInstance {
+@@ -34,6 +34,7 @@ mod props;
+ mod radio;
+ mod panto;
+ mod rail;
++mod rail_ride;
+ mod trailer;
+ mod trolley;
+ mod types;
+@@ -48,7 +49,8 @@ pub use car_run::CarRun;
+ #[cfg(test)]
+ use drive::*;
+ pub use pose::*;
+-pub use rail::RailEnv;
++pub use rail::{PERSON_KG, RailEnv};
++pub use rail_ride::RailRide;
+ pub use props::*;
+ pub use trailer::*;
+ pub use panto::{Catenary, PantoGear};
+@@ -136,6 +138,14 @@ pub struct VehicleInstance {
      /// What the wheels stand on: the highest face at or below a height and the lowest one
      /// above it. Without it the wheels stand on `ground`.
      pub contact: Option<std::sync::Arc<dyn crate::rigid::Ground>>,
@@ -16037,7 +17223,7 @@ index 13c5b9e..da1ce1f 100644
      /// Vehicles coupled behind this one.
      pub trailers: Vec<TrailerPart>,
      /// The vehicle's `[smoke]` particle systems (see `crate::particles`).
-@@ -165,6 +173,11 @@ pub struct VehicleInstance {
+@@ -165,6 +175,11 @@ pub struct VehicleInstance {
      /// Faces the wheels cannot climb stop the vehicle (see `RigidBody::wheel_walls`); the
      /// player's bus follows the setting for collisions with objects.
      pub wheel_walls: bool,
@@ -16049,8 +17235,437 @@ index 13c5b9e..da1ce1f 100644
      /// What the radio plays, cut to what a text display shows (see `show_radio_text`):
      /// `None` leaves the scripts' own texts alone, an empty text is a radio that is off.
      pub radio_text: Option<String>,
+@@ -177,6 +192,9 @@ pub struct VehicleInstance {
+     /// knocked this frame with the direction they fall in (the scene lays them down).
+     pub knocked: Vec<i64>,
+     pub knocked_now: Vec<(i64, DVec3)>,
++    /// The drive of a host whose vehicle's scripts have none (a car of the traffic driven by the player): the wheels'
++    /// torque (N m) and the brakes' force (N), in place of `M_Wheel` and `Brakeforce`.
++    pub own_drive: Option<(f32, f32)>,
+     /// Moving obstacles (AI cars, by their collision id) in contact last frame: one crash per
+     /// contact, not one per frame of it.
+     touching: Vec<i64>,
+@@ -269,6 +287,10 @@ pub struct VehicleInstance {
+     /// The vehicle's scripts have driven it (else pedals move it, see `rail`).
+     rail_scripted: bool,
+     rail_out: Option<crate::rail::Outcome>,
++    /// (Feditor) Its body on the springs over its bogies (see `rail_ride`).
++    pub rail_ride: RailRide,
++    /// (Feditor) How much faster than the train its wheels turn (m/s): spinning, or sliding under the brakes.
++    pub rail_slip: f32,
+     rail_log: f32,
+     /// The brake system and the couplings of a rail vehicle whose file describes them.
+     rail_brake_sys: Option<crate::rail::brake::BrakeSystem>,
+diff --git a/crates/omsi-sim/src/vehicle/pose.rs b/crates/omsi-sim/src/vehicle/pose.rs
+index b2f8d0b71..ece92e549 100644
+--- a/crates/omsi-sim/src/vehicle/pose.rs
++++ b/crates/omsi-sim/src/vehicle/pose.rs
+@@ -31,6 +31,7 @@ impl VehicleInstance {
+                 * onto_plane(self.contact_plane())
+                 * xf;
+         }
++        let xf = self.rail_ride.gear_transform(i, xf, self.heading, self.pitch, self.bank, body_reversed(&self.ty.def, false)).unwrap_or(xf);
+         self.body_rotation() * xf
+     }
+ 
+diff --git a/crates/omsi-sim/src/vehicle/rail.rs b/crates/omsi-sim/src/vehicle/rail.rs
+index 2f9de0eb2..15c8b04f8 100644
+--- a/crates/omsi-sim/src/vehicle/rail.rs
++++ b/crates/omsi-sim/src/vehicle/rail.rs
+@@ -5,6 +5,9 @@
+ use super::*;
+ use crate::rail::{self, Conditions, Consist, Forces, RailClass};
+ 
++/// (Feditor) Somebody aboard with what they carry (kg).
++pub const PERSON_KG: f32 = 75.0;
++
+ /// What the track under a rail vehicle is like, told by whoever lays it on the track.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct RailEnv {
+@@ -54,6 +57,8 @@ impl VehicleInstance {
+     /// The whole consist as the dynamics see it: this vehicle and everything coupled to it.
+     pub fn rail_consist(&self, class: RailClass) -> Consist {
+         let mass_of = |d: &omsi_vehicle::Vehicle| d.mass_kg().max(500.0);
++        // (Feditor) and the people aboard
++        let people = self.host.humans_count.max(0.0) * PERSON_KG;
+         let parts = std::iter::once(&self.ty.def).chain(self.trailers.iter().map(|t| &t.ty.def));
+         let (mut mass, mut length, mut wheels, mut driven) = (0.0f32, 0.0f32, 0usize, 0usize);
+         // (the weight on driven axles: each car's mass shared over its axles)
+@@ -68,6 +73,10 @@ impl VehicleInstance {
+             driven += dn;
+             driven_weight += m * dn as f32 / n as f32;
+         }
++        if mass > 0.0 {
++            driven_weight *= 1.0 + people / mass;
++            mass += people;
++        }
+         let _ = (wheels, driven);
+         let aero = crate::rigid::realism::Aero::of(self.ty.def.bounding_box.map(|b| [b[0], b[1], b[2]]), mass_of(&self.ty.def));
+         Consist {
+@@ -156,6 +165,20 @@ impl VehicleInstance {
+             }
+         }
+         self.rail_out = Some(out);
++        // (Feditor) driven wheels that spin run away from the train, braked ones that slide fall behind it
++        let want = if out.spinning {
++            let way = if forces.drive < 0.0 { -1.0 } else { 1.0 };
++            // (on a dry rail the slip control catches them at once)
++            way * (0.15 + (1.35 + 0.35 * out.speed.abs()).min(6.0) * cond.wetness.clamp(0.0, 1.0))
++        } else if out.sliding {
++            -0.8 * out.speed
++        } else {
++            0.0
++        };
++        self.rail_slip += (want - self.rail_slip) * (dt * if want == 0.0 { 6.0 } else { 2.5 }).min(1.0);
++        if self.rail_slip.abs() < 0.01 && want == 0.0 {
++            self.rail_slip = 0.0;
++        }
+         Some(out)
+     }
+ 
+@@ -240,7 +263,8 @@ impl VehicleInstance {
+         rb.velocity = fwd * out.speed;
+         rb.omega = glam::Vec3::ZERO;
+         for w in rb.wheels.iter_mut() {
+-            w.spin = out.speed / w.radius.max(0.05);
++            let slip = if out.sliding || w.driven { self.rail_slip } else { 0.0 };
++            w.spin = (out.speed + slip) / w.radius.max(0.05);
+             w.slipping = out.spinning && w.driven;
+             w.locked = false;
+             w.rpm = w.spin * 60.0 / std::f32::consts::TAU;
+@@ -257,7 +281,8 @@ impl VehicleInstance {
+         self.physics.speed = out.speed;
+         self.physics.accel = glam::Vec3::new(0.0, out.accel, 0.0);
+         for w in self.physics.wheels.iter_mut().flatten() {
+-            let omega = out.speed / w.radius.max(0.05);
++            let slip = if out.sliding || w.driven { self.rail_slip } else { 0.0 };
++            let omega = (out.speed + slip) / w.radius.max(0.05);
+             w.rpm = omega * 60.0 / std::f32::consts::TAU;
+             w.rotation_deg = (w.rotation_deg + omega.to_degrees() * dt).rem_euclid(360.0);
+             w.turned += omega * dt;
+diff --git a/crates/omsi-sim/src/vehicle/rail_ride.rs b/crates/omsi-sim/src/vehicle/rail_ride.rs
+new file mode 100644
+index 000000000..5ba0773a0
+--- /dev/null
++++ b/crates/omsi-sim/src/vehicle/rail_ride.rs
+@@ -0,0 +1,315 @@
++//! (Feditor) How a rail vehicle rides: every car's body on its springs, shaken by the rails and their joints, over
++//! bogies that stay on the track - turned the way the rails go under each, their wheels rolling - whatever the body
++//! above them does. The player's train and the AI's alike.
++//!
++//! Most rail vehicles made for OMSI animate none of it: their bogies and wheels are plain meshes. Those that are a mesh
++//! of their own are known by their name and their shape (see [`gear_of`]) and moved here; where a car is one single mesh
++//! its wheels stay as they are drawn.
++
++use super::*;
++use crate::rail::{Body, BodyParams, RailClass};
++use std::collections::HashMap;
++use std::sync::{Mutex, OnceLock, Weak};
++
++/// A mesh of the running gear.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct GearMesh {
++    pub mesh: usize,
++    /// The middle of the bogie it belongs to, along the model (m): it turns about it.
++    pub pivot: f32,
++    /// A wheelset its file does not turn: its axle in the model and its radius.
++    pub wheel: Option<(Vec3, f32)>,
++}
++
++/// What a car's own mesh names call a bogie or a wheelset, in the languages the vehicles come in.
++fn named_gear(file: &std::path::Path) -> bool {
++    let n = file.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
++    const NOT: [&str; 10] = ["fahrrad", "lenkrad", "handrad", "steuerrad", "steering", "unterlage", "wheelchair", "drehzahl", "rollstuhl", "hebel"];
++    const ARE: [&str; 13] = ["bogie", "boogie", "boggie", "drehgest", "dreh_", "radsatz", "achse", "wheel", "axle", "wozek", "carrello", "laufwerk", "rueda"];
++    !NOT.iter().any(|w| n.contains(w)) && (ARE.iter().any(|w| n.contains(w)) || n.starts_with("rad"))
++}
++
++/// The running gear among a car's meshes: named so, low, and no longer than one bogie.
++pub fn gear_of(ty: &VehicleType) -> Vec<GearMesh> {
++    let ends = ty.def.boogies.map(f32::abs).filter(|b| *b > 0.5).map(|b| [b, -b]).or_else(|| {
++        let (lo, hi) = ty.def.axles.iter().fold((f32::MAX, f32::MIN), |(l, h), a| (l.min(a.long), h.max(a.long)));
++        (hi - lo > 5.0).then_some([hi, lo])
++    });
++    let mut out = Vec::new();
++    for (mesh, m) in ty.meshes.iter().enumerate() {
++        let (Some(&(lo, hi)), Some(def)) = (ty.mesh_boxes.get(mesh), ty.model.meshes.get(m.def_index)) else { continue };
++        let (size, mid) = (hi - lo, (lo + hi) * 0.5);
++        if size.y < 0.3 || size.y > 5.5 || hi.z > 2.2 || lo.z > 0.45 || !named_gear(&m.file) {
++            continue;
++        }
++        let own = def.animations.iter().any(|a| a.variable.to_ascii_lowercase().contains("boogie"));
++        if own {
++            continue; // (its file turns it)
++        }
++        // as long as it is high, and about a wheel's size: it rolls
++        let round = (size.y - size.z).abs() < 0.12 * size.z && (0.5..1.5).contains(&size.z);
++        let rolls = def.animations.iter().any(|a| a.variable.to_ascii_lowercase().starts_with("wheel_rotation"));
++        let pivot = match ends {
++            Some(e) => {
++                let near = if (mid.y - e[0]).abs() <= (mid.y - e[1]).abs() { e[0] } else { e[1] };
++                if (mid.y - near).abs() > 3.5 { mid.y } else { near }
++            }
++            None => mid.y,
++        };
++        out.push(GearMesh { mesh, pivot, wheel: (round && !rolls).then_some((mid, size.z * 0.5)) });
++    }
++    out
++}
++
++type Gears = Mutex<HashMap<usize, (Weak<VehicleType>, Arc<Vec<GearMesh>>)>>;
++
++fn gear_shared(ty: &Arc<VehicleType>) -> Arc<Vec<GearMesh>> {
++    static MADE: OnceLock<Gears> = OnceLock::new();
++    let mut made = MADE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
++    let key = Arc::as_ptr(ty) as usize;
++    if let Some((of, g)) = made.get(&key) {
++        if of.upgrade().is_some_and(|t| Arc::ptr_eq(&t, ty)) {
++            return g.clone();
++        }
++    }
++    made.retain(|_, (of, _)| of.strong_count() > 0);
++    let g = Arc::new(gear_of(ty));
++    if !g.is_empty() {
++        let rolling = g.iter().filter(|m| m.wheel.is_some()).count();
++        log::info!("rail: {} has {} running gear meshes, {rolling} of them wheelsets", ty.def.path.display(), g.len());
++    }
++    made.insert(key, (Arc::downgrade(ty), g.clone()));
++    g
++}
++
++/// One car's ride. Made when it first moves on rails, nothing for a road vehicle.
++#[derive(Default)]
++pub struct RailRide {
++    body: Option<Box<Body>>,
++    was_heading: Option<f64>,
++    gear: Option<Arc<Vec<GearMesh>>>,
++    /// How the track runs under its bogies against the body (deg, positive to the right): the front one as it travels, the rear.
++    pub yaw: [f32; 2],
++    /// What its springs add to how it stands on the track: pitch, roll (deg), heave, to the right (m).
++    pub lean: [f32; 4],
++    /// Its wheels' turn (rad).
++    pub turned: f32,
++    /// The people aboard this car (kg).
++    pub load_kg: f32,
++    /// How full an AI train runs (0..1), drawn once for it.
++    full: Option<f32>,
++    was_speed: f32,
++    a_long: f32,
++}
++
++impl RailRide {
++    /// A blow from the rails: the body's rise (m/s), nose up and lean to the right (rad/s).
++    pub fn kick(&mut self, heave: f32, pitch: f32, roll: f32) {
++        if let Some(b) = &mut self.body {
++            b.kick(heave, pitch, roll);
++        }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn step(&mut self, ty: &Arc<VehicleType>, fallback: Option<RailClass>, seed: u64, heading: f64, dt: f32, speed: f32, wheel_speed: f32, a_long: f32, load_kg: f32) {
++        if self.gear.is_none() {
++            self.gear = Some(gear_shared(ty));
++        }
++        let r = ty.def.axles.first().map_or(0.45, |a| a.wheel_diameter * 0.5).max(0.2);
++        self.turned = (self.turned + wheel_speed * dt / r) % (std::f32::consts::TAU * 1000.0);
++        self.load_kg = load_kg;
++        let Some(class) = RailClass::of(&ty.def).or(fallback) else { return };
++        let yaw = self.was_heading.map_or(0.0, |h| ((heading - h + 540.0).rem_euclid(360.0) - 180.0).to_radians() / dt.max(1e-3) as f64) as f32;
++        self.was_heading = Some(heading);
++        let p = BodyParams::of_car(class, &ty.def).loaded(load_kg / ty.def.mass_kg().max(500.0));
++        let o = self.body.get_or_insert_with(|| Box::new(Body::new(seed))).step(&p, dt, speed, a_long, yaw.clamp(-1.0, 1.0));
++        self.lean = [o.pitch_deg, o.roll_deg, o.heave, o.side];
++    }
++
++    /// The motion a passenger feels, once it rides.
++    pub fn out(&self) -> crate::rail::BodyOut {
++        self.body.as_ref().map(|b| b.out).unwrap_or_default()
++    }
++
++    /// Mesh `i` in the model's frame, `xf` as its file animates it; None: a mesh of the body. The gear stands on the
++    /// track: it takes no part in the body's lean, turns with the rails and rolls.
++    pub(super) fn gear_transform(&self, i: usize, xf: Mat4, heading: f64, pitch: f32, bank: f32, turned_round: bool) -> Option<Mat4> {
++        let g = self.gear.as_ref()?.iter().find(|g| g.mesh == i)?;
++        let [dp, dr, dz, dx] = self.lean;
++        let h = heading.to_radians();
++        // (the body's own frame, and the one of the track under it, both about the body's place)
++        let body = body_rotation(heading, pitch, bank, turned_round);
++        let track = Mat4::from_translation(Vec3::new(-dx * h.cos() as f32, dx * h.sin() as f32, -dz)) * body_rotation(heading, pitch - dp, bank - dr, turned_round);
++        let ahead = (g.pivot >= 0.0) != turned_round;
++        let yaw = -self.yaw[if ahead { 0 } else { 1 }].to_radians();
++        let about = Vec3::new(0.0, g.pivot, 0.0);
++        let mut m = Mat4::from_translation(about) * Mat4::from_rotation_z(yaw) * Mat4::from_translation(-about) * xf;
++        if let Some((c, r)) = g.wheel {
++            // (the drawn wheel's own radius: its rim must not slide on the rail)
++            let _ = r;
++            let roll = if turned_round { self.turned } else { -self.turned };
++            m = m * Mat4::from_translation(c) * Mat4::from_rotation_x(roll) * Mat4::from_translation(-c);
++        }
++        Some(body.inverse() * track * m)
++    }
++}
++
++/// The way a track runs at `d` metres behind the vehicle's origin (deg), by `at_behind`.
++pub(super) fn heading_behind(at_behind: &dyn Fn(f64) -> Option<DVec3>, d: f64) -> Option<f64> {
++    let v = at_behind(d - 0.6)? - at_behind(d + 0.6)?;
++    (v.truncate().length() > 0.2).then(|| v.x.atan2(v.y).to_degrees())
++}
++
++pub(super) fn yaw_against(track: Option<f64>, heading: f64) -> f32 {
++    // (a pair of points can kink by more than a bogie turns)
++    track.map_or(0.0, |t| ((t - heading + 540.0).rem_euclid(360.0) - 180.0).clamp(-25.0, 25.0) as f32)
++}
++
++impl VehicleInstance {
++    /// How the track runs under the leading car's bogies, for its running gear and for the variables its own animations
++    /// read; `y` how far each is ahead of its origin as it travels, `at_behind` the track as for `retrail`.
++    pub fn rail_bogies(&mut self, y: [f32; 2], at_behind: &dyn Fn(f64) -> Option<DVec3>) {
++        self.rail_ride.yaw = y.map(|y| yaw_against(heading_behind(at_behind, -y as f64), self.heading));
++        const NAMES: [[&str; 6]; 2] = [
++            ["boogie_0_rot", "rot_boogie_0", "boogie_0_rot_rad", "Axle_Steering_0_L", "Axle_Steering_0_R", "boogie_0_invradius"],
++            ["boogie_1_rot", "rot_boogie_1", "boogie_1_rot_rad", "Axle_Steering_1_L", "Axle_Steering_1_R", "boogie_1_invradius"],
++        ];
++        let half = ((y[0] - y[1]) * 0.5).max(0.1);
++        for (names, deg) in NAMES.iter().zip(self.rail_ride.yaw) {
++            let rad = deg.to_radians();
++            for (n, x) in names.iter().zip([deg, deg, rad, rad, rad, rad / half]) {
++                self.set_var(n, x);
++            }
++        }
++    }
++
++    /// Where a rail vehicle's bogies are, as it travels (m ahead of its origin).
++    pub fn rail_ends(&self) -> Option<[f32; 2]> {
++        let d = &self.ty.def;
++        if let Some(b) = d.boogies.map(f32::abs).filter(|b| *b > 0.5) {
++            return Some([b, -b]);
++        }
++        let (lo, hi) = d.axles.iter().fold((f32::MAX, f32::MIN), |(l, h), a| (l.min(a.long), h.max(a.long)));
++        (hi - lo > 1.0).then_some([hi, lo])
++    }
++
++    /// An AI train's step, put on its track: its bogies along the rails and its bodies on their springs. `draw`: any
++    /// number of its own, for how full it runs.
++    pub fn rail_ride_ai(&mut self, dt: f32, speed: f32, draw: u64, at_behind: &dyn Fn(f64) -> Option<DVec3>) {
++        if dt <= 0.0 {
++            return;
++        }
++        let ride = &mut self.rail_ride;
++        let draw = draw.wrapping_mul(0x9e37_79b9_7f4a_7c15);
++        let first = ride.full.is_none();
++        let full = *ride.full.get_or_insert((draw >> 40) as f32 / (1u32 << 24) as f32);
++        let a = if first { 0.0 } else { ((speed - ride.was_speed) / dt).clamp(-2.0, 2.0) };
++        ride.was_speed = speed;
++        ride.a_long += (a - ride.a_long) * (dt / 0.25).min(1.0);
++        let a_long = ride.a_long;
++        if let Some(y) = self.rail_ends() {
++            self.rail_bogies(y, at_behind);
++        }
++        // (a full car carries about a quarter of its own weight in people)
++        let own: f32 = self.ty.def.mass_kg() + self.trailers.iter().map(|t| t.ty.def.mass_kg()).sum::<f32>();
++        let counted = self.host.humans_count.max(0.0) * super::rail::PERSON_KG;
++        let load = if counted > 0.0 { counted } else { own * 0.25 * full * full };
++        self.rail_ride_step(dt, speed, 0.0, a_long, load, draw);
++    }
++
++    /// The bodies of the whole train on their springs, after it was put on its track for this step. `slip`: how much
++    /// faster than the train its wheels turn (m/s); `load_kg`: the people aboard.
++    pub fn rail_ride_step(&mut self, dt: f32, speed: f32, slip: f32, a_long: f32, load_kg: f32, seed: u64) {
++        if dt <= 0.0 {
++            return;
++        }
++        // (not behind the road model's "realistic" setting, which Feditor never turns on: no train ever swayed)
++        static PLAIN: OnceLock<bool> = OnceLock::new();
++        let springs = !*PLAIN.get_or_init(|| std::env::var_os("FEDITOR_RAIL_PLAIN").is_some());
++        let own = |m: &omsi_vehicle::Vehicle| m.bounding_box.map_or(12.0, |b| b[1]).max(1.0);
++        let whole: f32 = own(&self.ty.def) + self.trailers.iter().map(|t| own(&t.ty.def)).sum::<f32>();
++        let class = RailClass::of(&self.ty.def);
++        let wheels = speed + slip;
++        self.rail_ride.step(&self.ty, class, seed, self.heading, dt, speed, wheels, a_long, load_kg * own(&self.ty.def) / whole);
++        if springs {
++            let [p, r, z, x] = self.rail_ride.lean;
++            let h = self.heading.to_radians();
++            self.pitch += p;
++            self.bank += r;
++            self.position += DVec3::new(h.cos() * x as f64, -h.sin() * x as f64, z as f64);
++        } else {
++            self.rail_ride.lean = [0.0; 4];
++        }
++        for (k, t) in self.trailers.iter_mut().enumerate() {
++            let share = load_kg * own(&t.ty.def) / whole;
++            let mut ride = std::mem::take(&mut t.rail_ride);
++            ride.step(&t.ty, class, seed ^ (k as u64 + 1).wrapping_mul(0x9e37_79b9), t.heading, dt, speed, wheels, a_long, share);
++            if springs {
++                let [p, r, z, x] = ride.lean;
++                let h = t.heading.to_radians();
++                // (it was laid with the leading car's lean: its own instead)
++                t.pitch += p;
++                t.bank = r;
++                t.position += DVec3::new(h.cos() * x as f64, -h.sin() * x as f64, z as f64);
++            } else {
++                ride.lean = [0.0; 4];
++            }
++            t.rail_ride = ride;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn running_gear_is_known_by_its_name() {
++        for n in ["Drehgestell_481_1ZC.o3d", "Rad1_481_ZC.o3d", "RS1_Boogie_1.o3d", "bogie 2.o3d", "OHE_6_Achse3.o3d", "Dreh_V.o3d", "beiwagen_wheel1.o3d"] {
++            assert!(named_gear(std::path::Path::new(n)), "{n}");
++        }
++        for n in ["Fahrradscheiben1H.o3d", "Drehgestell_unterlage1B.o3d", "Lenkrad.o3d", "drzwi_srodek1_1.o3d", "A3L_67_Wagenkasten.o3d"] {
++            assert!(!named_gear(std::path::Path::new(n)), "{n}");
++        }
++    }
++
++    fn ride(yaw: [f32; 2], lean: [f32; 4], turned: f32) -> RailRide {
++        let gear = vec![GearMesh { mesh: 0, pivot: 5.0, wheel: None }, GearMesh { mesh: 1, pivot: -5.0, wheel: Some((Vec3::new(0.0, -4.0, 0.45), 0.45)) }];
++        RailRide { gear: Some(Arc::new(gear)), yaw, lean, turned, ..Default::default() }
++    }
++
++    #[test]
++    fn the_gear_stays_on_the_track_whatever_the_body_does() {
++        let lean = [1.5, -3.0, 0.04, 0.03];
++        for round in [false, true] {
++            let r = ride([0.0; 2], lean, 0.0);
++            let (h, pitch, bank) = (70.0f64, 2.0 + lean[0], lean[1]);
++            let (c, s) = ((70.0f32).to_radians().cos(), (70.0f32).to_radians().sin());
++            let at = Vec3::new(c * lean[3], -s * lean[3], lean[2]); // (where the springs carried the body)
++            let p = Vec3::new(0.7, 5.0, 0.0);
++            let drawn = at + (body_rotation(h, pitch, bank, round) * r.gear_transform(0, Mat4::IDENTITY, h, pitch, bank, round).unwrap()).transform_point3(p);
++            let track = body_rotation(h, 2.0, 0.0, round).transform_point3(p);
++            assert!((drawn - track).length() < 1e-3, "{round}: {drawn} {track}");
++        }
++        assert!(ride([0.0; 2], lean, 0.0).gear_transform(7, Mat4::IDENTITY, 0.0, 0.0, 0.0, false).is_none());
++    }
++
++    #[test]
++    fn bogies_turn_with_the_rails_and_wheels_roll_forward() {
++        // the track bends to the right under the front bogie: its front end goes right
++        let r = ride([4.0, -4.0], [0.0; 4], 0.0);
++        let front = r.gear_transform(0, Mat4::IDENTITY, 0.0, 0.0, 0.0, false).unwrap().transform_point3(Vec3::new(0.0, 6.0, 0.4));
++        let rear = r.gear_transform(1, Mat4::IDENTITY, 0.0, 0.0, 0.0, false).unwrap().transform_point3(Vec3::new(0.0, -4.0, 0.45));
++        assert!(front.x > 0.05 && rear.x < -0.05, "{front} {rear}");
++        // a car turned round: its model's rear bogie leads
++        let led = r.gear_transform(1, Mat4::IDENTITY, 0.0, 0.0, 0.0, true).unwrap().transform_point3(Vec3::new(0.0, -6.0, 0.45));
++        assert!((body_rotation(0.0, 0.0, 0.0, true).transform_point3(led)).x > 0.05);
++        // rolling ahead, the top of a wheel goes ahead - also under a car turned round
++        for round in [false, true] {
++            let r = ride([0.0; 2], [0.0; 4], 0.3);
++            let m = body_rotation(0.0, 0.0, 0.0, round) * r.gear_transform(1, Mat4::IDENTITY, 0.0, 0.0, 0.0, round).unwrap();
++            let (top, hub) = (m.transform_point3(Vec3::new(0.0, -4.0, 0.9)), m.transform_point3(Vec3::new(0.0, -4.0, 0.45)));
++            assert!(top.y > hub.y + 0.1, "{round}: {top} {hub}");
++        }
++    }
++}
 diff --git a/crates/omsi-sim/src/vehicle/reload.rs b/crates/omsi-sim/src/vehicle/reload.rs
-index 79efde2..50f303f 100644
+index 79efde2ba..50f303fd3 100644
 --- a/crates/omsi-sim/src/vehicle/reload.rs
 +++ b/crates/omsi-sim/src/vehicle/reload.rs
 @@ -65,6 +65,7 @@ impl VehicleInstance {
@@ -16079,3 +17694,48 @@ index 79efde2..50f303f 100644
              self.rigid = Some(rb);
          }
          Ok(())
+diff --git a/crates/omsi-sim/src/vehicle/trailer.rs b/crates/omsi-sim/src/vehicle/trailer.rs
+index 01e4ff18c..da35fd0c8 100644
+--- a/crates/omsi-sim/src/vehicle/trailer.rs
++++ b/crates/omsi-sim/src/vehicle/trailer.rs
+@@ -109,6 +109,8 @@ pub struct TrailerPart {
+     /// The track under its turning axle, when it runs on rails (`VehicleInstance::retrail`):
+     /// it stands at the track's height, not on whatever the ground probe finds there.
+     pub(super) track: Option<DVec3>,
++    /// (Feditor) A rail car's body on the springs over its bogies (see `rail_ride`).
++    pub rail_ride: super::RailRide,
+     /// Mesh property sources, resolved against the leading vehicle's variables.
+     pub(super) props_plan: PropsPlan,
+     /// The meshes' transforms in the modelled pose, for `[smoothskin]` (made when needed).
+@@ -350,6 +352,7 @@ impl TrailerPart {
+             joint_load,
+             v_brakes,
+             ground_lift: 0.0,
++            rail_ride: Default::default(),
+             pitch: 0.0,
+             bank: 0.0,
+             axle_z: None,
+@@ -486,6 +489,7 @@ impl TrailerPart {
+                 * onto_plane([lift, 0.0, 0.0])
+                 * xf;
+         }
++        let xf = self.rail_ride.gear_transform(i, xf, self.heading, self.pitch, self.bank, body_reversed(&self.ty.def, self.reversed)).unwrap_or(xf);
+         self.body_rotation() * xf
+     }
+ 
+diff --git a/crates/omsi-sim/src/vehicle/update.rs b/crates/omsi-sim/src/vehicle/update.rs
+index 8dd5874e9..0d422656e 100644
+--- a/crates/omsi-sim/src/vehicle/update.rs
++++ b/crates/omsi-sim/src/vehicle/update.rs
+@@ -574,7 +574,10 @@ impl VehicleInstance {
+                     }
+                 }
+                 match (at_behind(origin - y_front as f64), at_behind(origin - y_rear as f64)) {
+-                    (Some(front), Some(back)) => t.place_on_rails(self, dt, lead, (front, y_front), (back, y_rear)),
++                    (Some(front), Some(back)) => {
++                        t.place_on_rails(self, dt, lead, (front, y_front), (back, y_rear));
++                        t.rail_ride.yaw = [y_front, y_rear].map(|y| super::rail_ride::yaw_against(super::rail_ride::heading_behind(at_behind, origin - y as f64), t.heading));
++                    }
+                     _ => t.update(self, dt, lead),
+                 }
+                 if let Some(y) = rear {

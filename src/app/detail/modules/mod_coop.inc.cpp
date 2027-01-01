@@ -4,6 +4,8 @@
     auto& coop = omsi::coop::Session::get();
     bool coop_walk_active = false;
     bool coop_walk_edit = false;   // F7 walk-edit: the crosshair picks / places as the mouse does in the editor
+    bool walk_from_vehicle = false; // got out of a vehicle: F7 only gets back into one
+    std::function<bool()> coop_walk_playing = [] { return false; }; // (the story is on: mod_story)
     bool coop_walk_cursor = false; // E: mouse cursor for the interface, the view stops turning
 
     // ===== tile-local <-> editor coordinates (each peer has its own editor origin) =====
@@ -734,7 +736,7 @@
             if (!sp.alive) continue;
             const float dx = sp.tx - wx, dy = sp.ty - wy;
             if (dx * dx + dy * dy > 40.f * 40.f) continue;
-            bool veg = sp.is_tree;
+            bool veg = sp.is_tree || (sp.chunk != static_cast<std::size_t>(-1) && renderer.chunk_editor_helper(sp.chunk)); // (helper boxes: nothing to bump into)
             if (!veg) {
                 const auto vit = walk_veg_by_obj.find(sp.object_id);
                 if (vit != walk_veg_by_obj.end()) {
@@ -774,6 +776,8 @@
         camera.eye_position(ex, ey, ez);
         walk.x = camera.target_x;
         walk.y = camera.target_y;
+        walk_veg_t = -1.0;
+        walk_refresh_vegetation(walk.x, walk.y); // (nobody starts on top of a tree or of an entrypoint's box)
         walk.z = coop_ground(walk.x, walk.y, camera.target_z + 3.f);
         walk.vz = 0.f;
         walk.yaw = std::atan2(camera.target_x - ex, camera.target_y - ey);
@@ -814,10 +818,11 @@
     };
     auto coop_walk_tick = [&](float dt) {
         if (!coop_walk_active) return;
-        if (bus_drive_active || glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
+        if (bus_drive_active || (!play_shared.on && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)) {
             coop_walk_exit();
             return;
         }
+        if (play_shared.menu) return; // (Escape's menu: standing still)
         // E: the mouse cursor for the interface (the view stops turning), E again: back to looking around
         {
             const bool e = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS && !ImGui::GetIO().WantTextInput;
@@ -848,9 +853,11 @@
         if (key(GLFW_KEY_D) || key(GLFW_KEY_RIGHT)) mvx += rx, mvy += ry;
         if (key(GLFW_KEY_A) || key(GLFW_KEY_LEFT)) mvx -= rx, mvy -= ry;
         const float ml = std::sqrt(mvx * mvx + mvy * mvy);
+        story_shared.running = false;
         if (ml > 1e-3f) {
             const bool run = key(GLFW_KEY_LEFT_SHIFT) || key(GLFW_KEY_RIGHT_SHIFT);
-            const float sp = (run ? 6.5f : 2.2f) * dt / ml;
+            const float sp = (run ? story_shared.run : story_shared.walk) * dt / ml;
+            story_shared.running = run;
             const float dx = mvx * sp, dy = mvy * sp;
             // walls: horizontal probes at knee and chest height
             std::vector<std::size_t> excl;
@@ -1052,7 +1059,7 @@
         {
             // F7 or Vista > Modo peaton toggles first person
             static bool f7_was = false;
-            const bool f7 = glfwGetKey(window, GLFW_KEY_F7) == GLFW_PRESS && !ImGui::GetIO().WantTextInput;
+            const bool f7 = glfwGetKey(window, GLFW_KEY_F7) == GLFW_PRESS && !ImGui::GetIO().WantTextInput && !play_shared.menu;
             auto& stp = panel.imgui_state();
             // the bus: F7 while driving gets off when it stands (< 5 km/h); F7 next to it gets back in
             auto bus_kmh = [&]() {
@@ -1108,7 +1115,7 @@
             // P in the cab: pause / go on, as OMSI's own pause key (off line only)
             {
                 static bool p_was = false;
-                const bool p_down = bus_drive_active && omsi_bus && !ImGui::GetIO().WantTextInput &&
+                const bool p_down = bus_drive_active && omsi_bus && !play_shared.menu && !ImGui::GetIO().WantTextInput &&
                                     !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift && glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS;
                 if (p_down && !p_was) {
                     namespace i18n = omsi::ui::i18n;
@@ -1142,8 +1149,9 @@
                         walk.y = b.y - std::sin(h) * side + std::cos(h) * b.doc.bbox_offset_y;
                         walk.z = coop_ground(walk.x, walk.y, b.z + 3.f);
                         walk.yaw = h - 1.5707963f; // facing the bus
-                        coop_walk_edit = true;
-                        panel.set_status(omsi::ui::i18n::tr_lit("Bajaste del bus: F7 cerca del bus para volver a subir"));
+                        coop_walk_edit = false;
+                        walk_from_vehicle = true;
+                        panel.set_status(omsi::ui::i18n::tr_lit("Bajaste: F7 al lado del vehículo para volver a subir"));
                     }
                 }
             } else if (f7_edge && coop_walk_active && !walk_hold_bus && near_bus()) {
@@ -1157,17 +1165,22 @@
                 apply_bus_camera(*omsi_bus);
                 panel.set_status(omsi::ui::i18n::tr_lit("Subiste al bus (F7 con el bus detenido para bajar)"));
             } else if (f7_edge) {
-                // F7: walk-edit -> walk only -> off -> walk-edit ...
+                // F7: on foot, nothing else; again: off - but whoever came out of a vehicle, or plays the story, only gets
+                // into one with it (Esc leaves). Editing on foot is Ctrl+F7.
+                const bool edit = !play_shared.on && (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS);
                 stp.walk_toggle_request = false;
                 if (!coop_walk_active) {
                     coop_walk_enter();
-                    coop_walk_edit = coop_walk_active;
+                    coop_walk_edit = coop_walk_active && edit;
+                    walk_from_vehicle = false;
                     if (coop_walk_edit) panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton editor (F7: solo peaton)"));
-                } else if (coop_walk_edit) {
-                    coop_walk_edit = false;
+                } else if (coop_walk_edit || edit) {
+                    coop_walk_edit = !coop_walk_edit;
                     walk_hold_id = 0;
-                    input::set_cursor_center_override(false);
-                    panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton (F7: salir)"));
+                    if (!coop_walk_edit) input::set_cursor_center_override(false);
+                    panel.set_status(coop_walk_edit ? omsi::ui::i18n::tr_lit("Modo peaton editor (F7: solo peaton)") : omsi::ui::i18n::tr_lit("Modo peaton (F7: salir)"));
+                } else if (walk_from_vehicle || coop_walk_playing()) {
+                    panel.set_status(omsi::ui::i18n::tr_lit("Acercate a un vehículo para subir con F7 (Esc: volver al editor)"));
                 } else {
                     coop_walk_exit();
                 }
@@ -1184,7 +1197,7 @@
             const double now_t = glfwGetTime();
             const bool due = (bus_drive_active && !drive_was && now_t - last_hint_t > 120.0) ||
                              (bus_drive_active && now_t - last_hint_t > 1200.0);
-            if (due && !st.hints_ignore && !(st.hint_visible && st.hint_id == 2)) {
+            if (due && !play_shared.on && !st.hints_ignore && !(st.hint_visible && st.hint_id == 2)) {
                 last_hint_t = now_t;
                 st.hint_id = 2;
                 st.hint_visible = true;

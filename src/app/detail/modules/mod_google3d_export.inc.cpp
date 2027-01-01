@@ -1,7 +1,14 @@
 // Google 3D del tile > Exportar malla (.obj): the button, the star question (once ever on this PC, never in the way of
 // the export), the folder, the overwrite question and the progress. The work is in app/earth3d_export.cpp.
 struct G3ExportUi {
-    enum class Step { None, Star, Pick, Overwrite };
+    enum class Step { None, Star, Pick, Picking, Overwrite };
+    // Windows' folder window runs on a thread of its own: on the editor's, everything stood still while it was open, and
+    // for good when it opened behind or a program that adds itself to it hung.
+    struct Asked {
+        std::optional<std::filesystem::path> folder;
+        std::atomic<bool> done{false};
+    };
+    std::shared_ptr<Asked> asked;
     Step step = Step::None;
     app::earth3d::Exporter exporter;
     app::earth3d::StarCount before, after;
@@ -48,7 +55,8 @@ auto draw_g3_export_section = [&]() {
         if (ImGui::Button(tr_lit("Cancelar##g3export"), ImVec2(-1.f, 0.f))) s_g3x.exporter.cancel();
     } else {
         ImGui::BeginDisabled(s_g3.kept.empty() || s_g3x.step != G3ExportUi::Step::None);
-        if (ImGui::Button(tr_lit("Exportar malla (.obj)"), ImVec2(-1.f, 0.f))) {
+        const bool nothing = s_g3.kept.empty();
+        if (ImGui::Button((std::string(nothing ? tr_lit("Exportar malla: primero bajá el 3D") : tr_lit("Exportar malla (.obj)")) + "###g3export").c_str(), ImVec2(-1.f, 0.f))) {
             s_g3x.shown = s_g3x.in_map = false;
             if (!s_g3x.star_shown && !app::earth3d::star_asked()) {
                 s_g3x.star_shown = true;
@@ -62,7 +70,7 @@ auto draw_g3_export_section = [&]() {
         ImGui::EndDisabled();
         omsi::ui::guide_mark("g3_export");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("%s", tr_lit("Guarda lo que ya está en la escena (.obj, .mtl y las fotos), en metros y con Z hacia arriba, para abrirlo en Blender u otro programa. No baja nada más."));
+            ImGui::SetTooltip("%s", nothing ? tr_lit("Está apagado porque todavía no hay nada para guardar: tocá «Bajar 3D del tile actual», esperá a que aparezca y volvé acá.") : tr_lit("Guarda lo que ya está en la escena (.obj, .mtl y las fotos), en metros y con Z hacia arriba, para abrirlo en Blender u otro programa. No baja nada más."));
     }
     ImGui::TextWrapped("%s", tr_lit("Las imágenes y el 3D son de Google. Solo uso personal y educativo, como referencia: no los redistribuyas ni los incluyas en mapas publicados."));
     if (s_g3x.in_map)
@@ -150,8 +158,17 @@ auto draw_g3_export_dialogs = [&]() {
         ImGui::End();
         if (go || !open) s_g3x.step = Step::Pick; // (closing it does not stop the export either)
     } else if (s_g3x.step == Step::Pick) {
+        s_g3x.asked = std::make_shared<G3ExportUi::Asked>();
+        s_g3x.step = Step::Picking;
+        std::thread([a = s_g3x.asked, over = glfwGetWin32Window(window)] {
+            a->folder = app::earth3d::pick_export_folder(over);
+            a->done = true;
+        }).detach();
+    } else if (s_g3x.step == Step::Picking && s_g3x.asked && s_g3x.asked->done) {
+        const auto f = s_g3x.asked->folder;
+        s_g3x.asked.reset();
         s_g3x.step = Step::None;
-        if (const auto f = app::earth3d::pick_export_folder(glfwGetWin32Window(window)); f && !s_g3.kept.empty()) {
+        if (f && !s_g3.kept.empty()) {
             s_g3x.folder = *f;
             s_g3x.in_map = g3_export_in_map(*f);
             if (s_g3x.in_map) panel.imgui_state().google3d_open = true;

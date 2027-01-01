@@ -599,7 +599,7 @@ void LunaCamera::update(GLFWwindow* window) {
             } else {
                 rmb_drag_px_ += std::fabs(dx_px) + std::fabs(dy_px);
                 // Vertical drag zooms (up = in, down = out).
-                radius *= std::pow(1.015f, dy_px);
+                radius *= std::pow(1.015f, invert_zoom ? -dy_px : dy_px);
                 radius = std::clamp(radius, min_radius, max_radius);
             }
         } else if (rmb_was_down_) {

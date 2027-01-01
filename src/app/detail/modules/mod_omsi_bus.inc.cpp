@@ -1168,6 +1168,14 @@
     // the cab. Shift+F7 while driving: paused and the editor in front (edit round the bus); Shift+F7 again: back
     // in the bus where it was, the same view, and on.
     bool sim_paused = false;
+    // Playing instead of editing (mod_play_mode): what the modules before it ask about
+    struct PlayShared {
+        bool on = false;         // the game's interface: no bar, no panels
+        bool menu = false;       // Escape's menu is up: everything stands still
+        bool phone_keys = false; // the phone is open and the vehicle stands: the arrows and the pad are the phone's
+        bool phone_over = false; // the mouse is over the phone (it has its own sounds)
+        int mode = 0;            // 0 on foot, 1 own car, 2 work, 3 bus line
+    } play_shared;
     struct DriveResume {
         bool valid = false;  // Shift+F7 left the bus paused: Shift+F7 takes the player back in
         int cam_mode = 1;
@@ -1815,6 +1823,7 @@
     // Spawn point: the start of the selected spline (heading along it), else the camera's target,
     // facing away from the camera. Editor space.
     std::optional<std::array<float, 3>> bus_spawn_at; // x, y, heading: set by the track test hook
+    bool bus_spawn_rail = false; // a train: onto a track
     auto bus_spawn_pose = [&](float& ex, float& ey, float& heading_deg) {
         constexpr float kRad2Deg = 180.f / 3.14159265f;
         if (bus_spawn_at) {
@@ -1841,7 +1850,7 @@
                 const auto def = spline::load_sli_shared(sp.sli_path);
                 if (!def || def->only_editor) continue;
                 for (const auto& pth : def->paths) {
-                    if (pth.typ != 0 || pth.direction == 2) continue;
+                    if (bus_spawn_rail ? pth.typ != 2 : pth.typ != 0 || pth.direction == 2) continue;
                     const int n = (std::max)(2, static_cast<int>(sp.length / 2.f) + 1);
                     for (int i = 0; i + 1 < n; ++i) {
                         const float a0 = sp.length * static_cast<float>(i) / (n - 1);
@@ -1871,6 +1880,7 @@
             for (const auto& ep : cfg.global.entrypoints) {
                 const float d = std::hypot(ep.position.x - tile_ox - camera.target_x, ep.position.y - tile_oy - camera.target_y);
                 if (d < best) {
+                    if (float a = 0.f, b = 0.f, c = 0.f; bus_spawn_rail && nearest_lane(ep.position.x - tile_ox, ep.position.y - tile_oy, 5.f, a, b, c) >= 5.f) continue;
                     best = d;
                     pick = &ep;
                 }
@@ -2106,12 +2116,13 @@
                                                    ? std::filesystem::path(omsi::utf8_to_wide(bus_file))
                                                    : std::filesystem::path(bus_file);
         const auto doc = omsi::bus::load_bus(bus_path);
+        bus_spawn_rail = omsi::bus::is_train(bus_path);
         if (!doc) {
             panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: no se pudo leer ") + omsi::path_text(bus_path.filename()));
             log::warn("omsi bus: load_bus failed " + bus_file);
             return;
         }
-        gfx::dx12::set_texture_whole_vehicle(panel.imgui_state().gfx.bus_full_tex ? bus_path : std::filesystem::path());
+        gfx::dx12::set_texture_whole_vehicle(panel.imgui_state().gfx.bus_full_tex ? doc->bus_path : std::filesystem::path());
         const auto model_path = omsi::bus::resolve_model_cfg_path(*doc);
         auto model = omsi::model_cfg::load_model_cfg(model_path);
         if (!model) {
@@ -2252,7 +2263,8 @@
                 // Looking for it goes through the folders of all buses: up to 47 s of a frozen editor when done here. The
                 // bus is there meanwhile, and gets it from its tick.
                 b->depot_due = std::make_shared<std::atomic<bool>>(false);
-                std::thread([due = b->depot_due, mdir, file = std::string(u8.begin(), u8.end())] {
+                const auto car8 = b->doc.bus_path.u8string();
+                std::thread([due = b->depot_due, mdir, file = std::string(car8.begin(), car8.end())] {
                     try {
                         (void)oo_find_depot(mdir.c_str(), file.c_str());
                     } catch (...) {
@@ -3333,7 +3345,7 @@
         const float steer = std::clamp(kappa / (std::max)(oo_inv_min_turn_radius(b.oo), 0.01f), -1.f, 1.f);
         const float target_kmh = std::fabs(steer) > 0.5f ? 15.f : 30.f;
         const float e = target_kmh - st.speed_kmh;
-        const float thr = std::clamp(e * 0.08f, 0.f, 0.8f);
+        const float thr = std::clamp(e * 0.08f, 0.f, 1.f);
         const float brk = e < -4.f ? std::clamp(-e * 0.06f, 0.f, 0.6f) : 0.f;
         oo_set_analog(b.oo, 1, thr, brk, steer);
         ap.dist += std::hypot(b.x - ap.last_x, b.y - ap.last_y);
@@ -3481,15 +3493,15 @@
         return h;
     };
     // The pavements too: for the AI traffic's network, where the pedestrians walk (mod_people). A driver never sees them.
-    bool ai_build_walks = false;
+    bool ai_build_walks = false, ai_build_rails = false; // (rails: the tracks as well, for the map of who drives a train)
     const auto ai_take_paths = [&](const std::vector<AiPath>& known) {
         for (const auto& p : known)
-            if ((!p.walk && !p.rail) || ai_build_walks) ai_net.paths.push_back(p);
+            if ((!p.walk && (!p.rail || ai_build_rails)) || ai_build_walks) ai_net.paths.push_back(p);
     };
     const auto ai_keep_paths = [&](std::int64_t ck, std::size_t first_new) { // the owner's new ones into the cache
         const auto from = ai_net.paths.begin() + static_cast<std::ptrdiff_t>(first_new);
         ai_path_cache[ck].assign(from, ai_net.paths.end());
-        if (!ai_build_walks) ai_net.paths.erase(std::remove_if(from, ai_net.paths.end(), [](const AiPath& p) { return p.walk || p.rail; }), ai_net.paths.end());
+        if (!ai_build_walks) ai_net.paths.erase(std::remove_if(from, ai_net.paths.end(), [&](const AiPath& p) { return p.walk || (p.rail && !ai_build_rails); }), ai_net.paths.end());
     };
     auto ai_build = [&](float cx, float cy) {
         AiNet old = std::move(ai_net);
@@ -3654,6 +3666,35 @@
                   " lanes, " + std::to_string(lights) + " with traffic lights (" + std::to_string(lights_live) +
                   " running) around (" + std::to_string(cx) + "," +
                   std::to_string(cy) + ")");
+    };
+    // A train's tracks for 450 m round it: again each 150 m it goes, and when the map has more or less on it.
+    struct TracksFed {
+        const void* of = nullptr;
+        float x = 1e9f, y = 1e9f;
+        std::size_t n_obj = 0, n_spl = 0;
+        double t = -1e9;
+    } tracks_fed;
+    auto bus_tracks_feed = [&](OmsiBusInst& b) {
+        if (!b.oo || oo_is_rail(b.oo) == 0) return;
+        const double now = glfwGetTime();
+        const bool moved = tracks_fed.of != b.oo || std::hypot(tracks_fed.x - b.x, tracks_fed.y - b.y) > 150.f;
+        if (!moved && ((tracks_fed.n_obj == edit_objects.size() && tracks_fed.n_spl == edit_splines.size()) || now - tracks_fed.t < 1.5)) return;
+        AiNet keep = std::move(ai_net);
+        ai_net = AiNet{};
+        ai_build_quiet = ai_build_walks = true;
+        ai_build(b.x, b.y);
+        ai_build_quiet = ai_build_walks = false;
+        std::vector<std::int64_t> ids;
+        std::vector<float> pts;
+        for (const auto& p : ai_net.paths) {
+            if (!p.rail || p.pts.size() < 2) continue;
+            ids.insert(ids.end(), {static_cast<std::int64_t>(p.owner), static_cast<std::int64_t>(p.path_index), static_cast<std::int64_t>(p.pts.size())});
+            for (const auto& q : p.pts) pts.insert(pts.end(), q.begin(), q.end());
+        }
+        ai_net = std::move(keep);
+        tracks_fed = {b.oo, b.x, b.y, edit_objects.size(), edit_splines.size(), now};
+        const int on = oo_rail_tracks(b.oo, ids.data(), ids.size() / 3, pts.data());
+        if (moved) log::info("omsi bus: " + std::to_string(ids.size() / 3) + " tracks round the train (" + std::to_string(on) + " lanes)");
     };
     // Lanes that go on from the end of `l` (start within 0.8 m, no U-turn).
     auto ai_next = [&](const AiLane& l) {
@@ -4474,7 +4515,7 @@
                 if (name == f.shown) continue;
                 f.shown = name;
                 f.work = std::make_shared<OmsiBusInst::FreeWork>();
-                const std::filesystem::path base = std::filesystem::u8path(b.bus_file);
+                const std::filesystem::path base = b.doc.bus_path;
                 const std::filesystem::path root = cfg.omsi_root;
                 omsi::JobSystem::global().submit(
                     [work = f.work, base, root, name]() {
@@ -4496,6 +4537,10 @@
             int submitted = 0, shown = 0;
             for (auto& e : b.texttex) {
                 if (e.job && e.job->done.load(std::memory_order_acquire)) {
+                    if (!e.job->img && !e.job->text.empty()) { // (its font was still being read: asked again, or a text that never changes stayed blank)
+                        e.job.reset();
+                        continue;
+                    }
                     if (shown++ >= 1) { // (one a picture: a bus full of displays changed them all in one, 5-11 ms)
                         b.texttex_t = 0.2f;
                         continue;
@@ -4560,7 +4605,7 @@
                 oo_key(b.oo, t.c_str(), 0);
             }
             for (int i = 0; i < 4; ++i) {
-                const bool down = glfwGetKey(window, kArrowKey[i]) == GLFW_PRESS && !bus_view_key_taken(kArrowKey[i]);
+                const bool down = glfwGetKey(window, kArrowKey[i]) == GLFW_PRESS && !bus_view_key_taken(kArrowKey[i]) && !play_shared.phone_keys;
                 if (down != oo_arrow_was[i]) oo_key(b.oo, kArrowAction[i], down ? 1 : 0);
                 oo_arrow_was[i] = down;
             }
@@ -4920,12 +4965,14 @@
             const float rate = want > s_street ? 1.f / 30.f : 1.f / 240.f;
             s_street += (std::clamp)(want - s_street, -rate * dt, rate * dt);
             oo_set_weather(b.oo, bus_weather_type, bus_weather_rate, s_street);
+            oo_set_time(b.oo, static_cast<double>(panel.imgui_state().sim_hour) * 3600.0); // (its clocks said nine in the morning at any hour)
         }
         bus_wheels_detected(b);
         bus_wheels_sync(b);
         bus_scene_refresh(b, b.ground_new);
         b.ground_new = false;
         bus_tyres_frame(b, true);
+        bus_tracks_feed(b);
         while (b.oo_time_acc > 1e-4f && steps < 6) {
             const float h = (std::min)(b.oo_time_acc, 1.f / 30.f);
             bus_susp_before(b);
@@ -5360,6 +5407,7 @@
         // (another bus in the middle of a trip takes the place of the one being driven, the way it faces)
         const bool swap = !keep && omsi_bus && bus_drive_active && !bus_spawn_at && omsi::duty::current().active;
         if (swap) bus_spawn_at = std::array<float, 3>{omsi_bus->x, omsi_bus->y, omsi_bus->heading_deg};
+        bus_spawn_rail = omsi::bus::is_train(std::filesystem::u8path(bus_file));
         bus_spawn_pose(pose[0], pose[1], pose[3]);
         if (keep) {
             // (in line behind the buses standing there, not on top of them)
@@ -5385,6 +5433,19 @@
             [bus_file, done, models, pose, pre_oo, with_oo, root = cfg.omsi_root, read = read_model_assets]() {
                 try {
                     std::filesystem::path p = std::filesystem::u8path(bus_file);
+                    if (omsi::bus::is_train(p)) { // (its cars, each kind once)
+                        std::set<std::filesystem::path> had;
+                        for (const auto& car : omsi::bus::train_cars(p)) {
+                            if (!had.insert(car).second) continue;
+                            const auto doc = omsi::bus::load_bus(car);
+                            if (!doc) continue;
+                            if (auto model = omsi::model_cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*doc))) {
+                                read(*model, root, nullptr);
+                                models->push_back(std::move(*model));
+                            }
+                        }
+                        p.clear();
+                    }
                     for (int part = 0; part < 6 && !p.empty(); ++part) {
                         const auto doc = omsi::bus::load_bus(p);
                         if (!doc) break;

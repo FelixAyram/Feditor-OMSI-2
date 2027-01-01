@@ -232,7 +232,7 @@ impl Default for Wheel {
 #[derive(Default)]
 pub(crate) struct TyreSound {
     on: bool,
-    volume: f32,
+    pub(super) volume: f32,
     /// The ear inside the bus (0..1), and how open that is.
     cabin: f32,
     open: f32,
@@ -240,6 +240,12 @@ pub(crate) struct TyreSound {
 }
 
 impl TyreSound {
+    /// How loud, how far inside the ear is, how open that is: for a train's wheels, which are no tyres (`on` is never
+    /// set for them).
+    pub(crate) fn heard(&self) -> (f32, f32, f32) {
+        (self.volume, self.cabin, self.open)
+    }
+
     pub(crate) fn stop(&mut self, audio: &AudioEngine) {
         for w in &mut self.wheels {
             w.layers.iter_mut().for_each(|l| l.stop(audio));

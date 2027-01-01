@@ -1,6 +1,7 @@
 // "Generar archivo .hof": the depot file of a map (destinations, stops and routes for the IBIS and the signs) made by itself
 // out of its timetable, looked over, kept in <OMSI>\HOFS and put into the buses one drives. The buses that only drive
 // themselves and the cars are told apart (omsi/tt_hof.hpp) and left out unless ticked by hand.
+#include "omsi/game_text.hpp"
 #include "omsi/map_create.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/tt_hof.hpp"
@@ -52,7 +53,7 @@ struct HofState {
     bool made = false, again = false;
     tt::Hof hof;
     std::vector<std::string> wrong;
-    char name[96]{}, file[96]{}, filter[64]{};
+    char name[288]{}, file[288]{}, filter[64]{};
     std::string said;
     bool said_bad = false;
     // the buses
@@ -130,13 +131,13 @@ void make() {
 
 void set_text(char* to, std::size_t n, const std::string& s) { std::snprintf(to, n, "%s", s.c_str()); }
 
-// a cell of the tables below: the text in the file's own letters
-bool cell(const char* id, std::string& ansi, float width = -FLT_MIN) {
-    char b[160];
-    set_text(b, sizeof(b), tt::hof_utf8(ansi));
+// a cell of the tables below
+bool cell(const char* id, std::string& text, float width = -FLT_MIN) {
+    char b[480];
+    set_text(b, sizeof(b), text);
     ImGui::SetNextItemWidth(width);
     if (!ImGui::InputText(id, b, sizeof(b))) return false;
-    ansi = tt::hof_ansi(b);
+    text = b;
     return true;
 }
 
@@ -193,7 +194,7 @@ fs::path keep() {
 
 void folder_combo(const char* label, const char* id, const std::vector<tt::HofFolder>& all, std::string& chosen, std::size_t global) {
     auto& s = hs();
-    const std::string now = global < s.hof.globals.size() ? tt::hof_utf8(s.hof.globals[global]) : "";
+    const std::string now = global < s.hof.globals.size() ? s.hof.globals[global] : "";
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     ImGui::SameLine(190.f);
@@ -201,7 +202,7 @@ void folder_combo(const char* label, const char* id, const std::vector<tt::HofFo
     if (!ImGui::BeginCombo(id, now.empty() ? "-" : now.c_str())) return;
     if (all.empty()) ImGui::TextDisabled("%s", tr_lit("Ninguna carpeta tiene nombres de este mapa"));
     for (const auto& f : all) {
-        const std::string t = tt::hof_utf8(f.name) + "  (" + std::to_string(f.matches) + ")";
+        const std::string t = f.name + "  (" + std::to_string(f.matches) + ")";
         if (ImGui::Selectable(t.c_str(), f.name == chosen)) chosen = f.name, make();
     }
     ImGui::EndCombo();
@@ -221,7 +222,7 @@ void draw_termini() {
     bool changed = false;
     for (std::size_t i = 0; i < s.hof.termini.size(); ++i) {
         auto& t = s.hof.termini[i];
-        if (!has(tt::hof_utf8(t.ident), s.filter)) continue;
+        if (!has(t.ident, s.filter)) continue;
         if (t.text.size() < 4) t.text.resize(4);
         ImGui::PushID(static_cast<int>(i));
         ImGui::TableNextRow();
@@ -235,7 +236,7 @@ void draw_termini() {
         }
         ImGui::TableNextColumn(); // (the timetable's name for it: not to be changed)
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(tt::hof_utf8(t.ident).c_str());
+        ImGui::TextUnformatted(omsi::text::on_screen(t.ident).c_str());
         for (std::size_t k = 0; k < 4; ++k) {
             ImGui::TableNextColumn();
             ImGui::PushID(static_cast<int>(k));
@@ -261,7 +262,7 @@ void draw_routes() {
     bool changed = false;
     for (std::size_t i = 0; i < s.hof.trips.size(); ++i) {
         auto& t = s.hof.trips[i];
-        if (!has(tt::hof_utf8(t.name + " " + t.line), s.filter)) continue;
+        if (!has(t.name + " " + t.line, s.filter)) continue;
         ImGui::PushID(static_cast<int>(i));
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
@@ -274,10 +275,10 @@ void draw_routes() {
         ImGui::TableNextColumn();
         const auto d = std::find_if(s.hof.termini.begin(), s.hof.termini.end(), [&](const tt::HofTerminus& x) { return x.code == t.terminus; });
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##to", d != s.hof.termini.end() ? tt::hof_utf8(d->ident).c_str() : "?")) {
+        if (ImGui::BeginCombo("##to", d != s.hof.termini.end() ? omsi::text::on_screen(d->ident).c_str() : "?")) {
             for (std::size_t k = 0; k < s.hof.termini.size(); ++k) {
                 ImGui::PushID(static_cast<int>(k));
-                if (ImGui::Selectable(tt::hof_utf8(s.hof.termini[k].ident).c_str(), s.hof.termini[k].code == t.terminus)) t.terminus = s.hof.termini[k].code, changed = true;
+                if (ImGui::Selectable(s.hof.termini[k].ident.c_str(), s.hof.termini[k].code == t.terminus)) t.terminus = s.hof.termini[k].code, changed = true;
                 ImGui::PopID();
             }
             ImGui::EndCombo();
@@ -287,7 +288,7 @@ void draw_routes() {
         ImGui::Text("%d", static_cast<int>(t.stops.size()));
         if (ImGui::IsItemHovered() && !t.stops.empty()) {
             std::string all;
-            for (const auto& q : t.stops) all += tt::hof_utf8(q) + "\n";
+            for (const auto& q : t.stops) all += q + "\n";
             all.pop_back();
             ImGui::SetTooltip("%s", all.c_str());
         }
@@ -309,7 +310,7 @@ void draw_stops() {
     ImGuiListClipper clip; // (a city's file has hundreds)
     std::vector<std::size_t> shown;
     for (std::size_t i = 0; i < s.hof.stops.size(); ++i)
-        if (has(tt::hof_utf8(s.hof.stops[i].ident), s.filter)) shown.push_back(i);
+        if (has(s.hof.stops[i].ident, s.filter)) shown.push_back(i);
     clip.Begin(static_cast<int>(shown.size()));
     while (clip.Step())
         for (int r = clip.DisplayStart; r < clip.DisplayEnd; ++r) {
@@ -320,7 +321,7 @@ void draw_stops() {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(tt::hof_utf8(t.ident).c_str());
+            ImGui::TextUnformatted(omsi::text::on_screen(t.ident).c_str());
             for (std::size_t k = 0; k < 3; ++k) {
                 ImGui::TableNextColumn();
                 ImGui::PushID(static_cast<int>(k));
@@ -387,7 +388,7 @@ void draw_map_page() {
         const auto& b = s.got.bases[static_cast<std::size_t>(i)];
         char t[260];
         const int all = static_cast<int>(s.got.map.stops.size() + s.got.map.termini.size());
-        std::snprintf(t, sizeof(t), tr_lit("%s: ya tiene %d de %d nombres"), tt::hof_utf8(b.name).c_str(), b.known, all);
+        std::snprintf(t, sizeof(t), tr_lit("%s: ya tiene %d de %d nombres"), b.name.c_str(), b.known, all);
         return std::string(t);
     };
     ImGui::AlignTextToFramePadding();
@@ -410,11 +411,11 @@ void draw_map_page() {
     ImGui::TextUnformatted(tr_lit("Nombre en el juego"));
     ImGui::SameLine(190.f);
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputText("##name", s.name, sizeof(s.name))) s.hof.name = tt::hof_ansi(s.name), s.wrong = tt::check_hof(s.hof);
+    if (ImGui::InputText("##name", s.name, sizeof(s.name))) s.hof.name = s.name, s.wrong = tt::check_hof(s.hof);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Es la terminal que se elige al poner el bus. Si no es la que pide el mapa, los horarios no la encuentran."));
     if (!s.got.map.depots.empty() && std::find(s.got.map.depots.begin(), s.got.map.depots.end(), s.hof.name) == s.got.map.depots.end()) {
         std::string all;
-        for (const auto& d : s.got.map.depots) all += (all.empty() ? "" : ", ") + tt::hof_utf8(d);
+        for (const auto& d : s.got.map.depots) all += (all.empty() ? "" : ", ") + d;
         ImGui::PushTextWrapPos(0.f);
         ImGui::TextColored(theme::rgb(theme::muted), "%s %s", tr_lit("Los buses de IA del mapa usan la terminal:"), all.c_str());
         ImGui::PopTextWrapPos();
@@ -597,7 +598,7 @@ void draw_hof_window() {
         s.hof = s.making.get();
         s.made = true;
         s.wrong = tt::check_hof(s.hof);
-        set_text(s.name, sizeof(s.name), tt::hof_utf8(s.hof.name));
+        set_text(s.name, sizeof(s.name), s.hof.name);
         if (s.again) s.again = false, make();
     }
     if (ready(s.looking)) {

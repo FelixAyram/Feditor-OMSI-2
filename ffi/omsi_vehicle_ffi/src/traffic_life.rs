@@ -20,7 +20,7 @@ use omsi_sim::ai_traffic::{curb, emergency};
 use omsi_sim::traffic::LaneKind;
 use omsi_sim::{VehicleInstance, VehicleType};
 
-use super::{OoTraffic, next_rng, with_t};
+use super::{OoTraffic, next_rng, own_cars, with_t};
 use crate::{cstr, say};
 
 /// Seconds an emergency vehicle stands before its siren goes off, and for how long.
@@ -124,11 +124,14 @@ fn tune(t: &mut OoTraffic) {
         t.tuned.retain(|id| alive.contains(id));
     }
     for c in &mut t.sim.cars {
-        if !t.tuned.insert(c.id) || c.is_rail() || c.rider.is_some() {
+        if !t.tuned.insert(c.id) || c.is_rail() {
             continue;
         }
-        if c.is_bus() {
-            c.state.reaction = c.state.reaction.min(0.6);
+        if c.is_bus() || c.rider.is_some() {
+            super::drivers::meet(&mut t.drivers, c);
+            if c.is_bus() {
+                c.state.reaction = c.state.reaction.min(0.6);
+            }
             continue;
         }
         let (seed, heavy) = (c.seed, c.vehicle.ty.def.mass > 6.0);
@@ -138,6 +141,7 @@ fn tune(t: &mut OoTraffic) {
             c.state.lat_accel = if heavy { 1.6 } else { 2.4 + (seed % 7) as f32 * 0.1 };
         }
         curb::temper(&mut c.state, seed, mood);
+        super::drivers::meet(&mut t.drivers, c);
     }
 }
 
@@ -174,7 +178,7 @@ fn leave(t: &mut OoTraffic, center: DVec3, f2: DVec2) {
         let Some(parts) = t.reader.parts(&ty) else { continue };
         let Some((lane, s)) = t.sim.unpark_place(id, &ty) else { continue };
         let seed = next_rng(&mut t.rng);
-        let scheme = if ty.paint_schemes.is_empty() { None } else { paint.or_else(|| t.sim.ai_scheme(&ty, seed >> 8)) };
+        let scheme = if ty.paint_schemes.is_empty() { None } else { paint.or_else(|| own_cars::scheme(&t.sim, &ty, seed >> 8)) };
         let vehicle = new_vehicle(t, &ty, scheme, &parts);
         let car = t.sim.place_car(vehicle, LaneKind::Street, lane, s, ty, seed, scheme, None, Some(0.0), None);
         let Some(i) = t.sim.cars.iter().position(|c| c.id == car) else { return };
@@ -387,7 +391,7 @@ fn send(t: &mut OoTraffic, n: usize, center: DVec3, f2: DVec2) -> bool {
     }
     let Some(parts) = t.reader.parts(&ty) else { return false };
     let seed = next_rng(&mut t.rng);
-    let scheme = if ty.paint_schemes.is_empty() { None } else { t.sim.ai_scheme(&ty, seed >> 8) };
+    let scheme = if ty.paint_schemes.is_empty() { None } else { own_cars::scheme(&t.sim, &ty, seed >> 8) };
     let vehicle = new_vehicle(t, &ty, scheme, &parts);
     let id = t.sim.place_car(vehicle, LaneKind::Street, lane, s, ty, seed, scheme, None, None, None);
     let Some(c) = t.sim.cars.iter_mut().find(|c| c.id == id) else { return false };

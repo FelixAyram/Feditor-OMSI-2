@@ -16,3 +16,6 @@ Packs under assets/editor_sfx/packs/{blocky,soft,synth,classic}/
 Vista menu: Feedback → Pack SFX. Default: blocky.
 
 Playback: miniaudio. Credit: Kenney.nl (CC0).
+
+phone_tap / phone_key / phone_slide / phone_notice / phone_lock (.wav)
+   Feditor's own, synthesised by tools/phone_sounds/make_phone_sounds.py (no recordings, no samples).

@@ -20,6 +20,10 @@ void Gen::add_towers(map::MapTileData& t) {
         const int h = static_cast<int>(std::lround((std::min)(metres_of(tag(g, "height")), 400.0)));
         const bool sight = tag(g, "tower:type") == "observation" || !tag(g, "tourism").empty();
         if (road_gap(p) < (sight ? 1.0 : h * 0.03)) return;
+        if (sight && places::ready() && (tag(g, "wikidata") == "Q880905" || tag(g, "name").find("Blackpool Tower") != std::string::npos)) { // (its own model)
+            put(t, own_place("torre_blackpool_" + std::to_string(h), [&](places::Model& m) { m.add("torre", {}, {0, 1}, {h / 158.0, h / 158.0, h / 158.0}); }), p, 0, 0);
+            return;
+        }
         const std::string stem = std::string(sight ? "torre_" : "antena_") + std::to_string(h);
         {
             std::lock_guard<std::mutex> lk(abs_mu);
