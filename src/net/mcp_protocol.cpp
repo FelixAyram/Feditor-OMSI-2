@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <thread>
 
 namespace omsi::mcp {
 namespace {
@@ -274,7 +275,101 @@ std::string base64(std::string_view b) {
     return o;
 }
 
+std::string header_text(std::string_view v) {
+    constexpr std::string_view open = "=?base64?", shut = "?=";
+    if (v.size() < open.size() + shut.size() || v.substr(0, open.size()) != open || v.substr(v.size() - shut.size()) != shut) return std::string(v);
+    v.remove_prefix(open.size()), v.remove_suffix(shut.size());
+    while (!v.empty() && v.back() == '=') v.remove_suffix(1);
+    std::string o;
+    std::uint32_t bits = 0;
+    int n = 0;
+    for (const char c : v) {
+        const int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (d < 0) return {};
+        bits = bits << 6 | static_cast<std::uint32_t>(d), n += 6;
+        if (n >= 8) n -= 8, o += static_cast<char>(bits >> n & 255);
+    }
+    return o;
+}
+
+std::string id_of(std::string_view message) {
+    Json m;
+    if (!bng::json_parse(message, m).ok || !m.is_object() || m.get("method").as_string().empty()) return {};
+    const Json& id = m.get("id");
+    return id.is_string() || id.is_number() ? bng::json_write_compact(id) : std::string{};
+}
+std::string cancelled(std::string_view message) {
+    Json m;
+    if (!bng::json_parse(message, m).ok || !m.is_object() || m.find("id") || m.get("method").as_string() != "notifications/cancelled") return {};
+    const Json& id = m.get("params").get("requestId");
+    return id.is_string() || id.is_number() ? bng::json_write_compact(id) : std::string{};
+}
+
+std::shared_ptr<std::atomic<bool>> Calls::open(const std::string& id) {
+    auto c = std::make_shared<std::atomic<bool>>(false);
+    std::lock_guard lk(mu_);
+    v_.emplace_back(id, c);
+    return c;
+}
+void Calls::shut(const std::string& id, const std::shared_ptr<std::atomic<bool>>& c) {
+    std::lock_guard lk(mu_);
+    std::erase_if(v_, [&](const auto& q) { return q.first == id && q.second == c; });
+}
+bool Calls::cancel(const std::string& id) {
+    std::lock_guard lk(mu_);
+    if (id.empty() || std::count_if(v_.begin(), v_.end(), [&](const auto& q) { return q.first == id; }) != 1) return false;
+    for (const auto& q : v_)
+        if (q.first == id) *q.second = true;
+    return true;
+}
+
+Answer turns(const std::function<Answer(int, const std::string&, bool)>& ask, const Flow& flow, std::chrono::milliseconds pause) {
+    const auto stopped = [&] { return flow.stopped && flow.stopped(); };
+    std::string ticket;
+    for (int n = 0;; ++n) {
+        Answer a = ask(n, ticket, false);
+        if (!a.again) return a;
+        ticket = a.ticket;
+        if (flow.tell) flow.tell(a.done, a.total, a.said);
+        for (auto left = pause; !stopped() && left.count() > 0; left -= std::chrono::milliseconds(50)) std::this_thread::sleep_for((std::min)(left, std::chrono::milliseconds(50)));
+        if (stopped()) {
+            (void)ask(n + 1, ticket, true);
+            return {false, "Cancelled.", {}};
+        }
+    }
+}
+
+bool Events::next(std::string& data) {
+    for (;;) {
+        // (a line end is \r\n, \n or \r: ours are \n, others may put something between)
+        std::size_t e = in_.find("\n\n"), w = 2;
+        if (const auto q = in_.find("\r\n\r\n"); q < e) e = q, w = 4;
+        if (e == in_.npos) return false;
+        const std::string one = in_.substr(0, e);
+        in_.erase(0, e + w);
+        data.clear();
+        bool any = false;
+        for (std::size_t i = 0; i <= one.size();) {
+            auto l = one.find('\n', i);
+            if (l == one.npos) l = one.size();
+            std::string_view s(one.data() + i, l - i);
+            if (!s.empty() && s.back() == '\r') s.remove_suffix(1);
+            if (s.substr(0, 5) == "data:") {
+                s.remove_prefix(s.size() > 5 && s[5] == ' ' ? 6 : 5);
+                if (std::exchange(any, true)) data += '\n';
+                data += s;
+            }
+            i = l + 1;
+        }
+        if (any) return true; // (else a comment: only to keep the line open)
+    }
+}
+
 Reply handle(std::string_view message, const Headers* http, const Call& call) {
+    return handle(message, http, [&](const std::string& tool, const Json& a, const Flow&) { return call(tool, a); }, {});
+}
+
+Reply handle(std::string_view message, const Headers* http, const LongCall& call, const Line& line) {
     const Json none;
     Json m;
     if (!bng::json_parse(message, m).ok) return {400, wrong(none, -32700, "Parse error")};
@@ -305,7 +400,7 @@ Reply handle(std::string_view message, const Headers* http, const Call& call) {
         if (said->as_string() != kNew) return not_that(said->as_string());
         if (!meta.get("io.modelcontextprotocol/clientCapabilities").is_object()) return {400, wrong(id, -32602, "_meta needs io.modelcontextprotocol/clientCapabilities")};
         if (http && http->method != method) return {400, wrong(id, -32020, "Header mismatch: Mcp-Method")};
-        if (http && method == "tools/call" && http->name != params.get("name").as_string()) return {400, wrong(id, -32020, "Header mismatch: Mcp-Name")};
+        if (http && method == "tools/call" && header_text(http->name) != params.get("name").as_string()) return {400, wrong(id, -32020, "Header mismatch: Mcp-Name")};
     } else if (http && !http->version.empty() && !old(http->version)) {
         return not_that(http->version);
     }
@@ -323,7 +418,36 @@ Reply handle(std::string_view message, const Headers* http, const Call& call) {
         Answer a;
         // (what is wrong with the arguments goes to the AI, so that it can put it right)
         if (const auto bad = check(name, args); !bad.empty()) a.ok = false, a.text = "Not done: " + bad + ".";
-        else a = call(name, args);
+        else {
+            Flow flow;
+            flow.stopped = line.stopped;
+            const Json token = meta.get("progressToken");
+            double told = -1.0;
+            std::string was;
+            auto when = std::chrono::steady_clock::time_point{};
+            if (line.send && (token.is_string() || token.is_number()))
+                // (it always goes up, and not more than three times a second; now and then also with no news: who waits
+                //  knows that it is going on)
+                flow.tell = [&](double done, double total, const std::string& what) {
+                    const auto now = std::chrono::steady_clock::now();
+                    done = std::isfinite(done) ? (std::max)(0.0, done) : 0.0;
+                    const auto since = now - when;
+                    if (since < std::chrono::milliseconds(330) || (done <= told && what == was && since < std::chrono::seconds(10))) return;
+                    when = now, was = what, told = done > told ? done : told + 0.001;
+                    Json p = Json::make_object();
+                    p.set("progressToken", token);
+                    p.set("progress", num(told));
+                    if (total > 0.0 && std::isfinite(total)) p.set("total", num((std::max)(total, told)));
+                    if (!what.empty()) p.set("message", str(what));
+                    Json n = Json::make_object();
+                    n.set("jsonrpc", str("2.0"));
+                    n.set("method", str("notifications/progress"));
+                    n.set("params", std::move(p));
+                    line.send(clean_utf8(bng::json_write_compact(n)));
+                };
+            a = call(name, args, flow);
+            if (line.stopped && line.stopped()) return {499, {}};
+        }
         Json content = Json::make_array();
         if (!a.text.empty() || a.jpeg.empty()) {
             Json t = Json::make_object();

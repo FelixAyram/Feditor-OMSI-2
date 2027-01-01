@@ -139,6 +139,7 @@ struct State {
     std::atomic<bool> off{false};
     std::atomic<int> talking{0};
     std::atomic<long long> used{-1}; // when something was last asked for (ms of Clock)
+    Calls open;                            // the requests under way
     SOCKET listening = INVALID_SOCKET;
     DWORD editor = 0; // its thread
     std::thread door;
@@ -149,9 +150,9 @@ std::shared_ptr<State>& g_state = *new std::shared_ptr<State>; // (never destroy
 
 long long now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
 
-Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool, const Json& args) {
+Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool, const Json& args, const Flow& flow, int turn, const std::string& ticket, bool stop) {
     auto j = std::make_shared<Job>();
-    j->tool = tool, j->args = args;
+    j->tool = tool, j->args = args, j->turn = turn, j->ticket = ticket, j->stop = stop;
     st->used = now_ms();
     {
         std::lock_guard lk(st->mu);
@@ -161,7 +162,16 @@ Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool
     }
     PostThreadMessageW(st->editor, WM_NULL, 0, 0); // (it may be asleep behind another window)
     std::unique_lock lk(j->mu);
-    if (!j->cv.wait_for(lk, kPatience, [&] { return j->answer.has_value(); })) {
+    const auto till = Clock::now() + kPatience;
+    while (!j->answer && Clock::now() < till) {
+        if (j->cv.wait_for(lk, std::chrono::milliseconds(250), [&] { return j->answer.has_value(); })) break;
+        if (!stop && flow.stopped && flow.stopped()) {
+            j->left = true; // (whoever asked has gone: what waits for the person is taken away, the rest is not begun)
+            PostThreadMessageW(st->editor, WM_NULL, 0, 0);
+            return {false, "Cancelled.", {}};
+        }
+    }
+    if (!j->answer) {
         j->left = true;
         return {false, "Feditor did not answer in time: it may be loading a map or have a window open that waits for the person. Look with get_status before trying again.", {}};
     }
@@ -221,8 +231,39 @@ void talk(const std::shared_ptr<State>& st, SOCKET raw) {
     in.resize(size);
 
     const Headers h{header(head, "mcp-protocol-version"), header(head, "mcp-method"), header(head, "mcp-name")};
-    const auto r = handle(in, &h, [&](const std::string& tool, const Json& args) { return wait_for_editor(st, tool, args); });
-    say(r.status, r.body);
+    if (const auto id = cancelled(in); !id.empty()) st->open.cancel(id);
+    const auto id = id_of(in);
+    const auto stop = st->open.open(id);
+    const bool events = lower(header(head, "accept")).find("text/event-stream") != std::string::npos;
+    bool begun = false, lost = false;
+    const auto event = [&](const std::string& body) {
+        if (!std::exchange(begun, true))
+            lost = !send_all(c.s, "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: text/event-stream\r\nX-Accel-Buffering: no\r\n\r\n");
+        lost = lost || !send_all(c.s, "data: " + body + "\n\n");
+    };
+    Line l;
+    if (events) l.send = event;
+    l.stopped = [&] { // it said so, or it hung up
+        if (*stop || lost) return true;
+        fd_set r;
+        FD_ZERO(&r);
+        FD_SET(c.s, &r);
+        timeval none{};
+        char b = 0;
+        if (select(0, &r, nullptr, nullptr, &none) == 1 && recv(c.s, &b, 1, MSG_PEEK) <= 0) lost = true;
+        return lost;
+    };
+    const auto r = handle(
+        in, &h,
+        [&](const std::string& tool, const Json& args, const Flow& flow) {
+            return turns([&](int turn, const std::string& ticket, bool over) { return wait_for_editor(st, tool, args, flow, turn, ticket, over); }, flow, std::chrono::milliseconds(400));
+        },
+        l);
+    st->open.shut(id, stop);
+    if (r.status == 499 || lost) return; // (nobody listens)
+    if (!begun) return say(r.status, r.body);
+    event(r.body);
+    shutdown(c.s, SD_SEND);
 }
 
 void door(const std::shared_ptr<State> st, SOCKET listening) {
@@ -249,7 +290,7 @@ void door(const std::shared_ptr<State> st, SOCKET listening) {
 }
 
 // ---- the other side: a request to the open editor ----
-Answer ask_editor(const Settings& s, const std::string& tool, const Json& args) {
+Answer ask_editor(const Settings& s, const std::string& tool, const Json& args, const Flow& flow) {
     const auto fail = [](const char* t) { return Answer{false, t, {}}; };
     static constexpr const char* kShut = "Feditor is not open, or connections are off in it. Ask the person to open Feditor with a map and turn on Herramientas > Asistente > «Permitir que una IA se conecte a Feditor».";
     if (!s.on || s.port <= 0 || s.key.empty() || !net_ready()) return fail(kShut);
@@ -263,6 +304,7 @@ Answer ask_editor(const Settings& s, const std::string& tool, const Json& args) 
     Json meta = Json::make_object(), params = Json::make_object(), m = Json::make_object();
     meta.set("io.modelcontextprotocol/protocolVersion", Json::make_string("2026-07-28"));
     meta.set("io.modelcontextprotocol/clientCapabilities", Json::make_object());
+    if (flow.tell) meta.set("progressToken", Json::make_number(1));
     params.set("name", Json::make_string(tool));
     params.set("arguments", args);
     params.set("_meta", std::move(meta));
@@ -277,10 +319,42 @@ Answer ask_editor(const Settings& s, const std::string& tool, const Json& args) 
         return fail("The connection with Feditor was lost.");
     std::string in;
     std::vector<char> buf(65536);
-    for (int n; in.size() < 64u * 1024 * 1024 && (n = recv(c.s, buf.data(), static_cast<int>(buf.size()), 0)) > 0;) in.append(buf.data(), static_cast<std::size_t>(n));
-    const auto e = in.find("\r\n\r\n");
+    std::size_t e = in.npos;
+    bool events = false;
+    Events list;
     Json r;
-    if (e == in.npos || !bng::json_parse(std::string_view(in).substr(e + 4), r).ok)
+    bool have = false;
+    auto heard = Clock::now();
+    while (!have && in.size() < 64u * 1024 * 1024 && Clock::now() - heard < std::chrono::seconds(120)) {
+        if (flow.stopped && flow.stopped()) return fail("Cancelled."); // (hanging up is how the editor knows)
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(c.s, &rd);
+        timeval t{0, 200000};
+        const int some = select(0, &rd, nullptr, nullptr, &t);
+        if (some < 0) break;
+        if (some == 0) continue;
+        const int n = recv(c.s, buf.data(), static_cast<int>(buf.size()), 0);
+        if (n <= 0) break;
+        heard = Clock::now();
+        if (e != in.npos && events) {
+            list.feed(std::string_view(buf.data(), static_cast<std::size_t>(n)));
+        } else {
+            in.append(buf.data(), static_cast<std::size_t>(n));
+            if (e == in.npos && (e = in.find("\r\n\r\n")) != in.npos && lower(header(in.substr(0, e), "content-type")).find("text/event-stream") != std::string::npos) events = true, list.feed(std::string_view(in).substr(e + 4));
+        }
+        for (std::string d; events && !have && list.next(d);) {
+            Json q;
+            if (!bng::json_parse(d, q).ok) continue;
+            if (const Json& p = q.get("params"); q.get("method").as_string() == "notifications/progress") {
+                if (flow.tell) flow.tell(p.get("progress").as_number(), p.get("total").as_number(), p.get("message").as_string());
+            } else if (q.find("result") || q.find("error")) {
+                r = std::move(q), have = true;
+            }
+        }
+    }
+    if (!have && !events) have = e != in.npos && bng::json_parse(std::string_view(in).substr(e + 4), r).ok;
+    if (!have)
         return fail(in.compare(0, 12, "HTTP/1.1 401") == 0 ? kShut : "The connection with Feditor was lost. What was asked for may have been done: look with get_status.");
     const Json& result = r.get("result");
     if (!result.is_object()) return {false, r.get("error").get("message").as_string(), {}};
@@ -450,17 +524,21 @@ int bridge() {
     if (!in || in == INVALID_HANDLE_VALUE || !out || out == INVALID_HANDLE_VALUE) return 1;
     static std::mutex s_out;
     static std::atomic<int> s_open{0};
-    const auto take = [out](const std::string& line) {
-        // (the tools are told from here, so the program that started this knows them even before Feditor is open)
-        const auto r = handle(line, nullptr, [](const std::string& tool, const Json& args) { return ask_editor(load_settings(), tool, args); });
-        if (r.body.empty()) return;
-        const std::string b = r.body + "\n";
+    static Calls s_calls;
+    const auto say = [out](const std::string& body) {
+        const std::string b = body + "\n";
         std::lock_guard lk(s_out);
         for (std::size_t i = 0; i < b.size();) {
             DWORD n = 0;
             if (!WriteFile(out, b.data() + i, static_cast<DWORD>((std::min)(b.size() - i, std::size_t{1} << 16)), &n, nullptr) || n == 0) return;
             i += n;
         }
+    };
+    const auto take = [say](const std::string& line, const std::string& id, const std::shared_ptr<std::atomic<bool>>& stop) {
+        // (the tools are told from here, so the program that started this knows them even before Feditor is open)
+        const auto r = handle(line, nullptr, [](const std::string& tool, const Json& args, const Flow& flow) { return ask_editor(load_settings(), tool, args, flow); }, Line{say, [stop] { return stop->load(); }});
+        s_calls.shut(id, stop);
+        if (!r.body.empty()) say(r.body);
     };
     std::string text;
     std::vector<char> buf(65536);
@@ -470,12 +548,19 @@ int bridge() {
             std::string line = text.substr(0, e);
             text.erase(0, e + 1);
             if (line.find_first_not_of(" \t\r") == line.npos) continue;
+            if (const auto q = cancelled(line); !q.empty()) { // (here: the next line may be about something else)
+                s_calls.cancel(q);
+                continue;
+            }
+            const auto id = id_of(line);
+            const auto stop = s_calls.open(id);
             ++s_open; // (each on its own: a long one does not hold up the rest)
-            std::thread([take, line = std::move(line)] {
+            std::thread([take, line = std::move(line), id, stop] {
                 try {
-                    take(line);
+                    take(line, id, stop);
                 } catch (...) {
                 }
+                s_calls.shut(id, stop);
                 --s_open;
             }).detach();
         }

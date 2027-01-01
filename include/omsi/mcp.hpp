@@ -17,6 +17,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "beamng/bng_json.hpp"
 
@@ -28,8 +30,19 @@ struct Answer { // of a tool
     bool ok = true;
     std::string text; // for the AI to read
     std::string jpeg; // a picture, in base64 ("": none)
+    // it is not done yet: to be asked again in a while with this ticket; how far it is, of how much (0: not known), and what
+    // it is doing. Meanwhile the editor answers others.
+    bool again = false;
+    std::string ticket{}, said{};
+    double done = 0, total = 0;
+};
+// Of a call that takes long: whom to tell how it goes, and whether whoever asked has had enough
+struct Flow {
+    std::function<void(double done, double total, const std::string& said)> tell;
+    std::function<bool()> stopped;
 };
 using Call = std::function<Answer(const std::string& tool, const Json& arguments)>;
+using LongCall = std::function<Answer(const std::string& tool, const Json& arguments, const Flow& flow)>;
 
 struct Headers { // of an HTTP request, what the protocol looks at
     std::string version, method, name;
@@ -40,6 +53,36 @@ struct Reply {
 };
 // One message. http: null when it came by standard input.
 [[nodiscard]] Reply handle(std::string_view message, const Headers* http, const Call& call);
+// The same for who can be told something before the answer. send: a whole message (notifications/progress), given only when
+// the request brought a progressToken. Stopped halfway, the answer is none at all (status 499, no body).
+struct Line {
+    std::function<void(const std::string& message)> send;
+    std::function<bool()> stopped;
+};
+[[nodiscard]] Reply handle(std::string_view message, const Headers* http, const LongCall& call, const Line& line);
+[[nodiscard]] std::string id_of(std::string_view message);     // of a request, as JSON ("": it is none)
+[[nodiscard]] std::string cancelled(std::string_view message); // the id a notifications/cancelled is about ("": it is none)
+[[nodiscard]] std::string header_text(std::string_view value); // "=?base64?...?=" as what it says; "" if it is badly written
+class Calls { // those under way, to cancel one by its id
+public:
+    std::shared_ptr<std::atomic<bool>> open(const std::string& id);
+    void shut(const std::string& id, const std::shared_ptr<std::atomic<bool>>& c);
+    bool cancel(const std::string& id); // (only if there is one and no more with it: two programs may count alike)
+
+private:
+    std::mutex mu_;
+    std::vector<std::pair<std::string, std::shared_ptr<std::atomic<bool>>>> v_;
+};
+// Asks again until it is done, telling how it goes; stopped: asks once more with stop, and that is that.
+[[nodiscard]] Answer turns(const std::function<Answer(int turn, const std::string& ticket, bool stop)>& ask, const Flow& flow, std::chrono::milliseconds pause);
+class Events { // what comes in a text/event-stream, by pieces
+public:
+    void feed(std::string_view bytes) { in_.append(bytes); }
+    bool next(std::string& data);
+
+private:
+    std::string in_;
+};
 [[nodiscard]] const Json& tools();                                    // as they are listed
 [[nodiscard]] std::string check(const std::string& tool, const Json& a); // what is wrong with those arguments ("": nothing)
 [[nodiscard]] std::string clean_utf8(std::string s);                  // whatever is not UTF-8 becomes "?"
@@ -63,6 +106,9 @@ struct Job { // a tool asked for, until the editor's thread has done it
     std::string tool;
     Json args;
     int step = 0; // the editor's own
+    int turn = 0;       // asked again so many times (Answer::again)
+    std::string ticket;
+    bool stop = false;  // whoever asked has had enough: stop what that ticket is about
     std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
     std::mutex mu;
     std::condition_variable cv;

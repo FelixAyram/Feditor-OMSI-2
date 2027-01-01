@@ -3,8 +3,12 @@
 #include <cstdio>
 #include <random>
 #include <string>
+#include <thread>
+#include <vector>
 
+#ifdef _WIN32
 #include "omsi/assistant_model.hpp"
+#endif
 #include "omsi/mcp.hpp"
 
 using namespace omsi;
@@ -100,6 +104,7 @@ int main() {
     is(mcp::clean_utf8("a\xC3\xB1o \xF1 \xE2\x82") == "a\xC3\xB1o ? ??", "UTF-8 roto");
     is(mcp::base64("") == "" && mcp::base64("f") == "Zg==" && mcp::base64("fo") == "Zm8=" && mcp::base64("foo") == "Zm9v" && mcp::base64("foobar") == "Zm9vYmFy", "base64");
 
+#ifdef _WIN32 // (its file asks by WinHTTP: src/test/linux_tests.sh leaves it out)
     { // a model: only the orders there are, within their limits
         namespace a = omsi::assistant;
         auto r = a::read_model("```json\n{\"orders\":[{\"act\":\"row\",\"thing\":\"tree\",\"side\":\"both\",\"every\":15}]}\n```");
@@ -113,6 +118,69 @@ int main() {
         Json j;
         is(bng::json_parse(body, j).ok && j.get("messages").size() == 2 && j.get("model").as_string() == "m" && body.find("SECRETA") == std::string::npos, "lo que se manda", body);
     }
+#endif
+    { // what takes long: told how it goes, and stopped halfway
+        using namespace std::chrono_literals;
+        std::vector<std::string> sent;
+        std::atomic<bool> stop{false};
+        int asked = 0, ended = 0;
+        const mcp::Line line{[&](const std::string& m) { sent.push_back(m); }, [&] { return stop.load(); }};
+        const mcp::LongCall slow = [&](const std::string&, const Json&, const mcp::Flow& f) {
+            return mcp::turns([&](int turn, const std::string& ticket, bool over) {
+                ++asked;
+                if (over) return ++ended, mcp::Answer{};
+                is(turn == 0 ? ticket.empty() : ticket == "T", "el turno trae su ficha", ticket);
+                mcp::Answer a;
+                a.again = turn < 4, a.ticket = "T", a.text = "listo", a.done = turn == 2 ? 1 : turn * 10, a.total = 40, a.said = "mosaico " + std::to_string(turn);
+                return a;
+            }, f, 350ms);
+        };
+        const auto go = [&](const std::string& body) { return sent.clear(), asked = ended = 0, mcp::handle(body, nullptr, slow, line); };
+        mcp::Reply r;
+        const auto with = [&](const std::string& token, const std::string& way) {
+            return way == "new" ? R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{})" + token + R"(},"name":"undo"}})"
+                                : R"({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"_meta":{"x":1)" + token + R"(},"name":"undo"}})";
+        };
+        for (const char* way : {"new", "old"}) {
+            r = go(with(R"(,"progressToken":"p-1")", way));
+            double last = -1;
+            bool up = true;
+            for (const auto& m : sent) {
+                Json j;
+                is(bng::json_parse(m, j).ok && !j.find("id") && j.get("method").as_string() == "notifications/progress" && j.get("params").get("progressToken").as_string() == "p-1" && j.get("params").get("total").as_number() == 40, "aviso de avance", m);
+                up = up && j.get("params").get("progress").as_number() > last, last = j.get("params").get("progress").as_number();
+            }
+            is(sent.size() == 4 && up && r.status == 200 && asked == 5, "avance que siempre sube", std::to_string(sent.size()));
+            r = go(with(R"(,"progressToken":9)", way));
+            is(sent.size() == 4 && sent[0].find("\"progressToken\":9,") != std::string::npos, "ficha de avance con número", sent.empty() ? "" : sent[0]);
+            r = go(with("", way));
+            is(sent.empty() && r.status == 200, "sin pedirlo no se avisa");
+        }
+        std::thread t([&] { std::this_thread::sleep_for(500ms), stop = true; });
+        r = go(with(R"(,"progressToken":9)", "old"));
+        t.join();
+        is(r.status == 499 && r.body.empty() && ended == 1 && asked <= 4, "cancelado: no contesta nada y se corta", std::to_string(asked));
+
+        mcp::Calls calls;
+        const auto a = calls.open("4"), b = calls.open("\"x\""), c = calls.open("\"x\"");
+        is(calls.cancel(mcp::cancelled(R"({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4,"reason":"ya no"}})")) && *a, "cancelar por su número");
+        is(!calls.cancel("\"x\"") && !*b && !*c, "dos iguales: ninguno");
+        calls.shut("\"x\"", b);
+        is(calls.cancel("\"x\"") && *c && !*b && !calls.cancel("99") && !calls.cancel(""), "el que queda");
+        is(mcp::cancelled(R"({"jsonrpc":"2.0","id":1,"method":"notifications/cancelled","params":{"requestId":4}})").empty() && mcp::cancelled("{").empty() && mcp::id_of(R"({"id":"a","method":"ping"})") == "\"a\"" && mcp::id_of("[]").empty(), "quién es quién");
+        is(mcp::header_text("undo") == "undo" && mcp::header_text("=?base64?SGVsbG8sIOS4lueVjA==?=") == "Hello, \xE4\xB8\x96\xE7\x95\x8C" && mcp::header_text("=?base64?$$?=").empty(), "cabecera en base64", mcp::header_text("=?base64?SGVsbG8sIOS4lueVjA==?="));
+        const mcp::Headers h{"2026-07-28", "tools/call", "=?base64?dW5kbw==?="};
+        is(ask(modern("tools/call", R"(,"name":"undo","arguments":{})"), &h).status == 200, "Mcp-Name en base64");
+
+        mcp::Events e;
+        std::string d;
+        std::vector<std::string> got;
+        for (const char ch : std::string(": hola\n\ndata: {\"a\":1}\n\nevent: message\r\ndata: uno\r\ndata: dos\r\n\r\ndata: a med")) {
+            e.feed(std::string_view(&ch, 1));
+            while (e.next(d)) got.push_back(d);
+        }
+        is(got.size() == 2 && got[0] == "{\"a\":1}" && got[1] == "uno\ndos", "respuesta por partes", std::to_string(got.size()));
+    }
     { // whatever comes, an answer and no crash
         std::mt19937 rng(48);
         const std::string seed = modern("tools/call", R"(,"name":"add_objects","arguments":{"objects":[{"file":"a","x":1,"y":2}]})");
@@ -124,7 +192,9 @@ int main() {
                 else s.erase(at, 1 + rng() % 9);
             }
             (void)mcp::handle(s, nullptr, call);
+#ifdef _WIN32
             (void)omsi::assistant::read_model(s);
+#endif
         }
         is(true, "basura");
     }
