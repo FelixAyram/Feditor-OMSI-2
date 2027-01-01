@@ -41,11 +41,15 @@ add_library(omsi_core
     src/ets2/archive.cpp
     src/ets2/cityhash.cpp
     src/ets2/export.cpp
+    src/ets2/goods.cpp
     src/ets2/import.cpp
+    src/ets2/model.cpp
     src/ets2/omsi_io.cpp
     src/ets2/open.cpp
+    src/ets2/picture.cpp
     src/ets2/sector.cpp
     src/ets2/sii.cpp
+    src/ets2/things.cpp
     src/proton/files.cpp
     src/proton/export.cpp
     src/proton/import.cpp

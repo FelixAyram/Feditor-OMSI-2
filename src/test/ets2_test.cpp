@@ -4,7 +4,9 @@
 //   ets2_test import <omsi root> <map> <maps\folder> <.scs/folder>... [--game <dir>] [--near x z radius]
 //   ets2_test export <omsi root> <map dir> <mods dir> <name> [--scs]
 #include "ets2/archive.hpp"
+#include "ets2/model.hpp"
 #include "ets2/omsi_io.hpp"
+#include "ets2/picture.hpp"
 #include "ets2/sector.hpp"
 #include "ets2/sii.hpp"
 #include "omsi/ets2_map.hpp"
@@ -436,6 +438,407 @@ void test_both_ways(const fs::path& dir) {
     }
 }
 
+// ---- models, crossings and pictures
+
+std::string pmg_of(const Mesh& m) { // version 0x15: one piece, with its places, normals and uv one after another
+    Writer w;
+    w.out = "\x15gmP";
+    for (const int v : {1, 1, 0, 0, 0}) w.put(v);
+    w.put(u64(0));
+    w.f3((m.lo + m.hi) * 0.5);
+    w.f(length(m.hi - m.lo) / 2);
+    w.f3(m.lo), w.f3(m.hi);
+    for (const int v : {0, 0, 0, 112, 0, 0, 0, 0, 0, 0}) w.put(v);
+    const i32 verts = 112 + 100, tri = verts + static_cast<i32>(m.points.size()) * 32;
+    w.zeros(112 - w.out.size());
+    w.put(static_cast<i32>(m.faces.size() * 3));
+    w.put(static_cast<i32>(m.points.size()));
+    for (const int v : {0, 1, 0}) w.put(v);
+    w.f3({}), w.f(1), w.f3(m.lo), w.f3(m.hi);
+    for (const i32 v : {-1, verts, verts + 12, verts + 24, -1, -1, -1, -1, -1, tri}) w.put(v);
+    w.zeros(static_cast<std::size_t>(verts) - w.out.size());
+    for (const auto& p : m.points) {
+        for (const float v : p.p) w.f(v);
+        for (const float v : p.n) w.f(v);
+        for (const float v : p.uv) w.f(v);
+    }
+    for (const auto& f : m.faces)
+        for (const u32 v : {f.a, f.b, f.c}) w.put(static_cast<u16>(v));
+    return w.out;
+}
+std::string pmd_of(const std::string& mat) {
+    Writer w;
+    for (const int v : {4, 1, 1, 1, 1, 1, 0, 0, 0, 64, 0, 0, 0, 0, 72, 0}) w.put(v);
+    w.put(token("default"));
+    w.put(u32(76));
+    w.out += mat + '\0';
+    return w.out;
+}
+std::string ppd_of(const Crossing& x) {
+    Writer w;
+    w.put(u32(0x19));
+    const u32 n[3] = {static_cast<u32>(x.arms.size()), static_cast<u32>(x.curves.size()), static_cast<u32>(x.lights.size())};
+    for (const u32 v : {n[0], n[1], 0u, n[2], 0u, 0u, 0u, 0u, 0u, 0u, 0u}) w.put(v);
+    const u32 a = 4 + 11 * 4 + 12 * 4, c = a + n[0] * 104, l = c + n[1] * 132;
+    for (const u32 v : {a, c, l, l, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}) w.put(v);
+    const auto rot = [&](const Quat& q) { w.f(q.w), w.f(q.x), w.f(q.y), w.f(q.z); };
+    for (const auto& q : x.arms) {
+        w.zeros(16);
+        w.f3(q.pos), w.f3(q.dir);
+        w.zeros(64);
+    }
+    for (const auto& q : x.curves) {
+        w.zeros(16);
+        w.f3(q.a), w.f3(q.b);
+        rot(q.ra), rot(q.rb);
+        w.f(q.length);
+        for (const auto* v : {&q.next, &q.prev})
+            for (std::size_t i = 0; i < 4; ++i) w.put(i < v->size() ? (*v)[i] : -1);
+        w.zeros(8);
+        w.put(q.light);
+        w.zeros(12);
+    }
+    for (const auto& q : x.lights) {
+        w.f3(q.pos);
+        rot(q.rot);
+        w.put(q.type), w.put(q.id);
+        for (const double v : q.times) w.f(v);
+        w.f(q.offset);
+        w.zeros(28);
+    }
+    return w.out;
+}
+double clockwise(const Mesh& m) { // +1: all its faces are, seen from where their normals look
+    double s = 0;
+    for (const auto& f : m.faces) {
+        const auto at = [&](u32 i) { return V3{m.points[i].p[0], m.points[i].p[1], m.points[i].p[2]}; };
+        const auto& n = m.points[f.a].n;
+        s += dot(cross(at(f.b) - at(f.a), at(f.c) - at(f.a)), {n[0], n[1], n[2]}) < 0 ? 1 : -1;
+    }
+    return m.faces.empty() ? 0 : s / static_cast<double>(m.faces.size());
+}
+std::string zip_of(const std::vector<std::pair<std::string, std::string>>& files) {
+    mz_zip_archive z{};
+    mz_zip_writer_init_heap(&z, 0, 1 << 16);
+    for (const auto& [n, d] : files) mz_zip_writer_add_mem(&z, n.c_str(), d.data(), d.size(), MZ_BEST_SPEED);
+    void* p = nullptr;
+    std::size_t n = 0;
+    mz_zip_writer_finalize_heap_archive(&z, &p, &n);
+    std::string o(static_cast<const char*>(p), n);
+    mz_free(p);
+    mz_zip_writer_end(&z);
+    return o;
+}
+
+void test_models(const fs::path& dir) {
+    Mesh m = box_mesh({-1, 0, -2}, {3, 2.5, 4});
+    m.measure();
+    check(clockwise(m) == 1, "a box's faces look out", clockwise(m));
+    bool locked = false;
+    Mesh b;
+    check(write_o3d(dir / "caja.o3d", m) && read_o3d(dir / "caja.o3d", b, locked) && !locked, "an .o3d there and back");
+    check(b.points.size() == m.points.size() && length(b.lo - m.lo) < 1e-5 && length(b.hi - m.hi) < 1e-5 && clockwise(b) == 1, "the same box", clockwise(b));
+    std::string raw;
+    check(read_disk(dir / "caja.o3d", raw), "read");
+    raw[4] = 5; // a key: its author's lock
+    check(write_disk(dir / "cifrado.o3d", raw) && !read_o3d(dir / "cifrado.o3d", b, locked) && locked, "a locked .o3d is left alone");
+    for (std::size_t n = 0; n < raw.size(); n += 7) {
+        std::string cut = pmg_of(m).substr(0, n);
+        check(write_disk(dir / "cut" / "a.pmg", cut), "write");
+        Files f;
+        std::string why;
+        Mesh q;
+        if (f.add(dir / "cut", false, why)) check(!read_model(f, "a.pmd", 0, q), "a model cut short", static_cast<double>(n));
+    }
+
+    Image im;
+    im.w = 8, im.h = 4;
+    for (int i = 0; i < 32; ++i)
+        for (const int v : {i * 8, 255 - i * 8, i, 128 + i}) im.rgba.push_back(static_cast<u8>(v));
+    Image back;
+    check(read_image(write_tga(im, true), back) && back.w == 8 && back.rgba == im.rgba, "a .tga there and back");
+    std::vector<u8> rgb;
+    for (std::size_t i = 0; i < im.rgba.size(); ++i)
+        if (i % 4 != 3) rgb.push_back(im.rgba[i]);
+    std::string s;
+    check(om::write_bmp(dir / "a.bmp", 8, 4, rgb) && read_disk(dir / "a.bmp", s) && read_image(s, back) && back.h == 4 && back.rgba[0] == 0 && back.rgba[1] == 255 && back.rgba[33] == 255 - 64, "a .bmp there and back");
+    std::string rows; // a .png whose rows are kept as what each adds to the one above
+    for (std::size_t y = 0; y < 4; ++y) {
+        rows += '\2';
+        for (std::size_t i = 0; i < 32; ++i) rows += static_cast<char>(im.rgba[y * 32 + i] - (y ? im.rgba[y * 32 + i - 32] : 0));
+    }
+    std::string png = "\x89PNG\r\n\x1a\n";
+    const auto chunk = [&](const char* tag, const std::string& data) {
+        for (int i = 3; i >= 0; --i) png += static_cast<char>(data.size() >> (8 * i));
+        png += tag + data + "crc.";
+    };
+    chunk("IHDR", std::string("\0\0\0\x08\0\0\0\x04\x08\x06\0\0\0", 13));
+    chunk("IDAT", squeeze(rows));
+    chunk("IEND", "");
+    check(read_image(png, back) && back.rgba == im.rgba, "a .png");
+    Writer d; // one DXT1 block of two colours
+    d.out = "DDS ";
+    for (const u32 v : {124u, 0x1007u, 4u, 4u, 8u, 0u, 1u}) d.put(v);
+    d.zeros(44);
+    d.put(u32(32)), d.put(u32(4));
+    d.out += "DXT1";
+    d.zeros(128 - d.out.size());
+    d.put(u16(0xf800)), d.put(u16(0x001f)), d.put(u32(0x55555554));
+    check(read_image(d.out, back) && back.w == 4 && back.rgba[0] == 255 && back.rgba[2] == 0 && back.rgba[6] == 255, "a .dds");
+    Image odd;
+    odd.w = 100, odd.h = 3, odd.rgba.assign(1200, 77);
+    const Image fit = fit_image(odd);
+    check(fit.w == 128 && fit.h == 4 && fit.rgba[5] == 77, "sides that are powers of two", fit.w);
+}
+
+Crossing three_ways() { // a T of 18 m arms, one lane each way, with lights
+    Crossing x;
+    x.arms = {{{0, 0, 18}, {0, 0, -1}}, {{18, 0, 0}, {-1, 0, 0}}, {{0, 0, -18}, {0, 0, 1}}};
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b) {
+            if (a == b) continue;
+            const auto &p = x.arms[static_cast<std::size_t>(a)], &q = x.arms[static_cast<std::size_t>(b)];
+            Crossing::Curve c;
+            c.a = p.pos + V3{-p.dir.z, 0, p.dir.x} * 2.25;
+            c.b = q.pos - V3{-q.dir.z, 0, q.dir.x} * 2.25;
+            c.ra = quat_along(p.dir), c.rb = quat_along(q.dir * -1.0);
+            c.length = way_length(c.a, p.dir, c.b, q.dir * -1.0);
+            c.light = a == 1;
+            c.from = a, c.to = b;
+            x.curves.push_back(c);
+        }
+    for (u32 i = 0; i < 2; ++i) x.lights.push_back({{6, 0, 18}, {}, 0, i, {15, 2, 23, 2}, i * 21.0});
+    return x;
+}
+
+void test_things(const fs::path& dir) {
+    // a mod with a map: a street into a crossing and one out of it, a house of its own, and a tree, a house and a sign of the game's
+    const Crossing x = three_ways();
+    Mesh house = box_mesh({-5, 0, -3}, {5, 6, 3}), tree = box_mesh({-2, 0, -2}, {2, 11, 2}), sign = box_mesh({-0.5, 0, -0.05}, {0.5, 3, 0.05});
+    for (Mesh* m : {&house, &tree, &sign}) m->measure();
+    std::string tga = write_tga(fit_image({4, 4, std::vector<u8>(64, 90)}), false);
+    const auto model = [](const char* n, const char* more = "") { return "model_def : model." + std::string(n) + " {\n model_desc: \"/model/" + n + ".pmd\"\n" + more + "}\n"; };
+    std::vector<std::pair<std::string, std::string>> mod = {
+        {"def/world/model.feria.sii", "SiiNunit\n{\n" + model("casita") + "}\n"},
+        {"def/world/prefab.feria.sii", "SiiNunit\n{\nprefab_model : prefab.te {\n model_desc: \"/prefab/te.pmd\"\n prefab_desc: \"/prefab/te.ppd\"\n}\n}\n"},
+        {"prefab/te.ppd", ppd_of(x)},
+        {"model/casita.pmd", pmd_of("pared.mat")},
+        {"model/casita.pmg", pmg_of(house)},
+        {"model/pared.mat", "material : \"eut2.dif\"\n{\n\ttexture : \"pared.tobj\"\n\ttexture_name : \"texture_base\"\n}\n"},
+        {"model/pared.tobj", "map 2d pared.tga\n"},
+        {"model/pared.tga", tga},
+    };
+    const std::vector<std::pair<std::string, std::string>> game = {
+        {"def/world/model.sii", "SiiNunit\n{\n" + model("arbol", " vegetation_model: \"x\"\n") + model("edificio") + "}\n"},
+        {"def/world/sign.sii", "SiiNunit\n{\nsign_model : sign.pare {\n model_desc: \"/model/pare.pmd\"\n}\n}\n"},
+        {"model/arbol.pmd", pmd_of("a.mat")},      {"model/arbol.pmg", pmg_of(tree)}, {"model/edificio.pmd", pmd_of("a.mat")}, {"model/edificio.pmg", pmg_of(house)},
+        {"model/pare.pmd", pmd_of("a.mat")},       {"model/pare.pmg", pmg_of(sign)},
+    };
+    std::unordered_map<u64, Node> nodes;
+    std::vector<Item> items;
+    u64 id = 100;
+    const auto node = [&](const V3& p, const Quat& q) {
+        Node n;
+        n.uid = ++id, n.pos = p, n.rot = q;
+        nodes[n.uid] = n;
+        return n.uid;
+    };
+    // the crossing turned 30 degrees to the left, at 500, 10, -300
+    const Quat turn = quat_yaw_pitch(kPi / 6, 0);
+    const V3 zero{500, 10, -300};
+    const auto at = [&](const V3& p) { return zero + turn.rotate(p); };
+    Item pre;
+    pre.type = kPrefab, pre.uid = ++id, pre.name = token("te"), pre.variant = token("default"), pre.origin = 1;
+    for (const std::size_t i : {1, 2, 0}) pre.nodes.push_back(node(at(x.arms[i].pos), turn * quat_along(x.arms[i].dir * (i == 1 ? 1.0 : -1.0))));
+    const auto road = [&](u64 a, u64 b) {
+        Item r;
+        r.type = kRoad, r.uid = ++id, r.name = token("ger1"), r.nodes = {a, b}, r.length = length(nodes[b].pos - nodes[a].pos);
+        nodes[a].fwd = nodes[b].back = r.uid;
+        items.push_back(r);
+    };
+    road(node(at({118, 0, 0}), turn * quat_along({-1, 0, 0})), pre.nodes[0]);
+    road(pre.nodes[2], node(at({0, 0, 118}), turn * quat_along({0, 0, 1})));
+    nodes[pre.nodes[0]].fwd = pre.uid;
+    nodes[pre.nodes[1]].fwd = pre.uid;
+    nodes[pre.nodes[2]].back = pre.uid;
+    items.push_back(pre);
+    const auto put = [&](const char* n, const V3& p, double yaw) {
+        Item o;
+        o.type = kModel, o.uid = ++id, o.name = token(n), o.look = o.variant = token("default");
+        o.nodes = {node(at(p), quat_yaw_pitch(yaw, 0))};
+        items.push_back(o);
+    };
+    put("casita", {40, 0, 30}, kPi / 2);
+    put("arbol", {30, 0, -30}, 0);
+    put("edificio", {70, 0, 40}, 0);
+    put("edificio", {60, 0, 0}, 0); // over the street: left out
+    put("nada", {50, 0, 50}, 0);
+    std::vector<const Item*> base, aux;
+    for (const Item& i : items) (i.type == kModel ? aux : base).push_back(&i);
+    const std::string sec = "map/feria/" + sector_name(0, -1);
+    mod.insert(mod.end(), {{"map/feria.mbd", write_mbd({})}, {sec + ".base", write_items(base, nodes)}, {sec + ".aux", write_items(aux, nodes)}, {sec + ".data", write_data(base)}});
+    check(write_disk(dir / "feria.scs", zip_of(mod)) && write_disk(dir / "ets" / "base.scs", zip_of(game)), "write");
+
+    const fs::path root = dir / "OMSI 2";
+    ImportOptions o;
+    o.omsi_root = root;
+    o.mods = {dir / "feria.scs"};
+    o.game_dir = dir / "ets";
+    o.map = "feria";
+    o.folder = "Feria";
+    Progress pr;
+    run_import(o, pr);
+    for (const auto& n : pr.notes) std::printf("  %s\n", n.c_str());
+    for (const auto& s : pr.skipped) std::printf("  - %d %s: %s\n", s.count, s.what.c_str(), s.why.c_str());
+    if (!pr.error.empty()) std::printf("  %s\n", pr.error.c_str());
+    check(pr.ok, "import the fair");
+    om::Map m;
+    std::string why;
+    check(om::read_map(root / "maps" / "Feria", m, why), "read it");
+    const auto flat = [](const V3& p) { return V3{p.x, -p.z, p.y}; };
+    int own = 0, boxes = 0, trees = 0, cross = 0;
+    std::vector<std::pair<V3, V3>> lanes; // where each way of the crossing starts and ends on the map
+    for (const auto& [k, t] : m.tiles)
+        for (const auto& b : t.objects) {
+            om::Sco s;
+            const fs::path f = om::find_file(root, b.sco);
+            if (b.sco.find("entrypoint") != std::string::npos) continue;
+            check(!f.empty() && om::read_sco(f, s), "its .sco is there");
+            Mesh q;
+            bool locked = false;
+            if (!s.meshes.empty()) check(read_o3d(s.meshes[0], q, locked) && clockwise(q) == 1, "its model is read");
+            if (!s.paths.empty()) {
+                ++cross;
+                check(s.surface && s.absheight && s.lights.size() == 2 && std::abs(s.cycle - 42) < 0.01, "a crossing one drives on, with lights", s.cycle);
+                check(std::hypot(b.x - 500, b.y - 300) < 0.01 && std::abs(b.z - 10) < 0.01 && std::abs(b.rot - 330) < 0.01, "where it was", b.rot);
+                check(s.lights[0].phases.front().first == 6 && s.lights[1].phases.front().first == 0, "one green while the other is red", s.lights[1].phases.front().first);
+                const double c = std::cos(-b.rot * kPi / 180), n = std::sin(-b.rot * kPi / 180);
+                const auto on = [&](const V3& p) { return V3{b.x + p.x * c - p.y * n, b.y + p.x * n + p.y * c, b.z + p.z}; };
+                for (const auto& p : s.paths) lanes.emplace_back(on(p.line().at(0)), on(p.line().at(p.length)));
+            } else if (b.sco.find("casita") != std::string::npos) {
+                ++own;
+                check(q.mats[0].texture.ends_with(".tga") && !om::find_file(f.parent_path(), "texture/" + q.mats[0].texture).empty(), "with its picture");
+                check(length(V3{b.x, b.y, b.z} - flat(at({40, 0, 30}))) < 0.01 && std::abs(b.rot - 270) < 0.01, "turned as it was", b.rot);
+            } else if (b.sco.find("arbol") != std::string::npos || b.sco.find("Trees_MC") != std::string::npos) ++trees;
+            else ++boxes, check(std::abs(q.hi.y - 6) < 0.01 && q.mats[0].texture == "feditor_gris.bmp", "a plain box of the same size", q.hi.y);
+        }
+    check(cross == 1 && own == 1 && trees == 1 && boxes == 1, "each of them once", cross * 1000 + own * 100 + trees * 10 + boxes);
+    for (const auto& c : x.curves) {
+        double a = 1e9, b = 1e9;
+        for (const auto& l : lanes) a = std::min(a, length(l.first - flat(at(c.a)))), b = std::min(b, length(l.second - flat(at(c.b))));
+        check(a < 0.05 && b < 0.05, "a lane from end to end", std::max(a, b));
+    }
+    for (const auto& [k, t] : m.tiles) // the streets' lanes go on in the crossing's
+        for (const auto& s : t.splines)
+            if (!s.next) {
+                om::Profile p;
+                check(om::read_sli(om::find_file(root, s.sli), p), "its .sli");
+                for (const auto& l : p.lanes) {
+                    if (l.dir != 0) continue;
+                    double a = 1e9;
+                    for (const auto& q : lanes) a = std::min(a, length(q.first - s.at(s.length, l.at)));
+                    if (length(s.at(s.length) - flat(at({18, 0, 0}))) < 1) check(a < 0.1, "a street's lane goes on in the crossing", a);
+                }
+            }
+}
+
+void test_goods(const fs::path& dir) { // OMSI's crossing, house and tree to the game
+    const fs::path root = dir / "OMSI 2", sc = root / "Sceneryobjects";
+    Mesh house = box_mesh({-5, 0, -3}, {5, 6, 3});
+    house.mats[0].texture = "pared.bmp";
+    check(write_o3d(sc / "feditor_casas" / "model" / "casa.o3d", house) && write_o3d(sc / "Ajeno" / "model" / "casa.o3d", house), "write");
+    check(om::write_bmp(sc / "feditor_casas" / "texture" / "pared.bmp", 4, 4, std::vector<u8>(48, 200)), "write");
+    for (const char* d : {"feditor_casas", "Ajeno"}) check(write_disk(sc / d / "casa.sco", "[friendlyname]\r\ncasa\r\n\r\n[mesh]\r\ncasa.o3d\r\n\r\n[fixed]\r\n"), "write");
+    check(write_disk(sc / "Ajeno" / "arbol.sco", "[tree]\r\npino.tga\r\n5\r\n"), "write");
+    std::string cross = "[absheight]\r\n\r\n[surface]\r\n\r\n";
+    const Crossing x = three_ways();
+    for (const auto& c : x.curves) { // (each way as one arc, or straight)
+        const V3 a{c.a.x, -c.a.z, 0}, b{c.b.x, -c.b.z, 0}, d = c.ra.rotate({0, 0, -1});
+        const double h = std::atan2(d.x, -d.z), half = std::remainder(std::atan2(b.x - a.x, b.y - a.y) - h, 2 * kPi), len = length(b - a);
+        const double r = std::abs(half) < 1e-6 ? 0 : len / (2 * std::sin(half));
+        cross += "[path]\r\n" + std::to_string(a.x) + "\r\n" + std::to_string(a.y) + "\r\n0\r\n" + std::to_string(h * 180 / kPi) + "\r\n" + std::to_string(r) + "\r\n" + std::to_string(r ? 2 * half * r : len) +
+                 "\r\n0\r\n0\r\n0\r\n3\r\n0\r\n0\r\n[use_traffic_light]\r\n" + std::to_string(c.light) + "\r\n\r\n";
+    }
+    cross += "[traffic_lights_group]\r\n42\r\n[traffic_light]\r\nUno\r\n[phase]\r\n6\r\n15\r\n[phase]\r\n9\r\n2\r\n[phase]\r\n0\r\n23\r\n[phase]\r\n3\r\n2\r\n"
+             "[traffic_light]\r\nDos\r\n[phase]\r\n0\r\n19\r\n[phase]\r\n3\r\n2\r\n[phase]\r\n6\r\n15\r\n[phase]\r\n9\r\n2\r\n[phase]\r\n0\r\n4\r\n";
+    check(write_disk(sc / "Ajeno" / "cruce.sco", cross), "write");
+
+    om::Map m;
+    m.name = "Cruce";
+    m.tiles[{0, 0}];
+    int id = 1;
+    const auto street = [&](double px, double py, double h) {
+        om::Spline s;
+        s.sli = "Splines\\Prueba\\calle.sli", s.id = id++, s.x = px, s.y = py, s.heading = h, s.length = 80;
+        m.tiles[{0, 0}].splines.push_back(s);
+    };
+    // the crossing at 150, 150: all three streets leave it, so one has to be gone along the other way
+    street(150, 132, 180), street(168, 150, 90), street(150, 168, 0);
+    const auto put = [&](const char* s, double px, double py, double r) {
+        om::Object o;
+        o.sco = std::string("Sceneryobjects\\") + s, o.id = id++, o.x = px, o.y = py, o.rot = r;
+        m.tiles[{0, 0}].objects.push_back(o);
+    };
+    put("Ajeno\\cruce.sco", 150, 150, 0);
+    put("feditor_casas\\casa.sco", 200, 200, 90);
+    put("Ajeno\\casa.sco", 220, 200, 0);
+    put("Ajeno\\arbol.sco", 100, 100, 0);
+    put("Ajeno\\cruce.sco", 50, 250, 0); // no street there
+    om::write_map(root, root / "maps" / "Cruce", m, "");
+
+    ExportOptions o;
+    o.omsi_root = root;
+    o.map_dir = root / "maps" / "Cruce";
+    o.mods_dir = dir / "mod";
+    o.name = "cruce";
+    Progress pr;
+    run_export(o, pr);
+    for (const auto& n : pr.notes) std::printf("  %s\n", n.c_str());
+    for (const auto& s : pr.skipped) std::printf("  - %d %s: %s\n", s.count, s.what.c_str(), s.why.c_str());
+    if (!pr.error.empty()) std::printf("  %s\n", pr.error.c_str());
+    check(pr.ok && pr.models == dir / "feditor_modelos" / "cruce", "export the crossing");
+    Files f;
+    std::string why;
+    check(f.add(pr.out, false, why), "open the mod");
+    std::map<std::string, std::string> shape;
+    for (const char* kind : {"model", "prefab"})
+        for (const Unit& u : load_defs(f, "def/world", kind)) {
+            shape[u.name] = u.one("model_desc");
+            const std::string stem = u.one("model_desc").substr(1, u.one("model_desc").rfind('.') - 1);
+            for (const char* e : {".pim", ".pit"}) check(fs::exists(pr.models / (stem + e)), "its model is there to be converted");
+        }
+    Sector s;
+    for (const auto& e : f.list("map/cruce"))
+        if (e.name.ends_with(".base") || e.name.ends_with(".aux")) read_items(s, *f.read("map/cruce/" + e.name), e.name);
+    check(s.problems.empty(), "its sectors are read");
+    int models = 0, prefabs = 0, joined = 0;
+    std::string pip;
+    for (const Item& it : s.items) {
+        if (it.type == kModel) ++models, check(shape.count("model." + token_text(it.name)) == 1, "each model is defined");
+        if (it.type != kPrefab) continue;
+        ++prefabs;
+        check(it.nodes.size() == 3 && s.nodes[it.nodes[0]].fwd == it.uid && s.nodes[it.nodes[0]].back != 0, "a street arrives at its first end");
+        for (const u64 n : it.nodes) {
+            const Node& q = s.nodes[n];
+            joined += q.fwd != 0 && q.back != 0;
+            const V3 in = q.rot.rotate({0, 0, -1}) * (q.fwd == it.uid ? 1.0 : -1.0), mid = V3{s.nodes[it.nodes[0]].pos.x, 0, s.nodes[it.nodes[0]].pos.z};
+            (void)mid;
+            double near = 1e9;
+            for (const auto& a : x.arms) near = std::min(near, length(a.dir - in));
+            check(near < 0.01, "each end looks into the crossing", near);
+        }
+        check(read_disk(pr.models / (shape["prefab." + token_text(it.name)].substr(1, shape["prefab." + token_text(it.name)].rfind('.') - 1) + ".pip"), pip), "its lanes");
+    }
+    check(models == 4 && prefabs == 1 && joined == 3, "what there is", models * 100 + prefabs * 10 + joined);
+    for (const char* t : {"NodeCount: 3\n", "NavCurveCount: 12\n", "SemaphoreCount: 2\n", "MapPointCount: 4\n"}) check(pip.find(t) != std::string::npos, t);
+    std::size_t meets = 0;
+    for (std::size_t i = 0; (i = pip.find("Intersection {", i)) != std::string::npos; ++i) ++meets;
+    check(meets >= 12 && pip.find("IntersectionCount: " + std::to_string(meets) + "\n") != std::string::npos, "where its lanes part, join and cross", static_cast<double>(meets));
+    std::string pim; // the house: its four walls and roof as they were
+    check(read_disk(pr.models / "model" / "cruce" / "crucem0.pim", pim) || read_disk(pr.models / "model" / "cruce" / "crucem1.pim", pim), "a model");
+    check(pim.find("TriangleCount: 10\n") != std::string::npos, "with its faces");
+}
+
 int report(Progress& pr) {
     for (const auto& n : pr.notes) std::printf("%s\n", n.c_str());
     for (const auto& s : pr.skipped) std::printf("- %d %s: %s\n", s.count, s.what.c_str(), s.why.c_str());
@@ -486,6 +889,9 @@ int main(int argc, char** argv) {
         test_archives(dir);
         test_sector();
         test_both_ways(dir);
+        test_models(dir);
+        test_things(dir);
+        test_goods(dir);
     } catch (const std::exception& e) {
         check(false, e.what());
     }
