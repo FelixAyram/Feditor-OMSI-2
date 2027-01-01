@@ -568,12 +568,14 @@ struct Out {
                 if (as_joint.count(&o)) continue;
                 Good& g = goods->object(o.sco);
                 u64 name = g.token;
-                if (g.kind == Good::None) {
+                // (a tree says its picture, its height and how wide it is: enough even where its .sco is not there)
+                const bool tree = g.kind == Good::Tree || (g.missing && o.labels.size() >= 3 && std::atof(o.labels[1].c_str()) > 0.5 && std::atof(o.labels[2].c_str()) > 0);
+                if (g.kind == Good::None && !tree) {
                     if (g.missing) job.skip("Objetos sin su archivo", "No está el .sco en tu OMSI.");
                     else if (!g.sco.editor_only) job.skip("Objetos sin modelo", "Sonidos, luces y otros que el juego no tiene, o que no se pudieron leer.");
                     continue;
                 }
-                if (g.kind == Good::Tree) {
+                if (tree) {
                     const auto num = [&](std::size_t i, double other) {
                         const double v = i < o.labels.size() ? std::atof(o.labels[i].c_str()) : 0;
                         return v > 0 ? v : other;
@@ -587,7 +589,7 @@ struct Out {
                     name = g.token = g.token ? g.token : goods->floor(g);
                     if (!name) continue;
                 }
-                if (g.kind != Good::Tree && !g.copied)
+                if (!tree && !g.copied)
                     job.skip("Objetos de otros autores", "No se copian sin su permiso: queda una caja o un piso liso del mismo tamaño.");
                 const V3 at = to_game({o.x, o.y, height_of(o, g.sco)});
                 Item it;
@@ -602,8 +604,8 @@ struct Out {
                 nodes[n].flags |= 1;
                 it.nodes = {n};
                 std::vector<V3> pts{at};
-                const double r = g.kind == Good::Tree ? 15 : 0;
-                if (g.kind != Good::Tree)
+                const double r = tree ? 15 : 0;
+                if (!tree)
                     for (int i = 0; i < 8; ++i) pts.push_back(at + nodes[n].rot.rotate({i & 1 ? g.lo.x : g.hi.x, i & 2 ? g.lo.y : g.hi.y, i & 4 ? g.lo.z : g.hi.z}));
                 bound(it, pts, 1 + r);
                 if (g.floor) sink_under(g.mesh, at, nodes[n].rot);

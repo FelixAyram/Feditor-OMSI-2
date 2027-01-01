@@ -24,7 +24,7 @@ struct Place { // a prefab: its crossing, and how its own axes lie on the map
     V3 at;
     Quat rot;
     [[nodiscard]] V3 to_map(const V3& p) const { return at + rot.rotate(p); }
-    int kind = 0; // 0 nothing there, 1 the mod's own model, 2 plain asphalt, 3 a box
+    int kind = 0; // 0 nothing there, 1 the mod's own model, 2 plain asphalt, 3 a box, 4 made between its streets, for want of its file
 };
 
 class Things {
@@ -43,6 +43,7 @@ private:
     };
     std::string save(const std::string& name, Mesh m, const std::string& more, bool surface);
     std::string texture(const std::string& tobj);
+    std::optional<Place> simple(const Item& it, const std::unordered_map<u64, Node>& nodes);
     Files& files_;
     Job& job_;
     std::filesystem::path root_, dir_;
@@ -54,7 +55,7 @@ private:
     std::map<std::string, std::string> pictures_;
     std::vector<std::pair<std::string, std::string>> trees_[2]; // .sco and picture: leaves, needles
     mutable bool wrote_ = false;
-    int plain_ = 0;
+    int plain_ = 0, simple_ = 0;
 };
 
 // Arcs along a way, from its start to its end, as OMSI's splines need it (heading, radius and slopes; no numbers, no .sli)

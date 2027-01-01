@@ -311,11 +311,12 @@ struct In {
                 job.check();
                 const auto p = things->prefab(it, nodes);
                 if (!p || p->sco.empty()) {
-                    job.skip("Cruces y edificios prefabricados sin su modelo", "No está en los archivos elegidos: elegí también la carpeta del juego y los otros archivos del mod.");
+                    job.skip("Edificios y patios prefabricados sin su modelo", "No está en los archivos elegidos: elegí también la carpeta del juego y los otros archivos del mod.");
                     continue;
                 }
                 if (p->kind == 2) job.skip("Cruces del juego", "Su modelo es de SCS y no se copia: quedan con asfalto liso y sus carriles.");
                 else if (p->kind == 3) job.skip("Edificios y objetos del juego", "Sus modelos son de SCS y no se copian: queda una caja lisa del mismo tamaño.");
+                else if (p->kind == 4) job.skip("Cruces sin su archivo", "Quedan con asfalto liso y un carril por mano entre sus calles. Con la carpeta del juego salen como son.");
                 om::Object o;
                 o.sco = p->sco;
                 place(o, p->at, p->rot);
@@ -575,6 +576,20 @@ struct In {
         m.entries.push_back(e);
     }
 
+    // Who drives along its lanes: OMSI's own cars, more of them by day; and a depot with OMSI's own bus (as src/proton does)
+    void traffic() const {
+        std::string f = "[aigroup_2]\r\nNormalCars\r\n\r\n";
+        for (const auto& [p, n] : {std::pair{"vehicles\\VW_Golf_2\\AI_VW_Golf_2.bus", 70}, {"vehicles\\MB_W123_230E\\AI_mb_w123_230e.bus", 50}, {"vehicles\\VW_T3\\VW_T3_Van.ovh", 10}, {"vehicles\\Citr_BX\\BX.ovh", 40}})
+            if (!om::find_file(opt.omsi_root, p).empty()) f += std::string(p) + "\t" + std::to_string(n) + "\r\n";
+        f += "[end]\r\n\r\n\r\n[aigroup_depot]\r\nETS2\r\nGrundorf\r\n\r\n\r\n[aigroup_depot_typgroup_2]\r\nVehicles\\MAN_NL_NG\\MAN_EN92_main.bus\r\n";
+        for (int i = 0; i < 24; ++i) f += std::to_string(2530 + i) + "\tETS-V " + std::to_string(30 + i) + "\r\n";
+        f += "[end]\r\n\r\n";
+        std::string d = "\t[group]\r\n\t<aigroup-name>\r\n\t<density factor>\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n[set_day_of_week]\r\n0\r\n";
+        for (const auto& [h, v] : {std::pair{"0", "0.1"}, {"5", "0.2"}, {"7", "0.6"}, {"20", "0.4"}, {"24", "0.1"}}) d += std::string("\r\n[trafficdensity]\r\n") + h + "\r\n" + v + "\r\n";
+        if (!write_disk(map_dir / "ailists.cfg", f) || !write_disk(map_dir / "unsched_vehgroups.txt", "\tUnscheduled Vehicle Group (UVG)\r\n\r\n[group]\r\nNormalCars\r\n1\r\n\r\n") || !write_disk(map_dir / "unsched_trafficdens.txt", d))
+            throw std::runtime_error("No se pudo escribir en esa carpeta. Fijate si hay espacio en el disco.");
+    }
+
     void run() {
         std::error_code ec;
         if (opt.folder.empty()) throw std::runtime_error("Poné un nombre para la carpeta del mapa");
@@ -607,6 +622,7 @@ struct In {
         put_objects();
         made_map = true;
         om::write_map(opt.omsi_root, map_dir, m, "Imported with Feditor from the Euro Truck Simulator 2 map " + opt.map + ". Its author's rights are the author's.");
+        traffic();
         job.check();
         int unknown = 0;
         for (const auto& l : looks) unknown += !l.second.known;

@@ -2,7 +2,7 @@
 //   ets2_test                                  the checks
 //   ets2_test maps   <.scs/folder>...          the maps in there
 //   ets2_test import <omsi root> <map> <maps\folder> <.scs/folder>... [--game <dir>] [--near x z radius]
-//   ets2_test export <omsi root> <map dir> <mods dir> <name> [--scs]
+//   ets2_test export <omsi root> <map dir> <mods dir> <name> [--scs] [--others]
 #include "ets2/archive.hpp"
 #include "ets2/model.hpp"
 #include "ets2/omsi_io.hpp"
@@ -695,6 +695,8 @@ void test_things(const fs::path& dir) {
     om::Map m;
     std::string why;
     check(om::read_map(root / "maps" / "Feria", m, why), "read it");
+    std::string cars;
+    check(read_disk(root / "maps" / "Feria" / "ailists.cfg", cars) && cars.find("NormalCars") != std::string::npos && fs::exists(root / "maps" / "Feria" / "unsched_trafficdens.txt"), "who drives there");
     const auto flat = [](const V3& p) { return V3{p.x, -p.z, p.y}; };
     int own = 0, boxes = 0, trees = 0, cross = 0;
     std::vector<std::pair<V3, V3>> lanes; // where each way of the crossing starts and ends on the map
@@ -878,7 +880,7 @@ int main(int argc, char** argv) {
         o.map_dir = omsi::text_path(v[2]);
         o.mods_dir = omsi::text_path(v[3]);
         o.name = v[4];
-        o.scs = v.size() > 5 && v[5] == "--scs";
+        for (std::size_t i = 5; i < v.size(); ++i) o.scs = o.scs || v[i] == "--scs", o.others = o.others || v[i] == "--others";
         Progress p;
         run_export(o, p);
         return report(p);

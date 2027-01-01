@@ -132,6 +132,56 @@ std::vector<om::Spline> arcs_of(const Way& w, double most) {
     return out;
 }
 
+// A crossing's lanes and lights as its .sco has them: OMSI's traffic goes along them, and stops at the lights
+static std::string ways_of(const Crossing& x) {
+    std::string more;
+    std::vector<int> ids;
+    for (const auto& l : x.lights)
+        if (l.times[0] > 0 && l.times[2] > 0 && (l.type == 0 || (l.type >= 2 && l.type <= 4)) && std::find(ids.begin(), ids.end(), static_cast<int>(l.id)) == ids.end()) ids.push_back(static_cast<int>(l.id));
+    for (const auto& c : x.curves) {
+        Node a, b;
+        a.pos = c.a, a.rot = c.ra, b.pos = c.b, b.rot = c.rb;
+        if (!(c.length > 0.05)) continue;
+        const auto line = arcs_of(Way(a, b, c.length), 0.15);
+        double round = 0;
+        for (const auto& s : line) round += s.radius != 0 ? s.length / s.radius : 0;
+        bool start = true;
+        for (const auto& s : line) {
+            more += "[path]\r\n";
+            const double g1 = 2 * s.dz / s.length * 100 - s.grad0; // (from its slopes alone it ends as high as it should)
+            for (const double v : {s.x, s.y, s.z, s.heading, s.radius, s.length, s.grad0, g1}) more += num(v) + "\r\n";
+            more += "0\r\n3\r\n0\r\n" + std::string(round < -0.6 ? "2" : round > 0.6 ? "3" : "0") + "\r\n";
+            const auto l = std::find(ids.begin(), ids.end(), c.light);
+            if (start && c.light >= 0 && l != ids.end()) more += "[use_traffic_light]\r\n" + std::to_string(l - ids.begin()) + "\r\n";
+            more += "\r\n";
+            start = false;
+        }
+    }
+    if (!ids.empty()) {
+        double cycle = 0;
+        std::string lights;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const auto& l = *std::find_if(x.lights.begin(), x.lights.end(), [&](const auto& q) { return static_cast<int>(q.id) == ids[i]; });
+            double sum = 0;
+            for (const double v : l.times) sum += std::max(v, 0.0);
+            if (!i) cycle = sum;
+            lights += "[traffic_light]\r\nSemaforo " + std::to_string(i + 1) + "\r\n";
+            // round from where the game's own clock has it at first
+            constexpr int phase[4] = {6, 9, 0, 3}; // green, amber, red, red and amber
+            double from = std::fmod(std::max(l.offset, 0.0), std::max(sum, 1.0));
+            std::size_t k = 0;
+            while (from >= l.times[k] && k < 3) from -= l.times[k++];
+            for (std::size_t q = 0; q <= 4; ++q) {
+                const double v = q == 0 ? l.times[k] - from : q == 4 ? from : l.times[(k + q) % 4];
+                if (v > 0) lights += "[phase]\r\n" + std::to_string(phase[(k + q) % 4]) + "\r\n" + num(v) + "\r\n";
+            }
+            lights += "[approachdist]\r\n0\r\n";
+        }
+        more += "[traffic_lights_group]\r\n" + num(cycle) + "\r\n" + lights + "\r\n";
+    }
+    return more;
+}
+
 void place(om::Object& o, const V3& at, const Quat& rot) {
     const V3 p = to_omsi(at), ahead = to_omsi(rot.rotate({0, 0, -1})), right = to_omsi(rot.rotate({1, 0, 0})), up = to_omsi(rot.rotate({0, 1, 0}));
     o.x = p.x, o.y = p.y, o.z = p.z;
@@ -271,11 +321,40 @@ bool Things::omsi_tree(const Thing& t, u64 seed, om::Object& o) const {
     return true;
 }
 
+std::optional<Place> Things::simple(const Item& it, const std::unordered_map<u64, Node>& nodes) {
+    Place p;
+    p.kind = 4;
+    p.at = nodes.at(it.nodes[0]).pos;
+    for (const u64 u : it.nodes) {
+        const auto n = nodes.find(u);
+        if (n == nodes.end() || !n->second.fwd || !n->second.back) continue; // (no street there)
+        const V3 d = n->second.rot.rotate({0, 0, -1}) * (n->second.fwd == it.uid ? 1.0 : -1.0);
+        p.x.arms.push_back({n->second.pos - p.at, d});
+    }
+    if (p.x.arms.size() < 2 || p.x.arms.size() > 8) return std::nullopt;
+    for (const auto& a : p.x.arms)
+        for (const auto& b : p.x.arms) {
+            if (&a == &b) continue;
+            if (length(a.pos - b.pos) > 300) return std::nullopt;
+            const auto right = [](const V3& v) { return unit({-v.z, 0, v.x}); };
+            Crossing::Curve c;
+            const V3 out = b.dir * -1.0;
+            c.a = a.pos + right(a.dir) * 2.25;
+            c.b = b.pos + right(out) * 2.25;
+            c.ra = quat_along(a.dir), c.rb = quat_along(out);
+            c.length = way_length(c.a, a.dir, c.b, out);
+            if (c.length < 600) p.x.curves.push_back(c);
+        }
+    if (p.x.curves.empty()) return std::nullopt;
+    p.sco = save("cruce_" + std::to_string(++simple_), asphalt_mesh(p.x), ways_of(p.x), true);
+    return p;
+}
+
 std::optional<Place> Things::prefab(const Item& it, const std::unordered_map<u64, Node>& nodes) {
     if (it.nodes.empty() || !nodes.count(it.nodes[0])) return std::nullopt;
     const std::string t = "prefab." + token_text(it.name);
     const auto d = defs_.find(t);
-    if (d == defs_.end()) return std::nullopt;
+    if (d == defs_.end()) return simple(it, nodes);
     const auto [shape, fresh] = shapes_.try_emplace(t);
     if (fresh) {
         const auto s = files_.read(d->second.ppd);
@@ -283,7 +362,7 @@ std::optional<Place> Things::prefab(const Item& it, const std::unordered_map<u64
     }
     Place p;
     p.x = shape->second;
-    if (it.origin >= p.x.arms.size()) return std::nullopt;
+    if (it.origin >= p.x.arms.size()) return simple(it, nodes);
     const Node& n = nodes.at(it.nodes[0]);
     const auto& arm = p.x.arms[it.origin];
     p.rot = n.rot * quat_along(arm.dir).back();
@@ -291,52 +370,7 @@ std::optional<Place> Things::prefab(const Item& it, const std::unordered_map<u64
 
     const auto [at, first] = crossings_.try_emplace(t + "|" + token_text(it.variant));
     if (first) {
-        // its ways: OMSI's traffic goes along them, and stops at its lights
-        std::string more;
-        std::vector<int> ids;
-        for (const auto& l : p.x.lights)
-            if (l.times[0] > 0 && l.times[2] > 0 && (l.type == 0 || (l.type >= 2 && l.type <= 4)) && std::find(ids.begin(), ids.end(), static_cast<int>(l.id)) == ids.end()) ids.push_back(static_cast<int>(l.id));
-        for (const auto& c : p.x.curves) {
-            Node a, b;
-            a.pos = c.a, a.rot = c.ra, b.pos = c.b, b.rot = c.rb;
-            if (!(c.length > 0.05)) continue;
-            const auto line = arcs_of(Way(a, b, c.length), 0.15);
-            double round = 0;
-            for (const auto& s : line) round += s.radius != 0 ? s.length / s.radius : 0;
-            bool start = true;
-            for (const auto& s : line) {
-                more += "[path]\r\n";
-                const double g1 = 2 * s.dz / s.length * 100 - s.grad0; // (from its slopes alone it ends as high as it should)
-                for (const double v : {s.x, s.y, s.z, s.heading, s.radius, s.length, s.grad0, g1}) more += num(v) + "\r\n";
-                more += "0\r\n3\r\n0\r\n" + std::string(round < -0.6 ? "2" : round > 0.6 ? "3" : "0") + "\r\n";
-                const auto l = std::find(ids.begin(), ids.end(), c.light);
-                if (start && c.light >= 0 && l != ids.end()) more += "[use_traffic_light]\r\n" + std::to_string(l - ids.begin()) + "\r\n";
-                more += "\r\n";
-                start = false;
-            }
-        }
-        if (!ids.empty()) {
-            double cycle = 0;
-            std::string lights;
-            for (std::size_t i = 0; i < ids.size(); ++i) {
-                const auto& l = *std::find_if(p.x.lights.begin(), p.x.lights.end(), [&](const auto& q) { return static_cast<int>(q.id) == ids[i]; });
-                double sum = 0;
-                for (const double v : l.times) sum += std::max(v, 0.0);
-                if (!i) cycle = sum;
-                lights += "[traffic_light]\r\nSemaforo " + std::to_string(i + 1) + "\r\n";
-                // round from where the game's own clock has it at first
-                constexpr int phase[4] = {6, 9, 0, 3}; // green, amber, red, red and amber
-                double from = std::fmod(std::max(l.offset, 0.0), std::max(sum, 1.0));
-                std::size_t k = 0;
-                while (from >= l.times[k] && k < 3) from -= l.times[k++];
-                for (std::size_t q = 0; q <= 4; ++q) {
-                    const double v = q == 0 ? l.times[k] - from : q == 4 ? from : l.times[(k + q) % 4];
-                    if (v > 0) lights += "[phase]\r\n" + std::to_string(phase[(k + q) % 4]) + "\r\n" + num(v) + "\r\n";
-                }
-                lights += "[approachdist]\r\n0\r\n";
-            }
-            more += "[traffic_lights_group]\r\n" + num(cycle) + "\r\n" + lights + "\r\n";
-        }
+        const std::string more = ways_of(p.x);
         const std::string pmg = d->second.pmd.empty() ? "" : d->second.pmd.substr(0, d->second.pmd.rfind('.')) + ".pmg";
         bool game = false;
         const bool there = !pmg.empty() && files_.has(pmg, &game);
