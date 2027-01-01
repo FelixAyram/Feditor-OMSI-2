@@ -9,7 +9,7 @@ build() { # name, extra flags, files...
   g++ -fsanitize=address,undefined "${l[@]}" -pthread -o "$o/$n/run"
 }
 want() { [ "$#" -eq 1 ] || [[ " ${*:2} " == *" $1 "* ]]; }
-p=src/net/online; online=($p/wire.cpp $p/smooth.cpp $p/shape.cpp $p/chat.cpp $p/lobby.cpp $p/play.cpp)
+p=src/net/online; online=($p/wire.cpp $p/smooth.cpp $p/shape.cpp $p/tail.cpp $p/chat.cpp $p/lobby.cpp $p/play.cpp)
 want online "$@" && { build online "" src/test/online_test.cpp "${online[@]}" && "$o/online/run" "$TABLE" || bad=1; }
 want room "$@" && { build room "-Isrc/test/posix -w" src/test/coop_loop_test.cpp src/net/coop_session.cpp third_party/miniz/miniz.c "${online[@]}" && timeout 110 "$o/room/run" || bad=1; }
 exit $bad

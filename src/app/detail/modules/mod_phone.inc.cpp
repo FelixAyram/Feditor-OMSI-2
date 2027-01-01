@@ -357,6 +357,7 @@
             case 4: case 5: case 8: case 9: return s.on;
             case 6: return true;
             case 13: return play_shared.on;
+            case 16: return online_unread() >= 0; // (mod_online_phone)
             case 15: return tow.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1));
             case 14: return refuse.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1)); // (without the story: for the fun of it)
             default: return false;
@@ -379,6 +380,7 @@
             case 13: return i18n::tr_lit("Modos");
             case 14: return i18n::tr_lit("Recolección");
             case 15: return i18n::tr_lit("Grúa");
+            case 16: return i18n::tr_lit("Mensajes");
             default: return "";
             }
         };
@@ -483,7 +485,7 @@
         grad(dl, sa, sb, dim(kWalls[u.wall][0]), dim(kWalls[u.wall][1]), in_round);
 
         // --- the home screen
-        const int apps[] = {1, 2, 3, 7, 14, 15, 6, 11, 5, 4, 9, 8, 12, 13};
+        const int apps[] = {1, 2, 3, 7, 14, 15, 6, 11, 5, 4, 9, 8, 12, 13, 16};
         const auto icon = [&](ImDrawList* d, int a, ImVec2 p, float side) {
             const std::pair<ImU32, ImU32> c = a == 1    ? std::pair(IM_COL32(255, 178, 62, 255), IM_COL32(238, 122, 34, 255))
                                               : a == 2  ? std::pair(IM_COL32(246, 98, 84, 255), IM_COL32(206, 50, 58, 255))
@@ -498,6 +500,7 @@
                                               : a == 12 ? std::pair(IM_COL32(252, 210, 76, 255), IM_COL32(232, 166, 24, 255))
                                               : a == 15 ? std::pair(IM_COL32(255, 196, 40, 255), IM_COL32(214, 118, 10, 255))
                                               : a == 14 ? std::pair(IM_COL32(120, 196, 84, 255), IM_COL32(52, 134, 62, 255))
+                                              : a == 16 ? std::pair(IM_COL32(92, 214, 132, 255), IM_COL32(28, 156, 86, 255))
                                                         : std::pair(IM_COL32(62, 68, 84, 255), IM_COL32(28, 31, 40, 255));
             grad(d, p, ImVec2(p.x + side, p.y + side), c.first, c.second, side * 0.27f);
             const ImVec2 m(p.x + side * 0.5f, p.y + side * 0.5f);
@@ -522,6 +525,7 @@
             case 15: box(-0.5f, -3.f, 0.5f, -1.4f, white, 0.25f), dot(0.f, -1.1f, 0.75f, white), stroke(0.f, -1.f, 0.f, 0.5f, 0.6f, white), d->PathArcTo(P(-0.7f, 1.1f), 1.35f * q, -0.7f, 3.3f), d->PathStroke(white, 0, 0.7f * q), dot(0.f, -1.1f, 0.3f, low); break;
             case 14: d->AddQuadFilled(P(-1.9f, -1.2f), P(1.9f, -1.2f), P(1.4f, 2.5f), P(-1.4f, 2.5f), white), box(-2.3f, -2.3f, 2.3f, -1.4f, white, 0.35f), box(-0.7f, -3.f, 0.7f, -2.2f, white, 0.3f), stroke(-0.6f, -0.1f, -0.45f, 1.5f, 0.35f, low), stroke(0.6f, -0.1f, 0.45f, 1.5f, 0.35f, low); break;
             case 12: dot(0.f, -0.7f, 1.6f, white), box(-1.6f, -0.7f, 1.6f, 1.1f, white, 0.f), box(-2.3f, 0.9f, 2.3f, 1.6f, white, 0.35f), dot(0.f, 2.2f, 0.55f, white); break;
+            case 16: box(-2.5f, -2.1f, 2.5f, 1.3f, white, 1.1f), d->AddTriangleFilled(P(-1.5f, 1.f), P(0.1f, 1.2f), P(-1.7f, 2.7f), white), dot(-1.2f, -0.4f, 0.35f, low), dot(0.f, -0.4f, 0.35f, low), dot(1.2f, -0.4f, 0.35f, low); break;
             default: box(-2.4f, -2.4f, -0.3f, -0.3f, white, 0.5f), box(0.3f, -2.4f, 2.4f, -0.3f, white, 0.5f), box(-2.4f, 0.3f, -0.3f, 2.4f, white, 0.5f), box(0.3f, 0.3f, 2.4f, 2.4f, IM_COL32(80, 214, 130, 255), 0.5f); break;
             }
         };
@@ -574,7 +578,7 @@
                 icon(dl, a, p, side);
                 if (!dock) put(dl, plain, fs * 0.78f, ImVec2(cx - cell * 0.5f, p.y + side + fs * 0.25f), cell, white, name_of(a), 0.5f);
                 if (a == s.app && !u.shown) u.from = ImVec2(cx - sa.x, p.y + side * 0.5f - sa.y);
-                const int marks = a == 12 ? story_unread : 0;
+                const int marks = a == 12 ? story_unread : a == 16 ? online_unread() : 0;
                 if (marks > 0) {
                     dl->AddCircleFilled(ImVec2(p.x + side - fs * 0.1f, p.y + fs * 0.1f), fs * 0.6f, IM_COL32(232, 56, 52, 255));
                     put(dl, strong, fs * 0.75f, ImVec2(p.x + side - fs * 0.7f, p.y - fs * 0.32f), fs * 1.2f, white, std::to_string((std::min)(marks, 9)), 0.5f);
@@ -1507,6 +1511,7 @@
                     }
                     break;
                 }
+                case 16: online_page({fs, ink, faint, card, soft, accent, bad, plain, strong}); break;
                 case 15: { // the breakdown truck
                     card_in("##tow");
                     banner(story_car_photo(tow_file));

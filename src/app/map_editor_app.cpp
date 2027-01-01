@@ -52,6 +52,8 @@
 #include "app/crash_report.hpp"
 #include "omsi/editor_version.hpp"
 #include "omsi/coop_session.hpp"
+#include "omsi/online/shape.hpp"
+#include "omsi/online/tail.hpp"
 #include <map>
 #include <set>
 #include "omsi/map_packager.hpp"

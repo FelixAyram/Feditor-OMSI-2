@@ -18,6 +18,7 @@
 #include "omsi/online/lobby.hpp"
 #include "omsi/online/play.hpp"
 #include "omsi/online/shape.hpp"
+#include "omsi/online/tail.hpp"
 #include "omsi/online/smooth.hpp"
 #include "omsi/online/wire.hpp"
 
@@ -493,11 +494,42 @@ static void shapes() {
     c.file = "Vehicles\\A\\a.bus", c.parts = s, c.print = 5;
     is(read_card(write(c)).has_value() && write(c).size() < 1000, "la ficha es liviana", std::to_string(write(c).size()));
     is(match(c, true, 5) == Match::same && match(c, true, 6) == Match::other && match(c, false, 0) == Match::missing && match(Card{}, true, 0) != Match::same, "comparación");
+    is(read_card(write(Card{})).has_value(), "ficha de quien no tiene vehículo");
     is(print_of("a") == 0xaf63dc4c8601ec8cull, "huella");
 }
 
+static void tails() {
+    const auto dir = std::filesystem::temp_directory_path() / "feditor_online_tail";
+    std::filesystem::create_directories(dir);
+    { std::ofstream f(dir / "a.bus"); f << "[friendlyname]\r\nx\r\n\r\n[coupling_back]\r\n0\r\n-3.5\r\n0.6\r\n\r\n[couple_back]\r\nb.bus\r\nfalse\r\n"; }
+    { std::ofstream f(dir / "b.bus"); f << "[coupling_front]\r\n0\r\n4\r\n0.6\r\n"; }
+    { std::ofstream f(dir / "c.bus"); f << "[couple_back]\r\n..\\..\\x.bus\r\nfalse\r\n"; }
+    const auto v = coupled_behind(dir / "a.bus");
+    is(v.size() == 1 && !v[0].reversed && v[0].lead_y == -3.5 && v[0].own_y == 4.0, "lo enganchado");
+    is(coupled_behind(dir / "c.bus").empty() && coupled_behind(dir / "none.bus").empty(), "lo enganchado");
+    std::filesystem::remove_all(dir);
+    if (v.empty()) return;
+    Tail t;
+    Stand a, s = t.follow(v[0], a, 6.0);
+    is(std::fabs(s.y + 7.5) < 1e-9 && std::fabs(s.x) < 1e-9 && std::fabs(s.heading) < 1e-9, "lo enganchado");
+    // a circle of 12 m: it ends up bent to the inside, always the same, and its hitch never comes off
+    double most = 0, off = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const double h = i * 0.05 / 12.0;
+        a.heading = h * 57.29577951308232, a.x = 12.0 * (1 - std::cos(h)), a.y = 12.0 * std::sin(h);
+        s = t.follow(v[0], a, 6.0);
+        const double r = s.heading / 57.29577951308232;
+        off = (std::max)(off, std::hypot(s.x + std::sin(r) * 4.0 - (a.x - std::sin(h) * 3.5), s.y + std::cos(r) * 4.0 - (a.y - std::cos(h) * 3.5)));
+        most = (std::max)(most, std::fabs(std::remainder(s.heading - a.heading, 360.0)));
+    }
+    is(off < 1e-6 && most > 20.0 && most < Tail::kMost, "lo enganchado");
+    for (int i = 0; i < 2000; ++i) a.y -= 0.05, s = t.follow(v[0], a, 6.0), most = std::fabs(std::remainder(s.heading - a.heading, 360.0)), is(most <= Tail::kMost + 1e-6 && std::isfinite(s.x), "lo enganchado"); // backwards
+    a.x += 500.0, s = t.follow(v[0], a, 6.0);
+    is(std::fabs(std::remainder(s.heading - a.heading, 360.0)) < 1e-6, "lo enganchado");
+}
+
 int main(int n, char** a) {
-    texts(), talk(), codes(), messages(), clocks(), rules(), queues(), shapes(), damage(), table(n > 1 && *a[1] ? a[1] : nullptr);
+    texts(), talk(), codes(), messages(), clocks(), rules(), queues(), shapes(), tails(), damage(), table(n > 1 && *a[1] ? a[1] : nullptr);
     std::printf("%d comprobaciones, %d mal\n", s_done, s_bad);
     return s_bad != 0;
 }

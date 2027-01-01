@@ -187,6 +187,7 @@ add_library(omsi_core
     src/net/online/wire.cpp
     src/net/online/smooth.cpp
     src/net/online/shape.cpp
+    src/net/online/tail.cpp
     src/net/online/chat.cpp
     src/net/online/lobby.cpp
     src/net/online/play.cpp

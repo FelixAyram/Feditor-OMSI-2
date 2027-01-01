@@ -38,7 +38,11 @@
     };
     auto coop_abs = [&](const std::string& rel) -> std::filesystem::path {
         const std::filesystem::path p(omsi::utf8_to_wide(rel)); // never throws (u8path does on bad bytes)
-        return p.is_absolute() ? p : cfg.omsi_root / p;
+        // (it comes from another computer: under OMSI's folder, or none)
+        if (rel.empty() || p.has_root_path() || rel.find(':') != std::string::npos) return {};
+        for (const auto& q : p)
+            if (q == L"..") return {};
+        return cfg.omsi_root / p;
     };
 
     // ===== serialization (unit separator 0x1f between fields) =====
@@ -70,13 +74,17 @@
         f.push_back(cur);
         return f;
     };
-    auto fnum = [](const std::string& s) { return std::strtof(s.c_str(), nullptr); };
+    auto fnum = [](const std::string& s) { // (nor what is not a number, nor one out of any map)
+        const float v = std::strtof(s.c_str(), nullptr);
+        return std::isfinite(v) ? (std::clamp)(v, -1.0e6f, 1.0e6f) : 0.f;
+    };
     auto inum = [](const std::string& s) { return static_cast<std::int32_t>(std::strtol(s.c_str(), nullptr, 10)); };
     auto coop_deser_obj = [&](std::int32_t id, const std::string& d, map::MapObjectInst& o) -> bool {
         const auto f = coop_split(d);
         if (f.size() < 17) return false;
         o.id = id;
         o.sco_path = coop_abs(f[0]);
+        if (o.sco_path.empty()) return false;
         float ex = 0.f, ey = 0.f;
         coop_from_tile(inum(f[1]), inum(f[2]), fnum(f[3]), fnum(f[4]), ex, ey);
         o.position.x = ex;
@@ -87,7 +95,7 @@
         o.rotation_deg.z = fnum(f[8]);
         o.flags = inum(f[9]);
         o.obj_type = inum(f[10]);
-        o.tree_texture = f[11];
+        o.tree_texture = coop_abs(f[11]).empty() ? std::string() : f[11]; // (a name, not a path to anywhere)
         o.tree_height = fnum(f[12]);
         o.tree_aspect = fnum(f[13]);
         o.varparent_id = inum(f[14]);
@@ -118,6 +126,7 @@
         if (f.size() < 24) return false;
         sp.id = id;
         sp.sli_path = coop_abs(f[0]);
+        if (sp.sli_path.empty()) return false;
         float ex = 0.f, ey = 0.f;
         coop_from_tile(inum(f[1]), inum(f[2]), fnum(f[3]), fnum(f[4]), ex, ey);
         sp.position.x = ex;
@@ -125,7 +134,7 @@
         sp.position.z = fnum(f[5]);
         sp.heading_deg = fnum(f[6]);
         const float fk = static_cast<float>(map::tile_fit(cfg.global, inum(f[2])).k());
-        sp.length = (std::max)(0.01f, fnum(f[7]) * fk);
+        sp.length = (std::clamp)(fnum(f[7]) * fk, 0.01f, 10000.f);
         sp.radius = fnum(f[8]) * fk;
         sp.start_grad = fnum(f[9]);
         sp.end_grad = fnum(f[10]);
@@ -1480,7 +1489,12 @@
                 }
             float x = 0.f, y = 0.f;
             coop_from_tile(p.gx, p.gy, p.lx, p.ly, x, y);
-            av_step(a, x, y, p.lz, p.yaw, p.pitch, p.walking, p.airborne, dt);
+            float z = p.lz, yaw = p.yaw;
+            if (online_stand(p.user, x, y, z, yaw) == 2) { // (it drives)
+                a.seen = false;
+                continue;
+            }
+            av_step(a, x, y, z, yaw, p.pitch, p.walking, p.airborne, dt);
             av_draw(a, true);
         }
         for (auto& [id, a] : coop_avatars)
@@ -1543,6 +1557,7 @@
     };
     // Session UI: a tab of the side panel ("Sesion", between Tile and Objeto) instead of floating windows.
     auto draw_coop_session_tab = [&]() {
+        if (online_lobby()) return; // (mod_online_lobby)
         auto& st = panel.imgui_state();
         auto& ui = *coop_ui;
         auto& prof = coop.profile();
@@ -1951,7 +1966,7 @@
 
         // ---- chat widget (bottom left, Roblox style): tabs Sala + direct chats, minimizes to a bar
         //      that blinks while there are unread messages ----
-        const bool any_chat = role != omsi::coop::Role::None || !ui.dm_open.empty();
+        const bool any_chat = !play_shared.on && (role != omsi::coop::Role::None || !ui.dm_open.empty()); // (playing: the phone's)
         if (any_chat) {
             std::vector<std::string> chans{""};
             for (const auto& g : ui.dm_open) chans.push_back(g);

@@ -130,12 +130,16 @@
         dl->AddText(ImVec2(p.x + 8.f, p.y + 6.f), col, lbl);
     };
 #include "modules/mod_map_pack.inc.cpp"
+#include "modules/mod_online_hooks.inc.cpp"
 #include "modules/mod_coop.inc.cpp"
 #include "modules/mod_controllers.inc.cpp" // (Feditor 1.38: volantes, mandos y joysticks)
 #include "modules/mod_story.inc.cpp"       // (the story: questions of the passengers, jobs, money, vehicles)
 #include "modules/mod_play_mode.inc.cpp"   // (Conducir: the game's interface, Escape's menu)
 #include "modules/mod_assistant.inc.cpp"   // (Herramientas > Asistente: changes asked for in words)
 #include "modules/mod_assistant_mcp.inc.cpp" // (the same for an AI that connects, and for a model of one's own)
+#include "modules/mod_online_play.inc.cpp"  // (playing together: the others' vehicles, the host's hour, weather and traffic)
+#include "modules/mod_online_lobby.inc.cpp" // (the session's tab)
+#include "modules/mod_online_phone.inc.cpp" // (the phone's Mensajes and its balloon)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
@@ -247,6 +251,7 @@
         duty_draw(); // (Feditor 1.38, mod_duty: viaje del bus)
         story_frame(); // (mod_story)
         play_frame();  // (mod_play_mode)
+        online_ui();   // (mod_online_phone)
         assistant_frame(); // (mod_assistant)
     };
     if (imgui_overlay.active()) {

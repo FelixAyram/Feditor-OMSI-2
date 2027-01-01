@@ -193,6 +193,7 @@
     };
     std::unique_ptr<OmsiBusInst> omsi_bus; // the one the player drives (or drove last)
     std::vector<std::unique_ptr<OmsiBusInst>> parked_buses; // the others put on the map: standing, engine and lights as left
+    std::function<void(std::vector<OoBox>&, double, double)> online_boxes = [](std::vector<OoBox>&, double, double) {}; // the other players' (mod_online_play)
     bool bus_drive_active = false;
     bool bus_cam_need_snap = true;
     // OMSI views: 1 driver ([add_camera_driver], F1 again = next), 2 outside (orbits the bbox centre
@@ -4948,6 +4949,7 @@
                 for (const auto& r : bus_rear_boxes(q)) // (its rear sections)
                     oo_boxes.push_back(OoBox{r.center.x, r.center.y, r.half.x, r.half.y, r.heading, r.z0 + 0.2, r.z1, -900 - static_cast<int>(k), 0.f, 0.f});
             }
+            online_boxes(oo_boxes, b.x, b.y);
             for (const auto& o : bus_obstacles)
                 {
                 OoBox ob{o.center.x, o.center.y, o.half.x, o.half.y, o.heading, o.z0, o.z1, o.id, 0.f, 0.f};

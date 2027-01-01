@@ -1571,6 +1571,7 @@
         people_frame(sim_paused ? 0.f : script_dt); // (mod_people, after the bus and the traffic have moved)
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
+        online_frame(script_dt); // (mod_online_play: the others' vehicles)
         {
             // On foot the hidden cursor is nobody's: the interface neither lights up under it nor takes its clicks.
             ImGuiIO& mio = ImGui::GetIO();
