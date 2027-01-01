@@ -161,7 +161,7 @@ void Gen::lay_bikes() {
         for (const auto& pc : e.pieces)
             for (double s = 0; s < pc.length; s += 4) {
                 const Spot q = spot(e, pc.s0 + s);
-                if (beside(q.p).gap > 0) more.push_back({q.p, q.z, e.cls.half(), -1, 0, q.d, e.cls.road_half(), 0, 0}); // (the ground is levelled for it, no house on it)
+                if (beside(q.p).gap > 0) more.push_back({q.p, q.z, e.cls.half(), e.cls.foot ? -2 : -1, 0, q.d, e.cls.road_half(), 0, 0}); // (the ground is levelled for it, no house on it)
             }
     for (const auto& r : more) {
         rs_grid[cell(r.p)].push_back(static_cast<int>(rs.size()));

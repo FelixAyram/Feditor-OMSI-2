@@ -273,6 +273,7 @@ std::vector<Feed> country_files(const fs::path& cache, const std::string& cc, st
                 "urls.authentication_type", "urls.latest", "urls.license"},
             [&](const auto& r) {
                 if (r[1] != "gtfs" || r[2] == "deprecated" || r[3] != cc) return;
+                if (std::any_of(std::begin(kOwn), std::end(kOwn), [&](const Own& o) { return *o.twin && r[0] == o.twin; })) return;
                 Feed f;
                 f.id = r[0];
                 f.url = !r[10].empty() ? r[10] : r[9].empty() || r[9] == "0" ? r[8] : std::string();
@@ -880,6 +881,24 @@ std::shared_ptr<const LineFinder::Countries> LineFinder::countries() const {
     return s_->lands;
 }
 
+CityHit where_of(const fs::path& zip) {
+    CityHit c;
+    Zip z(zip);
+    std::vector<double> la, lo;
+    if (z.ok)
+        z.table("stops.txt", {"stop_lat", "stop_lon"}, [&](const auto& r) {
+            const double a = std::strtod(r[0].c_str(), nullptr), b = std::strtod(r[1].c_str(), nullptr);
+            if (a != 0 || b != 0) la.push_back(a), lo.push_back(b);
+            return true;
+        });
+    if (la.size() < 2) return c;
+    std::sort(la.begin(), la.end()), std::sort(lo.begin(), lo.end());
+    const auto part = [](const std::vector<double>& v, double t) { return v[static_cast<std::size_t>(t * static_cast<double>(v.size() - 1))]; };
+    c.s = part(la, 0.01), c.n = part(la, 0.99), c.w = part(lo, 0.01), c.e = part(lo, 0.99); // (but for a stray one)
+    c.lat = part(la, 0.5), c.lon = part(lo, 0.5);
+    return c;
+}
+
 std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const fs::path& cache, const std::shared_ptr<Sweep>& s) {
     const auto say = [&](const std::string& now, const std::string& error) {
         std::lock_guard<std::mutex> lk(s->mu);
@@ -919,6 +938,17 @@ std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const 
                 return {};
             }
             v = look_in(file);
+        }
+    }
+    if (v.empty() && !s->stop) { // (its file names it and leaves out where it stops, as Istanbul's with 650 of its 800 lines: volunteers may have it)
+        CityHit c = where_of(h.zip.empty() ? feed_file(*h.feed, cache) : h.zip);
+        if (c.n > c.s && c.n - c.s < 1.5 && c.e - c.w < 2.2) { // (not a whole country's: there is one of that number in every town)
+            say(tr_lit("Miro si al menos figura en OpenStreetMap..."), {});
+            c.name = h.line.zone, c.cc = cc;
+            std::string e;
+            v = search_lines(c, h.line.ref, e);
+            std::erase_if(v, [&](const LineVariant& x) { return line_rank(x, h.line.ref) > 0; });
+            for (auto& x : v) x.place = h.line.zone, x.cc = cc;
         }
     }
     say({}, v.empty() ? std::string(tr_lit("Esa línea ya no está en el archivo de su empresa")) : std::string());

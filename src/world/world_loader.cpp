@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/o3d_format.hpp"
 #include "omsi/world.hpp"
@@ -159,7 +160,7 @@ bool World::load_map(const map::GlobalMap& global, const map::EntryPoint& entry,
         if (!origin) {
             const auto want = "tile_" + std::to_string(local_gx) + "_" + std::to_string(local_gy) + ".map";
             for (const auto& tile_ref : global.tiles) {
-                if (tile_ref.tile_path.filename().string() == want) {
+                if (omsi::path_utf8(tile_ref.tile_path.filename()) == want) {
                     origin = &tile_ref;
                     break;
                 }
@@ -196,7 +197,7 @@ void warm_tile_cpu_assets(const map::MapTileData& tile, const LoadOptions& opts)
     std::unordered_set<std::string> seen;
     auto add_sco = [&](const std::filesystem::path& p) {
         if (p.empty()) return;
-        if (seen.insert(p.lexically_normal().string()).second) scos.push_back(p);
+        if (seen.insert(omsi::path_utf8(p.lexically_normal())).second) scos.push_back(p);
     };
     for (const auto& obj : tile.objects) add_sco(obj.sco_path);
     for (const auto& a : tile.attachments) add_sco(a.sco_path);
@@ -223,7 +224,7 @@ void warm_tile_cpu_assets(const map::MapTileData& tile, const LoadOptions& opts)
             if (!mesh_ref.is_o3d) continue;
             const auto abs =
                 mesh_ref.mesh_file.is_absolute() ? mesh_ref.mesh_file : opts.omsi_root / mesh_ref.mesh_file;
-            if (seen.insert(abs.lexically_normal().string()).second) o3ds.push_back(abs);
+            if (seen.insert(omsi::path_utf8(abs.lexically_normal())).second) o3ds.push_back(abs);
         }
     }
     if (o3ds.size() >= 2) {
@@ -242,12 +243,12 @@ void warm_tile_cpu_assets(const map::MapTileData& tile, const LoadOptions& opts)
 void World::load_tile(const map::MapTileRef& ref, const LoadOptions& opts) {
     const auto disk_map = map::workspace_tile_map_for_read(opts.workspace, ref.tile_path);
     if (!omsi::vfs::exists(disk_map)) {
-        log::warn("tile missing: " + disk_map.string());
+        log::warn("tile missing: " + omsi::path_utf8(disk_map));
         return;
     }
     auto tile = map::load_map_tile(disk_map, opts.omsi_root);
     if (!tile) {
-        log::warn("tile parse failed: " + disk_map.string());
+        log::warn("tile parse failed: " + omsi::path_utf8(disk_map));
         return;
     }
     // Keep logical path on the live map so .terrain / companions resolve next to original.
@@ -286,7 +287,7 @@ void World::load_parsed_tile(map::MapTileData tile, const LoadOptions& opts, boo
         if (meshes_.size() > before) ++placed;
     }
 
-    log::info("tile " + tile.path.filename().string() + " objects=" + std::to_string(tile.objects.size()) +
+    log::info("tile " + omsi::path_utf8(tile.path.filename()) + " objects=" + std::to_string(tile.objects.size()) +
               " meshes_placed=" + std::to_string(placed) + " skipped_dist=" + std::to_string(skipped_dist));
 
     tiles_.push_back(std::move(tile));
@@ -296,7 +297,7 @@ void World::load_parsed_tile(map::MapTileData tile, const LoadOptions& opts, boo
 void World::place_object(const map::MapObjectInst& obj, const LoadOptions& opts, const f4f23ma::f32 tile_ox,
                          const f4f23ma::f32 tile_oy, const std::int32_t tile_grid_x,
                          const std::int32_t tile_grid_y) {
-    const auto ext = obj.sco_path.extension().string();
+    const auto ext = omsi::path_utf8(obj.sco_path.extension());
     if (ext == ".osc" || ext == ".ovh") {
         register_script_asset(obj.sco_path);
         return;
@@ -304,7 +305,7 @@ void World::place_object(const map::MapObjectInst& obj, const LoadOptions& opts,
 
     const auto sco = sco::load_sco(obj.sco_path);
     if (!sco) {
-        log::trace("sco missing: " + obj.sco_path.string());
+        log::trace("sco missing: " + omsi::path_utf8(obj.sco_path));
         return;
     }
 
@@ -314,7 +315,7 @@ void World::place_object(const map::MapObjectInst& obj, const LoadOptions& opts,
 
     for (const auto& mesh_ref : sco->meshes) {
         if (!mesh_ref.is_o3d) continue;
-        const auto stem = mesh_ref.mesh_file.stem().string();
+        const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
         if (stem == "empty_lod" || stem == "empty") continue; // LOD stub — not drawable scenery
         const auto abs = mesh_ref.mesh_file.is_absolute() ? mesh_ref.mesh_file : opts.omsi_root / mesh_ref.mesh_file;
         if (!omsi::vfs::exists(abs)) continue;
@@ -325,7 +326,7 @@ void World::place_object(const map::MapObjectInst& obj, const LoadOptions& opts,
         else {
             mapped = o3d::load_mapped_shared(abs);
             if (!mapped || !mapped->valid()) {
-                log::warn("o3d load failed: " + abs.string());
+                log::warn("o3d load failed: " + omsi::path_utf8(abs));
                 continue;
             }
             o3d_cache_[abs] = mapped;
@@ -360,7 +361,7 @@ void World::place_object_transform(const map::MapObjectInst& obj, const LoadOpti
                                    const f4f23ma::ma4 world_xform, const f4f23ma::f32 tile_ox,
                                    const f4f23ma::f32 tile_oy, const std::int32_t tile_grid_x,
                                    const std::int32_t tile_grid_y) {
-    const auto ext = obj.sco_path.extension().string();
+    const auto ext = omsi::path_utf8(obj.sco_path.extension());
     if (ext == ".osc" || ext == ".ovh") {
         register_script_asset(obj.sco_path);
         return;
@@ -373,7 +374,7 @@ void World::place_object_transform(const map::MapObjectInst& obj, const LoadOpti
 
     for (const auto& mesh_ref : sco->meshes) {
         if (!mesh_ref.is_o3d) continue;
-        const auto stem = mesh_ref.mesh_file.stem().string();
+        const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
         if (stem == "empty_lod" || stem == "empty") continue;
         const auto abs = mesh_ref.mesh_file.is_absolute() ? mesh_ref.mesh_file : opts.omsi_root / mesh_ref.mesh_file;
         if (!omsi::vfs::exists(abs)) continue;

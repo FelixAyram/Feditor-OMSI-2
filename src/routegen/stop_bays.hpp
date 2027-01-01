@@ -9,6 +9,14 @@ namespace omsi::routegen {
 
 inline constexpr double kBayApart = 16; // metres from one bay to the next: a 12 m bus and room to pull out
 
+// Whether a stop the map has beside a street (side: metres to the right of its middle, as it is drawn) is of those who drive
+// along it. On the middle nobody knows, unless it says so (direction=); a one-way street has one way alone.
+[[nodiscard]] inline bool mapped_stop_along(bool oneway, double side, bool left_hand, const std::string& direction) {
+    if (oneway) return true;
+    if (side > -1.0 && side < 1.0) return direction != "backward";
+    return left_hand ? side < 0 : side > 0;
+}
+
 // What RouteEdits::bays goes by: a line's way at one of its stops
 [[nodiscard]] std::string bay_key(const std::string& ref, const std::string& to, const std::string& stop);
 // "2" before "10", "3a" before "3b", figures before letters

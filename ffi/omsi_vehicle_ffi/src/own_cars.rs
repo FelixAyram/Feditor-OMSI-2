@@ -17,6 +17,7 @@ use omsi_sim::collision::Obb;
 use omsi_sim::traffic::LaneKind;
 use omsi_sim::{VehicleInstance, VehicleType};
 
+use super::car_lamps::{Lamps, Now};
 use super::{OoTraffic, next_rng, with_t};
 use crate::{cstr, say};
 
@@ -93,12 +94,18 @@ impl Model {
             "furgo" | "furgoneta" => 0.6,
             "taxi" => 0.7,
             "pickup" => 0.5,
+            "patrullero" => 0.08,
+            "ambulancia" => 0.05,
+            "recolector" => 0.0, // (not in the place of a car)
+            "grua" => 0.02, // (comes when it is called, `traffic_flats`)
             _ => 0.18, // (a sports car, a classic)
         }
     }
 }
 
 const CATALOGUE: &str = include_str!("../../../assets/own_cars/catalogo.txt");
+/// The service vehicles: ambulance, patrol cars, refuse lorries.
+const SERVICE: &str = include_str!("../../../assets/own_cars/catalogo_servicio.txt");
 
 fn parse(text: &'static str) -> Vec<Model> {
     let mut out: Vec<Model> = Vec::new();
@@ -148,7 +155,7 @@ fn parse(text: &'static str) -> Vec<Model> {
 
 pub fn models() -> &'static [Model] {
     static ALL: OnceLock<Vec<Model>> = OnceLock::new();
-    ALL.get_or_init(|| parse(CATALOGUE))
+    ALL.get_or_init(|| parse(CATALOGUE).into_iter().chain(parse(SERVICE)).collect())
 }
 
 /// The model a vehicle file is, None: not one of ours.
@@ -175,7 +182,7 @@ pub const AJAR: f32 = 0.18;
 /// Open enough to get through.
 pub const WIDE: f32 = 0.75;
 
-const VARS: [&str; 17] = [
+const VARS: [&str; 20] = [
     "coche_nivel",
     "coche_puerta_0",
     "coche_puerta_1",
@@ -193,6 +200,9 @@ const VARS: [&str; 17] = [
     "coche_guino_L",
     "coche_guino_R",
     "coche_giros",
+    "coche_cuerpo",
+    "coche_kmh",
+    "coche_rpm",
 ];
 
 /// What a door did in a step: its sound.
@@ -203,15 +213,23 @@ pub struct Body {
     pub model: &'static Model,
     open: [f32; 4],
     ask: [Ask; 4],
+    /// The one the player drives: with all of its inside, the others with a simple one.
+    pub mine: bool,
+    /// Its needles: km/h and thousands of revolutions.
+    pub dials: [f32; 2],
     /// Who is seen on each seat: 0 nobody, 1 or 2 a figure.
     pub seats: [u8; 4],
+    /// The light bar, the siren, the taxi's signs.
+    pub lamps: Lamps,
+    /// Until then (traffic's clock) the people sit in it as they are on foot (`car_seats`): its own figures are not shown.
+    people: f32,
     /// The variables as they were last written.
     was: [f32; VARS.len()],
 }
 
 impl Body {
     pub fn new(model: &'static Model) -> Self {
-        Self { model, open: [0.0; 4], ask: [Ask::Shut; 4], seats: [0; 4], was: [f32::NAN; VARS.len()] }
+        Self { model, open: [0.0; 4], ask: [Ask::Shut; 4], seats: [0; 4], mine: false, dials: [0.0; 2], lamps: Lamps::new(model.class), people: f32::MIN, was: [f32::NAN; VARS.len()] }
     }
 
     pub fn open(&self, k: usize) -> f32 {
@@ -256,7 +274,7 @@ impl Body {
         heard
     }
 
-    fn values(&self, level: f32, blink: [bool; 2], revs: f32) -> [f32; VARS.len()] {
+    fn values(&self, level: f32, hidden: bool, blink: [bool; 2], revs: f32) -> [f32; VARS.len()] {
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         let mut v = [0.0; VARS.len()];
         v[0] = level;
@@ -268,6 +286,7 @@ impl Body {
             // (near: everybody, the driver as one of two figures; further off the two in front, simply; then nobody)
             v[10 + k] = match (who, level as i32, k) {
                 (0, _, _) => 0.0,
+                _ if hidden => 0.0,
                 (_, 0, 0) => who as f32,
                 (_, 0, _) => 1.0,
                 (_, 1, 0 | 1) => 11.0,
@@ -277,12 +296,19 @@ impl Body {
         v[14] = on(blink[0]);
         v[15] = on(blink[1]);
         v[16] = revs;
+        v[18..20].copy_from_slice(&self.dials);
+        v[17] = if level != 0.0 { 3.0 } else if self.mine { 2.0 } else { 0.0 };
         v
     }
 
     /// Writes what has changed into the vehicle.
     pub fn show(&mut self, v: &mut VehicleInstance, level: f32, blink: [bool; 2], revs: f32) {
-        let now = self.values(level, blink, revs);
+        self.show_with(v, level, false, blink, revs);
+    }
+
+    /// `hidden`: without its own figures.
+    fn show_with(&mut self, v: &mut VehicleInstance, level: f32, hidden: bool, blink: [bool; 2], revs: f32) {
+        let now = self.values(level, hidden, blink, revs);
         for k in 0..VARS.len() {
             if now[k] != self.was[k] {
                 v.set_var(VARS[k], now[k]);
@@ -425,16 +451,22 @@ pub struct Pool {
     look: u32,
 }
 
-/// Seen as high as this (m), below how many pixels the second, third and fourth level show: from 22, 60 and 150 m on, on
-/// a screen 1080 lines high through a 45 degree lens; a level is left again only this much bigger.
+/// Seen as high as this at least (m), below how many pixels the second, third and fourth level show: a car's from 24, 72
+/// and 244 m on, a lorry's from 48, 143 and 480, on a screen 1080 lines high through a 45 degree lens; a level is left
+/// again only this much bigger.
 const TALL: f32 = 1.5;
-const SMALL: [f32; 3] = [89.0, 32.5, 13.0];
+const SMALL: [f32; 3] = [80.0, 27.0, 8.0];
 const BACK: f32 = 1.14;
 /// With a door open or somebody getting in it stays whole up to here (m).
 const WHOLE: f32 = 70.0;
 
-fn pixels(d: f32, fov: f32, height: f32) -> f32 {
-    TALL * height / (2.0 * (fov.clamp(4.0, 130.0).to_radians() * 0.5).tan() * d.max(0.5))
+/// How high it counts as: a long one shows more of itself than its height says.
+fn tall(m: &Model) -> f32 {
+    TALL.max(m.size[2]).max(0.34 * m.size[1])
+}
+
+fn pixels(tall: f32, d: f32, fov: f32, height: f32) -> f32 {
+    tall * height / (2.0 * (fov.clamp(4.0, 130.0).to_radians() * 0.5).tan() * d.max(0.5))
 }
 
 fn level(is: f32, px: f32) -> f32 {
@@ -647,7 +679,7 @@ fn look(t: &mut OoTraffic, center: DVec3, now: f32) {
     p.look = p.look.wrapping_add(1);
     for c in t.sim.cars.iter_mut() {
         let phase = c.curb.as_ref().map(|q| q.phase);
-        let parked = matches!(phase, Some(Phase::Parked | Phase::WaitOut));
+        let parked = matches!(phase, Some(Phase::Parked | Phase::WaitOut | Phase::Towed));
         let own = match p.cars.get_mut(&c.id) {
             Some(o) => o,
             None => {
@@ -656,6 +688,7 @@ fn look(t: &mut OoTraffic, center: DVec3, now: f32) {
                 }
                 let Some(m) = model_of(&c.vehicle.ty.def) else { continue };
                 let mut body = Body::new(m);
+                body.lamps.meets(c.seed);
                 if !parked {
                     body.seats = aboard(c.seed, m);
                 }
@@ -669,7 +702,7 @@ fn look(t: &mut OoTraffic, center: DVec3, now: f32) {
         } else if own.body.seats[0] == 0 && !parked && phase != Some(Phase::Double) {
             own.body.seats[0] = figure(c.seed, 0); // (it does not drive by itself)
         }
-        own.level = if d < WHOLE && own.body.busy() { 0.0 } else { level(own.level, pixels(d, fov, height)) };
+        own.level = if d < WHOLE && own.body.busy() { 0.0 } else { level(own.level, pixels(tall(own.body.model), d, fov, height)) };
         let to = revs(own.body.model, c.state.speed.abs() * 3.6, !parked);
         own.revs += (to - own.revs) * 0.4;
         if (to - own.revs).abs() < 0.004 {
@@ -678,7 +711,16 @@ fn look(t: &mut OoTraffic, center: DVec3, now: f32) {
         let beat = blinks(now + (c.id % 64) as f32 * 0.07);
         let lamp = |v: &VehicleInstance, name| beat && v.var(name).is_some_and(|x| x > 0.5);
         let blink = [lamp(&c.vehicle, "AI_Blinker_L"), lamp(&c.vehicle, "AI_Blinker_R")];
-        own.body.show(&mut c.vehicle, own.level, blink, own.revs);
+        let hidden = now < own.body.people;
+        own.body.show_with(&mut c.vehicle, own.level, hidden, blink, own.revs);
+        let about = Now {
+            clock: now + (c.id % 16) as f32 * 0.11,
+            night: c.vehicle.var("AI_Light").is_some_and(|x| x > 0.5),
+            driven: !parked && own.body.seats[0] != 0,
+            taken: own.body.seats[1..].iter().any(|s| *s != 0),
+            speed: c.state.speed.abs(),
+        };
+        own.body.lamps.show(&mut c.vehicle, &about);
     }
     let look = p.look;
     p.cars.retain(|_, o| o.look == look);
@@ -698,8 +740,25 @@ pub fn doors(t: &OoTraffic, car: u64) -> [f32; 4] {
 }
 
 /// One of ours on the road, as it is.
+pub fn body_mut(t: &mut OoTraffic, car: u64) -> Option<&mut Body> {
+    t.own_cars.cars.get_mut(&car).map(|o| &mut o.body)
+}
+
 pub fn body(t: &OoTraffic, car: u64) -> Option<&Body> {
     t.own_cars.cars.get(&car).map(|o| &o.body)
+}
+
+/// One of ours seen from near, with all of its inside.
+pub fn near_body(t: &OoTraffic, car: u64) -> Option<&Body> {
+    t.own_cars.cars.get(&car).filter(|o| o.level == 0.0).map(|o| &o.body)
+}
+
+/// The people are drawn in it (`car_seats`): not its own figures as well, for the next moment.
+pub fn seen_as_people(t: &mut OoTraffic, car: u64) {
+    let now = t.sim.time;
+    if let Some(o) = t.own_cars.cars.get_mut(&car) {
+        o.body.people = now + 0.5;
+    }
 }
 
 /// Who is seen on a seat (1 or 2, a figure); None: nobody.
@@ -888,8 +947,9 @@ mod tests {
 
     #[test]
     fn the_catalogue_is_whole() {
-        assert_eq!(models().len(), 30);
+        assert_eq!((parse(CATALOGUE).len(), parse(SERVICE).len(), models().len()), (30, 7, 37));
         for m in models() {
+            let service = parse(SERVICE).iter().any(|s| s.file == m.file);
             assert!(!m.es.is_empty() && !m.en.is_empty() && m.es.len() < 64 && m.en.len() < 64, "{}", m.file);
             assert!(m.seats.len() == 2 || m.seats.len() == 4, "{}", m.file);
             assert!(m.door(0).is_some_and(|d| d.side < 0.0) && m.door(1).is_some_and(|d| d.side > 0.0));
@@ -899,8 +959,9 @@ mod tests {
                 assert!(s.hip[0].abs() < m.size[0] * 0.5 && s.hip[1].abs() < m.size[1] * 0.5);
             }
             // each level is a fraction of the one before, the first within what a street full of them may cost
-            assert!(m.tris[0] <= 13_000 && m.tris[1] <= 3_200 && m.tris[2] <= 900 && m.tris[3] <= 300, "{}", m.file);
-            assert!(m.mass_kg > 500.0 && m.power_kw > 20.0 && m.top_kmh > 90.0 && m.price > 0 && m.rent_day > 0);
+            // (the service ones carry their light bars and lettering further, and there are few of them)
+            assert!(m.tris[0] <= 13_000 && m.tris[1] <= 3_210 && m.tris[2] <= if service { 1_960 } else { 900 } && m.tris[3] <= 310, "{}", m.file);
+            assert!(m.mass_kg > 500.0 && m.power_kw > 20.0 && m.top_kmh >= 80.0 && m.price > 0 && m.rent_day > 0);
         }
         assert!(model_of(&omsi_vehicle::Vehicle { path: "x/Vehicles/feditor_coches/HATCH_A.ovh".into(), ..Default::default() }).is_some());
         assert!(model_of(&omsi_vehicle::Vehicle { path: "x/Vehicles/Golf/hatch_a.ovh".into(), ..Default::default() }).is_none());
@@ -987,8 +1048,9 @@ mod tests {
 
     #[test]
     fn the_detail_goes_by_the_size_on_the_screen_without_flicker() {
-        let at = |d: f32| level(0.0, pixels(d, 45.0, 1080.0));
-        assert_eq!([8.0, 35.0, 100.0, 250.0].map(at), [0.0, 1.0, 2.0, 3.0]);
+        let at = |tall: f32, d: f32| level(0.0, pixels(tall, d, 45.0, 1080.0));
+        assert_eq!([8.0, 35.0, 100.0, 260.0].map(|d| at(1.5, d)), [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!([35.0, 100.0, 260.0, 520.0].map(|d| at(3.0, d)), [0.0, 1.0, 2.0, 3.0]);
         for edge in SMALL {
             let (mut is, mut changes) = (level(0.0, edge * 1.3), 0);
             for k in 0..100 {
@@ -1004,7 +1066,7 @@ mod tests {
     fn who_is_seen_goes_by_the_detail() {
         let mut b = Body::new(model("sedan_a.ovh"));
         b.seats = [2, 1, 2, 0];
-        let see = |b: &Body, l: f32| b.values(l, [false; 2], 0.0)[10..14].to_vec();
+        let see = |b: &Body, l: f32| b.values(l, false, [false; 2], 0.0)[10..14].to_vec();
         assert_eq!(see(&b, 0.0), [2.0, 1.0, 1.0, 0.0]);
         assert_eq!(see(&b, 1.0), [11.0, 11.0, 0.0, 0.0]);
         assert_eq!(see(&b, 2.0), [0.0; 4]);

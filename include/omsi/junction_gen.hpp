@@ -116,6 +116,22 @@ struct JunctionSignalParams {
     std::vector<JunctionAxis> axes;
     std::vector<std::int32_t> no_arrow; // roads (spline ids) whose turn arrow is off
     std::vector<JunctionSignalManual> manual; // lights whose times are the user's (the others stay automatic)
+    // The posts where they stand in reality (the map generator asks for it; junction_posts.cpp): at the kerb as it runs there,
+    // past the stop line, room left to walk by. Not real: as far_side and clear_poles say.
+    struct Place {
+        bool real = false;
+        bool near_side = true;  // a post at the stop line, on the side they drive on
+        int beyond = 0;         // past the crossing: 0 none, 1 on the side they drive out on (the Americas, China), 2 on the back
+                                // of the opposite road's post (Britain)
+        int far_lanes = 1;      // ... of the roads with so many lanes in
+        int arm_lanes = 0;      // an arm over the lanes, of the roads with so many of them in (0: none)
+        bool arm_far = true;    // on the post past the crossing (else on the one at the stop line)
+        bool per_lane = false;  // with a head for each lane
+        int both_lanes = 3;     // a one-way road with so many lanes in has a post on its other side too, and one with half as
+                                // many beside a median (0: none)
+        float far_most = 50.f;  // no post farther from the stop line than this: on the road's other side instead
+        float gap = 0.f;        // the zebra so much further past the stop line than usual, where the corners leave room
+    } place;
 };
 // A stretch of street inside the crossing, as the map has it: its middle line (world x / y) and half its carriageway.
 struct JunctionWay {
@@ -318,6 +334,9 @@ struct JunctionPole {
     int beam = 0;            // far_side: 2 on a gibbet beam, a second head of the same light at its tip over the road
     bool beam_left = false;  // that beam reaches to the left of where the head looks
     int arm = -1;            // the road it stands at (index into JunctionResult::arms): its beam reaches over it
+    int place = 0;           // (JunctionSignalParams::Place) 1 at the stop line, 2 on the road's other side or its median, 3 past
+                             // the crossing, 4 the same on the back of another's post (its host)
+    std::vector<float> over; // the heads on its arm, so far from the post (none: no arm)
 };
 struct JunctionSignalPlan {
     std::vector<JunctionSignalStage> stages;
@@ -370,6 +389,8 @@ struct JunctionArmInfo {
     std::vector<Link> links;
     std::vector<int> in_sli; // crossing: the .sli path of each incoming lane, in the order of `moves`
     std::vector<int> out_sli; // the same of each lane out, kerb side first
+    float stop_dep = 0.f;     // its stop line's middle this far in from the mouth (m); 0: none
+    float zebra_half = 0.f;   // half of what its zebra takes along the road
 };
 
 struct JunctionMaterial {

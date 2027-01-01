@@ -619,6 +619,8 @@ void ui_auto_frame() {
             else if (part == "esc") k = VK_ESCAPE;
             else if (part == "back") k = VK_BACK;
             else if (part == "del") k = VK_DELETE;
+            else if (part == "left") k = VK_LEFT;
+            else if (part == "right") k = VK_RIGHT;
             else if (part == ".") k = VK_OEM_PERIOD;
             else if (part == "-") k = VK_OEM_MINUS;
             else if (part == "num/") k = VK_DIVIDE;
@@ -634,7 +636,7 @@ void ui_auto_frame() {
         const auto send = [](BYTE k, bool up) {
             g_auto_vk[k] = !up;
             if (!g_auto_hwnd) g_auto_hwnd = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw);
-            const LPARAM scan = static_cast<LPARAM>(MapVirtualKeyW(k, MAPVK_VK_TO_VSC)) << 16;
+            const LPARAM scan = (static_cast<LPARAM>(MapVirtualKeyW(k, MAPVK_VK_TO_VSC)) << 16) | (k == VK_LEFT || k == VK_RIGHT ? 0x01000000 : 0);
             PostMessageW(g_auto_hwnd, up ? WM_KEYUP : WM_KEYDOWN, k, up ? (scan | 0xC0000001) : (scan | 1));
         };
         if (g_auto_phase == 1 && s.op != "vkup") for (const BYTE k : keys) send(k, false);

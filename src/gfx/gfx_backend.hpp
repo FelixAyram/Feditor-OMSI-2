@@ -21,6 +21,8 @@ Kind active();         // what this process runs (never Auto)
 const char* name(Kind k);
 bool use_warp();       // device creation must take the WARP adapter (also for opengl)
 bool use_opengl();     // the picture is drawn with OpenGL (gfx/gl), D3D12 only owns the resources
+bool vulkan_older();     // the Vulkan DLLs in use failed: true if there are older ones, which the next start takes
+void vulkan_forget();    // the newest ones first again
 bool vulkan_available(); // <exe>/vkd3d DLLs present and a Vulkan loader installed
 
 // Device creation failed: relaunch this exe with the next backend in the chain. Returns true when a new

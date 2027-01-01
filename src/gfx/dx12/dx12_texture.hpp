@@ -5,6 +5,7 @@
 #include <d3d12.h>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 
 #include <optional>
 #include <string>
@@ -58,6 +59,10 @@ struct Dx12Texture {
 [[nodiscard]] std::optional<std::filesystem::path> resolve_texture_path_day(
     const std::filesystem::path& base_file_path, std::string_view texture_name,
     const std::filesystem::path& omsi_root = {});
+
+/// A placed object's: as above from its .o3d; only what is nowhere there, from its .sco (in its texture folder, or beside it).
+[[nodiscard]] std::optional<std::filesystem::path> resolve_object_texture(const std::filesystem::path& mesh, const std::filesystem::path& sco,
+                                                                          std::string_view texture_name);
 
 /// Re-pick season folder for an already-resolved albedo path (never texture\night).
 [[nodiscard]] std::optional<std::filesystem::path> resolve_season_rebind(

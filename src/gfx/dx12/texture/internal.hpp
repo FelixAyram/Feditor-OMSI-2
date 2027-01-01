@@ -1,5 +1,6 @@
 #pragma once
 
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/vfs_overlay.hpp"
 
@@ -64,7 +65,7 @@ inline std::string lower_ascii(std::string_view text) {
 inline std::filesystem::path texture_path_from_name(std::string_view texture_name) {
     std::string normalized = lower_ascii(texture_name);
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
-    return std::filesystem::path(normalized).lexically_normal();
+    return omsi::text_path(normalized).lexically_normal();
 }
 
 inline bool iequals_ext(const std::filesystem::path& path, const wchar_t* ext) {

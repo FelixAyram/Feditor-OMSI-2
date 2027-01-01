@@ -256,9 +256,10 @@ void step_back(bool forward) {
     send_edits();
 }
 
-void refresh() {
+// take: false within a frame that is being drawn - the streets it looks at stay the ones it began with
+void refresh(bool take = true) {
     auto& s = ps();
-    auto now = rg::preview_job().get();
+    auto now = take ? rg::preview_job().get() : s.pv;
     if (now != s.pv) {
         s.pv = std::move(now);
         s.dirty = s.target_dirty = true;
@@ -609,6 +610,31 @@ void trace(const View& v, const std::vector<V2d>& p, std::size_t a, std::size_t 
             if (dx * dx + dy * dy < 2.3f) continue;
         }
         out.push_back(s);
+    }
+}
+// a whole line `off` pixels to the right of its way. What is shorter than that on the screen goes first: each little turn
+// back (a loop at a stop) would throw the line over to its other side and back, a zigzag as wide as the offset
+void beside(const View& v, const std::vector<V2d>& p, double off, std::vector<ImVec2>& out) {
+    out.clear();
+    static std::vector<V2d> q;
+    q.clear();
+    const double least = (std::max)(1.5, 1.5 * std::fabs(off)) / v.z;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const bool last = i + 1 == p.size();
+        if (!q.empty() && rg::len(p[i] - q.back()) < (last ? 1e-6 : least)) continue;
+        q.push_back(p[i]);
+    }
+    if (q.size() < 2) return;
+    for (std::size_t i = 0; i < q.size(); ++i) {
+        const V2d u = rg::norm(i ? q[i] - q[i - 1] : q[1] - q[0]), w = i + 1 < q.size() ? rg::norm(q[i + 1] - q[i]) : u;
+        const V2d a = rg::right_of(u), b = rg::right_of(w);
+        if (rg::dot(u, w) < -0.3) { // (back the way it came: round the end)
+            out.push_back(v.at(q[i] + a * (off / v.z)));
+            out.push_back(v.at(q[i] + b * (off / v.z)));
+            continue;
+        }
+        const V2d n = rg::norm(a + b);
+        out.push_back(v.at(q[i] + n * (off / v.z / (std::max)(0.5, rg::dot(n, a)))));
     }
 }
 void line_of(ImDrawList* dl, const std::vector<ImVec2>& p, ImU32 c, float th) {
@@ -1037,7 +1063,7 @@ void draw_canvas(ImVec2 size) {
             set_depot(std::move(d));
         }
     } else if (rclick && h.ok && !s.until) set_made({seg_of(h)}, !(s.eff[h.street][h.seg] & kGen));
-    refresh();
+    refresh(false);
 
     dl->PushClipRect(p0, p1, true);
     draw_tiles(dl, v, lo, hi);
@@ -1071,8 +1097,8 @@ void draw_canvas(ImVec2 size) {
     for (const auto& l : s.lines) {
         const auto* q = l.show ? find_line(p, l.v) : nullptr;
         if (!q || q->pts.size() < 2 || rg::is_place(l.v)) continue;
-        const double off = (p.left_hand ? -1 : 1) * (0.5 + l.slot) * (th + 0.5) / v.z;
-        trace(v, q->pts, 0, q->pts.size() - 1, off, buf);
+        const double off = (p.left_hand ? -1 : 1) * (0.5 + l.slot) * (th + 0.5);
+        beside(v, q->pts, off, buf);
         line_of(dl, buf, col(theme::crust, 0.8f), th + 2.f);
         line_of(dl, buf, col(kLines[l.color % IM_ARRAYSIZE(kLines)]), th);
         if (v.z > 0.25) { // which way it runs
@@ -1738,7 +1764,7 @@ void draw_left() {
     draw_spline_pack(s.opt.omsi_root, s.opt.pack);
     draw_city_models(s.opt.omsi_root);
     (void)draw_decor(s.opt.decor);
-    draw_train_source(s.opt.omsi_root, s.opt.train, s.opt.tram);
+    draw_train_source(s.opt.omsi_root, s.opt.train, s.opt.tram, s.opt.metro, s.opt.metro_train);
 
     ImGui::SeparatorText(tr_lit("Buses"));
     ImGui::SetNextItemWidth(-1.f);

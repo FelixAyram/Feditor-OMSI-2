@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/disk_stats.hpp"
 #include "o3d_loader.hpp"
@@ -268,7 +269,7 @@ std::mutex g_mapped_mu;
 std::unordered_map<std::string, std::shared_ptr<MappedO3D>> g_mapped_cache;
 
 std::string mapped_key(const std::filesystem::path& p) {
-    auto s = p.lexically_normal().string();
+    auto s = omsi::path_utf8(p.lexically_normal());
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
 }

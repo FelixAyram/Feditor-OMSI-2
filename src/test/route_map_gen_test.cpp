@@ -37,15 +37,20 @@
 #include "routegen/line_index.hpp"
 #include "routegen/art.hpp"
 #include "routegen/hong_kong.hpp"
+#include "routegen/metro_art.hpp"
+#include "omsi/sco_types.hpp"
+#include "omsi/spline_types.hpp"
 #include "routegen/spline_pack.hpp"
 #include "routegen/street_look.hpp"
 #include <chrono>
 #include <thread>
 #include "routegen/extend.hpp"
+#include "routegen/resume.hpp"
 #include "routegen/city_models.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
+#include "routegen/ground_press.hpp"
 #include "routegen/route_map_gen_wires.hpp"
 #include "routegen/route_preview.hpp"
 #include "routegen/stop_bays.hpp"
@@ -384,10 +389,75 @@ static void write_gtfs(const std::filesystem::path& f, const std::vector<std::pa
     mz_zip_writer_end(&z);
 }
 
+#include "gen10.inc.cpp"
+
 static int self_test() {
     int bad = 0;
     const auto check = [&](const char* what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what), bad += !ok; };
 
+    { // what was cut by closing the program: the maps stay whole, and it is offered again
+        namespace fs = std::filesystem;
+        const fs::path root = fs::temp_directory_path() / "feditor_cut_test", data = root / ".feditor";
+        std::error_code ec;
+        fs::remove_all(root, ec);
+        const auto put = [&](const fs::path& p, const std::string& t) {
+            fs::create_directories(p.parent_path(), ec);
+            std::ofstream(p, std::ios::binary | std::ios::trunc) << t;
+        };
+        const auto got = [](const fs::path& p) {
+            std::ifstream f(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        };
+        const std::string dead = "proceso 4 1\n"; // (nobody began then)
+        const std::string cfg = "[name]\r\nM\r\n\r\n[friendlyname]\r\nM\r\n\r\n[NextIDCode]\r\n9\r\n\r\n[map]\r\n0\r\n0\r\ntile_0_0.map\r\n";
+        // an enlargement by (1,0) and its moves, cut after three of the five: one had a file before, one is between its two moves
+        const auto cut_one = [&](const std::string& name, bool listed) {
+            const auto m = root / "maps" / name, st = data / ("ampliar_4_" + name);
+            put(m / "global.cfg", cfg + (listed ? "\r\n[map]\r\n1\r\n0\r\ntile_1_0.map\r\n" : ""));
+            put(m / "tile_0_0.map", "viejo");
+            put(m / "feditor_recorrido.txt", "receta nueva");
+            put(m / "tile_1_0.map", "nuevo");
+            put(m / "tile_1_0.map.terrain", "nuevo"), put(m / "tile_1_0.map.terrain.antes_de_ampliar", "suyo");
+            put(m / "tile_1_0.map.water.antes_de_ampliar", "suyo"), put(st / "map" / "tile_1_0.map.water", "nuevo");
+            put(m / "tile_1_0.map.LM.bmp", "suyo"), put(st / "map" / "tile_1_0.map.LM.bmp", "nuevo");
+            put(st / "receta_antes.txt", "receta vieja");
+            put(st / "trabajo.txt", dead + "mapa " + name + "\ncasas feditor_" + name + "\tmas_1_0\n");
+            std::string moves;
+            for (const char* sx : {"", ".terrain", ".water", ".LM.bmp"})
+                moves += std::string("1 0\t") + (*sx ? "1" : "0") + "\tmap\\tile_1_0.map" + sx + "\ttile_1_0.map" + sx + "\n";
+            put(st / "mudanza.txt", moves + "1 0\t0\tmap\\x\t..\\..\\ajeno.txt\n");
+            put(root / "Sceneryobjects" / ("feditor_" + name) / "mas_1_0" / "casa.sco", "x");
+            put(root / "Sceneryobjects" / ("feditor_" + name) / "vieja.sco", "x");
+            put(data / ("retomar_4_" + name + ".txt"), "feditor_recorrido 1\n" + dead + "trabajo ampliar\ncarpeta " + name + "\ntile 1 0\n");
+        };
+        cut_one("medio", false), cut_one("entero", true);
+        put(root / "ajeno.txt", "ajeno");
+        // new maps: one half made, one whose name is another map's by now
+        const auto make = [&](const std::string& name) {
+            put(data / ("retomar_4_" + name + ".txt"), "feditor_recorrido 1\n" + dead + "trabajo hacer\ncarpeta " + name + "\nnombre El " + name + "\notras -1 0\nopciones 250 1 1 1 1 1 1 1024 0 1 0 1 0\nlinea \t77 3 1.5 0 0 0 0\t60\tn\ta\tb\to\tr\t\tp\tar\t\t\t\n");
+        };
+        make("nuevo"), make("otro");
+        put(root / "maps" / "nuevo" / "feditor_a_medias.txt", "x"), put(root / "maps" / "nuevo" / "global.cfg", cfg);
+        put(root / "maps" / "otro" / "global.cfg", cfg);
+        // an update cut between its two moves
+        put(data / "anterior" / "lejos" / "mapa" / "global.cfg", cfg), put(data / "anterior" / "lejos" / "mapa" / "feditor_recorrido.txt", "x");
+        put(data / "retomar_4_lejos.txt", "feditor_recorrido 1\n" + dead + "trabajo actualizar\ncarpeta lejos\nlinea \t77 3 1.5 0 0 0 0\t60\tn\ta\tb\to\tr\t\tp\tar\t\t\t\n");
+
+        const auto v = cut_jobs(root);
+        const auto has = [&](CutJob::Kind k, const char* name) { return std::any_of(v.begin(), v.end(), [&](const CutJob& c) { return c.kind == k && c.folder == name; }); };
+        const auto m = root / "maps" / "medio", e = root / "maps" / "entero";
+        check("cut: half an enlargement is taken out", !fs::exists(m / "tile_1_0.map") && got(m / "tile_0_0.map") == "viejo" && got(m / "global.cfg") == cfg && got(m / "feditor_recorrido.txt") == "receta vieja");
+        check("cut: what was there before it is back", got(m / "tile_1_0.map.terrain") == "suyo" && got(m / "tile_1_0.map.water") == "suyo" && got(m / "tile_1_0.map.LM.bmp") == "suyo" && !fs::exists(m / "tile_1_0.map.terrain.antes_de_ampliar"));
+        check("cut: its folders are gone, the map's stay", !fs::exists(data / "ampliar_4_medio") && !fs::exists(root / "Sceneryobjects" / "feditor_medio" / "mas_1_0") && fs::exists(root / "Sceneryobjects" / "feditor_medio" / "vieja.sco"));
+        check("cut: one that is in the map stays in it", got(e / "tile_1_0.map") == "nuevo" && got(e / "feditor_recorrido.txt") == "receta nueva" && fs::exists(root / "Sceneryobjects" / "feditor_entero" / "mas_1_0") && !fs::exists(data / "ampliar_4_entero"));
+        check("cut: nothing out of the map is touched", got(root / "ajeno.txt") == "ajeno");
+        check("cut: offered what can be gone on with", v.size() == 3 && has(CutJob::extend, "medio") && has(CutJob::make, "nuevo") && has(CutJob::update, "lejos"));
+        check("cut: a map in neither place is back", fs::exists(root / "maps" / "lejos" / "global.cfg"));
+        check("cut: twice is the same", cut_jobs(root).size() == 3 && got(m / "tile_1_0.map.terrain") == "suyo");
+        for (const auto& c : v) forget_cut(c);
+        check("cut: not asked again", cut_jobs(root).empty() && fs::exists(root / "maps" / "nuevo" / "global.cfg"));
+        fs::remove_all(root, ec);
+    }
     { // the time left: nothing at first, then the pace; a new job begins again
         omsi::TimeLeft t;
         check("time: nothing before any part", t.tell(0, 40, 0) < 0);
@@ -504,6 +574,30 @@ static int self_test() {
             GtfsTrip t;
             std::string why;
             check("gtfs: a trip without times takes its way's stops", gtfs_trip(f, "t1", t, why) && t.stops.size() == 3 && t.stops[1].name == "Y" && t.stops[2].at == 1800);
+            // (Istanbul: a file cut by a spreadsheet names a line whose trips have no stops; where it is says which 145T to ask volunteers for)
+            write_gtfs(f, {{"routes.txt", "route_id,route_short_name,route_long_name,route_type\nR,145T,A - B,3\nQ,12,C - D,3\n"},
+                           {"trips.txt", "route_id,service_id,trip_id,direction_id\nR,L,r1,0\nQ,L,q1,0\n"},
+                           {"stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nq1,08:00:00,08:00:00,a,1\nq1,08:09:00,08:09:00,b,2\n"},
+                           {"stops.txt", "stop_id,stop_name,stop_lat,stop_lon\na,A,41.00,28.90\nb,B,41.10,29.10\nc,C,41.05,29.00\nz,Z,0,0\n"}});
+            const auto mid = where_of(f);
+            check("gtfs: a line without stops is not one of its ways", search_gtfs(f, "145T", why).empty() && search_gtfs(f, "12", why).size() == 1);
+            check("gtfs: where a file is, but for its stray stops", mid.s >= 41.0 && mid.n <= 41.1 && mid.w >= 28.9 && mid.e <= 29.1 && std::fabs(mid.lat - 41.05) < 1e-6);
+            { // the catalogue's files that do not say where they are: by their town's name, in their country
+                std::ofstream(dir / "feeds_v2.csv", std::ios::binary)
+                    << "id,data_type,location.country_code,location.municipality,provider,urls.direct_download,status,location.bounding_box.minimum_latitude,"
+                       "location.bounding_box.maximum_latitude,location.bounding_box.minimum_longitude,location.bounding_box.maximum_longitude\n"
+                       "box,gtfs,AR,,Una,http://a/a.zip,active,-35,-34,-59,-58\nfar,gtfs,AR,,Otra,http://a/b.zip,active,-32,-31,-65,-64\n"
+                       "name,gtfs,AR,,Subter\xC3\xA1neos de Buenos Aires (SUBTE),http://a/c.zip,active,,,,\nother,gtfs,AR,Rosario,Movi,http://a/d.zip,active,,,,\n"
+                       "abroad,gtfs,CO,Buenos Aires,Cauca,http://a/e.zip,active,,,,\nmdb-3128,gtfs,TR,Istanbul,IETT,http://a/page,active,,,,\n";
+                CityHit c{"Buenos Aires, Argentina", -34.7, -58.6, -34.5, -58.3, "AR", "Argentina", -34.6, -58.4};
+                std::string ids;
+                for (const auto& x : find_feeds(c, dir, why)) ids += x.id + " ";
+                check("feeds: one with no place told goes by its town's name", ids == "name box ");
+                c = {"Estambul, Turqu\xC3\xAD" "a", 40.8, 28.5, 41.3, 29.4, "TR", "Turqu\xC3\xAD" "a", 41.0, 28.95};
+                ids.clear();
+                for (const auto& x : find_feeds(c, dir, why)) ids += x.id + " ";
+                check("feeds: Istanbul's is the copy that can be fetched", ids == "tr_istanbul-iett ");
+            }
         }
         keep_answers_in({});
         fs::remove_all(dir, ec);
@@ -666,6 +760,27 @@ static int self_test() {
             for (const auto& e : rail_paths(d, fr, [](V2d) { return true; }, {}, [](const OWay&) { return true; })) laid += e.length;
             check("monorail: through a building and not under the ground", std::fabs(laid - 200) < 3);
         }
+        { // the metro's things load as they were written
+            const auto dir = std::filesystem::temp_directory_path() / "f4_metro_test";
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+            std::filesystem::create_directories(dir, ec);
+            bool ok = true;
+            for (const metro::Section& q : {metro::Section{}, metro::Section{22, 0}, metro::Section{0, 0, true}, metro::Section{0, 30, false, true}}) {
+                const bool wrote = metro::write_section(dir, q);
+                const auto l = omsi::spline::load_sli(dir / metro::section_file(q));
+                ok = ok && wrote && l && l->paths.size() == 1 && l->paths[0].typ == 2 && l->profiles.size() > 5;
+            }
+            check("metro: a rail's path in every tunnel", ok);
+            const bool stairs = metro::write_escalator(dir, 4.03, true) && metro::write_escalator(dir, 4.03, false);
+            const auto* up = omsi::sco::load_sco(dir / (metro::escalator_stem(4.03, true) + ".sco"));
+            check("metro: moving stairs", stairs && up && up->has_mesh_anims() && up->script_files.size() == 1 && omsi::sco::skip_terrain_add(*up));
+            metro::Mesher m;
+            m.box({0, 0}, {0, 1}, 1, 1, -1, 1, m.mat("f4_subte_metal.dds"), 1);
+            const bool deep = metro::write_deep_sco(dir, "hueco", std::move(m.m), {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}});
+            check("metro: a way in cuts the ground", deep && std::filesystem::file_size(dir / "model" / "hueco_h.o3d.hole", ec) > 20 && omsi::sco::load_sco(dir / "hueco.sco"));
+            std::filesystem::remove_all(dir, ec);
+        }
         const auto ax = signal_axes(a);
         for (std::size_t i = 0; i < a.clusters.size(); ++i)
             if (a.clusters[i].mid) check("light in a block: the street's time and the walkers'", ax[i].size() == 2 && std::fabs(ax[i][0].d.x) > 0.99 && ax[i][1].least > 12);
@@ -806,6 +921,12 @@ static int self_test() {
         double off = 0;
         for (const V2d p : arc) off = (std::max)(off, std::fabs(len(p - V2d{12, 0}) - 12));
         check("wires: a turn is an arc", off < 0.1 && len(arc.front()) < 1e-9 && len(arc.back() - V2d{12, 12}) < 1e-9);
+        { // no post on a crossing's asphalt, behind the kerb of its corners there is room
+            const std::vector<wires::Mouth> four{{{12, 0}, {1, 0}, 4}, {{0, 12}, {0, 1}, 4}, {{-12, 0}, {-1, 0}, 4}, {{0, -12}, {0, -1}, 4}};
+            const auto x = wires::between(four), t = wires::between({four[0], four[1], four[2]});
+            check("wires: no post on a crossing", x.size() == 24 && wires::on(x, {0, 0}, 0.4) && wires::on(x, {4.5, 4.5}, 0.4) && wires::on(x, {3, 11}, 0.4) && wires::on(x, {-5, -5}, 0.4) && !wires::on(x, {8, 8}, 0.4) && !wires::on(x, {-9, 7}, 0.4) && !wires::on(x, {14, 6}, 0.4));
+            check("wires: nor where a street ends at another", wires::on(t, {0, -3}, 0.4) && wires::on(t, {5, 5}, 0.4) && !wires::on(t, {0, -4.6}, 0.4) && wires::between({four[0]}).empty());
+        }
         struct P {
             V2d p;
             double z = 0;
@@ -816,6 +937,65 @@ static int self_test() {
         check("wires: straight on needs two points", wires::corners(v, {}, 0.18, 0.12).size() == 2 && wires::corners(v, {20}, 0.18, 0.12).size() == 3);
         for (std::size_t i = 25; i < v.size(); ++i) v[i].z = (static_cast<double>(i) - 25) * 0.2;
         check("wires: they follow a ramp", wires::corners(v, {}, 0.18, 0.12).size() == 3);
+    }
+    { // a crossing level on a slope of one in five, the grid's points 9 m apart
+        constexpr int N = 12;
+        const double st = 9;
+        std::vector<double> h(N * N), was;
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) h[static_cast<std::size_t>(y * N + x)] = 0.2 * x * st;
+        was = h;
+        const press::Point a{{40, 40}, 9}, b{{58, 40}, 9}, c{{58, 57}, 9}, d{{40, 57}, 9};
+        std::vector<press::Point> v;
+        press::points_of(a, b, c, 1.5, v), press::points_of(a, c, d, 1.5, v);
+        const auto look = [&](std::size_t i, std::array<double, 4>& q, double& fu, double& fv) {
+            const int x = static_cast<int>(v[i].p.x / st), y = static_cast<int>(v[i].p.y / st);
+            for (int k = 0; k < 4; ++k) q[static_cast<std::size_t>(k)] = h[static_cast<std::size_t>((y + (k >> 1)) * N + x + (k & 1))];
+            fu = v[i].p.x / st - x, fv = v[i].p.y / st - y;
+            return true;
+        };
+        const auto lower = [&](std::size_t i, int k, double by) {
+            h[static_cast<std::size_t>((static_cast<int>(v[i].p.y / st) + (k >> 1)) * N + static_cast<int>(v[i].p.x / st) + (k & 1))] -= by;
+        };
+        const int first = press::pass(v, look, lower);
+        int left = first;
+        for (int n = 1; n < press::kPasses && left; ++n) left = press::pass(v, look, lower);
+        double over = -1e9, up = -1e9, deep = 1e9;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            std::array<double, 4> q{};
+            double fu = 0, fv = 0;
+            (void)look(i, q, fu, fv);
+            over = (std::max)(over, press::surface(q, fu, fv).z - v[i].z);
+        }
+        bool same = true;
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x) {
+                const auto k = static_cast<std::size_t>(y * N + x);
+                up = (std::max)(up, h[k] - was[k]), deep = (std::min)(deep, h[k]);
+                if (x < 4 || x > 7 || y < 4 || y > 7) same = same && h[k] == was[k];
+            }
+        { // a tile from a harbour (its south corners) up to a brook: a street at 7 m in the middle, and a level lake beside
+            std::vector<double> c{0, 0, 60, 40, 5, 5, 5, 5};
+            std::vector<SheetPoint> dry(3);
+            dry[0].c = dry[1].c = {0, 1, 2, 3}, dry[2].c = {4, 5, 6, 7};
+            dry[0].u = dry[0].v = 0.5, dry[0].z = 7;
+            dry[1].u = 0.2, dry[1].v = 0.2, dry[1].z = 4;
+            dry[2].u = dry[2].v = 0.5, dry[2].z = 3;
+            const bool did = press::sheets_under(c, std::vector<char>(8, 0), dry);
+            const double mid = (c[0] + c[1] + c[2] + c[3]) / 4, low = (0.64 * c[0] + 0.16 * c[1] + 0.16 * c[2] + 0.04 * c[3]);
+            check("water: no sheet over a street under the hill", did && mid < 7.02 && mid > 2 && low < 4.02);
+            check("water: the harbour and a level lake stay", c[0] == 0 && c[1] == 0 && c[4] == 5 && c[7] == 5);
+            std::vector<double> held{0, 0, 60, 40, 5, 5, 5, 5};
+            (void)press::sheets_under(held, {0, 0, 1, 1, 0, 0, 0, 0}, dry);
+            check("water: what the map has already stays", held[2] == 60 && held[3] == 40);
+        }
+        check("ground: none over a crossing on a slope", first > 0 && over < 0.03);
+        check("ground: only its own squares go down, and no pit", same && up <= 0 && deep > -1e-9 && h[4 * N + 4] > 5.5);
+        const auto s = press::surface({0, 1, 2, 3}, 0.25, 0.5);
+        const auto by = press::shares(s, 0.4);
+        double down = 0;
+        for (std::size_t i = 0; i < 4; ++i) down += by[i] * s.w[i];
+        check("ground: a square's height, and lowered by what it takes", std::fabs(s.z - 1.25) < 1e-9 && std::fabs(down - 0.4) < 1e-9);
     }
     { // a spline pack made here, as Hong Kong's are: halves of dual carriageways, one two-way street, a flyover, a sidewalk
         const auto root = std::filesystem::temp_directory_path() / "feditor_pack_test";
@@ -968,6 +1148,7 @@ static int self_test() {
         check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
     }
     std::printf("%d failed\n", bad);
+    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check);
     return bad ? 1 : 0;
 }
 
@@ -1034,6 +1215,29 @@ int main(int argc, char** argv) {
         std::string err;
         for (std::size_t i = 0; i < v->hits.size() && i < 3; ++i)
             for (const auto& l : search_gtfs(argv[2], "", nullptr, err, &v->hits[i].line)) std::printf("  #%zu %s -> %s (%d)\n", i, l.from.c_str(), l.to.c_str(), l.stops);
+        return 0;
+    }
+    if (argc >= 5 && !std::strcmp(argv[1], "country")) { // <cache> <cc> <words>...: a country's lines as the window finds them, and the ways of the first
+        LineFinder f;
+        f.start(argv[2]);
+        f.country(argv[3]);
+        std::shared_ptr<const LineFinder::View> v;
+        const auto wait = [&](const std::string& words) {
+            f.ask(words, "");
+            for (int i = 0; i < 6000; ++i, std::this_thread::sleep_for(std::chrono::milliseconds(100)))
+                if (v = f.view(); v && v->text == words && !v->reading && v->lines > 0) break;
+        };
+        for (int k = 4; k < argc; ++k) {
+            wait(argv[k]);
+            std::printf("\"%s\": %d lines read, %d found\n", argv[k], v ? v->lines : 0, v ? v->found : 0);
+            const auto s = std::make_shared<Sweep>();
+            for (std::size_t i = 0; v && i < v->hits.size() && i < 6; ++i) {
+                std::printf("  %s | %s | %s\n", v->hits[i].line.ref.c_str(), v->hits[i].line.name.c_str(), v->hits[i].firm().c_str());
+                if (i < 1)
+                    for (const auto& l : ways_of(v->hits[i], argv[3], argv[2], s)) std::printf("    %s -> %s (%d)\n", l.from.c_str(), l.to.c_str(), l.stops);
+            }
+            std::fflush(stdout);
+        }
         return 0;
     }
     if (argc >= 5 && !std::strcmp(argv[1], "preview")) return preview_test(argc, argv);
@@ -1253,6 +1457,14 @@ int main(int argc, char** argv) {
         for (const auto& n : d.notes) std::printf("note: %s\n", n.c_str());
         return d.error.empty() ? 0 : 1;
     }
+    if (argc >= 3 && !std::strcmp(argv[1], "cut")) { // <omsi root> [go]: what was cut (end a "gen" or an "extend" with taskkill /F) / the first one gone on with
+        const auto v = cut_jobs(argv[2]);
+        for (const auto& c : v) std::printf("cut: %d %s, %zu tiles\n", c.kind, c.folder.c_str(), c.tiles.size());
+        if (argc < 4 || v.empty()) return 0;
+        keep_answers_in(std::filesystem::path(argv[2]) / ".feditor" / "osm" / "busquedas");
+        if (const auto e = resume_cut(global_job(), argv[2], v[0]); !e.empty()) return std::printf("%s\n", e.c_str()), 1;
+        return wait_and_report(global_job());
+    }
     if (argc >= 6 && !std::strcmp(argv[1], "extend")) {
         ExtendRequest q;
         q.omsi_root = argv[2];
@@ -1309,6 +1521,7 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("GEN_GTFS")) o.gtfs_zip = v;
     if (const char* v = std::getenv("GEN_TRAIN")) o.train = v;
     if (const char* v = std::getenv("GEN_TRAM")) o.tram = v;
+    if (const char* v = std::getenv("GEN_METRO")) o.metro = std::strcmp(v, "0") != 0, o.metro_train = std::strlen(v) > 1 ? v : "";
     if (const char* v = std::getenv("GEN_DECOR")) o.decor = std::atoi(v);
     if (const char* v = std::getenv("GEN_SIDE")) o.side = std::atoi(v);
     if (const char* v = std::getenv("GEN_PACK")) o.pack = v;

@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
@@ -111,7 +112,7 @@ bool Dx12Renderer::finalize_screenshot_bmp(const std::filesystem::path& path) {
     if (_wfopen_s(&out, path.wstring().c_str(), L"wb") != 0 || !out) return false;
     fwrite(file.data(), 1, file.size(), out);
     fclose(out);
-    log::info("screenshot: " + path.string());
+    log::info("screenshot: " + omsi::path_utf8(path));
     return true;
 }
 

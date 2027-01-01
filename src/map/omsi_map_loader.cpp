@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/fs_cow.hpp"
 #include <cwctype>
@@ -132,8 +133,8 @@ std::optional<GlobalMap> load_global_map(const std::filesystem::path& global_cfg
         for (const auto& inst : cfg::cfg_section(*doc, "[groundtex]")) {
             if (inst.empty()) continue;
             GroundTex tex{};
-            tex.diffuse = inst[0];
-            if (inst.size() > 1) tex.detail = inst[1];
+            tex.diffuse = omsi::text_path(inst[0]);
+            if (inst.size() > 1) tex.detail = omsi::text_path(inst[1]);
             // Blender: scale = 1 / float(tex[3]); last meaningful size field is often index 4.
             if (inst.size() > 2) tex.flag = std::atoi(inst[2].c_str());
             if (inst.size() > 4) tex.main_rep = (std::max)(0, std::atoi(inst[3].c_str()));
@@ -227,7 +228,7 @@ std::optional<GlobalMap> load_global_map(const std::filesystem::path& global_cfg
             MapTileRef ref{};
             ref.grid_x = parse_value<std::int32_t>(inst[0]);
             ref.grid_y = parse_value<std::int32_t>(inst[1]);
-            ref.tile_path = map.root / inst[2];
+            ref.tile_path = map.root / omsi::text_path(inst[2]);
             map.tiles.push_back(std::move(ref));
         }
     }

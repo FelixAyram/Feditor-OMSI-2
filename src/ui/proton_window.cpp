@@ -4,6 +4,7 @@
 #include "omsi/map_create.hpp"
 #include "omsi/options.hpp"
 #include "omsi/path_utf8.hpp"
+#include "omsi/proton_bus.hpp"
 #include "omsi/proton_map.hpp"
 #include "ui/i18n.hpp"
 #include "ui/theme.hpp"
@@ -310,6 +311,8 @@ void draw_mods(bool busy) {
     if (s.from_game) ImGui::TextDisabled("%s", tr_lit("Encontré el juego ahí. Proton lee los mapas de esta carpeta."));
 }
 
+bool bus_job = false; // the job that runs, or ran, is a bus (its tab shows it)
+
 void draw_out(bool busy) {
     auto& s = st();
     const auto dir = s.from.empty() ? live_map_dir() : s.from;
@@ -416,9 +419,10 @@ void draw_out(bool busy) {
         o.corridor_m = static_cast<float>(s.width);
         o.traffic = s.traffic, o.people = s.people, o.trees = s.trees, o.others = s.others;
         start(true, [o](pb::Progress& p) { pb::run_export(o, p); });
+        bus_job = false;
     }
     ImGui::EndDisabled();
-    if (s.job && s.job_out) draw_job();
+    if (s.job && s.job_out && !bus_job) draw_job();
 }
 
 void draw_in(bool busy) {
@@ -450,10 +454,13 @@ void draw_in(bool busy) {
         pb::ImportOptions o;
         o.omsi_root = omsi_root_for_merge(), o.map_txt = s.maps[static_cast<std::size_t>(s.pick)], o.folder = s.folder, o.traffic = s.traffic;
         start(false, [o](pb::Progress& p) { pb::run_import(o, p); });
+        bus_job = false;
     }
     ImGui::EndDisabled();
-    if (s.job && !s.job_out) draw_job();
+    if (s.job && !s.job_out && !bus_job) draw_job();
 }
+
+#include "ui/detail/proton_bus_tab.inc.cpp"
 
 } // namespace
 
@@ -482,6 +489,7 @@ void draw_proton_window() {
             const int go = std::exchange(s.go, -1);
             if (ImGui::BeginTabItem(tr_lit("Exportar a Proton Bus"), nullptr, go == 0 ? ImGuiTabItemFlags_SetSelected : 0)) draw_out(busy), ImGui::EndTabItem();
             if (ImGui::BeginTabItem(tr_lit("Importar de Proton Bus"), nullptr, go == 1 ? ImGuiTabItemFlags_SetSelected : 0)) draw_in(busy), ImGui::EndTabItem();
+            if (ImGui::BeginTabItem(tr_lit("Buses"))) draw_bus_tab(busy), ImGui::EndTabItem();
             ImGui::EndTabBar();
         }
     }

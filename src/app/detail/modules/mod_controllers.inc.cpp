@@ -935,6 +935,7 @@
         bar(T("Calle"), &p.road, 0.f, 200.f, "%.0f %%", T("El grano del asfalto y el empedrado."));
         bar(T("Motor"), &p.engine, 0.f, 200.f, "%.0f %%");
         ImGui::EndDisabled();
+        car_works_options();
         } else if (s_tab == 2) {
         head(T("Editar con mando o joystick"));
         tick(T("Mover la cámara y editar"), &p.edit,

@@ -105,7 +105,32 @@ fn place(c: &AiCar, m: &own_cars::Model, seat: usize) -> Option<(DVec2, DVec3, f
     Some((stand, hip.extend(at.z + s.hip[2] as f64), side))
 }
 
-fn boarding(c: &AiCar, side: f64, z: f64, from: f64, out: bool, own: Option<usize>) -> Boarding {
+/// The figure (its address) and the clothes of whoever sits, or sat, on a seat of a car.
+pub type Wears = HashMap<(u64, usize), (usize, usize)>;
+
+pub(super) fn worn_by(p: &omsi_sim::people::Person) -> (usize, usize) {
+    (std::sync::Arc::as_ptr(&p.ty) as usize, p.variant)
+}
+
+/// Where somebody stands at the driver's door: of one of ours (`own`: the seat) behind the open door.
+pub(super) fn stands_at(c: &AiCar, side: f64, own: Option<usize>) -> DVec2 {
+    own.and_then(|s| place(c, own_cars::model_of(&c.vehicle.ty.def)?, s)).map_or_else(|| door(&car_foot(c, 0.0), side), |s| s.0)
+}
+
+/// Somebody new on the road out of a car: the one who sat there (`worn`), as far as one knows.
+pub(super) fn step_out(sim: &mut PeopleSim, world: &dyn World, at: DVec3, heading: f64, worn: Option<(usize, usize)>) -> Option<usize> {
+    if !sim.pool_room() {
+        return None;
+    }
+    let kind = worn.and_then(|w| super::car_seats::kind(&sim.types, w.0));
+    let i = sim.spawn_as(world, at, heading, State::Standing, kind)?;
+    if let Some(w) = worn.filter(|_| kind.is_some()) {
+        sim.people[i].variant = w.1;
+    }
+    Some(i)
+}
+
+pub(super) fn boarding(c: &AiCar, side: f64, z: f64, from: f64, out: bool, own: Option<usize>) -> Boarding {
     let mut b = Boarding::new(&car_foot(c, 0.0), side, z, hip(c), from, out);
     if let Some((at, seat, _)) = own.and_then(|s| place(c, own_cars::model_of(&c.vehicle.ty.def)?, s)) {
         (b.at, b.seat) = (at.extend(z), seat);
@@ -138,6 +163,8 @@ pub struct Riders {
     shuts: Vec<(u64, usize, f32)>,
     /// Who stands at the kerb where a car is going to double-park, waiting for it: car, person, where, facing.
     waiting: HashMap<u64, (u32, DVec2, f64)>,
+    /// Who sits where, as they look on foot.
+    pub wears: Wears,
 }
 
 impl Riders {
@@ -155,7 +182,8 @@ impl Riders {
             let c = &t.sim.cars[k];
             let Some(curb) = c.curb.as_ref() else { continue };
             let (id, phase, until, z) = (c.id, curb.phase, curb.until, c.vehicle.position.z);
-            if c.rider.is_some() || c.is_bus() {
+            // (a flat tyre: its driver is `breakdown`'s; who comes to help stays in)
+            if c.rider.is_some() || c.is_bus() || c.flat.is_some() || c.helps.is_some() {
                 continue;
             }
             let car = self.cars.entry(id).or_default();
@@ -268,6 +296,7 @@ impl Riders {
                     done.push(k);
                     if let Some((car, seat)) = w.own {
                         own_cars::sit(t, car, seat, Some(own_cars::figure(w.person as u64, seat)));
+                        self.wears.insert((car, seat), worn_by(&sim.people[i]));
                     }
                     sim.take_in(w.person);
                     log::info!("somebody got into car {id}");
@@ -474,7 +503,8 @@ impl Riders {
         let out = foot.right * side;
         log::info!("somebody gets out of a car at {:.1}, {:.1}", at.x, at.y);
         let away = out.x.atan2(out.y).to_degrees();
-        if let Some(i) = sim.spawn(world, at.extend(z), away, State::Standing) {
+        let worn = own.and_then(|s| self.wears.remove(&(c.id, s)));
+        if let Some(i) = step_out(sim, world, at.extend(z), away, worn) {
             let p = &mut sim.people[i];
             p.state = State::Boarding(boarding(c, side, p.position.z, away, true, own));
             // (some of them came for a bus)

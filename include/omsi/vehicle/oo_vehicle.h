@@ -133,9 +133,12 @@ int32_t oo_set_paint(OoBus* bus, const char* name);
 int32_t oo_set_weather(OoBus* bus, float precip_type, float precip_rate, float street_cond);
 /* the map's time of day (s since midnight), the Time of its scripts: the clocks on its displays */
 int32_t oo_set_time(OoBus* bus, double seconds);
-/* how deep the water is each of its wheels stands in (m, in the order of oo_wheel_state; count 0: dry): holds that wheel
-   back, takes some of its grip at speed */
-void oo_set_water(OoBus* bus, const float* depth, int32_t count);
+/* the water each of its wheels stands in, 3 floats each: how fast it flows (x, y; world, m/s), how deep it is (m); in the
+   order of oo_wheel_state, then oo_section_wheels; count: wheels, 0: dry. Holds that wheel back, takes some of its grip at
+   speed; deep water lifts the vehicle, a current takes it along */
+void oo_set_water(OoBus* bus, const float* water, int32_t count);
+/* the wheels of the sections behind it, 4 floats each: the lowest point of the tyre (world) and half its width; how many */
+int32_t oo_section_wheels(OoBus* bus, float* out, int32_t cap);
 /* The rain's water on the streets (ffi street_water.rs): a square of n x n cells (n a multiple of 16, 64..512) that one
    thread steps. cx, cy: its south-west corner in cells from the world's origin. */
 typedef struct OoWater OoWater;
@@ -154,10 +157,19 @@ void oo_water_wheels(OoWater* w, const OoWaterWheel* wheels, size_t count);
 void oo_water_step(OoWater* w, float dt, float rain); /* rain 0..1 */
 /* n * (n + 1) * 4 floats (HelloO3dRenderer::StreetWaterPicture); returns the blocks with a surface */
 size_t oo_water_picture(OoWater* w, float* texels, size_t floats, uint16_t* blocks, size_t cap, float* deepest, double* volume);
+/* how fast it goes (x, y; m/s) in each of (n / 4) x (n / 4) squares, row after row; returns how many */
+size_t oo_water_flow(OoWater* w, float* out, size_t floats);
+/* the air outside, deg C: for the buses spawned from now on / for this one (with the wind, m/s world) */
+void oo_set_ambient(float temp, float dew_point);
+int32_t oo_set_air(OoBus* bus, float temp, float dew_point, float wind_x, float wind_y);
+/* steps the cabin's air; out4: the mist's optical depth on windscreen, sides, rear, and the defroster's share 0..1 */
+int32_t oo_cabin_air(OoBus* bus, float dt, int32_t riders, float* out4);
 int32_t oo_status(OoBus* bus, OoStatus* out);
 /* meshes as openOMSI poses them (LOD 0, model.cfg order) */
 int32_t oo_mesh_count(OoBus* bus); /* the front section's meshes, then each coupled section's */
 int32_t oo_section_count(OoBus* bus);  /* sections coupled behind the bus (articulated, trailers) */
+/* its body as oo_body_matrix, and its [boundingbox]: width length height, centre x y z. 0: no such section, no box */
+int32_t oo_section_body(OoBus* bus, int32_t s, float* out16, float* box6);
 int32_t oo_section_info(OoBus* bus, int32_t s, char* bus_path, size_t cap, int32_t* first_mesh, int32_t* mesh_count);
 
 /* AI road traffic (openOMSI TrafficSim): the editor hands over lanes (its own paths, world frame) */
@@ -212,6 +224,27 @@ int32_t oo_traffic_car_mesh_local(OoTraffic* t, int32_t i, int32_t k, float* out
 int32_t oo_traffic_meshes_due(OoTraffic* t, uint64_t id, uint32_t turn, float away, float near_m, uint32_t every, int32_t seen, int32_t close);
 /* who drives car `id`, 0..1 each: patience, hurry, kindness, attention, boldness, and how fed up he is; 0: nobody */
 int32_t oo_traffic_car_driver(OoTraffic* t, uint64_t id, float* out6);
+/* what he is out for: 0 nothing of his own, 1 work, 2 home, 3 school, 4 shopping, 5 delivering, 6 a taxi's fares, 7 an
+   evening out, 8 looks for a place with a flat tyre, 9 changes the wheel, 10 waits for help, 11 comes to help,
+   12 tows a car, 13 is towed; out2 (may
+   be null): late for it, there already */
+int32_t oo_traffic_car_errand(OoTraffic* t, uint64_t id, int32_t* out2);
+/* how hard it rains (0..1; snow counts as 1): the cars go slower and keep further apart */
+void oo_traffic_set_rain(OoTraffic* t, float rain);
+/* how many of a hundred cars get a flat tyre (0..20) */
+void oo_traffic_set_flats(OoTraffic* t, float pct);
+/* the player's own breakdown truck. A car for him within `radius` m of x, y (not `near_` m or less from it): one that
+   has broken down there, else one put there; its id, 0 none (ask again). out4: x, y, z, the way it faces (deg) */
+uint64_t oo_traffic_tow_call(OoTraffic* t, double x, double y, double radius, double near_, double* out4);
+/* where his hook is and the way that faces (deg), before each step; on 0: he has none */
+void oo_traffic_tow_hook(OoTraffic* t, int32_t on, double x, double y, double heading);
+/* the car onto its cable (1: it is) */
+int32_t oo_traffic_tow_start(OoTraffic* t, uint64_t id);
+/* through with it: 0 he does not come, 1 delivered (gone once nobody sees it) */
+void oo_traffic_tow_end(OoTraffic* t, uint64_t id, int32_t delivered);
+/* 0 gone, 1 waits, 2 the hook would take it now, 3 on the cable, 4 on the hook and up; out8: x, y, z, the way it faces
+   (deg), from its middle to its nose, metres of cable, lifted 0..1, speed (m/s) */
+int32_t oo_traffic_tow_state(OoTraffic* t, uint64_t id, double* out8);
 /* how high the picture is (pixels): the two-wheelers' level of detail goes by their size on the screen */
 void oo_traffic_set_screen(OoTraffic* t, float height_px);
 /* The traffic between two of its steps (traffic_smooth.rs): each step's places go in with their moment on the traffic's
@@ -372,6 +405,39 @@ float oo_own_door_open(OoBus* bus, int32_t door); /* 0..1, -1 not ours */
 /* seat 0 driver 1 beside 2 rear left 3 rear right: hip x y z in the car's frame, facing and lean (deg); its door, -1 none */
 int32_t oo_own_seat(OoBus* bus, int32_t seat, float* out5);
 void oo_own_sit(OoBus* bus, int32_t seat, int32_t who); /* 0 nobody, 1 or 2 a figure */
+/* the next of what a service vehicle carries: 0 off 1 light bar 2 siren too (a taxi: 0 free 1 not); -1 it carries nothing */
+int32_t oo_own_lamps(OoBus* bus);
+/* The player's car (any car or van of the traffic; not buses, lorries or two wheels): its box, aids and works (ffi
+   car_driver.rs, openOMSI rigid/car.rs) */
+typedef struct OoCarSetup {
+  int32_t shifting;   /* 0 by itself 1 by hand 2 by hand with the clutch */
+  int32_t gears;      /* 0 the car's own, else 3..9 */
+  float long_drive;   /* final drive: 1 the car's own, more = longer gears */
+  int32_t aids;       /* ABS, traction and stability control where the car has them */
+  int32_t easy_steer; /* keys and pads: no further than the front tyres hold */
+} OoCarSetup;
+typedef struct OoCarWorks {
+  int32_t gear, gears, shifting;      /* -1 reverse 0 neutral */
+  int32_t has, at_work;               /* bits: 1 ABS 2 traction control 4 stability control */
+  int32_t stalled;
+  float rpm, rpm_limit;
+  float disc_c, tread_c, brakes;      /* hottest disc and tread (deg C); what is left of the brakes 0..1 */
+  float slip, side_g;                 /* the worst tyre against its peak (1); sideways pull (g) */
+  float best_c, boost;                /* the tread's best temperature; the turbo's pressure 0..1 */
+  float tyre_c[4], core_c[4], bar[4]; /* front left, front right, rear left, rear right: tread, carcass (deg C), pressure */
+  float wear[4], flat_mm[4];          /* tread gone 0..1, depth of the flat spot */
+  float bent_deg, health, draft;      /* worst wheel bent by a crash, the engine's strength left, air missing behind another */
+} OoCarWorks;
+typedef struct OoCarTech {
+  int32_t drive;                      /* 0 front 1 rear 2 all four */
+  int32_t gearbox, gears;             /* 0 manual 1 automatic 2 two clutches */
+  int32_t has;                        /* as OoCarWorks */
+  float torque, rpm_limit;
+} OoCarTech;
+void oo_car_setup(const OoCarSetup* s);
+int32_t oo_car_state(OoBus* bus, OoCarWorks* out); /* 1, 0 no such works; out may be null */
+void oo_car_new_tyres(OoBus* bus);
+int32_t oo_own_cars_tech(int32_t i, OoCarTech* out); /* 1, 0 no such car */
 /* why the last timetable bus was not placed ("" when it was) */
 size_t oo_traffic_last_error(OoTraffic* t, char* buf, size_t cap);
 /* The traffic's sounds (ffi traffic_audio.rs), any thread. Every frame: the road (0 dry .. 1 wet .. 2 under snow),
@@ -471,7 +537,7 @@ typedef struct OoPerson {
     float lo[3];     /* what the floats of the place leave out (m) */
     float interior;
     float m[16];     /* DirectXMath row-vector, row-major */
-    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane */
+    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella */
     int32_t moves;   /* their own skin is not that of the frame before */
 } OoPerson;
 /* what happened to somebody. kind: 1 asks the driver `what` (1 goes to `text`?, 2 may I get off at the front?, 3 ramp in,
@@ -517,7 +583,15 @@ void oo_people_leave_traffic(OoTraffic* t);
    5 go. _at: 0 nobody, 1 waits, 2 walks, 3 gets in, 4 aboard, 5 gets out, 6 gone, 7 at the point they came to */
 void oo_people_fare(OoPeople* p, int32_t what, double x, double y, double z, double heading);
 int32_t oo_people_fare_at(OoPeople* p);
+/* mate k (0..3) of the player's refuse lorry. what: 1 walk to x, y, z and look `heading` there, 2 stand at x, y, z of the
+   vehicle's own frame, 0 go; hands: 1 both before them; pace m/s. _at: 0 none, 1 there, 2 walks, 3 on the vehicle; who: their id */
+#define OO_CREW_API 1
+void oo_people_crew(OoPeople* p, int32_t k, int32_t what, double x, double y, double z, double heading, float pace, int32_t hands);
+int32_t oo_people_crew_at(OoPeople* p, int32_t k, uint32_t* who);
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions); /* while no step runs */
+/* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
+   ordinary street at noon, more or fewer by the place, the hour and the weather */
+void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, int32_t by_town);
 /* 1 yes, 2 no, 3 don't know, 4 take another line; ramp: 1 down it goes, 2 there is none, 3 I come to help, 4 the others
    lift them; 10 take hold of the wheelchair or let go of it */
 void oo_people_answer(OoPeople* p, uint32_t id, int32_t answer);

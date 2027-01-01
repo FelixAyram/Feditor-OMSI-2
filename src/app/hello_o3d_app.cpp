@@ -5,6 +5,7 @@
 #endif
 
 #include <GLFW/glfw3.h>
+#include "omsi/path_utf8.hpp"
 #include "ui/i18n.hpp"
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
@@ -76,11 +77,11 @@ std::vector<std::filesystem::path> fallback_paths_for(const std::filesystem::pat
 }
 
 std::filesystem::path normalize_cli_path(std::filesystem::path path) {
-    std::string s = path.string();
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
-    if (!s.empty() && s.front() == '@') s.erase(s.begin());
-    if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\'')))
+    std::wstring s = path.wstring();
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+    if (!s.empty() && s.front() == L'@') s.erase(s.begin());
+    if (s.size() >= 2 && ((s.front() == L'"' && s.back() == L'"') || (s.front() == L'\'' && s.back() == L'\'')))
         s = s.substr(1, s.size() - 2);
     return std::filesystem::path(s);
 }

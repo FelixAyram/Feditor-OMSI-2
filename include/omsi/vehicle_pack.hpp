@@ -8,8 +8,8 @@ namespace omsi::vehicle_pack {
 
 // (not .zip: the editors out there update from the first .zip of the latest release, and would unpack this one)
 inline constexpr const char* kFile = "Feditor-vehicles.pack";
-inline constexpr const char* kRelease = "v1.47"; // the release it is attached to
-inline constexpr int kMegabytes = 17;
+inline constexpr const char* kRelease = "v1.48"; // the release it is attached to
+inline constexpr int kMegabytes = 34;
 
 enum class State { None, Downloading, Ready, Failed };
 struct Status {
@@ -19,8 +19,13 @@ struct Status {
 
 [[nodiscard]] std::filesystem::path folder();   // where it is, or would be
 [[nodiscard]] Status status();
+[[nodiscard]] bool outdated();                  // one of an earlier editor (without the metro, train, trolleybus and tram-bus)
 void download();                                // on a thread of its own; status() tells
 bool remove();                                  // false: something holds it open
 bool unpack(const std::filesystem::path& pack); // a file the user has already
+
+// The pack's metro, train, trolleybus and tram-bus (tools/own_transit) into the game: Vehicles/Feditor_Transporte, and
+// their .zug and sign font into Trains and Fonts. What is there already stays. On a worker; files written, -1 failed.
+int install_transit(const std::filesystem::path& omsi_root);
 
 } // namespace omsi::vehicle_pack

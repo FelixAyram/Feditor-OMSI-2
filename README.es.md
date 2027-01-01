@@ -8,7 +8,7 @@
 
 [![versión](https://img.shields.io/github/v/release/FelixAyram/Feditor-OMSI-2?style=flat-square&label=versión&color=D9A650)](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest) [![descargas](https://img.shields.io/github/downloads/FelixAyram/Feditor-OMSI-2/total?style=flat-square&label=descargas&color=4c9a6a)](https://github.com/FelixAyram/Feditor-OMSI-2/releases) [![licencia](https://img.shields.io/badge/licencia-AGPL--3.0-2f6fb5?style=flat-square)](LICENSE) ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square)
 
-[English](README.md) · **Español**
+[English](README.md) · **Español** · [Deutsch](README.de.md) · [Français](README.fr.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [Italiano](README.it.md) · [Polski](README.pl.md) · [Čeština](README.cs.md) · [Magyar](README.hu.md) · [Nederlands](README.nl.md) · [Română](README.ro.md) · [Türkçe](README.tr.md) · [Українська](README.uk.md) · [Lëtzebuergesch](README.lb.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
 ### [Descargar para Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
@@ -36,11 +36,38 @@ formatos originales. Con el editor abierto podés poner un bus de tu instalació
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.47](#novedades-de-la-147) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.48](#novedades-de-la-148) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.48
+
+**Una ciudad entera en pocos clics.** Elegís un lugar o una línea y Feditor arma sus calles, edificios, estaciones, comercios y transporte con datos abiertos, para OMSI 2 y para Proton Bus Simulator.
+
+| ![Estación de Adrogué, generada](docs/assets/screens/148-adrogue-estacion.jpg) | ![Paso a nivel de Adrogué, generado](docs/assets/screens/148-adrogue-paso-a-nivel.jpg) |
+|---|---|
+| ![La costa de Blackpool con su tranvía, generada](docs/assets/screens/148-blackpool-costa.jpg) | ![Una avenida de Buenos Aires con sus semáforos, generada](docs/assets/screens/148-patricios-semaforos.jpg) |
+
+- **Subtes:** los mapas nuevos traen sus túneles, estaciones, escaleras y gente en el andén, con trenes que pasan.
+- **Estaciones de tren:** andenes con techo y cartel, edificio, pasos a nivel y túneles peatonales.
+- **Comercios, esquinas y estaciones de servicio:** vidrieras y toldos según el rubro, mesas, kioscos y buzones; surtidores, techo iluminado y cartel de precios, sin marcas.
+- **Calles:** las avenidas anchas ya no salen angostas; los semáforos, las paradas y los faroles son los de cada país, y los postes de tranvía ya no quedan en medio de un cruce.
+- **Terreno:** relieve también fuera de Europa, muros, cercos y taludes.
+- **Seguir después:** si se corta la generación de un mapa, podés retomarla la próxima vez que abras Feditor. Al ampliar un mapa, arrastrá para marcar varias zonas, o marcalas todas con un botón.
+- **Asistente (menú Herramientas):** escribí «poné árboles a los dos lados de esta calle» o «llená esta manzana de casas», mirá el cambio en el mapa y aplicalo. Funciona sin internet, en español, inglés, portugués y alemán.
+- **Conectar una IA (MCP):** un programa de IA tuyo puede mirar el mapa y proponer cambios. Viene apagado, funciona sólo dentro de tu PC y cada cambio espera tu «Aplicar», salvo que le des permiso. Un Ctrl+Z lo deshace.
+- **Buses entre Proton Bus y OMSI, en los dos sentidos:** en la ventana de Proton Bus, pestaña «Buses». Las pantallas y algunos botones de cada bus no pasan. Pedile permiso al autor antes de compartir un bus ajeno.
+- **Pack de vehículos (opcional):** ahora son 37 vehículos sin marca, con recolectores de basura, ambulancias, patrulleros, taxis y una grúa, más un subte, un tren, un trolebús y un trambús. La tecla L prende los faros.
+- **Lluvia y nieve en los vidrios:** gotas y nieve en las ventanillas, limpiaparabrisas que las barre, vidrios que se empañan y charcos que reflejan la calle.
+- **Manejo:** el bus ya no se hunde en pozos que no existen ni salta mientras carga el mapa, y los recorridos salen agrupados por sentido, con los ramales aparte.
+- **Tráfico:** los autos ya no desaparecen delante tuyo, respetan la cola de los articulados y el editor se traba menos cuando hay muchos.
+- **Creador de splines:** modelá una calle o una vía mirando el resultado, con cámara WASD, deshacer y rehacer. Las texturas de un objeto se cambian y se ven antes de guardar.
+- **Carteles en otros alfabetos:** los textos que no entran en el idioma de Windows se guardan completos.
+- **Vulkan en más placas:** Feditor encuentra sola la versión que acepta tu placa y la recuerda.
+
+Con el pack de vehículos instalado, Feditor copia sus vehículos a las carpetas de tu OMSI 2. No reemplaza nada tuyo. Los mapas hechos con versiones anteriores hay que actualizarlos o generarlos de nuevo para ver los cambios.
 
 ## Novedades de la 1.47
 
@@ -706,7 +733,7 @@ Consejo: antes de editar un mapa que te importa, hacé una copia de su carpeta e
 - **OMSI 2 instalado** (Steam u otra versión) siempre hace falta: Feditor no incluye archivos de OMSI 2.
 - **Backends gráficos** — Feditor elige uno solo y, si falla, pasa al siguiente:
   **DirectX 12** (cualquier placa clase DirectX 11: NVIDIA GTX 400+, AMD HD 7000 / RX, Intel HD 4400+) →
-  **Vulkan** (vkd3d-proton, drivers Vulkan 1.3) → **OpenGL 3.3+** → **WARP** (por software, sin placa).
+  **Vulkan** (vkd3d-proton, drivers Vulkan 1.1 o más nuevos) → **OpenGL 3.3+** → **WARP** (por software, sin placa).
   Forzá uno con `--gfx d3d12|vulkan|opengl|warp` o con el combo **Gráficos** del launcher.
 - **Modo laptop**: se activa con 2 núcleos o menos, o 4,5 GB de RAM o menos (o con `FEDITOR_PERF=laptop`): sin
   sombras, texturas de 256 px, radio de vista de hasta 300 m, el 3D al 75 % de la resolución con la interfaz nítida.
@@ -857,6 +884,7 @@ Donar es opcional y no desbloquea nada: el editor es el mismo para todos. ¡Grac
 Gracias por ayudar a que Feditor siga adelante:
 
 - **Hristofor**
+- **La mamá de Felix** ❤️ — 100 USD, Navidad de 2026
 
 ## Contacto y sugerencias
 

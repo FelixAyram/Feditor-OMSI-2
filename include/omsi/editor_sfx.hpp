@@ -22,6 +22,14 @@ enum class SfxCue : std::uint8_t {
     PhoneSlide,      // one screen gives way to another
     PhoneNotice,     // a notice
     PhoneLock,       // taken out, put away
+    RefuseLift,      // the refuse lorry (tools/refuse_sounds): its lift goes up
+    RefuseDown,      // and comes down
+    RefuseKnock,     // a bin knocked empty into it
+    RefusePress,     // the plate that presses it
+    BagSoft,         // a rubbish bag falls on the ground
+    BagIn,           // and into the lorry
+    LeafHit,         // the bus runs into leaves (tools/leaf_sounds)
+    LeafSnap,        // and into a stem
     Count
 };
 
@@ -49,6 +57,10 @@ public:
     void play(SfxCue cue, float pan = 0.f, float pitch_mul = 1.f, float vol_mul = 1.f);
     // At a volume of its own (0..1), whatever the editor's sounds are set to
     void play_own(SfxCue cue, float vol01, float pitch_mul = 1.f);
+
+    // Leaves along the bus's sides, a loop: called every frame with how loud (0..1), its pitch and its side. It goes quiet
+    // by itself when the calls stop (a menu, the bus gone).
+    void brush(float vol01, float pitch, float pan);
 
 private:
     void resolve_paths_();

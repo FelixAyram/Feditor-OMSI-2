@@ -1632,11 +1632,22 @@
             const std::uint8_t amode = bind.alpha_mode;
             const float* solid =
                 (tex.empty() && part.has_diffuse) ? part.diffuse_rgba : nullptr;
+            gfx::dx12::ProcMaterialMaps maps;
+            if (tt_idx < 0 && !tex.empty() && bind.mat && bind.mat->transmap_texture && !bind.mat->script_transmap) {
+                maps.transmap_path = resolve_x_tex(mesh_ref.mesh_file, sco_path, *bind.mat->transmap_texture);
+                if (!maps.transmap_path.empty() && bind.mat->envmap_texture && bind.mat->envmap_strength > 0.f) {
+                    maps.envmap_path = resolve_x_tex(mesh_ref.mesh_file, sco_path, *bind.mat->envmap_texture);
+                    maps.envmap_strength = bind.mat->envmap_strength;
+                }
+            }
             const bool x_emis = part.emissive_rgb[0] > 0.f || part.emissive_rgb[1] > 0.f || part.emissive_rgb[2] > 0.f;
             const std::string xkey = o3d_path_key(mesh_ref.mesh_file) + "|" + std::to_string(pi) + "|" +
                                      o3d_path_key(tex) + "|" + std::to_string(static_cast<int>(amode)) +
                                      (solid ? "|d" : "") + (x_emis ? "|e" : "") +
-                                     (sco.render_priority == sco::ScoRenderPriority::Presurface ? "|pre" : "");
+                                     (sco.render_priority == sco::ScoRenderPriority::Presurface ? "|pre" : "") +
+                                     (maps.transmap_path.empty() ? std::string{}
+                                                                 : "|t" + o3d_path_key(maps.transmap_path) + "|" + o3d_path_key(maps.envmap_path) +
+                                                                       "|" + std::to_string(maps.envmap_strength));
             std::optional<std::size_t> chunk_opt;
             if (tt_idx < 0) {
                 if (const auto it = x_gpu_proto.find(xkey); it != x_gpu_proto.end())
@@ -1647,7 +1658,8 @@
                                                    static_cast<std::uint32_t>(part.vertices.size()),
                                                    part.indices.data(),
                                                    static_cast<std::uint32_t>(part.indices.size()), tex, amode,
-                                                   tt_idx, solid, x_emis ? part.emissive_rgb : nullptr))
+                                                   tt_idx, solid, x_emis ? part.emissive_rgb : nullptr,
+                                                   maps.transmap_path.empty() ? nullptr : &maps))
                     continue;
                 const std::size_t chunk = renderer.chunk_count() - 1;
                 if (tt_idx < 0) remember_gpu_proto(x_gpu_proto, xkey, chunk);
@@ -1718,7 +1730,7 @@
         }
         // Crossing height is per upload — never clone/share proto (flat cache poisons streamed tiles).
         if (vert_override) {
-            if (!renderer.append_o3d(mapped, matl, vert_override)) return std::nullopt;
+            if (!renderer.append_o3d(mapped, matl, vert_override, sco_path)) return std::nullopt;
             const std::size_t chunk = renderer.chunk_count() - 1;
             char max_dz_buf[32] = {};
             std::snprintf(max_dz_buf, sizeof(max_dz_buf), "%.4f", deform_stats.max_abs_dz);
@@ -1749,14 +1761,14 @@
             }
         }
         if (unique_tex) {
-            if (!renderer.append_o3d(mapped, matl, vert_override)) return std::nullopt;
+            if (!renderer.append_o3d(mapped, matl, vert_override, sco_path)) return std::nullopt;
             if (both_sides) renderer.set_chunk_double_sided(renderer.chunk_count() - 1, true);
             return renderer.chunk_count() - 1;
         }
         if (const auto it = o3d_gpu_proto.find(key); it != o3d_gpu_proto.end()) {
             if (auto c = renderer.clone_chunk(it->second)) return *c;
         }
-        if (!renderer.append_o3d(mapped, matl, vert_override)) return std::nullopt;
+        if (!renderer.append_o3d(mapped, matl, vert_override, sco_path)) return std::nullopt;
         const std::size_t chunk = renderer.chunk_count() - 1;
         if (both_sides) renderer.set_chunk_double_sided(chunk, true); // (its copies take it from here)
         remember_gpu_proto(o3d_gpu_proto, key, chunk);
@@ -3000,12 +3012,12 @@
                         std::error_code ec;
                         for (const char* folder : {"texture", "Texture", ""}) {
                             const auto base = folder[0] ? (dir / folder) : dir;
-                            const auto p = (base / rel).lexically_normal();
+                            const auto p = (base / omsi::text_path(rel)).lexically_normal();
                             if (std::filesystem::exists(p, ec)) {
                                 resolved = p;
                                 return;
                             }
-                            const auto p2 = (base / std::filesystem::path(rel).filename()).lexically_normal();
+                            const auto p2 = (base / omsi::text_path(rel).filename()).lexically_normal();
                             if (std::filesystem::exists(p2, ec)) {
                                 resolved = p2;
                                 return;
@@ -3399,7 +3411,7 @@
                                 if (ch == '\\') ch = '/';
                                 ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                             }
-                            todo.emplace_back("ctc:" + k, sc.dir / std::filesystem::path(file));
+                            todo.emplace_back("ctc:" + k, sc.dir / omsi::text_path(file));
                             want += k + "=" + file + ";";
                         }
                     }

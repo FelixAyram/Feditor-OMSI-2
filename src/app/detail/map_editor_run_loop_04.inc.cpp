@@ -60,6 +60,8 @@
                                 a.parent_id = parent.id;
                                 a.attach_point_index = panel.attach_point();
                                 edit_attachments.push_back(a);
+                                // (its meshes are there already: hung on again they would be two. Shiko215, PR 18)
+                                if (object_has_alive_gpu(child.id)) attach_spawned.insert(child.id);
                                 sync_object_gpu(child);
                                 persist_editor_xy(child.position.x, child.position.y);
                                 show_object_at(static_cast<std::size_t>(selected_object));
@@ -5127,6 +5129,7 @@
                         int ride = 0;
                         float who[6]{}; // oo_traffic_car_driver
                         bool driven = false;
+                        int errand = 0, on_errand[2]{}; // oo_traffic_car_errand: late, there
                     };
                     static AiCard s_card;
                     static std::uint64_t s_card_remove = 0; // (taken off the road between two ticks)
@@ -5152,6 +5155,7 @@
                         s_card.kmh = std::fabs(oo_traffic_car_var(ai_traffic, ai_i, "Velocity", 0.f));
                         s_card.ride = oo_traffic_car_rider(ai_traffic, ai_selected_id, &s_card.rush);
                         s_card.driven = oo_traffic_car_driver(ai_traffic, ai_selected_id, s_card.who) != 0;
+                        s_card.errand = oo_traffic_car_errand(ai_traffic, ai_selected_id, s_card.on_errand);
                     }
                     if (ai_selected_id == 0 || (ai_resting && ai_i < 0) || car_it == ai_traffic_cars.end()) {
                         if (ai_selected_id != 0) ai_selected_id = 0; // (gone: off the road / out of range)
@@ -5201,6 +5205,17 @@
                                     if (s_card.who[k] < 0.32f || s_card.who[k] > 0.68f) who += (who.empty() ? "" : ", ") + std::string(s_card.who[k] < 0.5f ? kLess[k] : kMore[k]);
                                 if (who.empty()) who = omsi::ui::i18n::tr_lit("como cualquiera");
                                 ImGui::TextWrapped(omsi::ui::i18n::tr_lit("Conductor: %s"), who.c_str());
+                                if (s_card.errand > 0 && s_card.errand < 14) {
+                                    const char* kFor[14] = {"", omsi::ui::i18n::tr_lit("Va al trabajo"), omsi::ui::i18n::tr_lit("Vuelve a su casa"),
+                                                           omsi::ui::i18n::tr_lit("Va a la escuela"), omsi::ui::i18n::tr_lit("Va de compras"),
+                                                           omsi::ui::i18n::tr_lit("Hace repartos"), omsi::ui::i18n::tr_lit("Busca pasajeros"),
+                                                           omsi::ui::i18n::tr_lit("Sale a pasear"), omsi::ui::i18n::tr_lit("Pinchó una rueda: busca dónde parar"),
+                                                           omsi::ui::i18n::tr_lit("Cambia una rueda"), omsi::ui::i18n::tr_lit("Espera el auxilio"),
+                                                           omsi::ui::i18n::tr_lit("Va a ayudar a un auto pinchado"),
+                                                           omsi::ui::i18n::tr_lit("Lleva un auto a remolque"), omsi::ui::i18n::tr_lit("Va a remolque de una grúa")};
+                                    ImGui::Text("%s%s", kFor[s_card.errand],
+                                                s_card.on_errand[1] ? omsi::ui::i18n::tr_lit(" (ya llegó)") : s_card.on_errand[0] ? omsi::ui::i18n::tr_lit(" (llega tarde)") : "");
+                                }
                                 if (s_card.who[5] > 0.6f) ImGui::TextDisabled("%s", omsi::ui::i18n::tr_lit("Harto de esperar"));
                             }
                             ImGui::TextDisabled("%s", part);
@@ -5455,6 +5470,7 @@
                     line(ImVec2(p.x, p.y - 14.f), ImVec2(p.x, p.y + 14.f), col, 2.f);
                 }
                 duty_signs();
+                car_works_draw();
                 // a reminder now and then: how to stop driving, and how to get back to it
                 if (const double t = glfwGetTime() - drive_hint.from; pad_prefs.hints && drive_hint.from >= 0.0 && t < 9.0 && drive_hint.drove && omsi_bus &&
                     !coop_walk_active && !play_shared.on && !ui::ui_auto_active()) {
@@ -6018,6 +6034,7 @@
                         //  its AI_Light - at dusk already, as openOMSI does below 3/4 of the daylight)
                         ai_traffic_night = sky.night_blend > 0.25f; // (handed over before its next tick)
                     }
+                    static float s_rain_k = 0.f; // how far the rain has taken the light over (eased below)
                     {
                         // Scenery lights at night: the [maplight]s of the placed objects (openOMSI lights the
                         // street with them; [light_enh] are coronas), the 64 nearest to the camera.
@@ -6517,11 +6534,12 @@
                             s_all_lights.push_back(l);
                         }
                         renderer.set_scene_lights(s_all_lights.empty() ? nullptr : s_all_lights.data(),
-                                                  static_cast<int>(s_all_lights.size()), sky.ambient_scale);
+                                                  static_cast<int>(s_all_lights.size()),
+                                                  // (under a rain deck the daylight comes from all the sky, not from the sun)
+                                                  sky.ambient_scale * (1.f + 0.9f * s_rain_k * (1.f - sky.night_blend)));
                     }
                     // Intensity tracks solar elevation so hour/sun angle changes shading.
                     // rain weather (openOMSI-like): the light goes grey and soft, the air thick - eased in over ~15 s
-                    static float s_rain_k = 0.f;
                     {
                         static double s_rain_t = glfwGetTime();
                         const double nr = glfwGetTime();
@@ -6533,7 +6551,7 @@
                     }
                     const float rain_k = s_rain_k;
                     const float elev = (std::max)(0.f, sky.elevation_deg);
-                    const float sun_str = (1.f - 0.6f * rain_k) *
+                    const float sun_str = (1.f - 0.9f * rain_k) * // (heavy rain: hardly a shadow)
                         (std::min)(0.95f, elev / 18.f) * (std::max)(0.05f, 1.f - sky.night_blend * 0.92f);
                     float cam_x = 0.f, cam_y = 0.f, cam_z = 20.f;
                     camera.eye_position(cam_x, cam_y, cam_z);
@@ -6715,6 +6733,10 @@
                         env.precip_type = wp.precip;
                         env.precip_intensity = wp.precip_intensity;
                         bus_weather_type = static_cast<float>(wp.precip);
+                        bus_air_temp = wp.temp_c;
+                        bus_air_dew = wp.dew_c;
+                        bus_air_wind[0] = std::sin(env.cloud_wind_to_rad) * wp.wind_mps;
+                        bus_air_wind[1] = std::cos(env.cloud_wind_to_rad) * wp.wind_mps;
                         bus_weather_rate = wp.precip != 0 ? wp.precip_intensity : 0.f;
                         // orbit view from up high: the rain falls round the point looked at (on the ground), a
                         // wider column the farther the camera; close / walking / driving: round the eye as before

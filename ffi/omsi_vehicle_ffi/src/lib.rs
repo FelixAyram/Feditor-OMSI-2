@@ -242,6 +242,8 @@ pub struct OoBus {
     rail: Option<Box<rail_drive::RailDrive>>,
     /// a car or a motorbike of the traffic, driven by the player
     car: Option<Box<car_drive::CarDrive>>,
+    /// the air in the cabin and the mist it leaves on the panes (openOMSI `condensation`)
+    cabin: omsi_weather::condensation::CabinAir,
 }
 
 /// An engine "running" that is really turning by itself: some mods (the Iguazu) raise
@@ -308,6 +310,8 @@ fn begin_startup(b: &mut OoBus) {
 }
 
 mod car_drive;
+pub mod car_driver;
+mod car_specs;
 mod rail_drive;
 mod traffic;
 mod traits;
@@ -486,6 +490,10 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
         }
         say(0, &format!("spawned {} at ({x:.1}, {y:.1}, {z:.2}) heading {heading_deg:.1}", vt.def.path.display()));
         let fresh = v.damage_vars();
+        let mut car = (own_car && !on_rails).then(|| Box::new(car_drive::CarDrive::new(&vt.def)));
+        if let (Some(c), Some(rb)) = (car.as_mut(), v.rigid.as_mut()) {
+            c.build(rb);
+        }
         Box::into_raw(Box::new(OoBus {
             v,
             axes: KeyboardAxes::default(),
@@ -503,7 +511,8 @@ pub extern "C" fn oo_spawn(bus_path: *const c_char, x: f64, y: f64, z: f64, head
             tyres: Default::default(),
             wear: Default::default(),
             rail: on_rails.then(Default::default),
-            car: (own_car && !on_rails).then(|| Box::new(car_drive::CarDrive::new(&vt.def))),
+            car,
+            cabin: Default::default(),
         }))
     })
 }
@@ -598,6 +607,25 @@ pub extern "C" fn oo_section_info(bus: *mut OoBus, s: i32, buf: *mut c_char, cap
         }
         if !count.is_null() {
             unsafe { *count = t.ty.meshes.len() as i32 };
+        }
+        1
+    })
+}
+
+/// The body of coupled section s in the world (as `oo_body_matrix`) and its `[boundingbox]` (width, length, height,
+/// centre x, y, z). Returns 0 when there is no such section or it has no box.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_section_body(bus: *mut OoBus, s: i32, out16: *mut f32, box6: *mut f32) -> i32 {
+    if out16.is_null() || box6.is_null() || s < 0 {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        let Some(t) = b.v.trailers.get(s as usize) else { return 0 };
+        let Some(bb) = t.ty.def.bounding_box else { return 0 };
+        let m = glam::Mat4::from_translation(t.position.as_vec3()) * t.body_rotation();
+        unsafe {
+            std::ptr::copy_nonoverlapping(m.to_cols_array().as_ptr(), out16, 16);
+            std::ptr::copy_nonoverlapping(bb.as_ptr(), box6, 6);
         }
         1
     })
@@ -742,6 +770,9 @@ pub extern "C" fn oo_set_crash_damage(bus: *mut OoBus, on: i32) {
 pub extern "C" fn oo_repair(bus: *mut OoBus) -> i32 {
     with_bus(bus, 0, |b| {
         let fresh = b.fresh.clone();
+        if let Some(c) = b.v.rigid.as_mut().and_then(|rb| rb.car.as_mut()) {
+            c.mend();
+        }
         b.v.repair_all(&fresh) as i32
     })
 }
@@ -928,6 +959,10 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
         b.axes.speed_kmh = b.v.physics.velocity_kmh();
         b.axes.lock_curvature = b.v.ty.def.inv_min_turn_radius;
         b.axes.update(dt);
+        let keys = b.analog.is_none();
+        if let Some(w) = b.car.as_mut().and_then(|c| c.works.as_mut()) {
+            w.keys(&mut b.axes, keys, b.v.physics.speed, dt);
+        }
         let (thr, brk, steer) = match b.analog {
             Some((t, br, st)) => (t.max(b.axes.throttle), br.max(b.axes.brake), st),
             None => (b.axes.throttle, b.axes.brake, b.axes.steering),
@@ -937,7 +972,8 @@ pub extern "C" fn oo_tick(bus: *mut OoBus, dt: f32, lx: f32, ly: f32, lz: f32, f
         if let Some(c) = b.car.as_mut() {
             let eye = DVec3::new(lx as f64, ly as f64, lz as f64) - b.v.position;
             c.seen_from(b.v.body_rotation().transpose().transform_vector3(eye.as_vec3()));
-            c.before(&mut b.v, thr, brk, dt);
+            let clutch = b.v.physics.controls.clutch;
+            c.before(&mut b.v, thr, brk, clutch, keys, dt);
         }
         match b.rail.take() {
             Some(mut r) => {
@@ -1118,17 +1154,100 @@ pub extern "C" fn oo_set_weather(bus: *mut OoBus, precip_type: f32, precip_rate:
     })
 }
 
-/// How deep the water is each wheel stands in (m, in the order of `oo_wheel_state`; none: dry): it holds that wheel back and
-/// takes some of its grip at speed.
+/// The water each wheel stands in, 3 floats each: how fast it flows (x, y; world, m/s) and how deep it is (m). In the order of
+/// `oo_wheel_state`, then those of the sections behind (`oo_section_wheels`); `count` wheels, 0: dry. It holds that wheel back
+/// and takes some of its grip at speed; deep water lifts the vehicle and a current takes it along.
 #[unsafe(no_mangle)]
-pub extern "C" fn oo_set_water(bus: *mut OoBus, depth: *const f32, count: i32) {
-    let depth: Vec<f32> = if depth.is_null() || count <= 0 {
+pub extern "C" fn oo_set_water(bus: *mut OoBus, water: *const f32, count: i32) {
+    let waters: Vec<Vec3> = if water.is_null() || count <= 0 {
         Vec::new()
     } else {
-        let given = unsafe { std::slice::from_raw_parts(depth, count.min(64) as usize) };
-        given.iter().map(|d| if d.is_finite() { d.clamp(0.0, 1.5) } else { 0.0 }).collect()
+        let given = unsafe { std::slice::from_raw_parts(water, count.min(64) as usize * 3) };
+        let whole = |w: &[f32]| w.iter().all(|x| x.is_finite());
+        given.chunks_exact(3).map(|w| if whole(w) { Vec3::new(w[0].clamp(-4.0, 4.0), w[1].clamp(-4.0, 4.0), w[2].clamp(0.0, 1.5)) } else { Vec3::ZERO }).collect()
     };
-    with_bus(bus, (), |b| b.v.host.water_depth = depth)
+    with_bus(bus, (), |b| b.v.host.waters = waters)
+}
+
+/// Where the wheels of the sections behind the bus stand, section after section, axle after axle, left and right: 4 floats
+/// each, the lowest point of the tyre (world) and half its width. Returns how many (`cap` at most); none for a rail vehicle.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_section_wheels(bus: *mut OoBus, out: *mut f32, cap: i32) -> i32 {
+    if out.is_null() || cap <= 0 {
+        return 0;
+    }
+    with_bus(bus, 0, |b| {
+        if b.v.ty.def.is_rail() {
+            return 0;
+        }
+        let out = unsafe { std::slice::from_raw_parts_mut(out, cap as usize * 4) };
+        let mut n = 0;
+        for t in &b.v.trailers {
+            let turned = t.body_rotation();
+            for a in &t.ty.def.axles {
+                let outer = a.max_width.max(0.6);
+                let inner = if a.min_width > 0.0 && a.min_width < outer { a.min_width } else { outer * 0.7 };
+                for side in [-1.0f32, 1.0] {
+                    let Some(w) = out.get_mut(n * 4..n * 4 + 4) else { return n as i32 };
+                    let p = t.position + turned.transform_vector3(Vec3::new(side * (outer + inner) * 0.25, a.long, -t.ground_lift())).as_dvec3();
+                    w.copy_from_slice(&[p.x as f32, p.y as f32, p.z as f32, ((outer - inner) * 0.25).clamp(0.12, 0.4)]);
+                    n += 1;
+                }
+            }
+        }
+        n as i32
+    })
+}
+
+/// The air outside for the buses spawned from now on: `temp` and `dew` (the dew point) in degrees C. What the scripts
+/// see at `{init}`: an engine, a cabin and the thermometers start at it.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_ambient(temp: f32, dew: f32) {
+    omsi_sim::host::set_ambient_weather(temp, omsi_content::weather::absolute_humidity(temp, dew));
+}
+
+/// The air outside a bus: `Weather_Temperature`, `Weather_AbsHum` and the wind (m/s, world) of its scripts.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_set_air(bus: *mut OoBus, temp: f32, dew: f32, wind_x: f32, wind_y: f32) -> i32 {
+    with_bus(bus, 0, |b| {
+        b.v.host.temperature = temp;
+        b.v.host.abs_humidity = omsi_content::weather::absolute_humidity(temp, dew);
+        b.v.host.wind = Vec3::new(wind_x, wind_y, 0.0);
+        1
+    })
+}
+
+/// The mist on the inner side of the bus's panes, `dt` seconds on with `riders` aboard: `out` = its optical depth on the
+/// windscreen, the sides and the rear pane, and how far the defroster has cleared the windscreen (0 ... 1).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_cabin_air(bus: *mut OoBus, dt: f32, riders: i32, out: *mut f32) -> i32 {
+    with_bus(bus, 0, |b| {
+        use omsi_weather::condensation::{CabinInputs, dew_point_of};
+        let v = &b.v;
+        let [x, y, z] = v.ty.def.bounding_box.map(|bb| [bb[0], bb[1], bb[2]]).unwrap_or([2.5, 12.0, 3.1]);
+        // (the doors as the stock scripts name them; a bus without them: shut)
+        let doors_open = (0..4).filter(|i| v.var(&format!("door_{}", i * 2)).is_some_and(|d| d > 0.5)).count();
+        let temp = v.host.temperature;
+        let inputs = CabinInputs {
+            outside: temp,
+            dew_point: dew_point_of(v.host.abs_humidity.max(0.0)).min(temp),
+            speed: v.physics.speed.abs(),
+            engine: omsi_sim::startup::engine_running(v),
+            people: riders.max(0) as usize + 1,
+            doors_open,
+            precip: v.host.precip_type > 0.5 && v.host.precip_rate > 0.05,
+            volume: x * y * z * 0.75,
+            skin: 2.0 * (x * y + y * z + z * x),
+            vehicle: Arc::as_ptr(&v.ty) as usize,
+            position: v.position,
+            scripted: v.scripted_cabin_air(),
+        };
+        b.cabin.step(dt, &inputs);
+        if !out.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(b.cabin.appearance().as_ptr(), out, 4) };
+        }
+        1
+    })
 }
 
 #[repr(C)]
@@ -1358,6 +1477,9 @@ pub extern "C" fn oo_mesh_visible(bus: *mut OoBus, i: i32) -> i32 {
 pub extern "C" fn oo_set_analog(bus: *mut OoBus, active: i32, throttle: f32, brake: f32, steering: f32) {
     with_bus(bus, (), |b| {
         b.analog = (active != 0).then_some((throttle.clamp(0.0, 1.0), brake.clamp(0.0, 1.0), steering.clamp(-1.0, 1.0)));
+        if let Some(w) = b.car.as_mut().and_then(|c| c.works.as_mut()) {
+            w.pedals = false;
+        }
     })
 }
 

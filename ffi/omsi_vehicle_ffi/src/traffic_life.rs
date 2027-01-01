@@ -123,12 +123,13 @@ fn tune(t: &mut OoTraffic) {
         let alive: std::collections::HashSet<u64> = t.sim.cars.iter().map(|c| c.id).collect();
         t.tuned.retain(|id| alive.contains(id));
     }
+    let (hour, now, rain) = ((t.sim.day_time / 3600.0) as f32, t.sim.time, t.routines.rain);
     for c in &mut t.sim.cars {
         if !t.tuned.insert(c.id) || c.is_rail() {
             continue;
         }
         if c.is_bus() || c.rider.is_some() {
-            super::drivers::meet(&mut t.drivers, c);
+            super::drivers::meet(&mut t.drivers, c, None, rain);
             if c.is_bus() {
                 c.state.reaction = c.state.reaction.min(0.6);
             }
@@ -141,7 +142,8 @@ fn tune(t: &mut OoTraffic) {
             c.state.lat_accel = if heavy { 1.6 } else { 2.4 + (seed % 7) as f32 * 0.1 };
         }
         curb::temper(&mut c.state, seed, mood);
-        super::drivers::meet(&mut t.drivers, c);
+        super::routines::meet(&mut t.routines, c, hour, now);
+        super::drivers::meet(&mut t.drivers, c, t.routines.trip(c.id), rain);
     }
 }
 
@@ -461,6 +463,7 @@ pub fn action(c: &AiCar, now: f32, other: i32) -> i32 {
     match c.curb.as_ref().map(|k| k.phase) {
         Some(Phase::Parked) => 12,
         Some(Phase::Double | Phase::DoubleOut) => 13,
+        Some(Phase::Towed) => 13,
         // (backing up for a bus: giving way)
         Some(Phase::Room) => 5,
         Some(_) => 7,

@@ -242,6 +242,7 @@ editor::JunctionResult Gen::as_member(const Group& g, const Share& s) const {
     r.paths = g.r.paths;
     r.signals = g.r.signals;
     r.looks = g.r.looks;
+    r.islands = g.r.islands;
     const double co = std::cos(s.rot), si = std::sin(s.rot);
     const float turn = static_cast<float>(-s.rot * 180.0 / kPi); // (headings go clockwise)
     const auto put = [&](float& x, float& y, bool move) {
@@ -277,6 +278,8 @@ editor::JunctionResult Gen::as_member(const Group& g, const Share& s) const {
         p.z += static_cast<float>(s.dz);
         p.heading_deg += turn;
     }
+    for (auto& i : r.islands)
+        for (std::size_t k = 0; k < i.x.size(); ++k) put(i.x[k], i.y[k], true);
     for (auto& l : r.looks) put(l.x, l.y, true), l.z += static_cast<float>(s.dz), l.heading_deg += turn;
     return r;
 }

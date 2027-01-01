@@ -85,7 +85,9 @@ bool write_mottle(const fs::path& f) {
 
 // By the map's data as they came: the list is written before the areas are made of them.
 bool Gen::wants_layer(std::size_t l) const {
+    if (l == kLayBrush) return opt.aerials || opt.decor > 0;
     if (l != kLayLeaves && l != kLayStones && l != kLaySand && l != kLayWet) return true;
+    if (l == kLayStones && opt.aerials) return true; // (a river's gravel, a slope nobody paves)
     const auto has = [&](const Tags& t) {
         if (t.empty()) return false;
         if (l != kLayLeaves && l != kLayStones && tag(t, "natural") == "coastline") return true;
@@ -129,7 +131,7 @@ void Gen::ground_layers(std::string& raw) {
     layer_px.fill(512);
     // the names of the layers (kLayers), and the order they are laid in: each over the ones before
     static const wchar_t* const kNames[kLayers] = {L"f4_tierra.bmp", L"f4_piso.bmp", L"f4_pasto_seco.bmp", L"f4_estacionamiento.bmp", L"f4_cantero.bmp", L"f4_sendero.bmp",
-                                                      L"f4_hojarasca.bmp", L"f4_piedras.bmp", L"f4_arena.bmp", L"f4_arena_mojada.bmp"};
+                                                      L"f4_hojarasca.bmp", L"f4_piedras.bmp", L"f4_arena.bmp", L"f4_arena_mojada.bmp", L"f4_matorral.bmp"};
     const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
     std::wstring t;
     if (u16) {
@@ -166,13 +168,15 @@ void Gen::ground_layers(std::string& raw) {
     const std::wstring dir = L"Splines\\" + lib_dir.filename().wstring() + L"\\texture\\";
     const char* straw = first_there(opt.omsi_root / "Texture", {kStraws[0], kStraws[1]});
     // the main texture 84 times a tile (6 m of it), the noise over it 20 times; masks of 512 x 512, the narrow things' 1024
-    for (const std::size_t i : {kLayEarth, kLayPiso, kLayDry, kLayBed, kLayLeaves, kLayStones, kLaySand, kLayWet, kLayPark, kLayPath}) {
+    for (const std::size_t i : {kLayEarth, kLayPiso, kLayDry, kLayBrush, kLayBed, kLayLeaves, kLayStones, kLaySand, kLayWet, kLayPark, kLayPath}) {
         if (layers[i] >= 1 || (had[i] < 1 && !wants_layer(i))) continue;
         const bool fine = i == kLayPath || i == kLayPark;
         const bool photo = i == kLayDry && straw;
         add += L"\r\n[groundtex]\r\n" + (photo ? L"Texture\\" + std::wstring(straw, straw + std::strlen(straw)) : dir + kNames[i]) + L"\r\nTexture\\noise_low.bmp\r\n" + (fine ? L"10" : L"9") +
                (photo ? L"\r\n62\r\n20\r\n" : L"\r\n84\r\n20\r\n");
         layers[i] = n++, layer_px[i] = fine ? 1024 : 512;
+        std::error_code ec;
+        if (const fs::path f = lib_dir / "texture" / kNames[i]; i == kLayBrush && !fs::exists(f, ec)) (void)save_ground_picture(f, Cover::brush, greens().brush);
     }
     if (add.empty()) return;
     if (end > 0 && t[end - 1] != L'\n') add = L"\r\n" + add;
@@ -188,11 +192,13 @@ void Gen::ground_layers(std::string& raw) {
 
 // A new map's grass: a photo of it instead of the template's plain green, some 8 m of it at a time, and over that the
 // light and dark places every lawn has.
-void Gen::real_grass(std::string& raw) const {
+void Gen::real_grass(std::string& raw) {
     const char* found = first_there(opt.omsi_root / "Texture", {kLawns[0], kLawns[1], kLawns[2], kLawns[3], kLawns[4]});
-    if (!found) return;
     std::error_code ec;
     fs::create_directories(lib_dir / "texture", ec);
+    // (where the photos tell what green it is here: one drawn in that)
+    const bool own = greens().known && save_ground_picture(lib_dir / "texture" / "f4_cesped.bmp", Cover::lawn, greens().lawn);
+    if (!found && !own) return;
     const bool mottled = write_mottle(lib_dir / "texture" / "f4_manchas.bmp");
     const std::size_t w = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE ? 2 : 1;
     const auto wide = [&](const std::string& s) {
@@ -213,9 +219,56 @@ void Gen::real_grass(std::string& raw) const {
         if (end == std::string::npos) return;
         end += nl.size();
     }
-    const std::string over = mottled ? "Splines\\" + to_ansi(path_utf8(lib_dir.filename())) + "\\texture\\f4_manchas.bmp\r\n0\r\n62\r\n5\r\n" : std::string("Texture\\noise_low.bmp\r\n0\r\n62\r\n14\r\n");
-    raw.replace(at, end - at, wide(std::string("Texture\\") + found + "\r\n" + over));
-    log::info(std::string("routegen: grass: ") + found);
+    const std::string dir = "Splines\\" + to_ansi(path_utf8(lib_dir.filename())) + "\\texture\\", often = own ? "84" : "62";
+    const std::string over = mottled ? dir + "f4_manchas.bmp\r\n0\r\n" + often + "\r\n5\r\n" : "Texture\\noise_low.bmp\r\n0\r\n" + often + "\r\n14\r\n";
+    raw.replace(at, end - at, wide((own ? dir + "f4_cesped.bmp" : std::string("Texture\\") + found) + "\r\n" + over));
+    log::info(std::string("routegen: grass: ") + (own ? "f4_cesped.bmp" : found));
+}
+
+// How green it is here: every fourth metre of up to 40 tiles' photos.
+const soil::Greens& Gen::greens() {
+    std::call_once(greens_once, [&] {
+        std::vector<TileKey> of;
+        for (const auto& [k, im] : aerial)
+            if (im.ok()) of.push_back(k);
+        const std::size_t every = of.size() / 40 + 1;
+        std::vector<TileKey> some;
+        for (std::size_t i = every / 2; i < of.size(); i += every) some.push_back(of[i]);
+        struct Seen {
+            std::vector<Rgb> lawn, leaves;
+            std::vector<float> grey;
+        };
+        std::vector<Seen> each(some.size());
+        parallel(static_cast<int>(some.size()), workers(), job, [&](int i) {
+            const auto k = some[static_cast<std::size_t>(i)];
+            const auto g = grown_on(k);
+            if (!g) return;
+            const V2d o = fr.tile_origin(k.first, k.second);
+            const double span = fr.tile_span(), m = fr.scale(k.second);
+            auto& s = each[static_cast<std::size_t>(i)];
+            for (double y = 2; y < span; y += 4)
+                for (double x = 2; x < span; x += 4) {
+                    const auto what = g->at(x * m, y * m);
+                    if (what == Greenery::bare) continue;
+                    const Rgb c = g->tone.clear(color(o + V2d{x, y}, 1));
+                    const float l = light_of(c);
+                    if (what == Greenery::lawn) s.lawn.push_back(c);
+                    else if (what == Greenery::crown) s.leaves.push_back(c);
+                    else if (l > 45 && std::fabs(c.r - c.b) < 0.14f * l) s.grey.push_back(l);
+                }
+        });
+        Seen all;
+        for (auto& s : each) {
+            all.lawn.insert(all.lawn.end(), s.lawn.begin(), s.lawn.end()), all.leaves.insert(all.leaves.end(), s.leaves.begin(), s.leaves.end());
+            all.grey.insert(all.grey.end(), s.grey.begin(), s.grey.end());
+        }
+        greens_ = soil::greens_of(all.lawn, all.leaves, all.grey);
+        char b[200];
+        std::snprintf(b, sizeof(b), "routegen: greens: lawn %.0f %.0f %.0f, brush %.0f %.0f %.0f, tall under %.0f (%zu, %zu and %zu points)", greens_.lawn.r, greens_.lawn.g, greens_.lawn.b, greens_.brush.r, greens_.brush.g, greens_.brush.b,
+                      greens_.dark, all.lawn.size(), all.leaves.size(), all.grey.size());
+        log::info(b);
+    });
+    return greens_;
 }
 
 // Brick dust in Palermo, pale gravel in Italy: the paths' texture takes the colour the photo has on them.
@@ -272,7 +325,8 @@ void Gen::note_streets() {
 void Gen::paint_ground(map::MapTileData& t) {
     if (std::all_of(layers.begin(), layers.end(), [](int l) { return l < 1; })) return;
     constexpr int N = 512; // about a metre a point
-    enum : std::uint8_t { kUnknown, kGrass, kPaving, kEarthy, kDry, kBed, kCars, kBrick, kLeafy, kStone, kSand, kKinds };
+    using namespace soil; // (the kinds: ground_kinds.hpp)
+    const Greens& green = greens();
     const V2d o = fr.tile_origin(t.grid_x, t.grid_y);
     const double span = fr.tile_span(), step = span / N;
     const auto grown = grown_on({t.grid_x, t.grid_y});
@@ -348,6 +402,54 @@ void Gen::paint_ground(map::MapTileData& t) {
     bool sea = false;
     for (const auto& s : shore) sea = sea || (s.wide >= 15 && s.p.x > o.x - 45 && s.p.y > o.y - 45 && s.p.x < o.x + span + 45 && s.p.y < o.y + span + 45);
     std::vector<char> deep(cells, 0);
+    // how steep the land itself is, by some 13 m
+    constexpr int H = 40;
+    std::vector<float> steep(H * H, 0.f);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < H; ++x) {
+            const V2d c = o + V2d{(x + 0.5) * span / H, (y + 0.5) * span / H};
+            steep[static_cast<std::size_t>(y * H + x)] = static_cast<float>(std::hypot(height(c + V2d{10, 0}) - height(c - V2d{10, 0}), height(c + V2d{0, 10}) - height(c - V2d{0, 10})) / (20 * metre));
+        }
+    double clat = 0, clon = 0;
+    fr.to_latlon(o + V2d{span * 0.5, span * 0.5}, clat, clon);
+    const bool red = red_soils(clat, clon), world = !land_cover.empty();
+    // the ground over the water: what a river or a lake has of banks within its shore as the map draws it
+    const auto over = [&](V2d p) {
+        double z = 0;
+        return water_level(p, z) ? terrain(p) - z : 0.0;
+    };
+    const auto waves = [&](V2d p) { // -0.5..0.5 over some 10 m
+        const double x = p.x / 10, y = p.y / 10;
+        const auto ix = static_cast<std::int64_t>(std::floor(x)), iy = static_cast<std::int64_t>(std::floor(y));
+        const auto at = [&](int a, int b) { return static_cast<double>(hash_of((ix + a) * 100003 + iy + b, 77) % 1000) / 999.0; };
+        const double u = x - static_cast<double>(ix), v = y - static_cast<double>(iy);
+        return static_cast<float>((at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v - 0.5);
+    };
+    // the colour the water itself has here: a bank that looks the same was under it when the photo was taken
+    Rgb flood{-1, -1, -1};
+    if (photo && water.count({t.grid_x, t.grid_y})) {
+        std::vector<float> r, g, b;
+        for (int j = 2; j < N; j += 4)
+            for (int i = 2; i < N; i += 4) {
+                const V2d p = o + V2d{(i + 0.5) * step, (N - j - 0.5) * step};
+                if (over(p) > -0.2 || area_at(p, 1u << 1) < 0) continue;
+                const Rgb c = tone[static_cast<std::size_t>(j) * N + static_cast<std::size_t>(i)];
+                r.push_back(c.r), g.push_back(c.g), b.push_back(c.b);
+            }
+        if (r.size() > 60) flood = {middle(std::move(r)), middle(std::move(g)), middle(std::move(b))};
+    }
+    const auto bank_at = [&](V2d p, std::size_t at, std::uint8_t what, float uneven, const soil::Place& here, double above, bool marsh) {
+        const Rgb c = tone[at];
+        Bank b;
+        b.above = static_cast<float>(above), b.soft = waves(p), b.beach = beach && !marsh, b.leaves = what == Greenery::crown;
+        b.told = photo && light[at] > 25.f && (flood.r < 0 || std::fabs(c.r - flood.r) + std::fabs(c.g - flood.g) + std::fabs(c.b - flood.b) > 0.9f * (std::max)(20.f, (flood.r + flood.g + flood.b) / 3.f));
+        const soil::Seen s{c, light[at], uneven, what == Greenery::lawn};
+        auto q = kind_of_bank(s, b, here);
+        if (marsh && q == kPaving) b.told = false, q = kind_of_bank(s, b, here); // (a marsh that shines in the sun)
+        return q;
+    };
+    std::vector<soil::Place> places(photo ? cells : 0);
+    std::vector<float> dull(cells, 0.f); // 1: may be leaves (dull_leaves)
     const auto mean = photo_detail::mean_of(light, N, 2), square = photo_detail::mean_of(light2, N, 2);
     for (int j = 0; j < N; ++j) {
         if (job.cancelled()) return;
@@ -366,8 +468,11 @@ void Gen::paint_ground(map::MapTileData& t) {
                     break;
                 }
             const bool lake = (bed || !photo) && area_at(p, 1u << 1) >= 0;
+            soil::Place place;
+            place.slope = steep[static_cast<std::size_t>(((N - 1 - j) * H / N) * H + i * H / N)];
             if (!photo && lake) {
-                q = beach ? kSand : kEarthy, set[at] = 1, deep[at] = 1;
+                const double above = over(p);
+                q = bank_at(p, at, Greenery::other, 0, place, above, false), set[at] = 1, deep[at] = above < 0.25;
                 continue;
             }
             if (bed && !lake) {
@@ -388,19 +493,41 @@ void Gen::paint_ground(map::MapTileData& t) {
             }
             if (!photo) {
                 if (area_at(p, 1u << 4) >= 0) q = kLeafy, set[at] = 1;
+                else if (world && area_at(p, 0b101100u) < 0) // (as a satellite has it)
+                    switch (land_at(p)) {
+                    case Land::forest: q = kLeafy, set[at] = 1; break;
+                    case Land::shrub: q = kBrush; break;
+                    case Land::crop: q = kDry; break;
+                    case Land::barren: case Land::rock: q = place.slope > 0.3f ? kStone : kEarthy; break;
+                    default: break;
+                    }
                 continue;
             }
             const int here = area_at(p, 0b111110u);
             const Area* a = here >= 0 ? &areas[static_cast<std::size_t>(here)] : nullptr;
             const int kind = a ? a->kind : -1;
             if (kind == 1 || (kind == 2 && a->use == Use::none && tag(*a->tags, "landuse") == "flowerbed")) { // (the bed of a river, of flowers)
-                q = kind == 1 ? (beach ? kSand : kEarthy) : kBed, set[at] = 1, deep[at] = kind == 1;
+                q = kBed, set[at] = 1;
+                if (kind == 1) {
+                    const double above = over(p);
+                    q = above < 0.25 ? (beach ? kSand : kEarthy) : bank_at(p, at, grown->at(in.x * metre, in.y * metre), std::sqrt((std::max)(0.f, square[at] - mean[at] * mean[at])) / (std::max)(mean[at], 22.f), place, above, false);
+                    deep[at] = above < 0.25;
+                }
                 continue;
             }
             const bool town = kind < 0 && built[static_cast<std::size_t>(((N - 1 - j) * B / N) * B + i * B / N)];
-            const bool wide = (kind >= 2 && kind != 5) || (kind < 0 && !town);
+            place.area = kind, place.town = town, place.loose = loose[static_cast<std::size_t>(((N - 1 - j) * B / N) * B + i * B / N)] != 0, place.red_soil = red;
+            place.tended = kind == 2 && a->use != Use::none;
+            place.scrub = kind == 2 && a->use == Use::none && (tag(*a->tags, "natural") == "scrub" || tag(*a->tags, "natural") == "heath");
+            const bool wide = wide_open(place);
             open[at] = wide;
             const auto grows_ = grown->at(in.x * metre, in.y * metre);
+            if (world && kind < 0 && land_at(p) == Land::wetland) { // (a river's bank the map has as a marsh)
+                const double above = shore_gap(p, 60) < 1e8 ? (std::max)(0.3, over(p)) : 1.2;
+                q = bank_at(p, at, grows_, std::sqrt((std::max)(0.f, square[at] - mean[at] * mean[at])) / (std::max)(mean[at], 22.f), place, above, true), set[at] = 1;
+                continue;
+            }
+            places[at] = place;
             if (kind == 4 && grows_ != Greenery::lawn) { // (a clearing's bare ground is no paving)
                 q = grows_ == Greenery::other && light[at] > 125.f ? kEarthy : kLeafy, set[at] = 1;
                 continue;
@@ -414,23 +541,32 @@ void Gen::paint_ground(map::MapTileData& t) {
             if (l < 30.f) continue; // (a shadow)
             const float uneven = std::sqrt((std::max)(0.f, square[at] - mean[at] * mean[at])) / (std::max)(mean[at], 22.f); // (a roof is, among the houses, bare earth is not)
             const bool plant = grows_ == Greenery::lawn;
+            if (sea && kind < 0 && !plant && l > 105.f)
+                if (const Shore* s = nullptr; shore_gap(p, 40, &s) < 1e8 && s && s->wide >= 15 && !s->paved) place.shore = true;
             if (!plant && kind == 2 && (a->use == Use::park || a->use == Use::plaza) && l < 125.f && uneven > 0.15f) { // (twigs)
                 leaves[at] = 1;
                 continue;
             }
-            const bool brick = c.r > c.g * 1.38f && c.r > c.b * 1.6f && l > 55.f, brown = c.r > c.b * 1.25f && c.r >= c.g * 1.02f && l > 40.f;
-            // yellow, neither grey nor the red of bare earth: grass without rain (the fields' too)
-            const bool dry = l > 60.f && l < 200.f && c.r <= c.g * 1.10f && c.r > c.g * 0.93f && c.g > c.b * 1.22f;
-            if (kind == 5) q = plant ? kGrass : kCars;
-            else if (plant) q = kGrass;
-            else if (dry && (wide || uneven < 0.12f)) q = kDry;
-            else if (wide) q = brick ? kBrick : brown && l < 65.f && kind != 3 ? kUnknown : brown || (kind == 3 && l < 95.f) ? kEarthy : l > 95.f || kind < 0 ? kPaving : kUnknown; // (bare branches; a square's paths)
-            // a beach nobody has mapped: pale, even, yellowish, down to open water that has no quay
-            if (sea && kind < 0 && !plant && l > 105.f && uneven < 0.10f && c.r > c.b * 1.16f && c.r < c.g * 1.2f)
-                if (const Shore* s = nullptr; shore_gap(p, 40, &s) < 1e8 && s && s->wide >= 15 && !s->paved) q = kSand;
-            else q = brown && !brick && c.r < c.g * 1.25f && uneven < 0.12f ? kEarthy : kPaving;
-            if (q == kPaving && town && l < 165.f && c.r >= c.b * 0.99f && loose[static_cast<std::size_t>(((N - 1 - j) * B / N) * B + i * B / N)]) q = l < 75.f ? kGrass : kDry;
-            if (q == kPaving && kind < 0 && !town && c.r > c.b * 1.06f) q = l < 75.f ? kGrass : l < 150.f ? kDry : kEarthy; // (a field nobody has mapped, ploughed or mown)
+            q = kind_of_ground({c, l, uneven, plant}, place, green);
+            dull[at] = town && dull_leaves({c, l, uneven, plant});
+        }
+    }
+    if (photo) { // where the trees close over it, and between them
+        const auto many = photo_detail::mean_of(dull, N, 2);
+        for (std::size_t i = 0; i < cells; ++i)
+            if (many[i] > 0.45f && !set[i] && places[i].town && (k[i] == kPaving || k[i] == kUnknown)) k[i] = kUnknown, leaves[i] = 1;
+        const auto closed = photo_detail::mean_of(leaves, N, 8);
+        std::vector<signed char> near_(cells / 4, -1); // is a street by it, every two metres (-1: not asked yet)
+        for (std::size_t i = 0; i < cells; ++i) {
+            const bool under = leaves[i] > 0 && k[i] == kUnknown, among = k[i] == kPaving && places[i].town && closed[i] > 0.12f;
+            if (set[i] || (!under && !among)) continue;
+            auto& here = places[i];
+            const int x = static_cast<int>(i % N), y = static_cast<int>(i / N);
+            auto& by = near_[static_cast<std::size_t>(y / 2) * (N / 2) + static_cast<std::size_t>(x / 2)];
+            if (here.town && by < 0) by = road_gap(o + V2d{(x + 0.5) * step, (N - y - 0.5) * step}) < 4;
+            here.kerb = here.town && by > 0;
+            const float uneven = std::sqrt((std::max)(0.f, square[i] - mean[i] * mean[i])) / (std::max)(mean[i], 22.f);
+            k[i] = under ? under_leaves(here, closed[i]) : among_leaves({tone[i], light[i], uneven, false}, here, closed[i]);
         }
     }
     if (photo) { // under the trees and in the shade: as the nearest place that is seen
@@ -448,7 +584,7 @@ void Gen::paint_ground(map::MapTileData& t) {
                     const auto at = static_cast<std::size_t>(y) * N + static_cast<std::size_t>(x);
                     if (k[at] != kUnknown) continue;
                     // (grass grows up to a tree's foot, a path does not end at its shade)
-                    k[at] = open[at] && leaves[at] > 0 && (far_ > 3 || from == kEarthy) ? kGrass : from;
+                    k[at] = open[at] && leaves[at] > 0 && (far_ > 3 || from == kEarthy) ? static_cast<std::uint8_t>(kGrass) : from;
                     next.push_back({x, y});
                 }
             }
@@ -458,7 +594,7 @@ void Gen::paint_ground(map::MapTileData& t) {
             if (k[i] == kUnknown) k[i] = open[i] ? kGrass : kPaving;
     }
     for (auto& q : k) // (a map made before there were such layers)
-        q = (q == kSand && layers[kLaySand] < 1) || (q == kStone && layers[kLayStones] < 1) ? static_cast<std::uint8_t>(kEarthy) : q == kLeafy && layers[kLayLeaves] < 1 ? static_cast<std::uint8_t>(kGrass) : q;
+        q = (q == kSand && layers[kLaySand] < 1) || (q == kStone && layers[kLayStones] < 1) ? static_cast<std::uint8_t>(kEarthy) : (q == kLeafy && layers[kLayLeaves] < 1) || (q == kBrush && layers[kLayBrush] < 1) ? static_cast<std::uint8_t>(kGrass) : q;
     { // each point as most of the 5 x 5 round it: no lone specks
         std::vector<std::uint8_t> m(cells);
         for (int j = 0; j < N; ++j)
@@ -489,7 +625,7 @@ void Gen::paint_ground(map::MapTileData& t) {
     w[kLayEarth] = share(1u << kEarthy), w[kLayPiso] = share(1u << kPaving), w[kLayBed] = share(1u << kBed), w[kLayPark] = share(1u << kCars);
     w[kLayDry] = share((1u << kGrass) | (1u << kDry));
     const auto brick = share(1u << kBrick);
-    w[kLayLeaves] = share(1u << kLeafy), w[kLayStones] = share(1u << kStone), w[kLaySand] = share(1u << kSand);
+    w[kLayLeaves] = share(1u << kLeafy), w[kLayStones] = share(1u << kStone), w[kLaySand] = share(1u << kSand), w[kLayBrush] = share(1u << kBrush);
     w[kLayWet].assign(cells, 0.f);
     if (layers[kLayWet] >= 1) // dark as far as the last wave came
         for (int j = 0; j < N; ++j)
@@ -516,7 +652,10 @@ void Gen::paint_ground(map::MapTileData& t) {
             w[kLayBed][i] += grass * shade;
             w[kLayDry][i] = grass * (1 - shade) * (told[i] > 0.02f ? straw[i] / told[i] : 0.25f);
         }
-    } else std::fill(w[kLayDry].begin(), w[kLayDry].end(), 0.f);
+    } else {
+        w[kLayDry] = share(1u << kDry);
+        for (auto& v : w[kLayDry]) v *= 0.7f;
+    }
     const auto between = [](const std::vector<float>& a, int n, int x, int y, int px) { // point x, y of px a side in a coarser one of n
         const float fx = (std::clamp)((static_cast<float>(x) + 0.5f) * static_cast<float>(n) / static_cast<float>(px) - 0.5f, 0.f, static_cast<float>(n - 1) - 0.001f);
         const float fy = (std::clamp)((static_cast<float>(y) + 0.5f) * static_cast<float>(n) / static_cast<float>(px) - 0.5f, 0.f, static_cast<float>(n - 1) - 0.001f);

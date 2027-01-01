@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/sco_types.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -5,6 +6,7 @@
 #include "gfx/dx12/dx12_texture.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <condition_variable>
 #include <cstdint>
@@ -184,6 +186,7 @@ std::unordered_set<std::string> g_oft_missing; // root|font — negative cache
 std::unordered_map<std::string, std::filesystem::path> g_oft_index;
 bool g_oft_indexed = false;
 bool g_oft_indexing = false;
+std::atomic<bool> g_oft_quit{false}; // the editor is closing: the reading stops at the next file
 
 void ensure_oft_images(OftFont& font) {
     {
@@ -194,8 +197,8 @@ void ensure_oft_images(OftFont& font) {
     const auto dir = font.oft_path.parent_path();
     auto load_bmp = [&](const std::string& rel) -> gfx::dx12::CpuRgbaImage {
         if (rel.empty()) return {};
-        auto img = gfx::dx12::load_image_cpu_rgba(dir / rel);
-        if (!img) img = gfx::dx12::load_image_cpu_rgba(dir / std::filesystem::path(rel).filename());
+        auto img = gfx::dx12::load_image_cpu_rgba(dir / omsi::text_path(rel));
+        if (!img) img = gfx::dx12::load_image_cpu_rgba(dir / omsi::text_path(rel).filename());
         return img ? std::move(*img) : gfx::dx12::CpuRgbaImage{};
     };
     auto color = load_bmp(font.color_file);
@@ -320,6 +323,7 @@ std::unordered_map<std::string, std::filesystem::path> index_fonts(const std::fi
     std::size_t files = 0, read = 0;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(fonts_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (g_oft_quit) break;
         const auto& ent = *it;
         std::error_code e2;
         if (!ent.is_regular_file(e2) || lower_ascii(path_utf8(ent.path().extension())) != ".oft") continue;
@@ -339,13 +343,24 @@ std::unordered_map<std::string, std::filesystem::path> index_fonts(const std::fi
                 if (c == '\t' || c == '\n' || c == '\r') c = ' ';
         }
         text += file + '\t' + stamp + '\t' + name + '\n';
+        known.erase(file);
         if (!name.empty()) out.emplace(lower_ascii(name), ent.path());
         out.emplace(lower_ascii(path_utf8(ent.path().stem())), ent.path());
     }
     if (read > 0) {
+        if (g_oft_quit) // (cut short: what was read stays read, and so does what it had not come to yet)
+            for (const auto& [file, k] : known) text += file + '\t' + k.stamp + '\t' + k.name + '\n';
         std::filesystem::create_directories(kept.parent_path(), ec);
-        std::ofstream f(kept, std::ios::binary | std::ios::trunc);
-        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+        auto next = kept;
+        next += ".new"; // (put in its place whole: the process may end while it writes)
+        bool whole = false;
+        {
+            std::ofstream f(next, std::ios::binary | std::ios::trunc);
+            f.write(text.data(), static_cast<std::streamsize>(text.size()));
+            f.flush();
+            whole = static_cast<bool>(f);
+        }
+        if (whole) std::filesystem::rename(next, kept, ec);
     }
     log::info("oft index: " + std::to_string(files) + " fonts, " + std::to_string(read) + " read");
     return out;
@@ -637,5 +652,8 @@ std::optional<TextTextureImage> rasterize_text_texture(const ScoTextTexture& tt,
     }
     return out;
 }
+
+// The editor is closing: reading the names of thousands of fonts off a slow disk does not hold it.
+void stop_font_index() { g_oft_quit = true; }
 
 } // namespace omsi::sco

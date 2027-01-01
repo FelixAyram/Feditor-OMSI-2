@@ -297,6 +297,7 @@ void write_road_mirror_cb(HelloO3dRenderer::Impl& d) {
     if (!d.shadow_cb_cpu) return;
     const auto& m = d.road_mirror;
     struct {
+        float bus[3][4];
         XMFLOAT4X4 vp;
         float cfg[4];
         float cfg2[4];
@@ -309,6 +310,13 @@ void write_road_mirror_cb(HelloO3dRenderer::Impl& d) {
         cb.cfg[1] = static_cast<float>(m.h);
         cb.cfg[2] = 0.5f * static_cast<float>(m.h) * std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
         cb.cfg[3] = static_cast<float>(m.mips);
+    }
+    if (d.sw.env_set && d.sw.env.shelter_on) {
+        const auto& e = d.sw.env;
+        const float bus[3][4] = {{e.shelter_c[0], e.shelter_c[1], e.shelter_c[2], 1.f},
+                                 {e.shelter_half[0], e.shelter_half[1], e.shelter_half[2], 0.f},
+                                 {e.shelter_fwd[0], e.shelter_fwd[1], 0.f, 0.f}};
+        std::memcpy(cb.bus, bus, sizeof(bus));
     }
     const bool rain = d.sw.env_set && d.sw.env.precip_type == 1;
     cb.cfg2[0] = rain ? (std::clamp)(d.sw.env.precip_intensity * 2.f, 0.f, 1.f) : 0.f;
@@ -364,7 +372,9 @@ bool pack_env_side(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cl, int
 void draw_road_mirror_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, bool scene_rt,
                            float vp_w, float vp_h) {
     auto& m = d.road_mirror;
-    const bool wanted = d.rain_wetness > 0.001f || d.sw.water_index_count > 0;
+    // (and what the drops and the mist on the player's windows bend and blur)
+    const bool wanted = d.rain_wetness > 0.001f || d.sw.water_index_count > 0 || d.window_weather.mist > 0.5f ||
+                        (d.sw.env_set && d.sw.env.precip_type == 1 && d.sw.env.shelter_on);
     const bool ms = d.msaa_samples > 1 && d.msaa_color;
     ID3D12Resource* const src = ms ? d.msaa_color.Get() : scene_rt ? d.scene_color[frame].Get() : nullptr;
     // 1 / w = depth * (1 / B) - A / B, from the projection's third and fourth columns

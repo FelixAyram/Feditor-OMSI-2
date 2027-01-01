@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "ui/i18n.hpp"
 #include "omsi/fs_cow.hpp"
@@ -559,7 +560,7 @@ std::string format_tile_wgs84_summary(const TileWgs84Bounds& bounds) {
 
 bool write_aerial_sidecar(const std::filesystem::path& jpg_path, const std::string& source,
                           const std::string& extra_meta) {
-    const auto meta_path = std::filesystem::path(jpg_path.string() + ".meta.txt");
+    const auto meta_path = std::filesystem::path(jpg_path).concat(".meta.txt");
     omsi::fsutil::break_link(meta_path); // copy-on-write workspace: never write through a link
     std::ofstream out(meta_path, std::ios::trunc);
     if (!out) return false;
@@ -625,7 +626,7 @@ const char* custom_aerial_preset_url(const CustomAerialPreset p) {
 MapCoordKind detect_map_coord_kind(const GlobalMap& global) {
     if (global.world_coordinates) return MapCoordKind::WorldCoordinates;
     for (const auto& ref : global.tiles) {
-        const auto stem = ref.tile_path.stem().string();
+        const auto stem = omsi::path_utf8(ref.tile_path.stem());
         if (stem.rfind("tile_", 0) != 0 && stem.size() >= 5) {
             bool all_digit = true;
             for (char c : stem)
@@ -657,7 +658,7 @@ bool enable_world_coordinates(const std::filesystem::path& global_cfg) {
     std::ofstream out(global_cfg, std::ios::app);
     if (!out) return false;
     out << "\r\n[worldcoordinates]\r\n\r\n";
-    log::info("enabled [worldcoordinates] in " + global_cfg.string());
+    log::info("enabled [worldcoordinates] in " + omsi::path_utf8(global_cfg));
     return true;
 }
 
@@ -723,24 +724,24 @@ std::optional<std::pair<int, int>> read_jpeg_dimensions(const std::filesystem::p
 
 void remove_tile_aerial_files(const std::filesystem::path& omsi_root, const std::filesystem::path& map_root,
                               const std::filesystem::path& tile_path) {
-    const auto filename = tile_path.stem().string() + ".aerial.jpg";
+    const auto filename = tile_path.stem().concat(".aerial.jpg");
     std::vector<std::filesystem::path> candidates = {
         tile_aerial_jpg_path(omsi_root, map_root, tile_path),
         map_root / "aerials" / filename,
         tile_path.parent_path() / "aerials" / filename,
     };
     if (!omsi_root.empty()) {
-        std::string subdir;
-        const auto parent = tile_path.parent_path().generic_string();
+        std::wstring subdir;
+        const auto parent = tile_path.parent_path().generic_wstring();
         if (!parent.empty()) subdir = parent.substr(0, (std::min)(parent.size(), std::size_t{5}));
-        if (subdir.empty()) subdir = "local";
+        if (subdir.empty()) subdir = L"local";
         candidates.push_back(omsi_root / "maps" / "aerials" / subdir / filename);
     }
     for (const auto& p : candidates) {
         if (p.empty() || !std::filesystem::exists(p)) continue;
         std::error_code ec;
         std::filesystem::remove(p, ec);
-        const auto meta = std::filesystem::path(p.string() + ".meta.txt");
+        const auto meta = std::filesystem::path(p).concat(".meta.txt");
         if (std::filesystem::exists(meta)) std::filesystem::remove(meta, ec);
     }
 }
@@ -913,7 +914,7 @@ const char* gcmods_osm_street_link() {
 
 std::filesystem::path map_aerials_dir(const std::filesystem::path& omsi_root,
                                       const std::filesystem::path& map_root) {
-    const auto map_name = map_root.filename().string();
+    const auto map_name = map_root.filename();
     if (!omsi_root.empty() && !map_name.empty())
         return omsi_root / "maps" / "aerials" / map_name;
     return map_root / "aerials";
@@ -922,26 +923,26 @@ std::filesystem::path map_aerials_dir(const std::filesystem::path& omsi_root,
 std::filesystem::path tile_aerial_jpg_path(const std::filesystem::path& omsi_root,
                                            const std::filesystem::path& map_root,
                                            const std::filesystem::path& tile_path) {
-    return map_aerials_dir(omsi_root, map_root) / (tile_path.stem().string() + ".aerial.jpg");
+    return map_aerials_dir(omsi_root, map_root) / tile_path.stem().concat(".aerial.jpg");
 }
 
 std::optional<std::filesystem::path> find_tile_aerial_jpg(const std::filesystem::path& omsi_root,
                                                             const std::filesystem::path& map_root,
                                                             const std::filesystem::path& tile_path) {
-    const auto filename = tile_path.stem().string() + ".aerial.jpg";
+    const auto filename = tile_path.stem().concat(".aerial.jpg");
     std::vector<std::filesystem::path> candidates = {
         tile_aerial_jpg_path(omsi_root, map_root, tile_path),
         map_root / "aerials" / filename,
         tile_path.parent_path() / "aerials" / filename,
     };
     // the editor works on a copy called <map>_actual: the photos kept under the map's own name serve it too
-    if (const auto name = map_root.filename().string(); !omsi_root.empty() && name.size() > 7 && name.compare(name.size() - 7, 7, "_actual") == 0)
+    if (const auto name = map_root.filename().wstring(); !omsi_root.empty() && name.size() > 7 && name.compare(name.size() - 7, 7, L"_actual") == 0)
         candidates.push_back(omsi_root / "maps" / "aerials" / name.substr(0, name.size() - 7) / filename);
     if (!omsi_root.empty()) {
-        std::string subdir;
-        const auto parent = tile_path.parent_path().generic_string();
+        std::wstring subdir;
+        const auto parent = tile_path.parent_path().generic_wstring();
         if (!parent.empty()) subdir = parent.substr(0, (std::min)(parent.size(), std::size_t{5}));
-        if (subdir.empty()) subdir = "local";
+        if (subdir.empty()) subdir = L"local";
         candidates.push_back(omsi_root / "maps" / "aerials" / subdir / filename);
     }
     for (const auto& p : candidates) {

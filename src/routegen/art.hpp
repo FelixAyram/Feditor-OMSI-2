@@ -84,10 +84,9 @@ struct SliLane {
 // <dir>\<stem><suffix>.sli of every kind, and their texture (texture\<stem>.bmp). False when one could not be written.
 bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand,
                 bool paint = true); // paint: its asphalt's texture too (one for all that differ only in their sidewalks)
-// <dir>\pilar.sco: a round column, its top at the object's height
 // The railway's splines: f4_via.sli on its bed, f4_via_puente.sli that on a deck, f4_tranvia.sli only the rails, in a street
 bool write_rails(const std::filesystem::path& dir);
-bool write_pillar_sco(const std::filesystem::path& dir);
+[[nodiscard]] const char* rail_deck_file(int rims); // the deck's with a parapet on its left (1), its right (2), both (3)
 // <dir>\parada_metrobus_<dm>.sco: a Metrobus / BRT station, dm wide: its platform along y, the kerb the buses halt at on the left
 bool write_station_sco(const std::filesystem::path& dir, int dm, int metres);
 std::string station_stem(int dm, int metres); // its .sco's name
@@ -130,6 +129,14 @@ bool write_house_textures(const std::filesystem::path& texture_dir);
 
 enum class Built : signed char; // (fronts.hpp)
 enum class Wall : unsigned char;
+// Its roof as the map says it is (roof:shape, roof:height or roof:levels, roof:direction, roof:orientation; rooftop.hpp reads them)
+struct RoofTold {
+    enum Shape : signed char { unknown, flat, gable, half_hip, hip, pyramid, skillion, mansard, dome } shape = unknown;
+    float height = 0;        // m from the eaves to its top (0: nobody says)
+    float direction = -1;    // where it falls to, degrees from the north clockwise (-1: nobody says)
+    signed char across = -1; // its ridge: 0 along the longer side, 1 across it (-1: nobody says)
+    [[nodiscard]] bool pitched() const { return shape >= gable && shape <= mansard; }
+};
 struct House {
     std::vector<V2d> poly; // any turn; closed by itself
     double base = 0;       // its ground floor's height (relative to the cell's)
@@ -151,6 +158,22 @@ struct House {
     bool words = true;         // may have signs (in Spanish) on it
     Rgb tint{-1, -1, -1};      // its walls' colour, where it is known
     int city = -1;             // whose look it has (all_looks())
+    // drawn as a high building (tall_fronts.hpp's Tall; -1: not), so many storeys over its ground floor with shops, its walls' colour
+    signed char tall = -1, tall_base = 0;
+    unsigned tall_tint = 0; // 0xrrggbb
+    // a piece of a building (massing.hpp decides, volumes.hpp draws)
+    signed char piece = 0, top = 0; // Piece_, Top
+    signed char wall = -1;          // a church's: ChurchWall
+    signed char covering = 0;       // what its roof is covered with: 1 tiles, 2 slate, 3 metal (0: not said)
+    bool soffit = false;            // up in the air: seen from below too
+    bool slim = false;              // a street runs along it: nothing stands out of its walls
+    float rise = 0, way = -1;       // its roof over the eaves; where that falls to, or its ridge runs (degrees from north, -1: along it)
+    Rgb paint{-1, -1, -1}, cover{-1, -1, -1}; // of smooth walls, of the roof
+    float alike = 0;           // one of a series of the same house (look_rules.hpp): its first wall is its front, about so wide (0: none)
+    unsigned own = 0;          // of a series: the seed that is this house's alone (its garden, its fence)
+    bool uniform = false;      // one photograph for all of its fronts, side by side with itself: a series, a terrace, a block of flats
+    RoofTold told;             // its roof, where the map says
+    char use = 0;              // what it is for (rooftop.hpp, use_of): 'a' flats, 'h' a hotel, 'o' offices, 's' shops, halls, 'x' a church and the like, 0 not known
 };
 // Adds a house to a cell's mesh (z up, the cell's own coordinates). Materials: 0..kFacades-1 facades, then the roofs.
 void add_house(o3d::WritableMesh& m, const House& h);

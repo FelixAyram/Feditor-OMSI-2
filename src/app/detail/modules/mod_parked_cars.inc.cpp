@@ -13,6 +13,7 @@
         std::vector<std::pair<std::string, std::filesystem::path>> paint;
         bool painted = true;
         double placed_t = 0.0;
+        float far_at = 55.f; // m from which its far band is enough: a van's or a lorry's shows from further off
         float x = 0.f, y = 0.f, z = 0.f, heading = 0.f; // (heading: deg, clockwise from north)
         std::string car_u8, scheme_name; // the car's file and paint, as the AI traffic asks for them
         std::filesystem::path car;  // the vehicle .sco really spawned on the space (Info .sco)
@@ -238,6 +239,7 @@
         parked_release(parked_build->pc);
         parked_build.reset();
     };
+#include "mod_street_bins.inc.cpp"
     // the car for space `o` (edit_objects[obj]): 2 begun (parked_build), 0 the space stays empty, -2 its type is
     // being read
     auto parked_place = [&](const map::MapObjectInst& o, std::size_t obj, const sco::SceneryObject& space) -> int {
@@ -252,6 +254,7 @@
         if (!list) return -2;
         const std::uint64_t h = (static_cast<std::uint64_t>(static_cast<std::int64_t>(o.id)) * 0x9E3779B97F4A7C15ull) >> 33;
         if (h % 4 == 0) return 0;
+        if (bins_at_space(o.id, parked_pose(o, space), h)) return 0;
         // (one of the editor's own cars, by the option)
         if (own_cars_wait()) return -2;
         std::string file = own_cars_parked(h);
@@ -321,6 +324,7 @@
             parked_build.reset();
             return -1;
         }
+        if (car->has_boundingbox) pc.far_at = std::clamp(55.f * (std::max)(car->bbox_h, 0.34f * car->bbox_l) / 1.5f, 45.f, 130.f);
         // a random .cti scheme per parked car, as Omsi.exe gives each one (openOMSI stage.rs placed_type:
         // the scheme from the same hash, (h / 64) % schemes), on all its chunks - near band and LOD alike
         if (!car->ctc.empty() && !car->ctc.front().schemes.empty()) {
@@ -428,7 +432,8 @@
             sum += fp;
         };
         for (const auto& [id, pc] : parked_cars) add(id, pc.x, pc.y, pc.z, pc.heading, &pc);
-        for (const auto& [id, p] : parked_none) add(id, p[0], p[1], p[2], p[3], nullptr);
+        for (const auto& [id, p] : parked_none)
+            if (!bins.spaces.count(id)) add(id, p[0], p[1], p[2], p[3], nullptr); // (a container stands on the others)
         for (const auto& [id, p] : parked_stops) s_stops.insert(s_stops.end(), {p[0], p[1], p[2]});
         sum += s_stops.size() * 7919u + s_list.size();
         if (!fresh && sum == parked_sent_fp) return;
@@ -619,7 +624,7 @@
             const float dx = pc.x - ex, dy = pc.y - ey;
             bool has_far = false;
             for (const int l : pc.lod) has_far |= l == 1;
-            const int want = (has_far && dx * dx + dy * dy > 55.f * 55.f) ? 1 : 0;
+            const int want = (has_far && dx * dx + dy * dy > pc.far_at * pc.far_at) ? 1 : 0;
             if (!pc.painted) {
                 // (its paint goes up on a worker: set it on every chunk until all show it; 4 s at most)
                 bool all = true;

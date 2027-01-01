@@ -1907,6 +1907,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "omsi-weather"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "log",
+ "omsi-cfg",
+ "omsi-content",
+ "omsi-map",
+ "omsi-sim",
+ "omsi-texture",
+]
+
+[[package]]
 name = "omsi-world"
 version = "0.1.0"
 dependencies = [
@@ -1932,13 +1945,16 @@ dependencies = [
  "omsi-audio",
  "omsi-cfg",
  "omsi-content",
+ "omsi-geometry",
  "omsi-input",
  "omsi-map",
+ "omsi-o3d",
  "omsi-scenery",
  "omsi-sim",
  "omsi-texture",
  "omsi-timetable",
  "omsi-vehicle",
+ "omsi-weather",
  "parking_lot",
 ]
 

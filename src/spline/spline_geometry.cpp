@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
 
 #include "omsi/logger.hpp"
@@ -138,7 +139,7 @@ std::unordered_map<std::wstring, bool> g_tm_cache; // resolved texture -> has [t
 bool texture_has_terrain_mapping(const std::filesystem::path& sli, const std::filesystem::path& tex,
                                  const std::filesystem::path& omsi_root) {
     if (tex.empty()) return false;
-    const auto r = gfx::dx12::resolve_texture_path(sli, tex.string(), omsi_root);
+    const auto r = gfx::dx12::resolve_texture_path(sli, omsi::path_utf8(tex), omsi_root);
     if (!r) return false;
     std::wstring key = r->lexically_normal().native();
     for (auto& c : key) c = static_cast<wchar_t>(towlower(c));
@@ -338,11 +339,11 @@ std::vector<SplineMesh> build_spline_meshes(const map::SplineInst& sp, const Spl
         const std::int32_t mat = profile.front().material_id;
         // Keep .sli texture token; Blender find_image_path resolves via .sli base file.
         if (mat >= 0 && static_cast<std::size_t>(mat) < def.textures.size()) {
-            mesh.texture_path = def.textures[static_cast<std::size_t>(mat)];
+            mesh.texture_path = omsi::text_path(def.textures[static_cast<std::size_t>(mat)]);
             if (static_cast<std::size_t>(mat) < def.texture_alpha.size())
                 mesh.alpha_mode = def.texture_alpha[static_cast<std::size_t>(mat)];
         } else if (!def.textures.empty()) {
-            mesh.texture_path = def.textures.front();
+            mesh.texture_path = omsi::text_path(def.textures.front());
             if (!def.texture_alpha.empty()) mesh.alpha_mode = def.texture_alpha.front();
         }
         // [terrainmapping]: the map's first ground texture with world UVs instead of the placeholder
@@ -492,7 +493,7 @@ std::optional<SplineMesh> build_path_rail_mesh(const map::SplineInst& parent, f4
 
     SplineMesh mesh{};
     if (!path_def.textures.empty()) {
-        mesh.texture_path = path_def.textures.front();
+        mesh.texture_path = omsi::text_path(path_def.textures.front());
         if (!path_def.texture_alpha.empty()) mesh.alpha_mode = path_def.texture_alpha.front();
     }
 

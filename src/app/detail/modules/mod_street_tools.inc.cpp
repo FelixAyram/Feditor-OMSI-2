@@ -9,6 +9,7 @@
         bool open = false;
         enum Pick { none, bump, dead, drive, level, station, stop, blocks, oval, zone, retype, bay, turn, median, split, draw, fork, stick, walk };
         street::WalkOver walk_o; // a way from sidewalk to sidewalk
+        omsi::ui::street_menu::State menu; // the left panel: which page is open
         bool walk_from = false, walk_own = true, walk_have = false;
         street::SymbolOn sym; // a mark, a sign, a railing or an island, by the same two clicks
         bool sym_on = false;
@@ -34,6 +35,7 @@
         std::vector<std::int32_t> scope_ids;
         double scope_t = -10.0;
         std::filesystem::path kind; // the .sli copied
+        std::filesystem::path only_sli; // what st_sli answers while it is set (mod_assistant)
         // a lay-by, a turn lane
         float bay_len = 24.f, bay_deep = 3.f, bay_in = 16.f, bay_out = 12.f;
         bool bay_stop = true;
@@ -259,8 +261,8 @@
         return {id, n};
     };
     auto st_dir = [&]() {
-        auto name = cfg.global.root.filename().string();
-        if (name.empty()) name = cfg.global.root.parent_path().filename().string();
+        auto name = cfg.global.root.filename();
+        if (name.empty()) name = cfg.global.root.parent_path().filename();
         return street::models_dir(cfg.omsi_root) / name;
     };
     // a result as an object on the map; 0 + a message when it could not be made
@@ -1002,6 +1004,7 @@
         st_say(b);
     };
     auto st_sli = [&]() { // for streets made from nothing: the catalogue's, or the picked one's
+        if (!st.only_sli.empty()) return st.only_sli;
         const auto c = panel.catalog_selected_path();
         if (c.extension() == ".sli") return c;
         const auto v = row_splines();
@@ -1980,25 +1983,30 @@
     auto st_draw = [&]() {
         namespace i18n = omsi::ui::i18n;
         if (!st.open) return;
-        ImGui::SetNextWindowSize(ImVec2(390.f, 560.f), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(430.f, 640.f), ImGuiCond_FirstUseEver);
         if (!ImGui::Begin((std::string(i18n::tr_lit("Herramientas de calle")) + "###street_tools").c_str(), &st.open, ImGuiWindowFlags_NoCollapse)) {
             ImGui::End();
             return;
         }
         const auto which = row_splines();
         const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-        const auto pick = [&](const char* text, int k) { // press, then click on the map
+        namespace dm = omsi::ui::demo;
+        using D = dm::Id; // (each option with its picture; the mouse on it shows what it does, moving)
+        const auto pick = [&](D id, const char* text, int k, const char* tip = nullptr) { // press, then click on the map
             const bool on = st.pick == k;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(text, ImVec2(-FLT_MIN, 28.f))) st.pick = on ? static_cast<int>(StreetTools::none) : k;
-            if (on) ImGui::PopStyleColor();
+            if (dm::button(id, text, ImVec2(-FLT_MIN, 28.f), tip, on)) st.pick = on ? static_cast<int>(StreetTools::none) : k;
         };
-        const auto pick_two = [&](const char* text, bool sym) { // the two clicks of a way over, or of a mark
+        const auto pick_two = [&](D id, const char* text, bool sym, const char* tip) { // the two clicks of a way over, or of a mark
             const bool on = st.pick == StreetTools::walk && st.sym_on == sym;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            if (ImGui::Button(text, ImVec2(-FLT_MIN, 28.f))) st.pick = on ? StreetTools::none : StreetTools::walk, st.sym_on = sym, st.walk_from = false;
-            if (on) ImGui::PopStyleColor();
+            if (dm::button(id, text, ImVec2(-FLT_MIN, 28.f), tip, on)) st.pick = on ? StreetTools::none : StreetTools::walk, st.sym_on = sym, st.walk_from = false;
         };
+        // two buttons to a row
+        const auto left = [&](D id, const char* text, const char* tip = nullptr) { return dm::button(id, text, ImVec2(half, 0.f), tip); };
+        const auto right = [&](D id, const char* text, const char* tip = nullptr) {
+            ImGui::SameLine();
+            return dm::button(id, text, ImVec2(-FLT_MIN, 0.f), tip);
+        };
+        const auto wide = [&](D id, const char* text, const char* tip = nullptr) { return dm::button(id, text, ImVec2(-FLT_MIN, 0.f), tip); };
         const auto tip = [&](const char* t) {
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t);
         };
@@ -2012,32 +2020,27 @@
         st_scope_combo();
         ImGui::Separator();
         ImGui::BeginDisabled(st.rise.on);
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Sentido y carriles"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (dm::header(D::TwoWay, i18n::tr_lit("Sentido y carriles"), ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Mano única"), ImVec2(half, 0.f))) st_ways(0);
-            tip(i18n::tr_lit("Todos los carriles en el sentido de la flecha verde."));
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("Mano al revés"), ImVec2(-FLT_MIN, 0.f))) st_ways(1);
-            if (ImGui::Button(i18n::tr_lit("Doble mano"), ImVec2(-FLT_MIN, 0.f))) st_ways(2);
-            if (ImGui::Button(i18n::tr_lit("+ carril izquierda"), ImVec2(half, 0.f))) st_lane(true, -1);
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("+ carril derecha"), ImVec2(-FLT_MIN, 0.f))) st_lane(true, 1);
-            if (ImGui::Button(i18n::tr_lit("- carril izquierda"), ImVec2(half, 0.f))) st_lane(false, -1);
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("- carril derecha"), ImVec2(-FLT_MIN, 0.f))) st_lane(false, 1);
+            if (left(D::OneWay, i18n::tr_lit("Mano única"), i18n::tr_lit("Todos los carriles en el sentido de la flecha verde."))) st_ways(0);
+            if (right(D::WayBack, i18n::tr_lit("Mano al revés"))) st_ways(1);
+            if (wide(D::TwoWay, i18n::tr_lit("Doble mano"))) st_ways(2);
+            if (left(D::LaneMoreL, i18n::tr_lit("+ carril izquierda"))) st_lane(true, -1);
+            if (right(D::LaneMoreR, i18n::tr_lit("+ carril derecha"))) st_lane(true, 1);
+            if (left(D::LaneLessL, i18n::tr_lit("- carril izquierda"))) st_lane(false, -1);
+            if (right(D::LaneLessR, i18n::tr_lit("- carril derecha"))) st_lane(false, 1);
             ImGui::EndDisabled();
-            ImGui::Checkbox(i18n::tr_lit("Transición suave de ancho"), &st.smooth);
-            tip(i18n::tr_lit("Donde la calle sigue en otra más angosta o más ancha, el ancho cambia de a poco."));
+            dm::check(D::Smooth, i18n::tr_lit("Transición suave de ancho"), &st.smooth,
+                      i18n::tr_lit("Donde la calle sigue en otra más angosta o más ancha, el ancho cambia de a poco."));
             if (st.smooth) ImGui::SliderFloat(i18n::tr_lit("Largo de la transición"), &st.taper, 8.f, 80.f, "%.0f m");
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Tipo y forma"))) {
+        if (dm::header(D::CopyKind, i18n::tr_lit("Tipo y forma"))) {
             const auto kind = st_kind();
             ImGui::TextWrapped("%s", kind.empty() ? i18n::tr_lit("Copiá el tipo de una calle o elegí un .sli en el catálogo.") : kind.stem().string().c_str());
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Copiar el de la elegida"), ImVec2(half, 0.f))) st.kind = edit_splines[static_cast<std::size_t>(which.front())].sli_path;
-            ImGui::SameLine();
+            if (left(D::CopyKind, i18n::tr_lit("Copiar el de la elegida"))) st.kind = edit_splines[static_cast<std::size_t>(which.front())].sli_path;
             ImGui::BeginDisabled(kind.empty());
-            if (ImGui::Button(i18n::tr_lit("Ponerlo en las elegidas"), ImVec2(-FLT_MIN, 0.f))) {
+            if (right(D::PutKind, i18n::tr_lit("Ponerlo en las elegidas"))) {
                 std::vector<std::int32_t> ids;
                 for (const int i : st_scope()) ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
                 st_retype(ids, kind);
@@ -2045,55 +2048,53 @@
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::BeginDisabled(kind.empty());
-            pick(i18n::tr_lit("Cambiar con un clic, de cruce a cruce"), StreetTools::retype);
+            pick(D::ClickKind, i18n::tr_lit("Cambiar con un clic, de cruce a cruce"), StreetTools::retype);
             ImGui::EndDisabled();
             if (!st.kind.empty() && ImGui::Button(i18n::tr_lit("Olvidar el copiado (usar el del catálogo)"), ImVec2(-FLT_MIN, 0.f))) st.kind.clear();
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Enderezar"), ImVec2(half, 0.f))) st_shape(0);
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("Pendiente pareja"), ImVec2(-FLT_MIN, 0.f))) st_shape(1);
-            if (ImGui::Button(i18n::tr_lit("Apoyar en el terreno"), ImVec2(half, 0.f))) st_shape(2);
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("Dar vuelta"), ImVec2(-FLT_MIN, 0.f))) st_reverse();
-            if (ImGui::Button(i18n::tr_lit("Unir tramos iguales"), ImVec2(half, 0.f))) st_join();
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("Elegir la calle entera"), ImVec2(-FLT_MIN, 0.f))) st_pick_road();
+            if (left(D::Straighten, i18n::tr_lit("Enderezar"))) st_shape(0);
+            if (right(D::EvenGrade, i18n::tr_lit("Pendiente pareja"))) st_shape(1);
+            if (left(D::OnGround, i18n::tr_lit("Apoyar en el terreno"))) st_shape(2);
+            if (right(D::Reverse, i18n::tr_lit("Dar vuelta"))) st_reverse();
+            if (left(D::Join, i18n::tr_lit("Unir tramos iguales"))) st_join();
+            if (right(D::WholeRoad, i18n::tr_lit("Elegir la calle entera"))) st_pick_road();
             ImGui::EndDisabled();
-            pick(i18n::tr_lit("Cortar en dos con un clic"), StreetTools::split);
+            pick(D::CutClick, i18n::tr_lit("Cortar en dos con un clic"), StreetTools::split);
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Dársena, carril de giro y cantero"))) {
+        if (dm::header(D::Bay, i18n::tr_lit("Dársena, carril de giro y cantero"))) {
             ImGui::SliderFloat(i18n::tr_lit("Largo para parar"), &st.bay_len, 4.f, 80.f, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Hondo"), &st.bay_deep, 1.5f, 6.f, "%.1f m");
             ImGui::SliderFloat(i18n::tr_lit("Entrada"), &st.bay_in, 5.f, 60.f, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Salida"), &st.bay_out, 5.f, 60.f, "%.0f m");
-            ImGui::Checkbox(i18n::tr_lit("Con parada (nombre y modelo, en Paradas)"), &st.bay_stop);
-            pick(i18n::tr_lit("Poner una dársena"), StreetTools::bay);
-            tip(i18n::tr_lit("Del lado del mouse. La vereda se angosta hasta 1,5 m y lo que falta sale hacia afuera. Los autos no entran."));
+            dm::check(D::Stop, i18n::tr_lit("Con parada (nombre y modelo, en Paradas)"), &st.bay_stop);
+            pick(D::Bay, i18n::tr_lit("Poner una dársena"), StreetTools::bay,
+                 i18n::tr_lit("Del lado del mouse. La vereda se angosta hasta 1,5 m y lo que falta sale hacia afuera. Los autos no entran."));
             ImGui::Separator();
             ImGui::SliderFloat(i18n::tr_lit("Largo del carril de giro"), &st.turn_len, 8.f, 150.f, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Ensanche"), &st.turn_taper, 8.f, 100.f, "%.0f m");
             const char* ways[] = {i18n::tr_lit("Para cruzar la otra mano"), i18n::tr_lit("Para doblar del lado del cordón")};
             int way = st.turn_kerb ? 1 : 0;
             if (ImGui::Combo(i18n::tr_lit("Giro"), &way, ways, 2)) st.turn_kerb = way == 1;
-            pick(i18n::tr_lit("Carril de giro en una punta"), StreetTools::turn);
+            pick(D::TurnLane, i18n::tr_lit("Carril de giro en una punta"), StreetTools::turn);
             ImGui::Separator();
-            pick(i18n::tr_lit("Cantero entero por un cruce (o sacarlo)"), StreetTools::median);
-            tip(i18n::tr_lit("La avenida sigue derecho y las laterales sólo doblan hacia su mano. Si después movés la avenida, sacalo y ponelo de nuevo."));
+            pick(D::MedianThrough, i18n::tr_lit("Cantero entero por un cruce (o sacarlo)"), StreetTools::median,
+                 i18n::tr_lit("La avenida sigue derecho y las laterales sólo doblan hacia su mano. Si después movés la avenida, sacalo y ponelo de nuevo."));
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Cruces"))) {
+        if (dm::header(D::Zebra, i18n::tr_lit("Cruces"))) {
             ImGui::SliderFloat(i18n::tr_lit("Radio de la zona"), &st.zone_r, 20.f, 400.f, "%.0f m");
-            pick(i18n::tr_lit("Rehacer los cruces de una zona"), StreetTools::zone);
-            tip(i18n::tr_lit("Vuelve a hacer cada cruce con sus mismas opciones y sus calles como están ahora. Sirve también para los del mapa generado."));
-            ImGui::Checkbox(i18n::tr_lit("Rehacer los cruces de las calles que cambio"), &st.redo);
+            pick(D::Zone, i18n::tr_lit("Rehacer los cruces de una zona"), StreetTools::zone,
+                 i18n::tr_lit("Vuelve a hacer cada cruce con sus mismas opciones y sus calles como están ahora. Sirve también para los del mapa generado."));
+            dm::check(D::Zone, i18n::tr_lit("Rehacer los cruces de las calles que cambio"), &st.redo);
             ImGui::TextWrapped("%s", i18n::tr_lit("Para mover esquinas y bocas a mano: elegí el cruce y \"Editar cruce\". Los puntos rosas son las esquinas; los cuadrados verdes, las bocas."));
         }
         if (st.go == 2) ImGui::SetNextItemOpen(true), ImGui::SetScrollHereY(0.f), st.go = 0;
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Senda de vereda a vereda"))) {
+        if (dm::header(D::WalkBars, i18n::tr_lit("Senda de vereda a vereda"))) {
             auto& w = st.walk_o;
             const char* kinds[] = {i18n::tr_lit("Franjas blancas"), i18n::tr_lit("Franjas sobre una meseta"), i18n::tr_lit("Dos filas de puntos (británica)"), i18n::tr_lit("Sólo las bajadas"), i18n::tr_lit("Lomo de burro largo"), i18n::tr_lit("Lomo corto y redondo"),
                                    i18n::tr_lit("Reductor de goma con postes"), i18n::tr_lit("Tachas amarillas"), i18n::tr_lit("Paso de agua")};
+            static constexpr D walk_ids[9] = {D::WalkBars, D::WalkRaised, D::WalkDots, D::WalkDrops, D::HumpLong, D::Hump, D::HumpRubber, D::Studs, D::Ditch};
             const char* dots[] = {i18n::tr_lit("Sin baldosa táctil"), i18n::tr_lit("Baldosa táctil amarilla"), i18n::tr_lit("Baldosa táctil beige"), i18n::tr_lit("Baldosa táctil roja")};
-            if (ImGui::Combo(i18n::tr_lit("Tipo##walk"), &w.kind, kinds, 9)) {
+            if (dm::combo(D::WalkBars, i18n::tr_lit("Tipo##walk"), &w.kind, kinds, walk_ids, 9)) {
                 static const float wide[9] = {3.f, 3.f, 3.f, 3.f, 3.f, 0.9f, 0.5f, 1.2f, 2.f};
                 w.wide = wide[w.kind];
                 w.high = w.kind == 6 || w.kind == 8 ? 0.05f : 0.07f;
@@ -2104,19 +2105,19 @@
                 if (ImGui::SliderFloat(w.kind == 8 ? i18n::tr_lit("Hondo##walk") : i18n::tr_lit("Alto##walk"), &cm, 2.f, 15.f, "%.0f cm")) w.high = cm * 0.01f;
             }
             ImGui::BeginDisabled(w.kind >= 4);
-            ImGui::Checkbox(i18n::tr_lit("Bajar el cordón"), &w.drop);
-            tip(i18n::tr_lit("La bajada se ve en lugar del cordón que hay. No cambia ningún archivo de la calle ni del cruce."));
+            dm::check(D::DropKerb, i18n::tr_lit("Bajar el cordón"), &w.drop,
+                      i18n::tr_lit("La bajada se ve en lugar del cordón que hay. No cambia ningún archivo de la calle ni del cruce."));
             if (w.drop) ImGui::SliderFloat(i18n::tr_lit("Largo de la bajada"), &w.deep, 0.6f, 3.f, "%.1f m");
             ImGui::Combo("##dots", &w.blisters, dots, 4);
             ImGui::EndDisabled();
-            ImGui::Checkbox(i18n::tr_lit("Con la textura de esa vereda"), &st.walk_own);
-            pick_two(i18n::tr_lit("Marcar las dos veredas"), false);
-            tip(i18n::tr_lit("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."));
+            dm::check(D::WalkDrops, i18n::tr_lit("Con la textura de esa vereda"), &st.walk_own);
+            pick_two(walk_ids[w.kind], i18n::tr_lit("Marcar las dos veredas"), false,
+                     i18n::tr_lit("Un clic en cada vereda. Se adapta a lo que haya abajo: calles distintas, cruces, objetos o terreno."));
             ImGui::BeginDisabled(!st.walk_have || undo_stack.empty() || undo_stack.back().action != "street_walk");
             if (ImGui::Button(i18n::tr_lit("Rehacer la última con estas medidas"), ImVec2(-FLT_MIN, 0.f))) st.act = [&]() { apply_editor_snapshot_safe(undo_stack.back()), pop_undo("street_walk_redo"); st_walk(); };
             ImGui::EndDisabled();
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Marcas, carteles, rejas e isletas"))) {
+        if (dm::header(D::Mark, i18n::tr_lit("Marcas, carteles, rejas e isletas"))) {
             struct Kind {
                 const char* name;
                 int what;
@@ -2151,46 +2152,45 @@
             w.text = kinds[st.sym_kind].text ? st.sym_text : "";
             if (w.what != street::symbol_rail) ImGui::SliderFloat(i18n::tr_lit("Ancho##walk"), &w.wide, 0.3f, 8.f, "%.1f m");
             if (w.what < street::symbol_island) ImGui::SliderFloat(w.what < routegen::mark_count ? i18n::tr_lit("Largo##symbol") : i18n::tr_lit("Alto##symbol"), &w.tall, 0.3f, 12.f, "%.1f m");
-            if (w.what == street::symbol_island) ImGui::Checkbox(i18n::tr_lit("Se maneja por la izquierda##symbol"), &w.left);
-            if (w.what < routegen::mark_count && w.what != routegen::mark_hatch) ImGui::Checkbox(i18n::tr_lit("Acomodarlo en la calle, lejos del cordón"), &w.on_street);
-            pick_two(i18n::tr_lit("Ponerlo en el mapa"), true);
-            tip(i18n::tr_lit("Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno."));
+            if (w.what == street::symbol_island) dm::check(D::Refuge, i18n::tr_lit("Se maneja por la izquierda##symbol"), &w.left);
+            if (w.what < routegen::mark_count && w.what != routegen::mark_hatch) dm::check(D::Mark, i18n::tr_lit("Acomodarlo en la calle, lejos del cordón"), &w.on_street);
+            pick_two(w.what < routegen::mark_count ? D::Mark : w.what == street::symbol_rail ? D::Rail : D::Sign, i18n::tr_lit("Ponerlo en el mapa"), true,
+                     i18n::tr_lit("Dos clics: dónde va y hacia dónde. La pintura toma la forma de lo que haya abajo: calles, cruces, objetos o terreno."));
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Lomos, finales y entradas"))) {
+        if (dm::header(D::Hump, i18n::tr_lit("Lomos, finales y entradas"))) {
             const char* kinds[] = {i18n::tr_lit("Lomo de burro"), i18n::tr_lit("Cruce peatonal elevado"), i18n::tr_lit("Badén")};
-            ImGui::Combo(i18n::tr_lit("Tipo"), &st.bump_kind, kinds, 3);
+            static constexpr D bump_ids[3] = {D::Hump, D::WalkRaised, D::Ditch};
+            dm::combo(D::Hump, i18n::tr_lit("Tipo"), &st.bump_kind, kinds, bump_ids, 3);
             ImGui::SliderFloat(i18n::tr_lit("Alto"), &st.bump_cm, 3.f, 12.f, "%.0f cm");
-            pick(i18n::tr_lit("Poner lomo o badén"), StreetTools::bump);
-            ImGui::Checkbox(i18n::tr_lit("Con círculo para dar la vuelta"), &st.circle);
+            pick(D::Hump, i18n::tr_lit("Poner lomo o badén"), StreetTools::bump);
+            dm::check(D::DeadEnd, i18n::tr_lit("Con círculo para dar la vuelta"), &st.circle);
             if (st.circle) ImGui::SliderFloat(i18n::tr_lit("Radio"), &st.radius, 5.f, 20.f, "%.1f m");
-            pick(i18n::tr_lit("Calle sin salida: terminar una punta"), StreetTools::dead);
+            pick(D::DeadEnd, i18n::tr_lit("Calle sin salida: terminar una punta"), StreetTools::dead);
             ImGui::SliderFloat(i18n::tr_lit("Ancho de la entrada"), &st.drive_w, 2.5f, 10.f, "%.1f m");
-            pick(i18n::tr_lit("Entrada de garaje"), StreetTools::drive);
+            pick(D::Drive, i18n::tr_lit("Entrada de garaje"), StreetTools::drive);
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Paso a nivel"))) {
+        if (dm::header(D::Level, i18n::tr_lit("Paso a nivel"))) {
             const char* kinds[] = {i18n::tr_lit("Medias barreras"), i18n::tr_lit("Barreras enteras"), i18n::tr_lit("Luces y campana"), i18n::tr_lit("Sólo la cruz")};
             ImGui::Combo(i18n::tr_lit("Señales"), &st.level_kind, kinds, 4);
             if (st.level_kind != 3) {
                 ImGui::SliderFloat(i18n::tr_lit("El tren avisa a"), &st.ask, 200.f, 1500.f, "%.0f m");
                 ImGui::SliderFloat(i18n::tr_lit("Aviso antes de bajar"), &st.warn, 3.f, 15.f, "%.0f s");
             }
-            pick(i18n::tr_lit("Hacer el paso donde una vía corta la calle"), StreetTools::level);
+            pick(D::Level, i18n::tr_lit("Hacer el paso donde una vía corta la calle"), StreetTools::level);
         }
         const char* colours[] = {i18n::tr_lit("Amarillo"), i18n::tr_lit("Azul"), i18n::tr_lit("Rojo"), i18n::tr_lit("Verde"), i18n::tr_lit("Blanco")};
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Metrobús"))) {
+        if (dm::header(D::Metrobus, i18n::tr_lit("Metrobús"))) {
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Pasar a Metrobús"), ImVec2(half, 0.f))) st_metrobus(true);
-            tip(i18n::tr_lit("Los carriles del medio quedan para colectivos, con cordón y SOLO BUS. Si la avenida es angosta se le agrega un carril por lado."));
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::tr_lit("Sacar el Metrobús"), ImVec2(-FLT_MIN, 0.f))) st_metrobus(false);
+            if (left(D::Metrobus, i18n::tr_lit("Pasar a Metrobús"), i18n::tr_lit("Los carriles del medio quedan para colectivos, con cordón y SOLO BUS. Si la avenida es angosta se le agrega un carril por lado."))) st_metrobus(true);
+            if (right(D::Metrobus, i18n::tr_lit("Sacar el Metrobús"))) st_metrobus(false);
             ImGui::EndDisabled();
             ImGui::SliderFloat(i18n::tr_lit("Ancho del andén"), &st.plat, 2.f, 4.f, "%.1f m");
             ImGui::SliderFloat(i18n::tr_lit("Largo del andén"), &st.plat_len, 18.f, 80.f, "%.0f m");
             ImGui::InputText(i18n::tr_lit("Nombre##bus"), st.stop_name, sizeof st.stop_name);
             ImGui::Combo(i18n::tr_lit("Color##bus"), &st.colour, colours, 5);
-            pick(i18n::tr_lit("Poner una estación"), StreetTools::station);
-            ImGui::Checkbox(i18n::tr_lit("Con semáforo propio en los cruces"), &st.bus_light);
-            tip(i18n::tr_lit("Barras blancas para los colectivos: nunca salen junto con los autos que doblan cruzando el Metrobús. Sólo en cruces con semáforo."));
+            pick(D::Station, i18n::tr_lit("Poner una estación"), StreetTools::station);
+            dm::check(D::BusLight, i18n::tr_lit("Con semáforo propio en los cruces"), &st.bus_light,
+                      i18n::tr_lit("Barras blancas para los colectivos: nunca salen junto con los autos que doblan cruzando el Metrobús. Sólo en cruces con semáforo."));
             ImGui::BeginDisabled(which.empty());
             for (const bool on : {true, false}) {
                 if (ImGui::Button(on ? i18n::tr_lit("Ponerlo en sus cruces") : i18n::tr_lit("Sacarlo"), ImVec2(on ? half : -FLT_MIN, 0.f))) {
@@ -2202,17 +2202,17 @@
             }
             ImGui::EndDisabled();
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Paradas"))) {
+        if (dm::header(D::Stop, i18n::tr_lit("Paradas"))) {
             const char* kinds[] = {i18n::tr_lit("Poste"), i18n::tr_lit("Refugio")};
             ImGui::Combo(i18n::tr_lit("Modelo"), &st.stop_kind, kinds, 2);
             ImGui::Combo(i18n::tr_lit("Color"), &st.colour, colours, 5);
             ImGui::InputText(i18n::tr_lit("Nombre"), st.stop_name, sizeof st.stop_name);
-            pick(i18n::tr_lit("Poner una parada"), StreetTools::stop);
+            pick(D::Stop, i18n::tr_lit("Poner una parada"), StreetTools::stop);
             ImGui::BeginDisabled(st.net_stops != nullptr);
-            if (ImGui::Button(st.net_stops ? i18n::tr_lit("Buscando...") : i18n::tr_lit("Traer las de OpenStreetMap (700 m alrededor)"), ImVec2(-FLT_MIN, 0.f))) st_find_stops();
+            if (wide(D::OsmStops, st.net_stops ? i18n::tr_lit("Buscando...") : i18n::tr_lit("Traer las de OpenStreetMap (700 m alrededor)"))) st_find_stops();
             ImGui::EndDisabled();
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Farolas y cables"))) {
+        if (dm::header(D::LampRow, i18n::tr_lit("Farolas y cables"))) {
             const char* kinds[] = {i18n::tr_lit("Farola de un brazo"), i18n::tr_lit("Farola de dos brazos"), i18n::tr_lit("Poste de madera con cables")};
             const char* sides[] = {i18n::tr_lit("Izquierda"), i18n::tr_lit("Derecha"), i18n::tr_lit("Los dos lados")};
             ImGui::Combo(i18n::tr_lit("Poste##lamp"), &st.lamp, kinds, 3);
@@ -2220,20 +2220,18 @@
             ImGui::SliderFloat(i18n::tr_lit("Separación##lamp"), &st.lamp_step, 10.f, 60.f, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Hacia adentro del borde"), &st.lamp_in, -2.f, 4.f, "%.1f m");
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Poner la fila"), ImVec2(-FLT_MIN, 0.f))) st_lamps();
+            if (wide(D::LampRow, i18n::tr_lit("Poner la fila"))) st_lamps();
             ImGui::EndDisabled();
         }
         ImGui::EndDisabled();
         if (st.go == 1) ImGui::SetNextItemOpen(true), ImGui::SetScrollHereY(0.f), st.go = 0;
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Puentes, trincheras y túneles"))) {
+        if (dm::header(D::Deck, i18n::tr_lit("Puentes, trincheras y túneles"))) {
             auto& r = st.rise;
             if (!r.on) {
                 ImGui::BeginDisabled(which.empty());
-                if (ImGui::Button(i18n::tr_lit("Subir o bajar las calles elegidas"), ImVec2(-FLT_MIN, 28.f))) st_rise_begin();
-                if (ImGui::Button(i18n::tr_lit("Tablero como está"), ImVec2(half, 0.f))) st_deck(true);
-                tip(i18n::tr_lit("Un puente del estilo de abajo, sin mover la calle, con columnas donde el terreno queda lejos."));
-                ImGui::SameLine();
-                if (ImGui::Button(i18n::tr_lit("Sacar tablero"), ImVec2(-FLT_MIN, 0.f))) st_deck(false);
+                if (wide(D::Rise, i18n::tr_lit("Subir o bajar las calles elegidas"))) st_rise_begin();
+                if (left(D::Deck, i18n::tr_lit("Tablero como está"), i18n::tr_lit("Un puente del estilo de abajo, sin mover la calle, con columnas donde el terreno queda lejos."))) st_deck(true);
+                if (right(D::Rise, i18n::tr_lit("Sacar tablero"))) st_deck(false);
                 ImGui::EndDisabled();
             }
             const char* styles[] = {i18n::tr_lit("Viga de hormigón"), i18n::tr_lit("Losa con baranda"), i18n::tr_lit("Reticulado de acero"), i18n::tr_lit("Ladrillo")};
@@ -2242,10 +2240,9 @@
             ch |= ImGui::IsItemDeactivatedAfterEdit();
             ImGui::SliderFloat(i18n::tr_lit("Largo de cada rampa"), &r.ramp, 10.f, 300.f, "%.0f m");
             ch |= ImGui::IsItemDeactivatedAfterEdit();
-            ch |= ImGui::Checkbox(i18n::tr_lit("Rampa al principio"), &r.at_start);
-            ImGui::SameLine();
-            ch |= ImGui::Checkbox(i18n::tr_lit("al final"), &r.at_end);
-            ch |= ImGui::Checkbox(i18n::tr_lit("Columnas"), &r.pillars);
+            ch |= dm::check(D::Rise, i18n::tr_lit("Rampa al principio"), &r.at_start);
+            ch |= dm::check(D::Rise, i18n::tr_lit("al final"), &r.at_end);
+            ch |= dm::check(D::Pillars, i18n::tr_lit("Columnas"), &r.pillars);
             if (r.on) {
                 if (ch) st_rise_apply(r.high);
                 ImGui::TextWrapped("%s", i18n::tr_lit("RePág / AvPág: medio metro (con Mayús, 10 cm)."));
@@ -2255,34 +2252,36 @@
                 if (ImGui::Button(i18n::tr_lit("Listo"), ImVec2(-FLT_MIN, 0.f))) r.on = false;
             }
             bool un = st.under;
-            if (ImGui::Checkbox(i18n::tr_lit("Ver bajo tierra (Mayús+U)"), &un)) {
+            if (dm::check(D::Under, i18n::tr_lit("Ver bajo tierra (Mayús+U)"), &un)) {
                 st.under = un;
                 for (const auto& c : terrain_chunks)
                     if (c.alive) renderer.set_chunk_wireframe(c.chunk, un);
             }
         }
         ImGui::BeginDisabled(st.rise.on);
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Dibujar calles"))) {
+        if (dm::header(D::DrawCurve, i18n::tr_lit("Dibujar calles"))) {
             ImGui::SeparatorText(i18n::tr_lit("Una calle, punto por punto"));
             const char* kinds[] = {i18n::tr_lit("Seguir una calle, con curva"), i18n::tr_lit("Recta"), i18n::tr_lit("Con una esquina redondeada"), i18n::tr_lit("Con dos esquinas redondeadas")};
-            if (ImGui::Combo(i18n::tr_lit("Forma"), &st.draw_kind, kinds, 4)) st.pts.clear();
+            static constexpr D draw_ids[4] = {D::DrawCurve, D::DrawStraight, D::DrawCorner, D::DrawTwoCorners};
+            if (dm::combo(D::DrawCurve, i18n::tr_lit("Forma"), &st.draw_kind, kinds, draw_ids, 4)) st.pts.clear();
             if (st.draw_kind >= 2) ImGui::SliderFloat(i18n::tr_lit("Radio máximo"), &st.draw_r, 8.f, 400.f, "%.0f m");
-            pick(i18n::tr_lit("Dibujar con clics"), StreetTools::draw);
-            tip(i18n::tr_lit("Del tipo del .sli del catálogo, o de la calle elegida. Cerca de la punta de otra calle se engancha a ella, con su altura. Donde cruza otras se hacen los cruces."));
-            ImGui::Checkbox(i18n::tr_lit("Con sus paralelas (medidas de abajo)"), &st.draw_par);
+            pick(draw_ids[st.draw_kind], i18n::tr_lit("Dibujar con clics"), StreetTools::draw,
+                 i18n::tr_lit("Del tipo del .sli del catálogo, o de la calle elegida. Cerca de la punta de otra calle se engancha a ella, con su altura. Donde cruza otras se hacen los cruces."));
+            dm::check(D::Parallel, i18n::tr_lit("Con sus paralelas (medidas de abajo)"), &st.draw_par);
             ImGui::SeparatorText(i18n::tr_lit("Bifurcación"));
             const char* forks[] = {i18n::tr_lit("En Y"), i18n::tr_lit("Sigue derecho y sale una a la derecha"), i18n::tr_lit("Sigue derecho y sale una a la izquierda")};
-            ImGui::Combo(i18n::tr_lit("Forma##fork"), &st.fork_shape, forks, 3);
+            static constexpr D fork_ids[3] = {D::ForkY, D::ForkR, D::ForkL};
+            dm::combo(D::ForkY, i18n::tr_lit("Forma##fork"), &st.fork_shape, forks, fork_ids, 3);
             ImGui::SliderFloat(i18n::tr_lit("Ángulo"), &st.fork_angle, 10.f, 70.f, "%.0f°");
             ImGui::SliderFloat(i18n::tr_lit("Largo de cada rama"), &st.fork_len, 10.f, 150.f, "%.0f m");
-            if (st.fork_shape != 0) ImGui::Checkbox(i18n::tr_lit("La que sale, del tipo copiado o del catálogo"), &st.fork_slip);
-            pick(i18n::tr_lit("Abrir en dos la punta de una calle"), StreetTools::fork);
+            if (st.fork_shape != 0) dm::check(D::CopyKind, i18n::tr_lit("La que sale, del tipo copiado o del catálogo"), &st.fork_slip);
+            pick(fork_ids[st.fork_shape], i18n::tr_lit("Abrir en dos la punta de una calle"), StreetTools::fork);
             ImGui::SeparatorText(i18n::tr_lit("Paralelas a las elegidas"));
             ImGui::DragFloat(i18n::tr_lit("Distancia entre medios"), &st.par, 0.1f, 3.f, 300.f, "%.1f m");
             ImGui::SliderInt(i18n::tr_lit("Cuántas"), &st.par_n, 1, 8);
-            ImGui::Checkbox(i18n::tr_lit("A la derecha de la flecha"), &st.par_right);
+            dm::check(D::Parallel, i18n::tr_lit("A la derecha de la flecha"), &st.par_right);
             ImGui::BeginDisabled(which.empty());
-            if (ImGui::Button(i18n::tr_lit("Hacer las paralelas"), ImVec2(-FLT_MIN, 0.f))) st_parallel();
+            if (wide(D::Parallel, i18n::tr_lit("Hacer las paralelas"))) st_parallel();
             ImGui::EndDisabled();
             ImGui::SeparatorText(i18n::tr_lit("Manzanas"));
             ImGui::SliderInt(i18n::tr_lit("A lo ancho"), &st.bx, 1, 8);
@@ -2290,26 +2289,26 @@
             ImGui::DragFloat(i18n::tr_lit("Ancho de la manzana"), &st.bw, 1.f, 50.f, 400.f, "%.0f m");
             ImGui::DragFloat(i18n::tr_lit("Largo de la manzana"), &st.bh, 1.f, 50.f, 400.f, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Giro"), &st.bturn, -90.f, 90.f, "%.0f°");
-            pick(i18n::tr_lit("Poner las manzanas, con sus cruces"), StreetTools::blocks);
+            pick(D::Blocks, i18n::tr_lit("Poner las manzanas, con sus cruces"), StreetTools::blocks);
             ImGui::SeparatorText(i18n::tr_lit("Rotonda ovalada"));
             ImGui::SliderFloat(i18n::tr_lit("Medio largo"), &st.oa, 15.f, 80.f, "%.0f m");
             st.ob = (std::clamp)(st.ob, st.oa * 0.5f, st.oa);
             ImGui::SliderFloat(i18n::tr_lit("Medio ancho"), &st.ob, st.oa * 0.5f, st.oa, "%.0f m");
             ImGui::SliderFloat(i18n::tr_lit("Giro##oval"), &st.oturn, -90.f, 90.f, "%.0f°");
-            pick(i18n::tr_lit("Poner la rotonda; las calles que la tocan entran"), StreetTools::oval);
+            pick(D::Oval, i18n::tr_lit("Poner la rotonda; las calles que la tocan entran"), StreetTools::oval);
             ImGui::TextDisabled("%s", i18n::tr_lit("Usan el .sli del catálogo, o el de la calle elegida."));
         }
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Onda verde"))) {
+        if (dm::header(D::Wave, i18n::tr_lit("Onda verde"))) {
             const char* ways[] = {i18n::tr_lit("En el sentido de la flecha"), i18n::tr_lit("Al revés"), i18n::tr_lit("Las dos manos")};
             ImGui::SliderFloat(i18n::tr_lit("Velocidad"), &st.speed, 20.f, 70.f, "%.0f km/h");
             ImGui::Combo(i18n::tr_lit("Mano"), &st.wave, ways, 3);
             ImGui::BeginDisabled(which.empty() || st.wave_job || st.waiting);
-            if (ImGui::Button(i18n::tr_lit("Coordinar los semáforos de estas calles"), ImVec2(-FLT_MIN, 0.f))) st_wave();
+            if (wide(D::Wave, i18n::tr_lit("Coordinar los semáforos de estas calles"))) st_wave();
             ImGui::EndDisabled();
             if (!st.wave_said.empty()) ImGui::TextWrapped("%s", st.wave_said.c_str());
         }
         ImGui::EndDisabled();
-        if (ImGui::CollapsingHeader(i18n::tr_lit("Comparar con el recorrido de una línea"))) {
+        if (dm::header(D::Compare, i18n::tr_lit("Comparar con el recorrido de una línea"))) {
             ImGui::SetNextItemWidth(90.f);
             const bool enter = ImGui::InputText(i18n::tr_lit("Línea"), st.line, sizeof st.line, ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::SameLine();

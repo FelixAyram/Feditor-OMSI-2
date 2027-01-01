@@ -15,6 +15,7 @@ struct Crown {
     double x = 0, y = 0; // metres from the photo's south-west corner
     double r = 0;        // its radius
     bool bare = false;   // brown and rough, without leaves: a tree in a park, among houses it may be anything
+    double high = 0;     // m, where it is measured (crowns_of_heights); 0: not known
 };
 
 // What the air and the camera put into a photo: the haze (the colour its darkest places have) and a cast (what its grey
@@ -214,6 +215,83 @@ inline Greenery read_greenery(const Image& im, double side) {
                 if (x * x + y * y <= w * w && a.x + x >= 0 && a.y + y >= 0 && a.x + x < n && a.y + y < n) gone[id(a.x + x, a.y + y)] = 1;
     }
     return g;
+}
+
+// How far apart two trees stand at the least, by the higher one's height.
+inline double tree_room(double high) { return (std::clamp)(2.0 + 0.40 * high, 3.4, 9.0); }
+
+// The trees in a square of heights (n x n, the first row the south, m of leaves over the ground, < 0: not known), `side`
+// metres wide: the highest place first, the next no nearer than such a tree leaves room for. A crown reaches out to where
+// the leaves round it are half as high as it is; among others that never comes, and it has the room it stands in.
+inline std::vector<Crown> crowns_of_heights(const std::vector<float>& h, int n, double side, double least = 3.0) {
+    std::vector<Crown> out;
+    if (n < 8 || h.size() != static_cast<std::size_t>(n) * static_cast<std::size_t>(n) || side <= 0) return out;
+    const double m = side / n; // a cell
+    std::vector<float> a(h.size());
+    for (std::size_t i = 0; i < h.size(); ++i) a[i] = (std::max)(0.f, h[i]);
+    const auto soft = photo_detail::mean_of(a, n, 1);
+    const auto id = [n](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(n) + static_cast<std::size_t>(x); };
+    const auto at = [&](double x, double y) { // cells; outside: nothing known
+        const int i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(y));
+        return i < 0 || j < 0 || i >= n || j >= n ? -1.f : soft[id(i, j)];
+    };
+    struct At {
+        float key;
+        int x, y;
+    };
+    std::vector<At> v;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x)
+            if (const float s = soft[id(x, y)]; s >= least * 0.8 && a[id(x, y)] >= least) {
+                // (whole metres: on a level roof of leaves they would stand in rows)
+                const unsigned q = static_cast<unsigned>(x) * 73856093u ^ static_cast<unsigned>(y) * 19349663u;
+                v.push_back({s + 0.0004f * static_cast<float>((q ^ (q >> 13)) % 1000u), x, y});
+            }
+    std::sort(v.begin(), v.end(), [](const At& p, const At& q) { return p.key != q.key ? p.key > q.key : p.y != q.y ? p.y < q.y : p.x < q.x; });
+    std::vector<char> gone(h.size(), 0);
+    for (const auto& p : v) {
+        if (gone[id(p.x, p.y)]) continue;
+        // its own height: the highest of the nine, which the mean lowers
+        float high = 0;
+        for (int j = -1; j <= 1; ++j)
+            for (int i = -1; i <= 1; ++i)
+                if (p.x + i >= 0 && p.y + j >= 0 && p.x + i < n && p.y + j < n) high = (std::max)(high, a[id(p.x + i, p.y + j)]);
+        const double cx = p.x + 0.5, cy = p.y + 0.5, room = tree_room(high);
+        bool skirt = false; // the lower leaves of one that is twice as high, not a tree
+        double r = 0;
+        for (double w = 1.0; w <= 6.5; w += 0.5) {
+            double sum = 0;
+            int k = 0;
+            for (int i = 0; i < 12; ++i)
+                if (const float q = at(cx + std::cos(i * 0.5235988) * w / m, cy + std::sin(i * 0.5235988) * w / m); q >= 0) sum += q, ++k, skirt |= w <= 3.0 && q > 2 * high;
+            if (k == 0 || sum / k < high * 0.5) break;
+            r = w;
+        }
+        const bool closed = r >= 6.5;
+        r = closed ? room * 0.62 : (std::min)(r + 0.25, 6.0);
+        if (!skirt) out.push_back({cx * m, cy * m, (std::clamp)(r, 1.2, 6.0), false, static_cast<double>(high)});
+        const double keep = skirt ? 1.5 : (std::max)(room, closed ? 0.0 : r * 1.15);
+        const int w = static_cast<int>(std::ceil(keep / m));
+        for (int y = -w; y <= w; ++y)
+            for (int x = -w; x <= w; ++x)
+                if ((x * x + y * y) * m * m <= keep * keep && p.x + x >= 0 && p.y + y >= 0 && p.x + x < n && p.y + y < n) gone[id(p.x + x, p.y + y)] = 1;
+    }
+    return out;
+}
+
+// How many of a hundred trees are firs and pines where nobody says it, 0..85, by the latitude and the ground's height: the
+// belt of them comes down from 2000 m at 38 degrees to the sea at 60; America's cold comes farther south. South of the
+// equator the woods are of broad leaves up to the snow.
+inline int firs_of_100(double lat, double lon, double high) {
+    if (lat <= 0) return 0;
+    if (lon < -50) lat += 8;
+    return static_cast<int>((std::clamp)(85.0 + 0.09 * (high + 90.0 * (lat - 60.0)), 0.0, 85.0));
+}
+
+// How high a tree may grow beside or under a beam or a deck, m: `gap` from its trunk to the deck's edge (< 0: under it),
+// `under` from the ground up to the deck's lower side, r its crown. 1e9: it does not reach it.
+inline double under_deck(double gap, double under, double r) {
+    return gap >= r * 0.9 + 0.8 ? 1e9 : (std::max)(0.0, under - 0.8);
 }
 
 // Is there a car at c (metres from the photo's south-west corner), standing along d? in: the unit vector towards the

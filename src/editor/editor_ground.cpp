@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/fs_cow.hpp"
 #include "editor_ground.hpp"
@@ -49,17 +50,17 @@ std::filesystem::path resolve_ground_texture(const std::filesystem::path& omsi_r
     if (auto p = try_path(map_root / rel); !p.empty()) return p;
 
     // Case variants: texture/ vs Texture/
-    auto s = rel.generic_string();
-    if (s.size() >= 8 && (s.compare(0, 8, "texture/") == 0 || s.compare(0, 8, "texture\\") == 0)) {
-        s[0] = 'T';
+    auto s = rel.generic_wstring();
+    if (s.size() >= 8 && (s.compare(0, 8, L"texture/") == 0 || s.compare(0, 8, L"texture\\") == 0)) {
+        s[0] = L'T';
         if (auto p = try_path(omsi_root / s); !p.empty()) return p;
-    } else if (s.size() >= 8 && (s.compare(0, 8, "Texture/") == 0 || s.compare(0, 8, "Texture\\") == 0)) {
-        s[0] = 't';
+    } else if (s.size() >= 8 && (s.compare(0, 8, L"Texture/") == 0 || s.compare(0, 8, L"Texture\\") == 0)) {
+        s[0] = L't';
         if (auto p = try_path(omsi_root / s); !p.empty()) return p;
     }
 
     const auto fallback = omsi_root / rel;
-    log::warn("groundtex missing: " + rel.string() + " tried " + fallback.string());
+    log::warn("groundtex missing: " + omsi::path_utf8(rel) + " tried " + omsi::path_utf8(fallback));
     return fallback;
 }
 
@@ -75,7 +76,7 @@ std::filesystem::path ground_paint_bmp_path(const std::filesystem::path& map_pat
 constexpr char kGroundPaintMark = 2; // in a baked picture's reserved byte: how it was made
 
 std::optional<std::vector<float>> load_terrain_heights(const std::filesystem::path& map_path) {
-    const auto path = std::filesystem::path(map_path.string() + ".terrain");
+    const auto path = std::filesystem::path(map_path).concat(".terrain");
     if (const auto ram = omsi::vfs::get(path)) {
         const std::size_t cnt = static_cast<std::size_t>(kTerrainDim) * static_cast<std::size_t>(kTerrainDim);
         if (ram->size() < 4 + cnt * sizeof(float)) return std::nullopt;
@@ -215,7 +216,7 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
                                                          std::span<const map::GroundTex> ground_textures) {
     auto heights = load_terrain_heights(map_path);
     if (!heights) {
-        log::warn("terrain missing: " + map_path.string() + ".terrain");
+        log::warn("terrain missing: " + omsi::path_utf8(map_path) + ".terrain");
         return std::nullopt;
     }
 
@@ -236,7 +237,7 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
     const auto paint_bmp = ground_paint_bmp_path(map_path);
     // An aerial picked for this tile wins over the painted ground: it never showed on a tile with ground masks
     // (every tile of a real map) - downloaded fine, then the paint composite was used instead.
-    const bool want_aerial = groundtex.diffuse.filename().string().find(".aerial.") != std::string::npos &&
+    const bool want_aerial = omsi::path_utf8(groundtex.diffuse.filename()).find(".aerial.") != std::string::npos &&
                              std::filesystem::exists(groundtex.diffuse);
     if (want_aerial) out.texture_path = groundtex.diffuse;
     const bool has_masks = !want_aerial && tile_has_omsi_ground_masks(map_path, max_layer);
@@ -269,9 +270,9 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
         out.texture_path = resolve_ground_texture(omsi_root, map_path.parent_path(), groundtex.diffuse);
     }
     const bool use_paint = !out.texture_path.empty() &&
-                           out.texture_path.filename().string().find("ground_paint") != std::string::npos;
+                           omsi::path_utf8(out.texture_path.filename()).find("ground_paint") != std::string::npos;
     const float tex_scale = groundtex.scale > 0.01f ? groundtex.scale : 60.f;
-    const auto tex_name = out.texture_path.filename().string();
+    const auto tex_name = omsi::path_utf8(out.texture_path.filename());
     // Painted composite / aerial cover the whole tile → UV 0..1; else repeat by scale.
     const bool aerial_tex = use_paint || tex_name.find(".aerial.") != std::string::npos;
     const float* h = out.heights.data();
@@ -360,7 +361,7 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
         log::info("local terrain verts=" + std::to_string(out.mesh.vertices.size()) +
                   " tris=" + std::to_string(out.mesh.indices.size() / 3) +
                   " size_m=" + std::to_string(out.size_meters) + " step=" + std::to_string(out.step_meters) +
-                  " max_h=" + std::to_string(out.max_height) + " tex=" + out.texture_path.string());
+                  " max_h=" + std::to_string(out.max_height) + " tex=" + omsi::path_utf8(out.texture_path));
     }
     return out;
 }
@@ -408,7 +409,7 @@ bool paint_terrain_brush(std::vector<float>& heights, const float size_meters, c
 std::filesystem::path ground_layer_mask_path(const std::filesystem::path& map_path, const int layer_index) {
     // Unit126 TMapKachel.GetGroundTexPath: <mapdir>\texture\map\<tile.map>.<N>.dds
     return map_path.parent_path() / "texture" / "map" /
-           (map_path.filename().string() + "." + std::to_string(layer_index) + ".dds");
+           map_path.filename().concat("." + std::to_string(layer_index) + ".dds");
 }
 
 bool tile_has_omsi_ground_masks(const std::filesystem::path& map_path, const int max_layer_exclusive) {
@@ -424,7 +425,7 @@ bool tile_has_omsi_ground_masks(const std::filesystem::path& map_path, const int
 }
 
 std::filesystem::path ground_paint_bmp_path(const std::filesystem::path& map_path) {
-    return std::filesystem::path(map_path.string() + ".ground_paint.bmp");
+    return std::filesystem::path(map_path).concat(".ground_paint.bmp");
 }
 
 namespace {
@@ -598,7 +599,7 @@ bool paint_omsi_ground_layer_mask(const std::filesystem::path& map_path, const i
     // (a mask keeps its own size: one that was not 256 x 256 was wiped whole by the first touch of the brush)
     if (!load_mask_a8(path, a8, w, h)) {
         if (omsi::vfs::exists(path)) {
-            log::warn("ground mask not readable, left alone: " + path.string());
+            log::warn("ground mask not readable, left alone: " + omsi::path_utf8(path));
             return false;
         }
         w = h = mask_px;
@@ -661,7 +662,7 @@ bool paint_omsi_ground_layer_mask_polygon(const std::filesystem::path& map_path,
     int w = 0, h = 0;
     if (!load_mask_a8(path, a8, w, h)) {
         if (omsi::vfs::exists(path)) {
-            log::warn("ground mask not readable, left alone: " + path.string());
+            log::warn("ground mask not readable, left alone: " + omsi::path_utf8(path));
             return false;
         }
         w = h = mask_px;
@@ -828,7 +829,7 @@ std::filesystem::path bake_ground_layer_paint_bmp(const std::filesystem::path& m
     const auto out_path = ground_paint_bmp_path(map_path);
     if (!write_bmp24(out_path, out_px, out_px, out)) return {};
     if (std::fstream f(out_path, std::ios::binary | std::ios::in | std::ios::out); f) f.seekp(6), f.put(kGroundPaintMark);
-    log::info("baked ground paint " + out_path.filename().string() + " from OMSI masks");
+    log::info("baked ground paint " + omsi::path_utf8(out_path.filename()) + " from OMSI masks");
     return out_path;
 }
 

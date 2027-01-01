@@ -473,7 +473,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                 const auto n = trim(src_lines[j]);
                 if (n.empty()) continue;
                 if (n.front() == '[') break;
-                const auto mp = base / std::string(n);
+                const auto mp = base / omsi::text_path(n);
                 if (omsi::vfs::exists(mp)) {
                     model_cfg_dir = mp.parent_path();
                     auto more = cfg::read_cfg_lines(mp);
@@ -625,12 +625,13 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             }
             if (rel.empty()) continue;
             SceneryMeshRef ref{};
-            ref.mesh_file = base / rel;
+            const auto named = omsi::text_path(rel);
+            ref.mesh_file = base / named;
             if (!omsi::vfs::exists(ref.mesh_file)) {
-                const auto model_path = base / "model" / rel;
+                const auto model_path = base / "model" / named;
                 if (omsi::vfs::exists(model_path)) ref.mesh_file = model_path;
-                else if (!model_cfg_dir.empty() && omsi::vfs::exists(model_cfg_dir / rel))
-                    ref.mesh_file = model_cfg_dir / rel;
+                else if (!model_cfg_dir.empty() && omsi::vfs::exists(model_cfg_dir / named))
+                    ref.mesh_file = model_cfg_dir / named;
             }
             const auto ext = omsi::path_utf8(ref.mesh_file.extension());
             ref.is_o3d = (ext == ".o3d" || ext == ".O3D");
@@ -791,7 +792,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
         for (const auto& [var, folder] : packs) {
             ScoCtc c{};
             c.var = var;
-            const auto dir = base / folder;
+            const auto dir = base / omsi::text_path(folder);
             std::error_code ec;
             std::vector<std::filesystem::path> ctis;
             for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
@@ -1035,12 +1036,12 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             }
             for (int k = 1; k <= count && static_cast<std::size_t>(k) < inst.size(); ++k)
                 if (!inst[static_cast<std::size_t>(k)].empty())
-                    out.emplace_back(inst[static_cast<std::size_t>(k)]);
+                    out.emplace_back(omsi::text_path(inst[static_cast<std::size_t>(k)]));
         }
     };
     // Drop [crossing_heightdeformation] base .o3d from drawable meshes (Unity ModelReferences filter).
     if (!obj.crossing_height_deformation_mesh.empty()) {
-        const auto base_stem = omsi::path_utf8(std::filesystem::path(obj.crossing_height_deformation_mesh).stem());
+        const auto base_stem = omsi::path_utf8(omsi::text_path(obj.crossing_height_deformation_mesh).stem());
         obj.meshes.erase(
             std::remove_if(obj.meshes.begin(), obj.meshes.end(),
                            [&](const SceneryMeshRef& ref) {
@@ -1057,7 +1058,7 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
             if (blk.empty() || blk[0].empty()) continue;
             std::string rel = blk[0];
             std::replace(rel.begin(), rel.end(), '\\', '/');
-            obj.sound_cfgs.push_back(base / rel);
+            obj.sound_cfgs.push_back(base / omsi::text_path(rel));
         }
     }
     parse_numbered_files("[varnamelist]", obj.varnamelist_files);

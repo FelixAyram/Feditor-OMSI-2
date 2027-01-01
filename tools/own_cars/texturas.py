@@ -111,6 +111,12 @@ def piezas():
 
 
 @functools.lru_cache(None)
+def interior():
+    """2048 x 1024: las dos fotos de interiores enteras (en coche_piezas.dds van a la mitad)"""
+    im = Image.new("RGB", (2048, 1024)); [im.paste(_aclara(_orig(f"UCB_Interiors_{k + 1}"), .82, 1.12), (1024 * k, 0)) for k in (0, 1)]; return im
+
+
+@functools.lru_cache(None)
 def luces(prendidas=False): q = _orig("UCB_Lights_and_Glass"); return _aclara(q, .75, 1.6) if prendidas else _aclara(q, .80, 1.25)
 
 

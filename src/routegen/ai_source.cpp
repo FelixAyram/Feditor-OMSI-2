@@ -1,3 +1,4 @@
+#include "omsi/utf8_win32.hpp"
 #include "routegen/ai_source.hpp"
 
 #include <windows.h>
@@ -52,7 +53,7 @@ bool road_file(const std::string& f) {
 }
 bool there(const fs::path& root, const std::string& f) {
     std::error_code ec;
-    const fs::path p(wide(f, CP_ACP));
+    const fs::path p(wide(f, text_page()));
     return !p.is_absolute() && f.find("..") == std::string::npos && fs::is_regular_file(root / p, ec);
 }
 std::string file_of(const std::string& line) { return trim(line.substr(0, line.find('\t'))); }
@@ -81,7 +82,7 @@ std::vector<TrainFile> installed_trains(const fs::path& root) {
     return v;
 }
 
-std::string ansi_text(const std::string& a) { return narrow(wide(a, CP_ACP), CP_UTF8); }
+std::string ansi_text(const std::string& a) { return narrow(wide(a, text_page()), CP_UTF8); }
 
 std::vector<std::string> ai_source_maps(const fs::path& root) {
     std::vector<std::string> v;

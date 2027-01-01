@@ -198,6 +198,52 @@
             dl->AddCircle(ph, 5.f, IM_COL32(0, 0, 0, 200), 0, 1.5f);
         }
     };
+    // Every spline `s` lies on, lit up from edge to edge. (Worked out before the interface's frame is open, which empties
+    // the background list: drawn once it is. Drawn at once it never reached the screen.)
+    auto conform_mark = [&](const map::SplineInst& s, const ConformScene& sc) {
+        struct Mark {
+            map::SplineInst sp;
+            float lo, hi;
+        };
+        std::vector<Mark> on;
+        const int n = (std::clamp)(static_cast<int>(s.length / 4.f) + 2, 3, 40);
+        for (int i = 0; i < n; ++i) {
+            const auto e = spline::evaluate_spline(s, s.length * static_cast<float>(i) / static_cast<float>(n - 1), 0.f, 0.f, std::nullopt, false);
+            const auto h = omsi::editor::surface_under(e.x, e.y, sc.w);
+            if (!h || !h->base || std::any_of(on.begin(), on.end(), [&](const Mark& m) { return m.sp.id == h->base->sp.id; })) continue;
+            on.push_back({h->base->sp, h->base->umin, h->base->umax});
+        }
+        if (on.empty()) return;
+        early_draws.push_back([&, on = std::move(on)]() {
+            float mx = 0.f, my = 0.f, fw = 1.f, fh = 1.f, wvp[16]{};
+            input::cursor_to_framebuffer(window, mx, my, fw, fh);
+            camera.build_world_view_proj(fh > 0.f ? fw / fh : 16.f / 9.f, wvp);
+            const ImVec2 disp = ImGui::GetIO().DisplaySize;
+            const float kx = disp.x / (std::max)(1.f, fw), ky = disp.y / (std::max)(1.f, fh);
+            ImDrawList* dl = ImGui::GetBackgroundDrawList();
+            for (const auto& m : on) {
+                const float len = (std::max)(m.sp.length, 0.05f), side = m.sp.mirror ? -1.f : 1.f;
+                const int k = (std::clamp)(static_cast<int>(len / 2.f) + 2, 2, 96);
+                ImVec2 was[2]{};
+                bool have = false;
+                for (int i = 0; i < k; ++i) {
+                    ImVec2 p[2]{};
+                    bool ok = true;
+                    for (int q = 0; q < 2 && ok; ++q) {
+                        const auto e = spline::evaluate_spline(m.sp, len * static_cast<float>(i) / static_cast<float>(k - 1), side * (q ? m.hi : m.lo), 0.f, std::nullopt, false);
+                        float sx = 0.f, sy = 0.f;
+                        ok = std::isfinite(e.z) && world_to_screen(e.x, e.y, e.z + 0.05f, 0.f, 0.f, fw, fh, wvp, sx, sy) && std::fabs(sx) < 20000.f && std::fabs(sy) < 20000.f;
+                        p[q] = ImVec2(sx * kx, sy * ky);
+                    }
+                    if (ok && have) {
+                        dl->AddQuadFilled(was[0], was[1], p[1], p[0], IM_COL32(60, 230, 255, 60));
+                        for (int q = 0; q < 2; ++q) dl->AddLine(was[q], p[q], IM_COL32(60, 230, 255, 240), 2.5f);
+                    }
+                    was[0] = p[0], was[1] = p[1], have = ok;
+                }
+            }
+        });
+    };
     std::int32_t conform_prev_base = 0; // the road laid on last frame (its prev / next are preferred at a joint)
     auto conform_drag_apply = [&](map::SplineInst& s, float mx, float my, float fw, float fh, float gx,
                                   float gy) -> bool {
@@ -240,7 +286,10 @@
             }
         }
         conform_prev_base = hit->base->sp.id;
-        conform_viz_draw(*hit, rox, roy, roz);
+        early_draws.push_back([&, h = *hit, base = *hit->base, rox, roy, roz]() mutable {
+            h.base = &base; // (its own copy: the splines may change before the frame is drawn)
+            conform_viz_draw(h, rox, roy, roz);
+        });
         const auto at = spline::evaluate_spline(hit->base->sp, hit->along, hit->lat_world, 0.f, std::nullopt, false);
         auto opt = conform_opts_ui();
         omsi::editor::ConformReport rep;
@@ -248,6 +297,7 @@
         if (!omsi::editor::conform_single(t, *ti, at.x, at.y, sc.w, opt, &rep))
             return conform_fail("ninguna spline debajo del cursor");
         s = t;
+        conform_mark(s, sc);
         conform_drag.sid = s.id;
         conform_drag.opt = opt;
         conform_drag.base_id = rep.base_id;
@@ -272,6 +322,7 @@
         const auto e0 = spline::evaluate_spline(s, 0.f);
         if (!omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr)) return false;
         s = t;
+        conform_mark(s, sc);
         conform_drag.sig = spline_full_sig(s);
         return true;
     };
@@ -300,6 +351,7 @@
         t.length = (std::max)(0.5f, omsi::editor::project_along(t, hx, hy));
         (void)omsi::editor::conform_single(t, *ti, e0.x, e0.y, sc.w, opt, nullptr); // (heights over the new length)
         s = t;
+        conform_mark(s, sc);
         return true;
     };
 

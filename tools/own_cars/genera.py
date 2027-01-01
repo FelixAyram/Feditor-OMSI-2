@@ -4,7 +4,7 @@ que lee Feditor y version.txt. Sin scripts .osc: lo que se mueve lo mueven las v
     python genera.py --prueba <carpeta> [modelo ...]    solo esos, en <carpeta>/own_cars, para mirarlos con ver.py"""
 import hashlib, json, os, shutil, subprocess, sys, time, wave
 import numpy as np
-import pinturas as tipos, texturas as X
+import pinturas as tipos, relojes, texturas as X
 from autos import TIPOS
 
 ACA = os.path.dirname(os.path.abspath(__file__)); SR = 22050; PRUEBA = "--prueba" in sys.argv; CUALES = [a for a in sys.argv[3:] if a[0] != '-'] if PRUEBA else []
@@ -17,7 +17,7 @@ carpeta = lambda t: {"clasico": "clasicos", "taxi": "taxis", "furgoneta": "furgo
 
 
 def texturas():
-    d = os.path.join(SAL, "texture"); os.makedirs(d, exist_ok=True); X.dds(d + "/coche_pintura.dds", X.pintura(X.COLORES["plata"], .1, 0, 0)); X.dds(d + "/coche_piezas.dds", X.piezas()); X.dds(d + "/coche_vidrio.dds", X.vidrio(), (84, 46)); X.dds(d + "/coche_luces.dds", X.luces()); X.dds(d + "/coche_luces_n.dds", X.luces(True)); X.dds(d + "/coche_cielo.dds", X.cielo())
+    d = os.path.join(SAL, "texture"); os.makedirs(d, exist_ok=True); X.dds(d + "/coche_pintura.dds", X.pintura(X.COLORES["plata"], .1, 0, 0)); X.dds(d + "/coche_piezas.dds", X.piezas()); X.dds(d + "/coche_vidrio.dds", X.vidrio(), (84, 46)); X.dds(d + "/coche_luces.dds", X.luces()); X.dds(d + "/coche_luces_n.dds", X.luces(True)); X.dds(d + "/coche_cielo.dds", X.cielo()); X.dds(d + "/coche_interior.dds", X.interior()); X.dds(d + "/coche_relojes.dds", relojes.dibuja()); X.dds(d + "/coche_relojes_n.dds", relojes.dibuja(True))
     for k in range(4): X.dds(d + ("/coche_gente.dds" if k == 0 else f"/coche_gente_{k}.dds"), X.gente(k))
     for t in TIPOS:
         c = os.path.join(d, carpeta(t))
@@ -71,7 +71,7 @@ if __name__ == "__main__":
         for r in blender(): print(f"{r['archivo']:14}", *r["tris"], f"{r['seg']} s"); open(os.path.join(SAL, f"_{r['archivo']}.txt"), "w", encoding="utf-8").write("prueba\n" + r["texto"])
         sys.exit()
     for d in ("model", "texture", "sound", "script"): shutil.rmtree(os.path.join(SAL, d), ignore_errors=True)     # (lo que genera este mismo guion)
-    txt("script/coche_varlist.txt", "".join(f"coche_{v}\n" for v in VARS + ["giros"])); texturas(); sonidos()
+    txt("script/coche_varlist.txt", "".join(f"coche_{v}\n" for v in VARS + ["giros", "cuerpo", "kmh", "rpm"])); texturas(); sonidos()
     R = blender()
     open(os.path.join(SAL, "catalogo.txt"), "w", encoding="utf-8", newline="\n").write("Feditor, coches propios (tools/own_cars/genera.py). coche: archivo clase ancho largo alto batalla trocha rueda kg kW km/h precio alquiler triangulos x4 | asiento: x y z giro respaldo puerta | puerta: numero x y z largo z0 z1 lado grados corre\n" + "".join(r["texto"] for r in R))
     hay, lee = cierra()

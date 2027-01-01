@@ -389,4 +389,6 @@ void preload_scos(const std::vector<std::filesystem::path>& paths, bool hdd_mode
     return map_z + terrain_h;
 }
 
+void stop_font_index(); // (oft_font.cpp) on closing
+
 } // namespace omsi::sco

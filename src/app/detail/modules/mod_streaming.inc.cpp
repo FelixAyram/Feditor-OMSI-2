@@ -644,7 +644,7 @@
                 for (const auto& mesh : (*slots)[i].meshes) {
                     if (mesh.texture_path.empty()) continue;
                     const auto tex =
-                        gfx::dx12::resolve_texture_path(ins[i].inst.sli_path, mesh.texture_path.string(), omsi_root);
+                        gfx::dx12::resolve_texture_path(ins[i].inst.sli_path, omsi::path_utf8(mesh.texture_path), omsi_root);
                     if (!tex) continue;
                     if (!seen.insert(tex->string()).second) continue;
                     texs.push_back(*tex);

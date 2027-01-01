@@ -11,6 +11,8 @@
         bool deform = true; // the drawn tyres pressed in where they stand
         bool tyre_sound = true, tyre_pbr = true; // (mod_tyre_sound.inc.cpp)
         int tyre_volume = 60;                    // %
+        bool leaves = true;                      // (mod_bus_brush.inc.cpp)
+        int leaves_volume = 70;                  // %
     };
     BusWheelsPrefs bus_wprefs;
     const auto bus_wheels_dir = [&]() { return cfg.omsi_root / ".feditor" / "ruedas"; };
@@ -29,6 +31,8 @@
             else if (k == "deformar") bus_wprefs.deform = v;
             else if (k == "sonido_gomas") bus_wprefs.tyre_sound = v;
             else if (k == "sonido_material") bus_wprefs.tyre_pbr = v;
+            else if (k == "hojas") bus_wprefs.leaves = v;
+            else if (k == "volumen_hojas") bus_wprefs.leaves_volume = std::clamp(std::atoi(l.c_str() + eq + 1), 0, 100);
             else if (k == "volumen_gomas") bus_wprefs.tyre_volume = std::clamp(std::atoi(l.c_str() + eq + 1), 0, 100);
         }
     };
@@ -38,6 +42,7 @@
         std::ofstream f(bus_wheels_dir() / "general.cfg", std::ios::trunc);
         f << "volumen=" << (bus_wprefs.on ? 1 : 0) << "\nfranjas=" << (bus_wprefs.strips ? 1 : 0) << "\nhilo=" << (bus_wprefs.thread ? 1 : 0) << "\ndeformar=" << (bus_wprefs.deform ? 1 : 0)
           << "\nsonido_gomas=" << (bus_wprefs.tyre_sound ? 1 : 0) << "\nsonido_material=" << (bus_wprefs.tyre_pbr ? 1 : 0)
+          << "\nhojas=" << (bus_wprefs.leaves ? 1 : 0) << "\nvolumen_hojas=" << bus_wprefs.leaves_volume
           << "\nvolumen_gomas=" << bus_wprefs.tyre_volume << "\n";
     };
 
@@ -47,6 +52,7 @@
             map::SplineInst sp;
             std::shared_ptr<const spline::SplineDefinition> def;
             float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+            std::vector<std::array<float, 2>> holes; // across it, where its [terrainholeprofile]s take the terrain away
         };
         using Terrain = std::array<float, 81>; // 8 m x 8 m, a height each metre
         std::vector<Road> roads;
@@ -60,11 +66,13 @@
         // the physics thread's own
         std::shared_ptr<const BusGroundScene> cur;
         std::uint32_t seen = 0;
+        GroundMemory last; // the ground it was last on
         // the main thread's: what the scene was made from
         std::shared_ptr<const BusGroundScene> made;
         float x = 1e30f, y = 1e30f;
         std::uint32_t surf_gen = 0;
-        std::size_t n_cands = ~std::size_t{0}, n_fields = ~std::size_t{0};
+        std::uint32_t cand_gen = ~0u;
+        std::uint64_t fields = 0;
         std::unordered_set<std::int32_t> road_ids;
     };
     constexpr float kSceneReach = 44.f, kSceneStep = 6.f, kSceneNear = 30.f, kTerCell = 8.f;
@@ -75,18 +83,20 @@
         constexpr float kCell = 8.f; // (kTerCell)
         const int gx = static_cast<int>(std::floor(ex / kCell)), gy = static_cast<int>(std::floor(ey / kCell));
         const auto it = s.terrain.find((static_cast<std::int64_t>(gx) << 32) ^ static_cast<std::uint32_t>(gy));
-        if (it == s.terrain.end()) return 0; // (out of the copy: asked again when it has moved on)
+        if (it == s.terrain.end()) return -1; // (out of the copy: asked again when it has moved on)
         const auto& h = *it->second;
         const float fx = std::clamp(ex - gx * kCell, 0.f, kCell), fy = std::clamp(ey - gy * kCell, 0.f, kCell);
         const int ix = (std::min)(static_cast<int>(fx), 7), iy = (std::min)(static_cast<int>(fy), 7);
         const float tx = fx - ix, ty = fy - iy;
         const auto at = [&](int x, int y) { return h[static_cast<std::size_t>(y * 9 + x)]; };
-        const float terrain = (at(ix, iy) * (1.f - tx) + at(ix + 1, iy) * tx) * (1.f - ty) + (at(ix, iy + 1) * (1.f - tx) + at(ix + 1, iy + 1) * tx) * ty;
+        // (its tile is not there yet: what is known of the roads counts, the earth under them does not)
+        const bool earth = (std::min)({at(ix, iy), at(ix + 1, iy), at(ix, iy + 1), at(ix + 1, iy + 1)}) > -1.e8f;
+        const float terrain = !earth ? -1.e9f : (at(ix, iy) * (1.f - tx) + at(ix + 1, iy) * tx) * (1.f - ty) + (at(ix, iy + 1) * (1.f - tx) + at(ix + 1, iy + 1) * tx) * ty;
         struct Faces {
-            float z[48];
+            float z[96];
             int n = 0;
             void add(float v) {
-                if (n < 48) z[n++] = v;
+                if (n < 96) z[n++] = v;
             }
             float under(float lim) const {
                 float r = -1.e9f;
@@ -101,14 +111,32 @@
                 return r;
             }
         } in, out; // (out: the few cm a road is stretched past its ends, only where no other one is)
+        float wall = -1.e9f; // the highest top of a wall
+        bool cut = false;    // the terrain is taken away here: it is not seen, and no bump
         for (const auto& r : s.roads)
             if (ex >= r.x0 && ex <= r.x1 && ey >= r.y0 && ey <= r.y1)
-                spline_faces(r.sp, *r.def, ex, ey, terrain, [&](float z, bool inside) { (inside ? in : out).add(z); });
+                spline::road_faces(r.sp, *r.def, ex, ey, terrain, true, [&](float z, bool inside, int kind) {
+                    if (kind == spline::kRoadWallTop) {
+                        wall = (std::max)(wall, z);
+                        return;
+                    }
+                    if (kind == spline::kRoadDrawnOnly && z > top) return; // (stood on, but nothing to be put up onto)
+                    (inside ? in : out).add(z);
+                    if (!inside || z > top || cut || r.holes.empty()) return;
+                    float along = 0.f, lat = 0.f;
+                    if (spline::world_xy_to_spline_local(r.sp, ex, ey, along, lat))
+                        for (const auto& h : r.holes) cut = cut || (lat >= h[0] && lat <= h[1]);
+                });
         for (const auto& si : s.surfaces)
             if (std::fabs(ex - si.x) <= si.shape->reach + 0.5f && std::fabs(ey - si.y) <= si.shape->reach + 0.5f)
-                surface_inst_faces(si, ex, ey, [&](float z) { in.add(z); });
+                surface_inst_faces(si, ex, ey, [&](float z) {
+                    in.add(z);
+                    cut = cut || (si.hole && z <= top);
+                });
         float z = in.under(top);
-        if (z < -1.e8f) z = out.under(top);
+        // (or that one is far below and a road ends here: the wedge between two pieces of a bend, no pit)
+        const float end = out.under(top);
+        if (z < -1.e8f || (end - z > 0.5f && end - terrain > 0.5f)) z = end;
         // what is painted on the road (lines, arrows laid as surfaces or roads of their own) is no step: the face under it
         for (int k = 0; k < 4 && z > -1.e8f; ++k) {
             const float z2 = in.under(z - 0.0005f);
@@ -118,18 +146,21 @@
         const bool road = z > -1.e8f;
         if (road) {
             // the terrain's coarse grid coming through the asphalt is no bump; well over it, it is the ground
-            const float sunk = terrain <= top ? terrain - z : 0.f;
+            const float sunk = terrain <= top && !cut ? terrain - z : 0.f;
             if (sunk >= 0.3f) {
                 z = terrain;
             } else if (sunk > 0.1f) {
                 const float t = (sunk - 0.1f) / 0.2f;
                 z += sunk * t * t * (3.f - 2.f * t);
             }
+        } else if (!earth) {
+            return -1;
         } else if (terrain <= top) {
             z = terrain;
         }
-        float up = (std::min)(in.over(top), out.over(top));
+        float up = in.over(top); // (what is stretched is never a step)
         if (!road && terrain > top) up = (std::min)(up, terrain);
+        if (z > -1.e8f && wall > z + 0.3f) up = (std::min)(up, wall);
         below = z;
         above = up;
         return (z > -1.e8f ? 1 : 0) | (up < 1.e8f ? 2 : 0);
@@ -145,6 +176,13 @@
         if (!sh.cur) return 0;
         float below = 0.f, above = 0.f;
         const int found = bus_scene_probe(*sh.cur, static_cast<float>(x), static_cast<float>(y), static_cast<float>(top), below, above);
+        if (found < 0) { // (no ground known here yet is no void: as high as the last there was)
+            const auto z = sh.last.nearest(x, y, top);
+            if (!z) return 0;
+            *out_below = *z;
+            return 1;
+        }
+        if (found & 1) sh.last.note(x, y, below);
         *out_below = below;
         *out_above = above;
         return found;
@@ -152,12 +190,19 @@
     // Every frame before the bus's step: the copy made anew when the bus has moved on or the ground changed, and only
     // then. everything: the heights round the bus are known to be other ones.
     auto bus_scene_refresh = [&](OmsiBusInst& b, bool everything) {
-        if (!b.oo || !b.vol || !b.ground_mt) return;
+        if (!b.oo || !(b.vol || b.car_works) || !b.ground_mt) return;
+        if (stream_lists_job) return; // (see ground_blind: the copy there is reaches on for 40 m)
         auto& sh = *static_cast<BusGroundShared*>(b.ground_mt.get());
         const bool first = !sh.made;
-        const bool fields_new = sh.n_fields != terrain_fields.size();
+        refresh_bus_cands(b.x, b.y); // (the lists may have changed since: a road not found where it was is missing from the copy)
+        std::uint64_t fields = 1469598103934665603ull;
+        for (const auto& tf : terrain_fields)
+            for (const std::int64_t v : {static_cast<std::int64_t>(std::lround(tf.rel_x)), static_cast<std::int64_t>(std::lround(tf.rel_y)),
+                                         static_cast<std::int64_t>(tf.heights.size())})
+                fields = (fields ^ static_cast<std::uint64_t>(v)) * 1099511628211ull;
+        const bool fields_new = sh.fields != fields; // (not how many: one goes, another comes)
         if (!everything && !first && !fields_new && std::fabs(b.x - sh.x) < kSceneStep && std::fabs(b.y - sh.y) < kSceneStep &&
-            sh.surf_gen == surface_gen && sh.n_cands == bus_spl_cands.size())
+            sh.surf_gen == surface_gen && sh.cand_gen == bus_cand_gen)
             return;
         const auto t0 = std::chrono::steady_clock::now();
         auto s = std::make_shared<BusGroundScene>();
@@ -181,8 +226,12 @@
                 }
                 auto t = std::make_shared<BusGroundScene::Terrain>();
                 for (int j = 0; j < 9; ++j)
-                    for (int i = 0; i < 9; ++i)
-                        (*t)[static_cast<std::size_t>(j * 9 + i)] = sample_terrain_editor_xy(gx * kTerCell + static_cast<float>(i), gy * kTerCell + static_cast<float>(j));
+                    for (int i = 0; i < 9; ++i) {
+                        // (not the next tile's edge, where its own is not there yet: that is another height)
+                        const float tx = gx * kTerCell + static_cast<float>(i), ty = gy * kTerCell + static_cast<float>(j);
+                        const auto h = sample_terrain_containing_xy(tx, ty);
+                        (*t)[static_cast<std::size_t>(j * 9 + i)] = h ? *h : terrain_fields.empty() ? sample_terrain_editor_xy(tx, ty) : -1.e9f;
+                    }
                 if (old && *old != *t && touches(gx * kTerCell, gy * kTerCell, (gx + 1) * kTerCell, (gy + 1) * kTerCell, kSceneNear)) changed = true;
                 s->terrain.emplace(key, std::move(t));
             }
@@ -197,8 +246,8 @@
             ids.insert(c.id);
             if (std::fabs(sp.position.x - b.x) > kSceneReach + sp.length + 15.f || std::fabs(sp.position.y - b.y) > kSceneReach + sp.length + 15.f) continue;
             BusGroundScene::Road r;
-            float half = 0.f;
-            for (const auto& hp : c.def->ground_profiles) half = (std::max)({half, std::fabs(hp.left), std::fabs(hp.right)});
+            float half = spline::road_half_width(*c.def);
+            half += spline::road_skew_reach(sp, half);
             r.x0 = r.y0 = 1e30f;
             r.x1 = r.y1 = -1e30f;
             const int n = (std::max)(1, static_cast<int>(std::ceil(sp.length / 5.f)));
@@ -218,12 +267,25 @@
             r.sp = sp;
             r.sp.path_rules.clear();
             r.def = c.def;
+            if (sp.terrain_align != 0)
+                for (const auto& ring : spline::effective_terrain_hole_profiles(*c.def)) {
+                    std::array<float, 2> h{1.e9f, -1.e9f};
+                    for (const auto& p : ring) h = {(std::min)(h[0], p.x), (std::max)(h[1], p.x)};
+                    if (h[1] > h[0]) r.holes.push_back(h);
+                }
             s->roads.push_back(std::move(r));
         }
         // the [surface] objects
         for (const auto& si : bus_surfaces) {
             const float r = si.shape->reach + 0.5f;
-            if (touches(si.x - r, si.y - r, si.x + r, si.y + r, kSceneReach)) s->surfaces.push_back(si);
+            if (!touches(si.x - r, si.y - r, si.x + r, si.y + r, kSceneReach)) continue;
+            s->surfaces.push_back(si);
+            if (first || b.waiting_stream || si.shape->reach < 4.f || !touches(si.x - r, si.y - r, si.x + r, si.y + r, 0.f)) continue;
+            // (a crossing that came in over the bus, as a road does)
+            if (std::any_of(sh.made->surfaces.begin(), sh.made->surfaces.end(), [&](const SurfaceInst& o) { return o.x == si.x && o.y == si.y && o.z == si.z; })) continue;
+            surface_inst_faces(si, b.x, b.y, [&](float z) {
+                if (z > b.z + 0.45f && z < b.z + 2.2f) lift = (std::max)(lift, z);
+            });
         }
         if (sh.surf_gen != surface_gen && !changed) {
             changed = surface_full_gen > sh.surf_gen;
@@ -232,8 +294,8 @@
         sh.x = b.x;
         sh.y = b.y;
         sh.surf_gen = surface_gen;
-        sh.n_cands = bus_spl_cands.size();
-        sh.n_fields = terrain_fields.size();
+        sh.cand_gen = bus_cand_gen;
+        sh.fields = fields;
         sh.road_ids = std::move(ids);
         sh.made = s;
         {
@@ -515,6 +577,7 @@
         auto sh = std::make_shared<BusGroundShared>();
         b.ground_mt = sh; // (goes after oo_despawn has ended the thread that asks it)
         oo_set_shared_ground(b.oo, bus_shared_ground, sh.get());
+        car_works_start(b);
         bus_wheels_switch(b);
         if (b.vol && bus_wheels_carry.size() == b.wset.size()) {
             b.wset = bus_wheels_carry;

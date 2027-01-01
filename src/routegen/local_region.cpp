@@ -1,6 +1,7 @@
 // OpenStreetMap out of a file: Geofabrik's daily extracts (download.geofabrik.de), one per country, state or province. The
 // smallest one that has the whole map is offered, downloaded once and only when asked for, and read when no server answers.
 // The .osm.pbf format: blobs of deflated protobuf, nodes first, then ways, then relations, each sorted by number.
+#include "omsi/path_utf8.hpp"
 #include "routegen/local_region.hpp"
 
 #include "omsi/http_client.hpp"
@@ -414,9 +415,9 @@ bool any_kind(const Tags& t) { // (nw / nwr of the question)
            tag(t, "industrial").find("depot") != std::string::npos;
 }
 bool want_node(const Tags& t) {
-    return any_kind(t) || tag(t, "railway") == "tram_stop" || (one_of(tag(t, "railway"), {"station", "halt"}) && !tag(t, "building").empty()) || tag(t, "leisure") == "beach_resort" || tag(t, "natural") == "tree" || one_of(tag(t, "historic"), {"monument", "memorial"}) || !tag(t, "crossing").empty() || !tag(t, "shop").empty() ||
+    return any_kind(t) || tag(t, "railway") == "tram_stop" || one_of(tag(t, "railway"), {"station", "halt", "stop", "subway_entrance", "train_station_entrance"}) || tag(t, "leisure") == "beach_resort" || tag(t, "natural") == "tree" || one_of(tag(t, "historic"), {"monument", "memorial"}) || !tag(t, "crossing").empty() || !tag(t, "shop").empty() ||
            one_of(tag(t, "highway"), {"crossing", "traffic_signals", "bus_stop", "street_lamp", "stop", "give_way"}) ||
-           one_of(tag(t, "amenity"), {"bench", "waste_basket", "fountain", "restaurant", "cafe", "bar", "fast_food", "pharmacy", "bank", "ice_cream"});
+           one_of(tag(t, "amenity"), {"bench", "waste_basket", "waste_disposal", "recycling", "fountain", "restaurant", "cafe", "bar", "fast_food", "pharmacy", "bank", "ice_cream"});
 }
 bool want_way(const Tags& t) {
     return any_kind(t) || !tag(t, "highway").empty() || !tag(t, "building").empty() ||
@@ -425,7 +426,7 @@ bool want_way(const Tags& t) {
            one_of(tag(t, "leisure"), {"park", "garden", "pitch", "playground", "schoolyard", "common", "dog_park", "recreation_ground", "nature_reserve", "golf_course", "beach_resort"}) ||
            one_of(tag(t, "amenity"), {"parking", "school", "grave_yard", "fountain"}) || one_of(tag(t, "tourism"), {"camp_site", "caravan_site"}) || tag(t, "place") == "square" ||
            one_of(tag(t, "waterway"), {"riverbank", "dock", "river", "canal", "stream", "drain", "ditch"}) || one_of(tag(t, "man_made"), {"pier", "breakwater", "groyne"}) ||
-           one_of(tag(t, "railway"), {"rail", "light_rail", "tram", "narrow_gauge", "platform", "platform_edge"}) || tag(t, "barrier") == "kerb" || tag(t, "area:highway") == "traffic_island" || tag(t, "depot") == "bus" ||
+           one_of(tag(t, "railway"), {"rail", "light_rail", "tram", "narrow_gauge", "monorail", "subway", "platform", "platform_edge"}) || tag(t, "barrier") == "kerb" || tag(t, "area:highway") == "traffic_island" || tag(t, "depot") == "bus" ||
            one_of(tag(t, "historic"), {"monument", "memorial"});
 }
 bool want_area(const ORelation& r) { // a relation taken with all its ways
@@ -622,7 +623,7 @@ bool read_region(const fs::path& cache, const std::vector<Box>& boxes, OsmData& 
         if (!job || !job->cancelled()) err = tr_lit("El archivo de la región está dañado: bajalo de nuevo");
         return false;
     }
-    log::info("routegen: streets from the region kept here (" + path.filename().string() + ", " + day_of(path) + "): " + std::to_string(d.ways.size()) + " ways, " + std::to_string(d.nodes.size()) + " nodes, " +
+    log::info("routegen: streets from the region kept here (" + omsi::path_utf8(path.filename()) + ", " + day_of(path) + "): " + std::to_string(d.ways.size()) + " ways, " + std::to_string(d.nodes.size()) + " nodes, " +
               std::to_string(d.rels.size()) + " relations in " + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
     return true;
 }

@@ -69,7 +69,7 @@
     static const auto tyre_ground_read = [](TyreGround& g, const std::filesystem::path& base, const std::string& texture,
                                             const std::filesystem::path& root, const std::vector<std::filesystem::path>& folders) {
         namespace fs = std::filesystem;
-        const int named = tyre_kind_named(fs::path(texture).stem().string());
+        const int named = tyre_kind_named(omsi::path_utf8(omsi::text_path(texture).stem()));
         g.kind = named >= 0 ? named : (std::max)(tyre_kind_named(omsi::path_text(base.stem())), 0);
         const auto file = gfx::dx12::resolve_texture_path_day(base, texture, root);
         if (!file) return;
@@ -161,11 +161,12 @@
         if (!b.oo) return;
         bus_wprefs_read();
         const bool in_cab = driven && bus_drive_active && (bus_cam_mode == 1 || bus_cam_mode == 3);
-        const bool on = driven && b.vol && bus_wprefs.tyre_sound;
+        const bool on = driven && (b.vol || b.car_works) && bus_wprefs.tyre_sound;
         oo_tyre_sound(b.oo, on ? 1 : 0, bus_wprefs.tyre_volume * 0.01f, in_cab ? 1.f : 0.f, in_cab ? bus_var(b, "Snd_OutsideVol", 0.15f) : 1.f);
-        if (!on || !b.ground_mt) return;
+        // (a car's grip goes by what is under its tyres, heard or not)
+        if (!(on || (driven && b.car_works)) || !b.ground_mt) return;
         const auto& scene = static_cast<BusGroundShared*>(b.ground_mt.get())->made;
-        const int n = static_cast<int>(b.wset.size());
+        const int n = b.car_works ? 4 : static_cast<int>(b.wset.size());
         if (!scene || n == 0) return;
         if (static_cast<int>(tyre_on.size()) != n) tyre_on.assign(static_cast<std::size_t>(n), nullptr);
         static const bool tell = std::getenv("FEDITOR_TYRE_LOG") != nullptr;

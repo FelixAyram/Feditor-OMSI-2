@@ -108,7 +108,99 @@ Picture draw(int what, const std::string& text, double W, double T) {
         const auto v = plain(text);
         o.text(v, at, v.size() > 2 ? wide : v.size() > 1 ? wide * 0.86 : wide * 0.38, tall, thick, c);
     };
+    const auto disc = [&](double k, Ink c) { o.disc({0, 0}, w * k, t * k, c); };
+    const auto rect = [&](double k, Ink c) { o.poly({{-w * k, -t * k}, {w * k, -t * k}, {w * k, t * k}, {-w * k, t * k}}, c); };
+    const auto up = [&](double k, Ink c) { // an arrow ahead, k of the picture high
+        o.poly({{-W * 0.075 * k, -t * k}, {W * 0.075 * k, -t * k}, {W * 0.075 * k, t * k * 0.2}, {-W * 0.075 * k, t * k * 0.2}}, c);
+        o.poly({{-W * 0.27 * k, t * k * 0.12}, {W * 0.27 * k, t * k * 0.12}, {0, t * k}}, c);
+    };
+    const auto walker = [&](V2d c, double u, Ink k) { // somebody walking to the left, 2 u high, c between the legs
+        o.disc({c.x - u * 0.12, c.y + u * 1.34}, u * 0.21, u * 0.21, k);
+        o.band({c.x - u * 0.05, c.y + u * 1.0}, {c.x + u * 0.04, c.y + u * 0.2}, u * 0.36, k);
+        o.band({c.x + u * 0.0, c.y + u * 0.26}, {c.x - u * 0.34, c.y - u * 0.18}, u * 0.21, k), o.band({c.x - u * 0.3, c.y - u * 0.12}, {c.x - u * 0.42, c.y - u * 0.72}, u * 0.18, k);
+        o.band({c.x + u * 0.06, c.y + u * 0.26}, {c.x + u * 0.3, c.y - u * 0.22}, u * 0.21, k), o.band({c.x + u * 0.28, c.y - u * 0.16}, {c.x + u * 0.62, c.y - u * 0.62}, u * 0.18, k);
+        o.band({c.x - u * 0.12, c.y + u * 0.98}, {c.x - u * 0.5, c.y + u * 0.42}, u * 0.15, k), o.band({c.x + u * 0.06, c.y + u * 0.98}, {c.x + u * 0.46, c.y + u * 0.5}, u * 0.15, k);
+    };
+    const auto stripes = [&](V2d c, double wide, double tall, Ink k) { // the crossing under their feet
+        for (int i = 0; i < 5; ++i) {
+            const double x = c.x + wide * ((i + 0.5) / 5 - 0.5), lean = x * 0.18;
+            o.poly({{x - wide * 0.055 + lean, c.y - tall / 2}, {x + wide * 0.055 + lean, c.y - tall / 2}, {x + wide * 0.05, c.y + tall / 2}, {x - wide * 0.05, c.y + tall / 2}}, k);
+        }
+    };
     switch (what) {
+    case board_walk:
+        rect(1, kWhite), rect(0.95, kBlue), o.poly({{-w * 0.78, -t * 0.7}, {w * 0.78, -t * 0.7}, {0, t * 0.8}}, kWhite);
+        walker({0, -t * 0.24}, T * 0.215, kBlack), stripes({0, -t * 0.595}, W * 0.56, T * 0.07, kBlack);
+        break;
+    case board_walk_diamond: {
+        const auto on_point = [&](double k, Ink c) { o.poly({{0, -t * k}, {w * k, 0}, {0, t * k}, {-w * k, 0}}, c); };
+        on_point(1, kYellow), on_point(0.93, kBlack), on_point(0.88, kYellow), walker({0, -t * 0.13}, T * 0.2, kBlack);
+        break;
+    }
+    case board_walk_house: {
+        const auto house = [&](double k, Ink c) { o.poly({{-w * k, -t * k}, {w * k, -t * k}, {w * k, t * 0.1 * k}, {0, t * k}, {-w * k, t * 0.1 * k}}, c); };
+        house(1, kWhite), house(0.93, kBlue), walker({0, -t * 0.26}, T * 0.21, kWhite), stripes({0, -t * 0.72}, W * 0.66, T * 0.1, kWhite);
+        break;
+    }
+    case board_way_up: rect(1, kWhite), rect(0.95, kBlue), up(0.76, kWhite); break;
+    case board_way_disc: disc(1, kRed), disc(0.8, kWhite), up(0.56, kBlack); break;
+    case board_no_entry_arrow: disc(1, kRed), disc(0.8, kWhite), up(0.56, kBlack), o.band({-w * 0.62, t * 0.62}, {w * 0.62, -t * 0.62}, W * 0.095, kRed); break;
+    case board_way_across:
+    case board_way_across_white: {
+        const bool left = !text.empty() && text[0] == '<', white = what == board_way_across_white;
+        const double s = left ? -1 : 1;
+        const Ink back = white ? kWhite : kBlack, line = white ? kBlack : kWhite;
+        rect(1, line), o.poly({{-w + T * 0.045, -t * 0.91}, {w - T * 0.045, -t * 0.91}, {w - T * 0.045, t * 0.91}, {-w + T * 0.045, t * 0.91}}, back);
+        const std::string word = left ? text.substr(1) : text;
+        const double half = word.empty() ? 0.26 : 0.52;
+        o.poly({{-s * w * 0.88, -t * half}, {s * w * 0.5, -t * half}, {s * w * 0.5, t * half}, {-s * w * 0.88, t * half}}, line);
+        o.poly({{s * w * 0.46, -t * 0.78}, {s * w * 0.9, 0}, {s * w * 0.46, t * 0.78}}, line);
+        if (!word.empty()) o.text(plain(word), {-s * w * 0.13, 0}, W * 0.62, T * 0.3, T * 0.06, back);
+        break;
+    }
+    case board_ring: { // three arrows after each other
+        disc(1, kWhite), disc(0.95, kBlue);
+        const auto at = [&](double a, double r) { return V2d{std::cos(a) * w * r, std::sin(a) * t * r}; };
+        for (int k = 0; k < 3; ++k) {
+            const double a0 = kPi / 2 + k * kPi * 2 / 3 + 0.35, turn = 1.18;
+            for (int i = 0; i < 8; ++i) {
+                const double a = a0 + turn * i / 8, b = a0 + turn * (i + 1.04) / 8;
+                o.poly({at(a, 0.47), at(a, 0.66), at(b, 0.66), at(b, 0.47)}, kWhite);
+            }
+            const double e = a0 + turn;
+            o.poly({at(e - 0.04, 0.33), at(e - 0.04, 0.8), at(e + 0.52, 0.565)}, kWhite);
+        }
+        break;
+    }
+    case board_no_entry_plate:
+        rect(1, kWhite), disc(0.94, kRed), o.poly({{-w * 0.72, -t * 0.12}, {w * 0.72, -t * 0.12}, {w * 0.72, t * 0.12}, {-w * 0.72, t * 0.12}}, kWhite);
+        if (text == " ") break; // (its words come from whoever asked)
+        o.text("DO NOT", {0, t * 0.4}, W * 0.56, T * 0.15, W * 0.03, kWhite), o.text("ENTER", {0, -t * 0.4}, W * 0.5, T * 0.15, W * 0.03, kWhite);
+        break;
+    case board_stop_point: {
+        const auto point = [&](double k, Ink c) { o.poly({{-w * k, t * (1 - (1 - k) * 0.62)}, {0, -t * (1 - (1 - k) * 1.95)}, {w * k, t * (1 - (1 - k) * 0.62)}}, c); };
+        point(1, kRed), point(0.9, kWhite), point(0.84, kRed);
+        break;
+    }
+    case board_give_yellow: o.poly({{-w, t}, {0, -t}, {w, t}}, kRed), o.poly({{-w * 0.68, t * 0.74}, {0, -t * 0.56}, {w * 0.68, t * 0.74}}, kYellow); break;
+    case board_keep_plate: {
+        rect(1, kBlack), o.poly({{-w * 0.94, -t * 0.95}, {w * 0.94, -t * 0.95}, {w * 0.94, t * 0.95}, {-w * 0.94, t * 0.95}}, kWhite);
+        if (text != " ") o.text("KEEP", {0, t * 0.7}, W * 0.62, T * 0.13, W * 0.055, kBlack), o.text("RIGHT", {0, t * 0.36}, W * 0.7, T * 0.13, W * 0.055, kBlack);
+        o.band({-w * 0.5, t * 0.08}, {w * 0.18, -t * 0.55}, W * 0.13, kBlack), o.poly({{w * 0.55, -t * 0.85}, {w * 0.42, -t * 0.28}, {-w * 0.13, -t * 0.76}}, kBlack);
+        break;
+    }
+    case board_chevrons: {
+        const char k = text.empty() ? 'K' : text[0];
+        const Ink back = k == 'B' ? kBlue : k == 'R' ? kWhite : kBlack, line = k == 'R' ? kRed : kWhite;
+        rect(1, line), o.poly({{-w + T * 0.04, -t * 0.92}, {w - T * 0.04, -t * 0.92}, {w - T * 0.04, t * 0.92}, {-w + T * 0.04, t * 0.92}}, back);
+        const double one = (W - T * 0.2) / 3, th = one * 0.42;
+        for (int i = 0; i < 3; ++i)
+            for (const double s : {-1.0, 1.0}) {
+                const double x = -w + T * 0.1 + one * i + one * 0.08;
+                o.poly({{x, s * t * 0.78}, {x + th, s * t * 0.78}, {x + th + one * 0.4, 0}, {x + one * 0.4, 0}}, line);
+            }
+        break;
+    }
     case mark_text: {
         const auto v = lines_of(text);
         const double h = T / static_cast<double>((std::max)(std::size_t{1}, v.size()));
@@ -168,7 +260,16 @@ Picture draw(int what, const std::string& text, double W, double T) {
         o.band({c.x + u * 0.05, c.y + u * 0.95}, {c.x + u * 0.6, c.y + u * 0.35}, u * 0.16, kBlack), o.band({c.x, c.y + u * 0.95}, {c.x - u * 0.5, c.y + u * 0.3}, u * 0.16, kBlack);
         break;
     }
-    case board_give_way: triangle(true); break;
+    case board_give_way: {
+        triangle(true);
+        const auto v = lines_of(text); // (its words, narrower towards the point)
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            const double tall = T * (v.size() > 1 ? 0.115 : 0.15), y = t * (v.size() > 2 ? 0.56 : v.size() > 1 ? 0.5 : 0.42) - tall * 1.4 * static_cast<double>(i);
+            const double room = W * 0.68 * (y - tall * 0.5 + t * 0.56) / (t * 1.3) * 0.86;
+            o.text(v[i], {0, y}, (std::min)(room, tall * 0.98 * static_cast<double>(v[i].size())), tall, tall * 0.19, v.size() > 1 || v[i] != "YIELD" ? kBlack : kRed);
+        }
+        break;
+    }
     case board_stop: {
         std::vector<V2d> a, b;
         for (int k = 0; k < 8; ++k) {
@@ -263,6 +364,36 @@ bool write_mark(const fs::path& file, int what, const std::string& text, double 
     o.write(reinterpret_cast<const char*>(hd), 18);
     o.write(reinterpret_cast<const char*>(px.data()), static_cast<std::streamsize>(px.size()));
     return static_cast<bool>(o);
+}
+
+bool paint_board(Image& im, int x, int y, int w, int h, int what, const std::string& text, double wide, double tall, bool mirror) {
+    const auto pic = draw(what, text, wide, tall);
+    if (pic.s.empty() || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > im.w || y + h > im.h) return false;
+    constexpr int N = 4; // samples a pixel each way
+    const int SW = w * N, SH = h * N;
+    std::vector<int> at(static_cast<std::size_t>(SW) * static_cast<std::size_t>(SH), -1);
+    for (std::size_t i = 0; i < pic.s.size(); ++i) {
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const V2d q : pic.s[i].p) x0 = (std::min)(x0, q.x), x1 = (std::max)(x1, q.x), y0 = (std::min)(y0, q.y), y1 = (std::max)(y1, q.y);
+        const int a = (std::max)(0, static_cast<int>((x0 / wide + 0.5) * SW) - 1), b = (std::min)(SW - 1, static_cast<int>((x1 / wide + 0.5) * SW) + 1);
+        const int c = (std::max)(0, static_cast<int>((0.5 - y1 / tall) * SH) - 1), d = (std::min)(SH - 1, static_cast<int>((0.5 - y0 / tall) * SH) + 1);
+        for (int q = c; q <= d; ++q)
+            for (int p = a; p <= b; ++p)
+                if (inside(pic.s[i].p, {((p + 0.5) / SW - 0.5) * wide, (0.5 - (q + 0.5) / SH) * tall})) at[static_cast<std::size_t>(q) * static_cast<std::size_t>(SW) + static_cast<std::size_t>(p)] = static_cast<int>(i);
+    }
+    for (int q = 0; q < h; ++q)
+        for (int p = 0; p < w; ++p) {
+            int sum[3] = {}, n = 0;
+            for (int k = 0; k < N * N; ++k) {
+                const int s = at[static_cast<std::size_t>(q * N + k / N) * static_cast<std::size_t>(SW) + static_cast<std::size_t>((mirror ? w - 1 - p : p) * N + k % N)];
+                if (s < 0) continue;
+                const Ink c = pic.s[static_cast<std::size_t>(s)].c;
+                sum[0] += c.b, sum[1] += c.g, sum[2] += c.r, ++n;
+            }
+            auto* to = &im.bgr[(static_cast<std::size_t>(y + q) * static_cast<std::size_t>(im.w) + static_cast<std::size_t>(x + p)) * 3];
+            for (int k = 0; k < 3 && n; ++k) to[k] = static_cast<std::uint8_t>((sum[k] + to[k] * (N * N - n)) / (N * N));
+        }
+    return true;
 }
 
 bool write_mark_sco(const fs::path& dir, const std::string& stem, int what, const std::string& text, double wide, double tall) {

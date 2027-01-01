@@ -6,12 +6,15 @@
 use glam::{DVec3, Quat};
 
 /// How much of the pictures the clock keeps ahead of it at the least (s), and how much faster or slower it may run to
-/// keep it: nobody sees five in a hundred.
+/// keep it: nobody sees five in a hundred. It slows down more than it hurries: with a full street a step takes a fifth of
+/// a second, and a clock that could not wait for it stood still and leapt, half of the frames without a move.
 const SPARE: f64 = 0.004;
 const BEND: f64 = 0.08;
-/// Past the newest picture it goes on for so long along the last two (s); further behind than `LOST` it starts anew.
-pub const PAST: f64 = 0.05;
-const LOST: f64 = 0.5;
+const WAITS: f64 = 0.35;
+/// Past the newest picture it goes on for so long along the last two (s), and waits there; further behind than `LOST` it
+/// starts anew.
+pub const PAST: f64 = 0.2;
+const LOST: f64 = 0.9;
 
 /// The moment (of the simulation's clock) the screen shows.
 #[derive(Clone, Copy, Debug, Default)]
@@ -31,9 +34,14 @@ impl PlayClock {
             return self.at;
         }
         if dt > 0.0 {
-            self.at += dt * (1.0 + ((self.low - SPARE) * 2.5).clamp(-BEND, BEND));
-            self.low = (self.low + dt * 0.04).min(newest - self.at).max(-0.1);
+            self.at = (self.at + dt * (1.0 + ((self.low - SPARE) * 2.5).clamp(-WAITS, BEND))).min((newest + PAST).max(self.at));
+            self.low = (self.low + dt * 0.04).min(newest - self.at).max(-PAST - 0.05);
         }
+        self.at
+    }
+
+    /// The moment shown last: the pictures before the one before it are done with.
+    pub fn now(&self) -> f64 {
         self.at
     }
 }
@@ -55,7 +63,12 @@ pub fn between(times: &[f64], at: f64) -> Option<(usize, usize, f64)> {
         return Some((b, b, 0.0));
     }
     let most = if b == n - 1 { 1.0 + PAST / gap } else { 1.0 };
-    Some((b - 1, b, ((at - t0) / gap).clamp(0.0, most.min(3.0))))
+    Some((b - 1, b, ((at - t0) / gap).clamp(0.0, most)))
+}
+
+/// Is the oldest of `n` pictures of no use any more? `second`: the moment of the one after it, `at`: the one shown last.
+pub fn done_with(n: usize, second: Option<f64>, at: f64) -> bool {
+    n > 64 || n > 3 && second.is_some_and(|t| t < at)
 }
 
 /// Somebody in two pictures `gap` seconds apart, `f` of the way from one to the other. Whoever was put somewhere else
@@ -138,6 +151,43 @@ mod tests {
         assert_eq!(between(&[], 1.0), None);
         assert_eq!(between(&[1.0], 5.0), Some((0, 0, 0.0)));
         assert_eq!(between(&[1.0, 2.0, 3.0], 2.5), Some((1, 2, 0.5)));
-        assert!(between(&[1.0, 1.02], 9.0).unwrap().2 <= 3.5);
+        assert!((between(&[1.0, 1.02], 9.0).unwrap().2 - 1.0 - PAST / 0.02).abs() < 1e-6);
+    }
+
+    /// Steps of a full street: most of them short, some of a fifth of a second and more, the next one begun when it is done.
+    #[test]
+    fn slow_steps_do_not_stop_anybody() {
+        for (share, long) in [(3u32, 0.1), (20, 0.2), (100, 0.14), (100, 0.22)] {
+            let (mut clock, mut pics, mut ready): (PlayClock, Vec<f64>, Option<f64>) = Default::default();
+            let (mut now, mut owed, mut busy, mut sim, mut last) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, None::<f64>);
+            let (mut still, mut leaps, mut n) = (0, 0, 0);
+            for k in 0..6000u32 {
+                let dt = 1.0 / 60.0 + 0.003 * wobble(k);
+                now += dt;
+                owed = (owed + dt).min(0.25);
+                if owed >= 0.0155 && now >= busy {
+                    if let Some(t) = ready {
+                        pics.push(t);
+                        while done_with(pics.len(), pics.get(1).copied(), clock.now()) {
+                            pics.remove(0);
+                        }
+                    }
+                    sim += owed;
+                    owed = 0.0;
+                    ready = Some(sim);
+                    busy = now + if (wobble(k + 77) * 100.0) < share as f64 { long * (0.5 + wobble(k + 5)) } else { 0.012 };
+                }
+                let Some(&newest) = pics.last() else { continue };
+                let (a, b, f) = between(&pics, clock.advance(dt, newest)).unwrap();
+                let x = pics[a] + (pics[b] - pics[a]) * f;
+                if let Some(was) = last.replace(x).filter(|_| k > 400) {
+                    let v = (x - was) / dt;
+                    n += 1;
+                    still += (v < 0.2) as i32;
+                    leaps += (v > 2.0) as i32;
+                }
+            }
+            assert!(still * 200 < n && leaps * 200 < n, "{share} in a hundred of {long} s: {still} still, {leaps} leaps of {n}");
+        }
     }
 }

@@ -339,7 +339,7 @@
                 if (kmh < 3.f && now - s_said > 25.0) s_said = now, story_note(i18n::tr_lit("Dejá tu vehículo acá y bajate con F7: el colectivo te espera en la parada."));
                 break;
             }
-            if (float p[4]; !pending_bus_spawn && story_place(static_cast<float>(l.x - tile_ox), static_cast<float>(l.y - tile_oy), 0.f, 90.f, true, p)) {
+            if (float p[4]; !pending_bus_spawn && story_place(static_cast<float>(l.x - tile_ox), static_cast<float>(l.y - tile_oy), 0.f, 90.f, true, p, 0)) {
                 bus_spawn_at = std::array<float, 3>{p[0], p[1], p[3]};
                 bus_spawn_keep_next = omsi_bus != nullptr;
                 const void* before = omsi_bus.get();
@@ -424,7 +424,7 @@
                     if (f.find(L"haus") == f.npos && f.find(L"house") == f.npos && f.find(L"casa") == f.npos && f.find(L"wohn") == f.npos && f.find(L"villa") == f.npos && f.find(L"edif") == f.npos && f.find(L"building") == f.npos && f.find(L"home") == f.npos) continue;
                     got = story_place(o.position.x, o.position.y, 0.f, 35.f, false, p);
                 }
-                if (!got && ++s_none > 6) got = story_place(x, y, homes < 3 ? 60.f : 400.f, hi, false, p);
+                if (!got && ++s_none > 6) got = story_place(x, y, homes < 3 ? 60.f : 400.f, hi, false, p, 2);
                 if (got && apart(s.homes, p[0], p[1]) > (homes < 3 ? 140.0 : 450.0) && apart(s.pumps, p[0], p[1]) > 60.0) {
                     const int tier = homes < 3 ? static_cast<int>(homes) : static_cast<int>(story_random(0.0, 3.99));
                     const int price[4] = {4500, 13000, 28000, 60000};
@@ -443,7 +443,7 @@
                     got = story_place(o.position.x, o.position.y, 0.f, 60.f, false, p) && apart(s.homes, p[0], p[1]) > 40.0;
                     if (got) break;
                 }
-                if (!got) got = story_place(x, y, pumps ? 700.f : 150.f, pumps ? 5000.f : 1200.f, false, p) && apart(s.pumps, p[0], p[1]) > 700.0 && apart(s.homes, p[0], p[1]) > 60.0;
+                if (!got) got = story_place(x, y, pumps ? 700.f : 150.f, pumps ? 5000.f : 1200.f, false, p, 2) && apart(s.pumps, p[0], p[1]) > 700.0 && apart(s.homes, p[0], p[1]) > 60.0;
                 if (got) keep(s.pumps, 0, 0, i18n::tr_lit("Estación de servicio"));
             }
         }

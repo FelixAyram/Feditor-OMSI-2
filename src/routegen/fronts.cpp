@@ -11,11 +11,16 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
+#include "routegen/house_shapes.hpp"
+#include "routegen/look_rules.hpp"
 #include "routegen/omsi_textures.hpp"
+#include "routegen/shop_fronts.hpp"
+#include "routegen/tall_fronts.hpp"
 
 namespace omsi::routegen {
 
@@ -90,11 +95,11 @@ const Set& set_of(int look) {
                 s.side.assign(std::begin(kSide), std::end(kSide)), s.tall = s.side;
                 continue;
             }
-            const fs::path dir = look_dir(looks[i]);
+            const fs::path dir = pictures_dir(looks[i]);
             int n = 0;
             static constexpr Role kRole[] = {Role::House, Role::Shop, Role::Block, Role::Works, Role::Bare};
             const auto add = [&](const LookFront& q, int sheet) {
-                Front f{sheet, {q.x, q.y, q.w, q.h}, q.width_m, q.height_m, kRole[q.kind], q.text, static_cast<int>(i + 1) * 100000 + (q.photo >= 0 ? q.photo : 50000 + n), {128, 128, 128}};
+                Front f{sheet, {q.x, q.y, q.w, q.h}, q.width_m, q.height_m, kRole[q.kind], q.text, (q.from < 0 ? static_cast<int>(i + 1) : q.from + 1) * 100000 + (q.photo >= 0 ? q.photo : 50000 + n), {128, 128, 128}};
                 f.storeys = q.storeys, f.g0 = q.garage_x0, f.g1 = q.garage_x1, f.d0 = q.door_x0, f.d1 = q.door_x1, f.b0 = q.bay_x0, f.b1 = q.bay_x1;
                 f.plain = q.r < 0;
                 if (!f.plain) f.wall[0] = static_cast<unsigned char>(q.r), f.wall[1] = static_cast<unsigned char>(q.g), f.wall[2] = static_cast<unsigned char>(q.b);
@@ -104,6 +109,18 @@ const Set& set_of(int look) {
             for (const LookFront& q : fronts_of(looks[i])) {
                 ++n;
                 if (q.kind == LookFront::roof) continue; // (house_shapes.cpp's)
+                if (q.from >= 0) { // (on a sheet of the look that lends it)
+                    const CityLook& of = looks[static_cast<std::size_t>(q.from)];
+                    const std::string stem = std::string("hoja_") + static_cast<char>('a' + q.sheet), file = look_texture(of, stem);
+                    const auto k = static_cast<std::size_t>(std::find(s.file.begin(), s.file.end(), file) - s.file.begin());
+                    if (k == s.file.size()) {
+                        s.file.push_back(file), s.picture.push_back("../" + of.id + "/" + stem);
+                        const auto size = jpeg_size(look_dir(of) / (stem + ".jpg"));
+                        s.side.push_back(size.first), s.tall.push_back(size.second);
+                    }
+                    if (s.side[k] > 0 && q.x + q.w <= s.side[k] && q.y + q.h <= s.tall[k]) add(q, static_cast<int>(k));
+                    continue;
+                }
                 while (static_cast<int>(s.file.size()) <= q.sheet) {
                     const std::string stem = std::string("hoja_") + static_cast<char>('a' + s.file.size());
                     s.file.push_back(look_texture(looks[i], stem)), s.picture.push_back(stem);
@@ -305,6 +322,26 @@ std::vector<int> look_list(const Set& s, const House& h, int sheet) {
     }
     return worded;
 }
+// A front no two houses have (by its photograph): half timbered; of blocks of flats, the ones from before the first war,
+// that were each another builder's. A series is what was built after them.
+bool one_of_its_kind(int photo) {
+    static const int de = (look_index("germany") + 1) * 100000, pl = (look_index("poland") + 1) * 100000;
+    static const std::set<int> kDe{24, 33, 54, 55, 56, 57, 58, 59, 60, 61, 83, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 46, 47, 48, 49, 51, 75, 76, 82}, kPl{0, 3, 4, 6, 8, 10, 11, 12, 13, 20, 21, 25, 59};
+    return kDe.count(photo - de) > 0 || kPl.count(photo - pl) > 0;
+}
+// Of the fronts that would do for a wall: all of them, or the one that a uniform building has all round
+std::vector<int> one_of(const Set& s, const House& h, std::vector<int> l) {
+    if (!h.uniform || l.size() < 2) return l;
+    std::vector<int> usual;
+    for (const int i : l)
+        if (!one_of_its_kind(s.f[static_cast<std::size_t>(i)].photo)) usual.push_back(i);
+    if (!usual.empty()) l = std::move(usual);
+    double wall = h.alike;
+    for (std::size_t i = 0; i < h.poly.size() && h.alike <= 0; ++i) wall = (std::max)(wall, length(h.poly, i));
+    std::vector<double> wide;
+    for (const int i : l) wide.push_back(s.f[static_cast<std::size_t>(i)].w);
+    return {l[same_front(wide, wall, h.look)]};
+}
 // A whole front where there is one of that height; else one taken apart: its ground floor, the storeys between and the
 // topmost one with its cornice, as many as the building has.
 std::vector<Row> look_front(const Set& s, const House& h, std::size_t wall, double len, double top, int sheet) {
@@ -315,7 +352,7 @@ std::vector<Row> look_front(const Set& s, const House& h, std::size_t wall, doub
     std::vector<int> l;
     for (const int i : any)
         if (as_it_is(s.f[static_cast<std::size_t>(i)], n, top)) l.push_back(i);
-    if (!l.empty()) return std::vector<Row>{Row{fill(s.f, l, len, seed, salt), 0, top}};
+    if (!l.empty()) return std::vector<Row>{Row{fill(s.f, one_of(s, h, l), len, seed, salt), 0, top}};
     int k = 0, least = 1 << 20; // (of those with as many storeys, or nearly: all of a row alike)
     for (const int i : any) {
         const int has = s.f[static_cast<std::size_t>(i)].storeys, bad = std::abs(has - n) * 2 + (has > n ? 1 : 0) + (has < 2 && n > 1 ? 1000 : 0);
@@ -323,7 +360,7 @@ std::vector<Row> look_front(const Set& s, const House& h, std::size_t wall, doub
     }
     for (const int i : any)
         if (s.f[static_cast<std::size_t>(i)].storeys == k) l.push_back(i);
-    const auto row = fill(s.f, l, len, seed, salt);
+    const auto row = fill(s.f, one_of(s, h, l), len, seed, salt);
     // (a block of flats' ground floor is a little higher: house_shapes.cpp puts its balconies by that)
     const double g = h.kind == Built::flats && n > 1 ? (std::clamp)(top / n * 1.1, 3.0, 3.8) : top / n, up = n > 1 ? (top - g) / (n - 1) : top, v = 1.0 / k;
     std::vector<Row> out{Row{row, 0, g, 0, v}};
@@ -368,7 +405,7 @@ Source source_of(const House& h, const std::vector<V2d>& p) {
         }
         // (the more it has that fit, the less is taken from the next one)
         const bool last = look == chain.back();
-        const double enough = whole > 0 ? whole / (whole + 2.5) : 0.35;
+        const double enough = whole > 0 ? whole / (whole + (h.uniform ? 0.5 : 2.5)) : 0.35; // (a series needs but one)
         if (!last && chance(h.look, salt++) >= enough) {
             if (!o.s) o.s = &s, o.sheet = s.f[static_cast<std::size_t>(any[0])].sheet; // (if none after it has any)
             continue;
@@ -467,10 +504,28 @@ bool write_fronts(const fs::path& dir, const fs::path& from) {
 }
 
 std::string front_night(const std::string& texture) {
-    return texture.size() > 4 && (texture.rfind("barrio_v", 0) == 0 || (texture.rfind("asp_", 0) == 0 && texture.find("_hoja_") != std::string::npos)) ? night_of(texture) : std::string();
+    if (texture.rfind("f4_torre_", 0) == 0) return tall_night(texture);
+    if (texture.rfind("f4_local_", 0) == 0) return shop_night(texture);
+    return texture.size() > 4 && (texture.rfind("barrio_v", 0) == 0 || (texture.rfind("asp_", 0) == 0 && texture.find("_hoja_") != std::string::npos) || texture == "f4_ventanal.dds") ? night_of(texture) : std::string();
 }
 
 bool has_look(int look) { return !chain_of(look).empty(); }
+bool front_by_storeys(int look) {
+    const auto l = chain_of(look);
+    return !l.empty() && set_of(l.front()).barrio;
+}
+
+int photographed_storeys(int look) {
+    for (const int i : chain_of(look)) {
+        const Set& s = set_of(i);
+        if (s.barrio) return 8; // (Buenos Aires' are put together of storeys: any height, but the same ones over again)
+        int most = 0;
+        for (const Front& f : s.f)
+            if (f.role == Role::Block) most = (std::max)(most, f.storeys);
+        if (most > 0) return i == look ? most : (std::min)(most, 6);
+    }
+    return 0;
+}
 
 // A picture that repeats, laid n times each way on one of 1024 x 1024
 static Image laid(Image im, int n) {
@@ -542,7 +597,8 @@ bool write_look(int look, const fs::path& dir, const fs::path& from, int source,
         }
         std::lock_guard<std::mutex> lk(one);
         const CityLook& l = all_looks()[static_cast<std::size_t>(i)];
-        const fs::path src = look_dir(l);
+        if (l.wood > 0) ok &= write_wood_textures(dir);
+        const fs::path src = pictures_dir(l);
         std::error_code ec;
         fs::create_directories(dir, ec);
         struct Job {
@@ -560,8 +616,9 @@ bool write_look(int look, const fs::path& dir, const fs::path& from, int source,
         for (const LookFront& q : fronts_of(l))
             if (q.kind == LookFront::roof) {
                 const std::string stem = std::string("techo_") + static_cast<char>('a' + q.sheet);
-                if (std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.to == look_texture(l, stem); })) continue;
-                jobs.push_back({src / (stem + ".jpg"), look_texture(l, stem)});
+                const CityLook& of = q.from < 0 ? l : all_looks()[static_cast<std::size_t>(q.from)];
+                if (std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.to == look_texture(of, stem); })) continue;
+                jobs.push_back({look_dir(of) / (stem + ".jpg"), look_texture(of, stem)});
                 if (omsi_root.empty() || !(source == 1 || (source == 2 && q.sheet % 2 == 1))) continue;
                 if (!theirs) theirs = game_textures(omsi_root, stop);
                 const Rgb want = q.r < 0 ? Rgb{150, 96, 76} : Rgb{static_cast<float>(q.r), static_cast<float>(q.g), static_cast<float>(q.b)};
@@ -632,7 +689,12 @@ bool write_look(int look, const fs::path& dir, const fs::path& from, int source,
                 fs::remove(part, e3);
             }
         }
-        fs::copy_file(src / "AUTORES.txt", dir / ("asp_" + l.id + "_autores.txt"), fs::copy_options::overwrite_existing, ec);
+        std::set<int> lent; // (each lender's photographs keep their authors)
+        for (const LookFront& q : fronts_of(l)) lent.insert(q.from);
+        for (const int k : lent) {
+            const CityLook& of = k < 0 ? l : all_looks()[static_cast<std::size_t>(k)];
+            fs::copy_file(look_dir(of) / "AUTORES.txt", dir / ("asp_" + of.id + "_autores.txt"), fs::copy_options::overwrite_existing, ec);
+        }
         ok &= bad == 0;
     }
     return ok;
@@ -733,6 +795,27 @@ Shown shown_by(const House& h) {
     o.photos.erase(std::unique(o.photos.begin(), o.photos.end()), o.photos.end());
     if (all > 0) o.off = sum / all;
     return o;
+}
+
+// a water tank on its little stand, where the roof has room for it
+bool roof_tank(const House& h, V2d& at) {
+    if (!h.roofed || h.gable || h.floors > 3 || (h.kind != Built::house && h.kind != Built::shop) || h.poly.size() < 3 || chance(h.look, 9) >= 0.65 || !source_of(h, h.poly).barrio) return false;
+    const auto& p = h.poly;
+    V2d lo = p[0], hi = p[0], c{};
+    for (const V2d q : p) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+    double room = 1.1;
+    for (int y = 1; y < 8; ++y)
+        for (int x = 1; x < 8; ++x) {
+            const V2d q{lo.x + (hi.x - lo.x) * x / 8, lo.y + (hi.y - lo.y) * y / 8};
+            bool in = false;
+            double edge = 1e9;
+            for (std::size_t k = 0, j = p.size() - 1; k < p.size(); j = k++) {
+                if ((p[k].y > q.y) != (p[j].y > q.y) && q.x < (p[j].x - p[k].x) * (q.y - p[k].y) / (p[j].y - p[k].y) + p[k].x) in = !in;
+                edge = (std::min)(edge, seg_dist(q, p[j], p[k]));
+            }
+            if (in && edge > room) room = edge, c = q;
+        }
+    return at = c, room > 1.1;
 }
 
 void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d>& p, const std::vector<float>& hidden) {
@@ -860,7 +943,7 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
                 bare(a, b, 0, l, (std::max)(0.0, from), top, blind);
                 continue;
             }
-            const auto row = fill(set.f, of, l, h.look, 900 + static_cast<unsigned>(i));
+            const auto row = fill(set.f, one_of(set, h, of), l, h.look, 900 + static_cast<unsigned>(h.uniform ? 0 : i));
             const int n = (std::max)(1, h.floors);
             for (int k = 0; k < n; ++k) {
                 const double lo = top * k / n, hi = top * (k + 1) / n;
@@ -888,23 +971,8 @@ void add_front_walls(o3d::WritableMesh& m, const House& h, const std::vector<V2d
             bare(a, b, at, at + w, z, top, blind);
         } else bare(a, b, 0, l, (std::max)(0.0, from), top, what == Wall::front ? white : blind); // (a bit of front too short for a door)
     }
-    // a water tank on its little stand, where the roof has room for it
-    if (!from_.barrio || !h.roofed || h.gable || h.floors > 3 || (h.kind != Built::house && h.kind != Built::shop) || chance(h.look, 9) >= 0.65) return;
-    V2d lo = p[0], hi = p[0], c{};
-    for (const V2d q : p) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
-    double room = 1.1;
-    for (int y = 1; y < 8; ++y)
-        for (int x = 1; x < 8; ++x) {
-            const V2d q{lo.x + (hi.x - lo.x) * x / 8, lo.y + (hi.y - lo.y) * y / 8};
-            bool in = false;
-            double edge = 1e9;
-            for (std::size_t k = 0, j = p.size() - 1; k < p.size(); j = k++) {
-                if ((p[k].y > q.y) != (p[j].y > q.y) && q.x < (p[j].x - p[k].x) * (q.y - p[k].y) / (p[j].y - p[k].y) + p[k].x) in = !in;
-                edge = (std::min)(edge, seg_dist(q, p[j], p[k]));
-            }
-            if (in && edge > room) room = edge, c = q;
-        }
-    if (room <= 1.1) return;
+    V2d c{};
+    if (!roof_tank(h, c)) return;
     const double foot = h.height + 0.5 + 0.7 * chance(h.look, 10);
     const auto drum = [&](double r, int n, double a0, double b0, double b1, int what) {
         std::vector<V2d> q;

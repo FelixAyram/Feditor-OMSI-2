@@ -20,6 +20,8 @@ struct TerrainHoleRing {
     // profile heights so newly-created cut-edge vertices meet the spline surface;
     // object holes and legacy callers can leave this empty to sample the heightfield.
     std::vector<f4f23ma::f32> z;
+    // A way down ([feditor_pit]): nothing is drawn under it either (see pump_terrain_detail).
+    bool open = false;
 };
 
 // Build hole outlines for AlignTerrain splines (modes 1–4 pad start/end like mask).

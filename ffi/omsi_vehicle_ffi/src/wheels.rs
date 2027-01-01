@@ -59,6 +59,41 @@ pub struct OoWheelState {
 // (the same bytes as in oo_vehicle.h)
 const _: () = assert!(std::mem::size_of::<OoWheelSetup>() == 60 && std::mem::size_of::<OoWheelState>() == 168);
 
+/// A wheel of a car on its own physics (no shape of its tyre: that is the volume wheels').
+fn of_car(rb: &omsi_sim::rigid::RigidBody, w: &omsi_sim::rigid::RigidWheel, c: &omsi_sim::rigid::car::CarWheel, k: usize) -> OoWheelState {
+    let rot = rb.orientation;
+    let hub = rb.position + rot.mul_vec3(w.attach - rb.cog + Vec3::Z * w.compression).as_dvec3();
+    let (s, cs) = w.steer.sin_cos();
+    OoWheelState {
+        hub: hub.to_array(),
+        point: DVec3::new(hub.x, hub.y, w.ground_z).to_array(),
+        fwd: rot.mul_vec3(Vec3::new(s, cs, 0.0)).to_array(),
+        right: rot.mul_vec3(Vec3::new(cs, -s, 0.0)).to_array(),
+        normal: [0.0, 0.0, 1.0],
+        radius: w.radius,
+        stand: w.radius,
+        rim: w.radius * 0.62,
+        width: w.radius * 0.66,
+        gap: 0.0,
+        load: w.load,
+        rest_load: w.rest_load,
+        flat: 0.0,
+        travel: w.compression,
+        up: 0.1,
+        down: 0.1,
+        pressure: 1.0,
+        slip: c.along,
+        slip_angle: 0.0,
+        f_lat: c.force[1],
+        f_long: c.force[0],
+        on_ground: w.on_ground as i32,
+        driven: w.driven as i32,
+        axle: rb.wheel_axle.get(k).copied().unwrap_or(0) as i32,
+        side: i32::from(k % 2 == 1),
+        dots: 0,
+    }
+}
+
 /// Turns the volume wheels on or off. Returns how many wheels have them (0: off, or a rail vehicle).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_volume_wheels(bus: *mut OoBus, on: i32) -> i32 {
@@ -123,6 +158,10 @@ pub extern "C" fn oo_wheel_state(bus: *mut OoBus, i: i32, out: *mut OoWheelState
     with_bus(bus, 0, |b| {
         let k = i as usize;
         let Some(rb) = b.v.rigid.as_ref() else { return 0 };
+        if let (Some(c), Some(w)) = (rb.car.as_ref().and_then(|c| c.wheels.get(k)), rb.wheels.get(k)) {
+            unsafe { *out = of_car(rb, w, c, k) };
+            return 1;
+        }
         let (Some(v), Some(w)) = (rb.volume.get(k), rb.wheels.get(k)) else { return 0 };
         let rot = rb.orientation;
         let hub = rb.position + rot.mul_vec3(w.attach - rb.cog + Vec3::Z * w.compression).as_dvec3();

@@ -171,6 +171,7 @@ struct CreatorState {
     std::unordered_map<std::string, std::filesystem::path> tex_sources;
     std::unordered_map<std::string, std::string> tex_thumb_cache; // texture name -> data:image/png;base64,...
     std::vector<spline::SplineDefinition> undo_stack;
+    std::vector<spline::SplineDefinition> redo_stack;
     std::vector<spline::ProfilePoint> clip_pts;
     HWND dlg = nullptr;
     HWND canvas = nullptr;
@@ -850,12 +851,22 @@ void finish_marquee(CreatorState* st) {
 void push_undo(CreatorState* st) {
     st->undo_stack.push_back(st->def);
     if (st->undo_stack.size() > kMaxUndo) st->undo_stack.erase(st->undo_stack.begin());
+    st->redo_stack.clear();
 }
 
 void do_undo(CreatorState* st) {
     if (st->undo_stack.empty()) return;
     st->def = std::move(st->undo_stack.back());
     st->undo_stack.pop_back();
+    st->sel_pts.clear();
+    ensure_profile_labels(st);
+}
+
+void do_redo(CreatorState* st) {
+    if (st->redo_stack.empty()) return;
+    st->undo_stack.push_back(std::move(st->def));
+    st->def = std::move(st->redo_stack.back());
+    st->redo_stack.pop_back();
     st->sel_pts.clear();
     ensure_profile_labels(st);
 }
@@ -1460,7 +1471,7 @@ void add_texture_name(CreatorState* st, const std::string& name, const std::file
 
 void add_texture_from_path(CreatorState* st, const std::filesystem::path& path) {
     if (path.empty()) return;
-    add_texture_name(st, path.filename().string(), path);
+    add_texture_name(st, omsi::path_text(path.filename()), path);
     if (st->dlg) SetWindowTextW(GetDlgItem(st->dlg, kTexEdit), path.filename().c_str());
 }
 
@@ -1917,8 +1928,14 @@ bool handle_key(CreatorState* st, WPARAM key, bool ctrl, LPARAM key_lp) {
         if (st->marquee_mode && st->canvas) SetFocus(st->canvas);
         return true;
     }
-    if (ctrl && key == 'Z') {
-        do_undo(st);
+    if (ctrl && (key == 'Z' || key == 'Y')) { // (Ctrl+Y and Ctrl+Shift+Z: forward again)
+        if (key == 'Y' || (GetKeyState(VK_SHIFT) & 0x8000) != 0) {
+            if (st->grab_mode) return true; // (not in the middle of a move)
+            do_redo(st);
+        } else {
+            if (!st->grab_mode && !st->undo_stack.empty()) st->redo_stack.push_back(st->def);
+            do_undo(st);
+        }
         refill_pt_list(st);
         refill_textures(st);
         load_texture_previews(st);

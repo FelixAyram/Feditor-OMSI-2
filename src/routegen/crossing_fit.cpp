@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "routegen/graph.hpp"
+#include "editor/post_share.hpp"
 
 namespace omsi::routegen {
 
@@ -916,7 +917,7 @@ CrossFit fit_crossing(const std::vector<map::SplineInst>& arms, const std::files
             for (std::size_t k = 0; k < seen.lights.size(); ++k) {
                 int x = 0, y = 0;
                 const double d = len(seen.lights[k] - V2d{p.x, p.y});
-                if (d > 6 || !f.field.cell_of(seen.lights[k], x, y) || f.best.built[f.field.id(x, y)] == kRoad) continue; // (never on the road)
+                if (d > (p.place ? 3 : 6) || !f.field.cell_of(seen.lights[k], x, y) || f.best.built[f.field.id(x, y)] == kRoad) continue; // (never on the road)
                 v.push_back({d, i, k});
             }
         }
@@ -926,13 +927,21 @@ CrossFit fit_crossing(const std::vector<map::SplineInst>& arms, const std::files
         std::vector<JunctionParams::PoleOpt> po(poles.size());
         for (const auto& m : v) {
             if (used.count(m.light) || moved.count(m.pole)) continue;
+            bool close = false; // (never onto another post)
+            for (std::size_t i = 0; i < poles.size(); ++i) close |= i != m.pole && poles[i].host < 0 && len(seen.lights[m.light] - V2d{poles[i].x, poles[i].y}) < 1.0;
+            if (close) continue;
             used.insert(m.light), moved.insert(m.pole);
             if (m.d < 0.3) continue;
             const float dx = static_cast<float>(seen.lights[m.light].x) - poles[m.pole].x, dy = static_cast<float>(seen.lights[m.light].y) - poles[m.pole].y;
             for (std::size_t i = 0; i < poles.size(); ++i)
                 if (i == m.pole || poles[i].host == static_cast<int>(m.pole)) poles[i].x += dx, poles[i].y += dy; // (what hangs on it goes along)
+            if (auto& q = poles[m.pole]; !q.over.empty()) { // (the heads on its arm stay over their lanes)
+                const double h = q.heading_deg * 3.14159265358979 / 180.0, right = dx * std::cos(h) - dy * std::sin(h);
+                for (float& o : q.over) o = (std::max)(1.4f, o - static_cast<float>(q.beam_left ? -right : right));
+            }
             po[m.pole] = {true, poles[m.pole].x, poles[m.pole].y, poles[m.pole].z, 0};
         }
+        editor::keep_apart(poles, now.signals.poles, po);
         const auto n_moved = std::count_if(po.begin(), po.end(), [](const auto& o) { return o.moved; });
         if (n_moved) {
             if (!f.any) f.best.r = plain_made, f.any = true;

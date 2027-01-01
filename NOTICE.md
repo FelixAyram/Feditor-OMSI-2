@@ -46,6 +46,10 @@ The cars of the optional vehicle pack (`assets/own_cars` in the source) are modi
 (https://creativecommons.org/licenses/by/4.0/). Badges and plate letters were removed; doors, people, lights, lighter
 distance versions and paint were added. Each file and its original is listed in `assets/own_cars_credits.txt`.
 
+The metro, train, trolleybus and tram-bus of the same pack (`assets/own_transit`) are this project's own work, made by the scripts
+in `tools/own_transit`. The letters of their destination signs are drawn from **DejaVu Sans Bold** (Bitstream Vera and DejaVu
+fonts licence, https://dejavu-fonts.github.io/License.html).
+
 The map generator's bus corridors (thin platforms beside the bus lanes, no car turning across them, the look of the
 Juan B. Justo stations) follow ideas of **OpenAgus**, a fork of openMapper, licensed under the GNU AGPL-3.0. No code
 of it was copied.
@@ -72,11 +76,19 @@ building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, M
 **GlobalBuildingAtlas** (Zhu et al., Technical University of Munich, https://doi.org/10.14459/2025mp1782307; CC BY-NC 4.0: not for
 commercial use), read from its public copy at Source Cooperative with the zstd decoder in `third_party/zstd` (Meta, BSD licence). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
 
+Which shops there are, and of what trade (`src/routegen/shop_*`): © OpenStreetMap contributors (ODbL) and, where those are few, the
+places of the **Overture Maps Foundation** (https://overturemaps.org): Meta, Microsoft and others (CDLA-Permissive-2.0), Foursquare
+(Apache-2.0), AllThePlaces (CC0-1.0). Only their trade, position, confidence and whether they are open are used, never a name. The
+fronts themselves are drawn by the generator.
+
 Where a country or a city publishes better measurements, a new map uses them (`src/routegen/city_models.*`,
 `src/routegen/place_data.*`; nothing of it is bundled, each piece is downloaded while the map is made):
 
 - Ground heights: **Mapterhorn** (https://mapterhorn.com; each country's own survey, listed at https://mapterhorn.com/attribution)
   and the **Lands Department of the Hong Kong SAR** (CSDI Portal, https://portal.csdi.gov.hk), which also gives Hong Kong's buildings.
+- Land cover (what the ground is where OpenStreetMap says nothing): **ESA WorldCover 2021**, © ESA WorldCover project, contains modified Copernicus Sentinel data, by way of Overture Maps Foundation (CC BY 4.0)
+- Trees and woods: canopy heights of the **Version 2 High Resolution Canopy Height Maps** (CHMv2), Meta and World Resources
+  Institute, 2026, CC BY 4.0; source imagery (c) 2016 Vantor.
 - Buildings: **3DBAG** by the 3D geoinformation group of TU Delft and 3DGI (CC BY 4.0), **IGN** BD TOPO (France, Licence Ouverte 2.0),
   the **Estonian Land and Spatial Development Board** (ETAK), the **City of New York** (NYC Open Data), **Geobasis NRW**, the
   **Bayerische Vermessungsverwaltung** (CC BY 4.0), **GeoBasis-DE / LVermGeoRP** (dl-de/by-2-0), **Geoportal Berlin** (dl-de/zero-2-0),
@@ -111,6 +123,8 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 | Microsoft Visual C++ runtime (`msvcp140*.dll`, `vcruntime140*.dll`) | Microsoft Visual Studio redistributable files |
 | vkd3d-proton 3.1 (`vkd3d/d3d12.dll`, `vkd3d/d3d12core.dll`, unmodified; source: https://github.com/HansKristian-Work/vkd3d-proton/releases/tag/v3.1) | LGPL-2.1-or-later — loaded at run time only for `--gfx vulkan`; replaceable with your own build |
 | DXVK 3.1.1 (`vkd3d/dxgi.dll`, unmodified; https://github.com/doitsujin/dxvk/releases/tag/v3.1.1) | zlib |
+| vkd3d-proton 2.14.1, 2.6, 2.0 (`vkd3d/vulkan13`, `vkd3d/vulkan11`, `vkd3d/vulkan11min`, unmodified; source: the same repository, tags v2.14.1, v2.6, v2.0) | LGPL-2.1-or-later — loaded at run time only, on drivers too old for 3.1 |
+| DXVK 2.6.2, 1.10.3 (`dxgi.dll` of those folders, unmodified; tags v2.6.2, v1.10.3) | zlib |
 | AMD FSR 3.1 (`amd_fidelityfx_dx12.dll` and the headers in `third_party/fsr31`, unmodified, from the FidelityFX SDK 1.1.4: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v1.1.4; Copyright (C) 2024 Advanced Micro Devices, Inc.) | MIT (`third_party/fsr31/LICENSE.txt`) |
 | Python 3 runtime (frozen tools in `tools\`) | PSF License |
 | PyInstaller bootloader | GPL-2.0 with the PyInstaller bootloader exception |

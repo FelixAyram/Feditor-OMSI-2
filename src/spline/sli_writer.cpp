@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
 #include "ui/i18n.hpp"
 
@@ -137,11 +138,11 @@ std::vector<std::string> validate_sli(const SplineDefinition& def) {
 bool write_sli(const SplineDefinition& def, const std::filesystem::path& sli_path) {
     std::ofstream out(sli_path);
     if (!out) {
-        log::warn("write_sli: no se pudo abrir " + sli_path.string());
+        log::warn("write_sli: no se pudo abrir " + omsi::path_utf8(sli_path));
         return false;
     }
     append_sli(out, def);
-    log::info("write_sli ok " + sli_path.filename().string());
+    log::info("write_sli ok " + omsi::path_utf8(sli_path.filename()));
     return true;
 }
 
@@ -163,7 +164,7 @@ bool export_sli_with_textures(const SplineDefinition& def, const std::filesystem
         }
         const auto dst = tex_dir / src->filename();
         std::filesystem::copy_file(*src, dst, std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec) log::warn("export_sli: copy fail " + src->string() + " -> " + dst.string());
+        if (ec) log::warn("export_sli: copy fail " + src->string() + " -> " + omsi::path_utf8(dst));
         const std::size_t ti = static_cast<std::size_t>(
             std::distance(def.textures.begin(), std::find(def.textures.begin(), def.textures.end(), name)));
         if (ti < def.texture_extra.size()) {
@@ -172,7 +173,7 @@ bool export_sli_with_textures(const SplineDefinition& def, const std::filesystem
                 std::ostringstream cfg;
                 if (ex.puddles) cfg << "[puddles]\n";
                 if (ex.moisture) cfg << "[moisture]\n";
-                const auto cfg_path = dst.string() + ".cfg";
+                const auto cfg_path = std::filesystem::path(dst).concat(".cfg");
                 std::ofstream cfg_out(cfg_path);
                 if (cfg_out) cfg_out << cfg.str();
             }

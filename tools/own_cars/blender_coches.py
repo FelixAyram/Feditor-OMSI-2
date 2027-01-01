@@ -8,6 +8,7 @@ from forma import *
 from partes import *
 from importa import *
 from autos import TIPOS
+import espaldas, relojes
 
 ARG = sys.argv[sys.argv.index("--") + 1:]; SAL = ARG[0]
 PRO = "Coche del editor (Feditor), tools/own_cars; malla de Daniel Zhabotinsky (CC BY 4.0), modificada"
@@ -28,11 +29,17 @@ def uno(t):
     for l in (1, -1):
         g = "R" if l > 0 else "L"; e = lambda k: z[k] * [l, 1, 1]; L += luz(e("faro"), 1, (255, 244, 220), .20, "AI_Light", 1) + luz(e("gd"), 1, (255, 150, 10), .10, f"coche_guino_{g}", .9) + luz(e("cola"), -1, (255, 14, 8), .10, "AI_Light", .6) + luz(e("freno"), -1, (255, 14, 8), .20, "AI_Brakelight", 1) + luz(e("gt"), -1, (255, 150, 10), .12, f"coche_guino_{g}", .9)
     # nivel 0
-    malla("cuerpo", I["fijo"], 0, L); vc = t.volante; malla("volante", I["volante"].corre(vc), 0, anim(vc, "anim_rot", "Axle_Steering_0_L", 860, ("x", t.incl), ("z", 90)))
+    vc = t.volante; av = anim(vc, "anim_rot", "Axle_Steering_0_L", 860, ("x", t.incl), ("z", 90))
+    # (coche_cuerpo: 0 cualquiera, de cerca; 3 de lejos; 2 el que maneja el jugador, con el interior sin reducir)
+    for k, cu_, vo in ((0, "cuerpo", "volante"), (2, "propio", "volante_propio")): malla(cu_, I["fijo" if k == 0 else "propio"], 0, L, ver=("coche_cuerpo", k), cuenta=k == 0); malla(vo, I["volante" if k == 0 else "volante_"].corre(vc), 0, av, ver=("coche_cuerpo", k), cuenta=k == 0)
+    if I["relojes"] is not None:
+        print("RELOJ", a, *[np.round(q, 3) for q in I["relojes"]], "volante", np.round(vc, 3)); pl, ags = relojes.tablero(I["relojes"], a + ".ovh", t.tope); malla("relojes", pl, 0, ver=("coche_cuerpo", 2), cuenta=False)
+        for k, (m, p, inc, var, gr) in enumerate(ags): malla(f"aguja{k}", m, 0, anim(p, "anim_rot", var, gr, ("x", inc), ("z", 90)), ver=("coche_cuerpo", 2), cuenta=False)
+    else: I["aviso"].append("SIN RELOJES")
     for e, y in enumerate(I["ys"]):
         for l, g in ((1, "R"), (-1, "L")):
             o = (l * I["xs"][e], y, t.rueda); an = anim(o, "anim_rot", f"Wheel_Rotation_{e}_{g}", 57.2958)
-            if e == 0: an += anim(o, "anim_rot", f"Axle_Steering_0_{g}", 57.2958, ("y", -90))
+            if e == 0: an += anim(o, "anim_rot", f"Axle_Steering_0_{g}", 57.2958, ("y", 90))
             r = I["rd"][e]; malla(f"r{e}{g}", (r if l > 0 else r.espejo()).corre(o), 0, an)
     vidrios = []
     for k, h, la, l, corre, z0, z1 in t.bisagras:
@@ -49,7 +56,10 @@ def uno(t):
     for e, y in enumerate(I["ys"]): malla(f"mr{e}", par(1, e), 1, anim((0, y, t.rueda), "anim_rot", f"Wheel_Rotation_{e}_L", 57.2958))
     for k in range(2): malla(f"mg{k}", persona(t, 1, k, 1 + k), 1, ver=(f"coche_ver_{k}", 11))
     malla("mv", I["v1"], 1)
-    for n in (2, 3): malla("lejos" if n == 3 else "l", I[f"m{n}"].mas(par(n, 0), par(n, 1)), n, L)
+    for n in (2, 3):
+        q = I[f"m{n}"].mas(par(n, 0), par(n, 1))
+        if n == 2: q, h0, h1 = espaldas.tapa(q, TOPES.get("forro", 896)); I["info"] += f" | huecos {h0:.1f} -> {h1:.1f} %"
+        malla("lejos" if n == 3 else "l", q, n, L)
     txt(f"model/{a}.cfg", "".join(cfg)); ovh(t, t.hip, I["ys"]); sco(t)
     lin = [f"coche {a}.ovh {t.clase} {F(t.ancho)} {F(t.largo)} {F(t.alto)} {F(t.batalla)} {F(t.trocha)} {F(t.rueda)} {t.masa} {t.kw} {t.tope} {t.precio} {max(18, round(t.precio * .0032 / 5) * 5)} " + " ".join(str(cu[n]) for n in range(4)), f"es {t.es}", f"en {t.en}"]
     de = lambda k: k if t.puertas == 4 or k < 2 else k - 2
@@ -57,7 +67,7 @@ def uno(t):
     return "\n".join(lin) + "\n", cu, a, I
 
 
-def matl(x): return f"\n[matl]\n{x}\n0\n" + {TEXTURA[PINTURA]: "\n[matl_envmap]\ncoche_cielo.dds\n1\n", TEXTURA[VIDRIO]: "\n[matl_envmap]\ncoche_cielo.dds\n0.35\n\n[matl_alpha]\n2\n", TEXTURA[LUCES]: "\n[matl_lightmap]\ncoche_luces_n.dds\nAI_Light\n"}.get(x, "")
+def matl(x): return f"\n[matl]\n{x}\n0\n" + {TEXTURA[PINTURA]: "\n[matl_envmap]\ncoche_cielo.dds\n1\n", TEXTURA[VIDRIO]: "\n[matl_envmap]\ncoche_cielo.dds\n0.35\n\n[matl_alpha]\n2\n", TEXTURA[LUCES]: "\n[matl_lightmap]\ncoche_luces_n.dds\nAI_Light\n", TEXTURA[RELOJES]: "\n[matl_lightmap]\ncoche_relojes_n.dds\nAI_Light\n"}.get(x, "")
 
 
 def ovh(t, A, ejes):
@@ -78,7 +88,7 @@ sonido = lambda t: "electrico" if "electrico" in t.extra else "diesel" if t.clas
 
 
 if __name__ == "__main__":
-    bpy.ops.wm.read_factory_settings(use_empty=True); o = []; t0 = time.time()
+    bpy.ops.wm.read_factory_settings(use_empty=True); o = []; t0 = time.time(); TOPES.setdefault("nivel2", 855)
     for t in TIPOS:
         if len(ARG) > 1 and t.archivo not in ARG[1:]: continue
         t1 = time.time(); txt_, cu, a, I = uno(t); o.append(dict(archivo=a, texto=txt_, tris=[cu[n] for n in range(4)], seg=round(time.time() - t1, 2))); print("COCHE", a, *o[-1]["tris"], o[-1]["seg"], "s |", I["info"], "|", f"talla {t.talla:.2f} incl {t.incl:.0f} cadera {np.round(t.hip[0], 2)} {np.round(t.hip[-1], 2)} volante {np.round(t.volante, 2)}", *I["aviso"], flush=True)

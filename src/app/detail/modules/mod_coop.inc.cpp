@@ -539,6 +539,9 @@
         float land = 0.f;   // landing squash, decays
         float anim_t = 0.f; // idle breathing / sway clock
         bool was_air = false;
+        float push = 0.f; // both hands on something before them
+        // something in the right hand: how much of it, how far back for a throw, the throw itself (1 at its start, dies away)
+        float hold = 0.f, hold_to = 0.f, aim = 0.f, cast = 0.f;
         std::string name;
         float color[3] = {1, 1, 1};
         bool walking = false;
@@ -621,6 +624,8 @@
             if (a.phase > 62.831853f) a.phase -= 62.831853f;
         }
         a.anim_t += dt;
+        a.hold += (a.hold_to - a.hold) * (std::min)(1.f, dt * 11.f);
+        a.cast = (std::max)(0.f, a.cast - dt * 2.4f);
         a.walking = walking;
     };
     auto av_draw = [&](Avatar& a, bool show_head) {
@@ -653,6 +658,13 @@
         arm_r += (0.35f - arm_r) * air;
         roll_l += 0.55f * air;
         roll_r += 0.30f * air;
+        arm_l += (0.85f - arm_l) * a.push;
+        arm_r += (0.85f - arm_r) * a.push;
+        // (the arm goes back as far as the throw will be hard, and swings through up to the front; the body turns with it)
+        arm_r += (0.5f - 1.35f * a.aim - arm_r) * a.hold * (1.f - a.push);
+        const float cast = a.cast > 0.f ? std::sin((1.f - a.cast) * 3.14159265f) : 0.f;
+        arm_r += (1.9f - arm_r) * cast;
+        arm_l += (0.7f * a.aim * a.hold + -0.5f * cast);
         // landing squash
         thigh_l += 0.55f * land;
         thigh_r += 0.55f * land;
@@ -662,7 +674,7 @@
         const float pelvis_dz = -0.035f * walk * std::fabs(s) - 0.02f * run - knee_drop +
                                 0.006f * std::sin(a.anim_t * 2.1f) * idle;
         const float lean = a.lean_f + 0.12f * run + 0.2f * land - 0.08f * air;
-        const float twist = s * (0.09f + 0.06f * run) * walk;
+        const float twist = s * (0.09f + 0.06f * run) * walk + 0.35f * a.aim * a.hold - 0.3f * cast;
         const XMMATRIX basis = XMMatrixSet(std::cos(h), -std::sin(h), 0.f, 0.f, std::sin(h), std::cos(h), 0.f, 0.f, 0.f,
                                            0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
         const XMMATRIX feet = basis * XMMatrixTranslation(a.x, a.y, a.z);
@@ -690,7 +702,7 @@
             const bool dark = p == AvTie || p == AvCase;
             if (dark) renderer.set_chunk_highlight(a.ch[p], 1.f, 0.07f, 0.07f, 0.08f);
             else renderer.set_chunk_highlight(a.ch[p], 1.f, a.color[0], a.color[1], a.color[2]);
-            renderer.set_chunk_visible(a.ch[p], p == AvHead ? show_head : true);
+            renderer.set_chunk_visible(a.ch[p], p == AvHead ? show_head : p == AvCase ? a.hold < 0.3f && a.cast <= 0.f : true); // (no case with something else in that hand)
         }
     };
     auto coop_reapply_tints = [&]() {
@@ -750,10 +762,16 @@
             if (veg) walk_veg_excl.push_back(sp.chunk);
         }
     };
+    const std::vector<std::size_t>* walk_cart_chunks = nullptr; // (walk.cart's)
     auto coop_ground = [&](float x, float y, float z_from) -> float {
         std::vector<std::size_t> excl;
         av_chunks_of(excl);
         excl.insert(excl.end(), walk_veg_excl.begin(), walk_veg_excl.end());
+        for (const auto& [id, w] : people.shown) { // (nobody's head, nor the wheelchair pushed, is the ground)
+            if (w.chunk != kNoChunk) excl.push_back(w.chunk);
+            if (w.prop != kNoChunk) excl.push_back(w.prop);
+        }
+        if (walk_cart_chunks) excl.insert(excl.end(), walk_cart_chunks->begin(), walk_cart_chunks->end());
         for (const auto& [k, m] : missing_assets)
             if (m.chunk != static_cast<std::size_t>(-1)) excl.push_back(m.chunk);
         if (const auto hz = renderer.pick_surface_hit_z(x, y, z_from, 0.f, 0.f, -1.f, excl.empty() ? nullptr : excl.data(),
@@ -769,6 +787,18 @@
         bool on_ground = false;
         double mx = 0.0, my = 0.0;
         bool have_mouse = false;
+        float vx = 0.f, vy = 0.f; // its speed over the ground
+        float lift = 0.f;         // how far the view still is above (below) the body after a step
+        float air = 0.f;          // s off the ground
+        struct Cart {             // what is pushed (mod_walk_body)
+            bool on = false;
+            std::uint32_t who = 0; // whose wheelchair, 0: a thing
+            float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f;
+            float reach = 0.95f, half_len = 0.5f, half_w = 0.32f;
+            float grab = 1.f, from_x = 0.f, from_y = 0.f, from_yaw = 0.f, to_yaw = 0.f;
+            double gone = 0.0; // m pushed
+            std::vector<std::size_t> chunks; // its own meshes: no obstacle to who pushes it
+        } cart;
     } walk;
     auto coop_walk_enter = [&]() {
         if (coop_walk_active || bus_drive_active) return;
@@ -779,7 +809,10 @@
         walk_veg_t = -1.0;
         walk_refresh_vegetation(walk.x, walk.y); // (nobody starts on top of a tree or of an entrypoint's box)
         walk.z = coop_ground(walk.x, walk.y, camera.target_z + 3.f);
-        walk.vz = 0.f;
+        walk.vz = walk.vx = walk.vy = walk.lift = walk.air = 0.f;
+        walk.on_ground = true;
+        walk.cart = {};
+        walk_cart_chunks = &walk.cart.chunks;
         walk.yaw = std::atan2(camera.target_x - ex, camera.target_y - ey);
         walk.pitch = 0.f;
         walk.have_mouse = false;
@@ -799,6 +832,8 @@
     auto coop_walk_exit = [&]() {
         if (!coop_walk_active) return;
         coop_walk_active = false;
+        walk.cart = {};
+        people.hand = 0;
         coop_walk_edit = false;
         coop_walk_cursor = false;
         walk_hold_id = 0;
@@ -816,6 +851,7 @@
         av_hide(coop_self_av);
         panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton: salida"));
     };
+#include "mod_walk_body.inc.cpp"
     auto coop_walk_tick = [&](float dt) {
         if (!coop_walk_active) return;
         if (bus_drive_active || (!play_shared.on && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)) {
@@ -844,55 +880,37 @@
         walk.my = cy;
         walk.have_mouse = true;
         walk_refresh_vegetation(walk.x, walk.y);
-        auto key = [&](int k) { return glfwGetKey(window, k) == GLFW_PRESS; };
+        // (not while something is typed, nor with another window in front; the arrows are the phone's while it is open)
+        const bool deaf = ImGui::GetIO().WantTextInput || glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_FALSE;
+        auto key = [&](int k) { return !deaf && glfwGetKey(window, k) == GLFW_PRESS; };
+        const auto arrow = [&](int k) { return !play_shared.phone_keys && key(k); };
+        float ahead = 0.f, side = 0.f;
+        if (key(GLFW_KEY_W) || arrow(GLFW_KEY_UP)) ahead += 1.f;
+        if (key(GLFW_KEY_S) || arrow(GLFW_KEY_DOWN)) ahead -= 1.f;
+        if (key(GLFW_KEY_D) || arrow(GLFW_KEY_RIGHT)) side += 1.f;
+        if (key(GLFW_KEY_A) || arrow(GLFW_KEY_LEFT)) side -= 1.f;
+        bool run = key(GLFW_KEY_LEFT_SHIFT) || key(GLFW_KEY_RIGHT_SHIFT);
+        // a gamepad: left stick walks (pressed in, runs), right stick looks
+        if (GLFWgamepadstate gp; !deaf && !coop_walk_cursor)
+            for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_4; ++j) {
+                if (!glfwJoystickIsGamepad(j) || !glfwGetGamepadState(j, &gp)) continue;
+                const auto dead = [](float v) { return std::fabs(v) < 0.18f ? 0.f : (v - (v > 0.f ? 0.18f : -0.18f)) / 0.82f; };
+                side += dead(gp.axes[GLFW_GAMEPAD_AXIS_LEFT_X]), ahead -= dead(gp.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]);
+                run = run || gp.buttons[GLFW_GAMEPAD_BUTTON_LEFT_THUMB] == GLFW_PRESS;
+                walk.yaw = wrap_pi(walk.yaw + dead(gp.axes[GLFW_GAMEPAD_AXIS_RIGHT_X]) * 2.6f * dt);
+                walk.pitch = std::clamp(walk.pitch - dead(gp.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]) * 1.8f * dt, -1.45f, 1.45f);
+                break;
+            }
         const float fx = std::sin(walk.yaw), fy = std::cos(walk.yaw);
         const float rx = std::cos(walk.yaw), ry = -std::sin(walk.yaw);
-        float mvx = 0.f, mvy = 0.f;
-        if (key(GLFW_KEY_W) || key(GLFW_KEY_UP)) mvx += fx, mvy += fy;
-        if (key(GLFW_KEY_S) || key(GLFW_KEY_DOWN)) mvx -= fx, mvy -= fy;
-        if (key(GLFW_KEY_D) || key(GLFW_KEY_RIGHT)) mvx += rx, mvy += ry;
-        if (key(GLFW_KEY_A) || key(GLFW_KEY_LEFT)) mvx -= rx, mvy -= ry;
-        const float ml = std::sqrt(mvx * mvx + mvy * mvy);
-        story_shared.running = false;
-        if (ml > 1e-3f) {
-            const bool run = key(GLFW_KEY_LEFT_SHIFT) || key(GLFW_KEY_RIGHT_SHIFT);
-            const float sp = (run ? story_shared.run : story_shared.walk) * dt / ml;
-            story_shared.running = run;
-            const float dx = mvx * sp, dy = mvy * sp;
-            // walls: horizontal probes at knee and chest height
-            std::vector<std::size_t> excl;
-            av_chunks_of(excl);
-            excl.insert(excl.end(), walk_veg_excl.begin(), walk_veg_excl.end()); // walk through trees
-            const float dl = std::sqrt(dx * dx + dy * dy);
-            bool blocked = false;
-            if (panel.imgui_state().col_walk) // Vista > Colisiones > Peaton con objetos
-            for (float hgt : {0.55f, 1.3f}) {
-                float t = 0.f;
-                if (renderer.pick_surface_hit_z(walk.x, walk.y, walk.z + hgt, dx / dl, dy / dl, 0.f,
-                                                excl.empty() ? nullptr : excl.data(), excl.size(), &t) &&
-                    t < dl + 0.3f)
-                    blocked = true;
-            }
-            if (!blocked) {
-                walk.x += dx;
-                walk.y += dy;
-            }
-        }
-        // gravity, steps up to 45 cm, jump
-        walk.vz -= 9.81f * dt;
-        walk.z += walk.vz * dt;
-        const float g = coop_ground(walk.x, walk.y, walk.z + 0.45f);
-        walk.on_ground = false;
-        if (walk.z <= g) {
-            walk.z = g;
-            walk.vz = 0.f;
-            walk.on_ground = true;
-        }
-        if (walk.on_ground && key(GLFW_KEY_SPACE)) walk.vz = 4.6f;
+        float mvx = fx * ahead + rx * side, mvy = fy * ahead + ry * side;
+        if (const float ml = std::hypot(mvx, mvy); ml > 1.f) mvx /= ml, mvy /= ml;
+        story_shared.running = run && std::hypot(mvx, mvy) > 0.1f;
+        walk_body(mvx, mvy, run, key(GLFW_KEY_SPACE), dt);
         // first-person camera: eye in the head, looking along yaw / pitch
         const float cp = std::cos(walk.pitch);
         const float dxw = std::sin(walk.yaw) * cp, dyw = std::cos(walk.yaw) * cp, dzw = std::sin(walk.pitch);
-        const float ex = walk.x + dxw * 0.12f, ey = walk.y + dyw * 0.12f, ez = walk.z + 1.62f;
+        const float ex = walk.x + dxw * 0.12f, ey = walk.y + dyw * 0.12f, ez = walk.z + walk.lift + 1.62f;
         constexpr float kR = 0.05f;
         camera.editor_nav = false;
         camera.orbit_target_locked = true;
@@ -1026,10 +1044,12 @@
             walk_lmb_was = walk_rmb_was = false;
         }
         std::memcpy(coop_self_av.color, coop.profile().color, sizeof(coop_self_av.color));
-        av_step(coop_self_av, walk.x, walk.y, walk.z, walk.yaw, walk.pitch, true, !walk.on_ground, dt);
+        coop_self_av.push += ((walk.cart.on ? 1.f : 0.f) - coop_self_av.push) * (std::min)(1.f, dt * 7.f);
+        av_step(coop_self_av, walk.x, walk.y, walk.z + walk.lift, walk.yaw, walk.pitch, true, walk.air > 0.12f, dt);
         coop_self_av.x = walk.x; // no lag on the own body
         coop_self_av.y = walk.y;
-        coop_self_av.z = walk.z;
+        coop_self_av.z = walk.z + walk.lift;
+        if (walk.cart.on) coop_self_av.body_yaw = walk.cart.yaw, coop_self_av.body_yaw_v = 0.f;
         av_draw(coop_self_av, false);
     };
 

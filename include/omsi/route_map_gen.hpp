@@ -69,6 +69,8 @@ struct Options {
     bool real_skins = true;              // the buildings a survey has photographed with their own shape and pictures
     bool trees = true;
     bool lamps = true;
+    bool bins = true;                    // refuse containers and wheelie bins (they need the vehicle pack)
+    std::filesystem::path vehicle_pack;  // its folder, empty: the game's Vehicles/Feditor_Coches or the pack downloaded
     bool parked = true;                  // Generic/car_park.sco spaces along the kerbs with a parking strip
     bool signals = true;
     int decor = 1;                       // great bridges, stations, landmarks, the country past the edge: 0 none, 1 usual, 2 a lot
@@ -91,9 +93,12 @@ struct Options {
     std::string bus = "Vehicles\\MAN_NL_NG\\MAN_EN92_main.bus";
     std::string ai_map, ai_depot;        // another map whose traffic it takes, and whose depot's buses ("*" all; ai_source.hpp)
     std::string train, tram;             // what runs on the railways and on the tramways: a .zug under Trains (UTF-8; "" nothing)
+    bool metro = true;                   // the railways under the ground: tunnels, stations, ways in from the street
+    std::string metro_train;             // what runs on them: a .zug as well
     std::filesystem::path cache_dir;     // downloads ("" = <OMSI>\.feditor\osm)
     ObjectList objects;                  // the user's own list of objects, in place of the usual ones (object_lists.hpp)
     RouteEdits edits;                    // what was changed in the preview
+    int world_ground = -1;               // where the country has measured nothing: 0 Terrarium, 1 GLO-30 of Mapterhorn, -1 the better one (dem_world.hpp)
 };
 
 // The name a tile's aerial is kept under, in the "aerial" folder of the downloads.
@@ -173,6 +178,7 @@ public:
     void set(const std::string& stage);
     void note(const std::string& n);
     [[nodiscard]] bool cancelled() const { return cancel_; }
+    [[nodiscard]] bool closing() const { return closing_; } // (not stopped by the user: the program ends)
     template <class F> void edit(F&& f) {
         std::lock_guard<std::mutex> lk(mu_);
         f(snap_);
@@ -185,7 +191,7 @@ public:
 private:
     Options opt_;
     std::thread th_;
-    std::atomic<bool> running_{false}, cancel_{false};
+    std::atomic<bool> running_{false}, cancel_{false}, closing_{false};
     mutable std::mutex mu_;
     Snapshot snap_;
     std::vector<ReadyTile> ready_;

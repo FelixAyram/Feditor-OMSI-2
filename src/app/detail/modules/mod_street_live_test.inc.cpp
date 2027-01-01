@@ -27,6 +27,7 @@
                 if (s.id == id) return &s;
             return nullptr;
         };
+        if (phase == 0) lc.join = lc.adapt = lc.guides = true; // (off unless asked for)
         if (phase == 0) {
             auto sli = cfg.omsi_root / "Splines" / "Marcel" / "str_2spur_11m_SeeburgerStr1.sli";
             if (!std::filesystem::exists(sli)) sli = cfg.omsi_root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";

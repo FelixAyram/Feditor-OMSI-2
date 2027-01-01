@@ -2,10 +2,14 @@
 //! ignition, no gearbox, a torque of a few newtons. Here are the engine, the brakes and the lamps the scripts lack; the
 //! vehicle stands on its wheels as a bus does (openOMSI's rigid body).
 
+use crate::traffic::car_lamps::Now;
 use crate::traffic::own_cars::{self, Ask, Body};
 use glam::Vec3;
 use omsi_sim::VehicleInstance;
+use omsi_sim::rigid::RigidBody;
 use omsi_vehicle::Vehicle as VehicleDef;
+
+use crate::car_driver::Driver;
 
 const G: f32 = 9.81;
 const GEARS: [f32; 6] = [0.0, 18.0, 36.0, 58.0, 84.0, 112.0];
@@ -38,6 +42,8 @@ pub struct CarDrive {
     driver: Option<u8>,
     /// The eye is at the wheel: no figure around it.
     inside: bool,
+    /// Engine, box and tyres of a car (None: two wheels or a lorry, which `forces` moves).
+    pub works: Option<Driver>,
 }
 
 fn is_two(def: &VehicleDef) -> bool {
@@ -93,6 +99,7 @@ impl CarDrive {
             own: None,
             driver: None,
             inside: false,
+            works: crate::car_specs::of(def).map(Driver::new),
         };
         // one of ours: as its sheet says
         if let Some(m) = own_cars::model_of(def) {
@@ -101,13 +108,39 @@ impl CarDrive {
             (car.grip, car.stops) = if sporty { (0.62, 1.0) } else { (0.47, 0.92) };
             // (what holds it back at its top speed is what the engine gives there)
             (car.air, car.fades) = (0.8 * car.power / car.top.powi(3), 0.06);
-            car.own = Some(Box::new(Body::new(m)));
+            let mut body = Body::new(m);
+            body.mine = true;
+            car.own = Some(Box::new(body));
         }
         car
     }
 
+    /// The body as a car on its own tyres (two wheels and lorries stay as they were).
+    pub fn build(&mut self, rb: &mut RigidBody) {
+        if !self.works.as_mut().is_some_and(|w| w.build(rb)) {
+            self.works = None;
+        }
+    }
+
+    /// The driver's pedals to the car's works; false: it has none.
+    pub fn command(&mut self, rb: &mut RigidBody, throttle: f32, brake: f32, clutch: f32, dt: f32) -> bool {
+        let Some(w) = self.works.as_mut() else { return false };
+        w.command(rb, &mut self.engine, throttle, brake, clutch, dt);
+        (self.rpm, self.reverse) = (rb.car.as_ref().map_or(0.0, |c| c.revs()), w.reversing(rb));
+        true
+    }
+
+    #[cfg(test)]
+    pub fn top_kmh(&self) -> f32 {
+        self.top * 3.6
+    }
+
     pub fn own(&self) -> Option<&Body> {
         self.own.as_deref()
+    }
+
+    pub fn own_mut(&mut self) -> Option<&mut Body> {
+        self.own.as_deref_mut()
     }
 
     /// The editor asks a door of one of ours to shut, stand ajar or open; false: it has no such door.
@@ -181,7 +214,8 @@ impl CarDrive {
             }
             return true;
         }
-        if has(&["light", "licht"]) && !has(&["inner", "innen", "cabin", "interior"]) {
+        // (OMSI's own L is "kw_scheinwerfer_toggle". Not the saloon's, the driver's lamp, nor the high beam)
+        if has(&["light", "licht", "scheinwerfer"]) && !has(&["inner", "innen", "cabin", "interior", "fahrer", "deck", "unten", "oben", "fern", "high"]) {
             self.lights ^= pressed;
             return true;
         }
@@ -195,6 +229,9 @@ impl CarDrive {
             }
             return true;
         }
+        if self.works.as_mut().is_some_and(|w| w.lever_key(action, pressed, false)) {
+            return true;
+        }
         if has(&["engine_start", "starter", "electric_toggle", "engine_stop", "engine_toggle"]) {
             self.engine ^= pressed;
             return true;
@@ -203,12 +240,28 @@ impl CarDrive {
     }
 
     /// Before the vehicle's own step.
-    pub fn before(&mut self, v: &mut VehicleInstance, throttle: f32, brake: f32, dt: f32) {
+    pub fn before(&mut self, v: &mut VehicleInstance, throttle: f32, brake: f32, clutch: f32, keys: bool, dt: f32) {
         self.clock += dt;
-        let drive = self.forces(throttle, brake, v.physics.speed, dt);
-        v.own_drive = Some(drive);
+        let steer = v.physics.controls.steering;
+        let mut works = false;
+        if let Some(rb) = v.rigid.as_mut() {
+            works = self.command(rb, throttle, brake, clutch, dt);
+            let steer = self.works.as_ref().map(|w| w.steering(rb, steer, keys));
+            let half = v.ty.def.bounding_box.map_or(2.1, |b| b[1] * 0.5);
+            let draft = super::car_driver::draft(rb, half, &v.dynamic_boxes);
+            if let Some(c) = rb.car.as_mut() {
+                // (the wake is ragged: it comes and goes softly)
+                c.draft += (draft - c.draft) * (dt * 2.5).min(1.0);
+                c.input.steer = steer;
+            }
+        }
+        v.own_drive = Some(if works { (0.0, 0.0) } else { self.forces(throttle, brake, v.physics.speed, dt) });
         let on = |b: bool| if b { 1.0 } else { 0.0 };
-        let stopping = if self.reverse { throttle } else { brake } > 0.02;
+        let stopping = match v.rigid.as_ref().and_then(|r| r.car.as_ref()) {
+            Some(c) => c.input.brake,
+            None if self.reverse => throttle,
+            None => brake,
+        } > 0.02;
         for (name, x) in [
             ("AI_Engine", on(self.engine)),
             ("AI_Light", on(self.lights)),
@@ -230,7 +283,10 @@ impl CarDrive {
         let driver = self.driver.unwrap_or(self.engine as u8);
         b.seats[0] = if self.inside { 0 } else { driver };
         let beat = own_cars::blinks(self.clock);
-        b.show(v, 0.0, [beat && self.blinker & 1 != 0, beat && self.blinker & 2 != 0], (self.rpm / 3000.0).min(1.6));
+        b.dials = [v.physics.speed.abs() * 3.6, self.rpm / 1000.0];
+        let about = Now { clock: self.clock, night: self.lights, driven: true, taken: b.seats[1..].iter().any(|s| *s != 0), speed: v.physics.speed.abs() };
+        b.lamps.show(v, &about);
+        b.show(v, 0.0, [beat && self.blinker & 1 != 0, beat && self.blinker & 2 != 0], (self.rpm / 3000.0).min(if self.works.is_some() { 2.4 } else { 1.6 }));
     }
 
     #[cfg(test)]
@@ -280,6 +336,10 @@ pub extern "C" fn oo_own_sit(bus: *mut crate::OoBus, seat: i32, who: i32) {
         }
     })
 }
+
+#[cfg(test)]
+#[path = "car_tests.rs"]
+pub(crate) mod car_tests;
 
 #[cfg(test)]
 mod tests {
@@ -359,35 +419,16 @@ mod tests {
         assert!(c.key("blinker_warn_toggle", true) && c.blinker == 3);
         assert!(c.key("blinker_off", true) && c.blinker == 0);
         assert!(!c.key("horn", true));
+        // (the names of OMSI's own keyboard.cfg)
+        assert!(c.key("kw_scheinwerfer_toggle", true) && c.lights);
+        assert!(!c.key("cp_fahrerlicht_toggle", true) && !c.key("cp_licht_unterdeck_toggle", true) && !c.key("kw_fernlicht_toggle", true) && c.lights);
+        assert!(c.key("kw_scheinwerfer_toggle", false) && c.lights, "let go");
+        assert!(c.key("kw_standlicht_toggle", true) && !c.lights);
     }
 
     fn ours(file: &str) -> VehicleDef {
         let m = own_cars::models().iter().find(|m| m.file == file).unwrap();
         VehicleDef { path: format!("O/Vehicles/Feditor_Coches/{file}").into(), ..def(m.mass_kg / 1000.0, m.track) }
-    }
-
-    #[test]
-    fn our_own_cars_drive_as_their_sheets_say() {
-        let mut hundred = std::collections::HashMap::new();
-        for m in own_cars::models() {
-            let mut c = CarDrive::new(&ours(m.file));
-            c.engine = true;
-            let (mut v, mut secs) = (0.0, 0.0);
-            while v < 100.0 / 3.6 && secs < 60.0 {
-                run(&mut c, &mut v, 1.0, 0.0, 0.1);
-                secs += 0.1;
-            }
-            assert!((4.0..32.0).contains(&secs), "{}: 0 to 100 in {secs} s", m.file);
-            hundred.insert(m.file, secs);
-            run(&mut c, &mut v, 1.0, 0.0, 150.0);
-            let share = v * 3.6 / m.top_kmh;
-            assert!((0.88..1.01).contains(&share), "{}: {} of {} km/h", m.file, v * 3.6, m.top_kmh);
-            // from 100 km/h to a stand
-            v = 100.0 / 3.6;
-            let way = run(&mut c, &mut v, 0.0, 1.0, 3.2);
-            assert!((32.0..50.0).contains(&way) && v.abs() < 1.0, "{}: stops in {way} m", m.file);
-        }
-        assert!(hundred["deportivo_a.ovh"] < hundred["hatch_a.ovh"]);
     }
 
     #[test]

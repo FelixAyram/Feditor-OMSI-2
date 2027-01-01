@@ -117,6 +117,7 @@ struct Edge {
     std::vector<std::pair<double, double>> over;  // (where, half width) of what passes sunk under it
     std::vector<std::pair<double, double>> under; // and of what passes over it, sunk itself
     std::vector<double> rail_over;                // (where) a railway passes over it, sunk itself: it gets its own deck
+    bool slim = false;                            // made narrower for a bend of its own (bend_width.hpp)
     [[nodiscard]] double base_at(double s, const std::function<double(V2d)>& ground) const;
     [[nodiscard]] double lift_at(double s) const;
     [[nodiscard]] bool drops(double s0, double s1) const; // drop, anywhere in between

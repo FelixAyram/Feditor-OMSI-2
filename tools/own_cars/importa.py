@@ -7,6 +7,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import tessellate_polygon
 from forma import *
+import relojes
 import fuente
 
 TOPES = dict(rueda=470, volante=200, gente=2230, total=12900)
@@ -153,7 +154,7 @@ def importa(t, i, chapa=None):
     P = np.unique(vol.C.reshape(-1, 3).round(4), axis=0); q = P; cen = P.mean(0)
     for _ in range(4):
         n = np.linalg.svd(q - q.mean(0), full_matrices=False)[2][2]; n = n if n[1] < 0 else -n; u = V([1, 0, 0]); w = np.cross(n, u); a, b, h = (P - cen) @ u, (P - cen) @ w, (P - cen) @ n; cen = cen + u * .5 * (a.min() + a.max()) + w * .5 * (b.min() + b.max()); d = np.hypot((P - cen) @ u, (P - cen) @ w); m = d > .8 * d.max(); cen = cen + n * np.median((P[m] - cen) @ n); q = P[m & (np.abs((P - cen) @ n) < .05)]
-    inc = math.degrees(math.atan2(n[2], -n[1])); vol = reduce(vol, TOPES["volante"], 50)
+    inc = math.degrees(math.atan2(n[2], -n[1])); vol_ = vol; vol = reduce(vol, TOPES["volante"], 50)
     # ---- los asientos: tiros contra el interior
     bi = arbol(inte); bc = arbol(ch, inte); x = cen[0]; f = lambda o, d, m=9.: tiro(bi, o, d, m); z = [p[2] for y in (.50, .56, .62) for h in (.45, .3, .2) if (p := f((x, cen[1] - y, cen[2] + h), (0, 0, -1))) is not None and p[2] < cen[2] - .12]; zc = float(np.median(z)) if z else cen[2] - .33
     e = [p[1] + .2 * (h - .4) for dx in (0, .09, -.09) for h in (.28, .34, .40, .46) if (p := f((x + dx, cen[1] - .28, zc + h), (0, -1, 0), .95)) is not None]; e = max(e) if e else None; yb = e if e is not None else cen[1] - .75; hip = [V([x, min(yb + .205, cen[1] - .36), zc + .105])]; aviso = [] if e is not None and z else ["conductor a ojo"]
@@ -206,18 +207,24 @@ def importa(t, i, chapa=None):
     for e in (0, 1): C, N, U, m = ru[e]; L = LOSA[m]; s = Sopa(C, N, (np.clip(U, .003, .997) + [L % 4, L // 4]) / 4, np.full(len(C), PIEZAS)); s = s[a_la_vista(s, arbol(s), rueda=True)]; rd[e] = reduce(s, TOPES["rueda"], 45)
     libre = TOPES["total"] - TOPES["gente"] * len(t.hip) // 4 - ne - 2 * len(rd[0]) - 2 * len(rd[1]) - len(vol); ni = min(len(inte), max(560, int(libre * .38))); no = max(300, libre - ni); sobra = ne + 2 * len(rd[0]) + 2 * len(rd[1]) + len(vol) + TOPES["gente"] * len(t.hip) // 4 + min(len(inte), ni) + min(len(ot), no) - TOPES["total"]
     if sobra > 40 and chapa > 2500: return importa(t, i, min(chapa, len(ch)) - sobra - 60)
-    ni_, no_ = len(inte), len(ot); inte, ot = reduce(inte, ni), reduce(ot, no); info = f"int {len(inte)}/{ni_} otros {len(ot)}/{no_} chapa {len(ch)} luces {len(lu)} puertas {sum(map(len, PU.values()))} fijo {ne}"
-    fijo = pint.mas(ot, inte, fo, pl, *hueco)
+    ni_, no_ = len(inte), len(ot); entero = nitido(inte); inte, ot = reduce(inte, ni), reduce(ot, no); info = f"int {len(inte)}/{ni_} otros {len(ot)}/{no_} chapa {len(ch)} luces {len(lu)} puertas {sum(map(len, PU.values()))} fijo {ne}"
+    fijo = pint.mas(ot, inte, fo, pl, *hueco); propio = pint.mas(ot, entero, fo, pl, *hueco)        # (propio: el que maneja el jugador, con todo su interior)
+    arbol_e = arbol(propio)
     # ---- los niveles de lejos, del coche entero
     n1 = 3150 - 4 * 88 - 470 - len(pl); lej = lambda s: s[s.M != GENTE]; todo = lej(cu.mas(*[PU[j] for j in PU], *hueco)); v1 = vid0.mas(*VP.values()); tv = todo[a_la_vista(todo, arbol(todo, inte))]; c1 = tv[tv.M == PINTURA]; l1 = tv[tv.M == LUCES]; o1 = tv[tv.M == PIEZAS]; i1 = reduce(inte, 300, 60); v1r = reduce(v1, 170); l1 = reduce(l1, 230); o1 = reduce(o1, 640); c1 = reduce(c1, n1 - len(i1) - len(v1r) - len(l1) - len(o1)); m1 = c1.mas(o1, l1, i1, pl); vo = Sopa(v1.C, v1.N, np.broadcast_to(paleta("vidrio_oscuro"), (len(v1), 3, 2)), np.full(len(v1), PIEZAS)); vo = vo[v1.U[:, 0, 0] < .5]
-    vo2, l2, o2 = reduce(vo, 84), reduce(l1, 64), reduce(grandes(o1, w_=.07), 200); m2 = reduce(grandes(c1), 885 - 4 * 28 - len(vo2) - len(l2) - len(o2), 50).mas(vo2, l2, o2, ); m3 = cascara(t, tv.mas(vo), belt)
+    k2 = TOPES.get("nivel2", 885) / 885; vo2, l2, o2 = reduce(vo, int(84 * k2)), reduce(l1, int(64 * k2 ** 1.6)), reduce(grandes(o1, w_=.07), int(200 * k2)); m2 = reduce(grandes(c1), int(885 * k2) - 4 * 28 - len(vo2) - len(l2) - len(o2), 50).mas(vo2, l2, o2, ); m3 = cascara(t, tv.mas(vo), belt)
     def ctr(ls, ad):                                                                             # el centro de la luz de la derecha, adelante o atras
         if not ls: return None
         q = np.concatenate(ls).reshape(-1, 3); q = q[(q[:, 0] > .25) & ((q[:, 1] > 0) == ad)]
         if not len(q): return None
         y = q[:, 1].max() if ad else q[:, 1].min(); q = q[np.abs(q[:, 1] - y) < .22]; return V([(q[:, 0].min() + q[:, 0].max()) / 2, y + (.015 if ad else -.015), (q[:, 2].min() + q[:, 2].max()) / 2])
     fa, co, fr = ctr(g_luz["faro"], True), ctr(g_luz["cola"] or g_luz["freno"], False), ctr(g_luz["freno"] or g_luz["cola"], False); gd, gt = ctr(g_luz["guino"], True), ctr(g_luz["guino"], False); lz = dict(faro=fa, cola=co, freno=fr if fr is not None else co, gd=gd if gd is not None else fa + [.05, -.03, 0], gt=gt if gt is not None else co)
-    return dict(fijo=fijo, vidrio=vid0, PU=PU, VP=VP, volante=vol.corre(-cen), rd=rd, ys=ys, xs=xs, m1=m1, v1=v1r, m2=m2, m3=m3, luz=lz, aviso=aviso, info=info)
+    return dict(fijo=fijo, propio=propio, volante_=nitido(vol_).corre(-cen), relojes=relojes.lugar(entero, cen, lambda o, d: tiro(arbol_e, o, unit(d), 3.)), vidrio=vid0, PU=PU, VP=VP, volante=vol.corre(-cen), rd=rd, ys=ys, xs=xs, m1=m1, v1=v1r, m2=m2, m3=m3, luz=lz, aviso=aviso, info=info)
+
+
+def nitido(s):
+    """las fotos de interiores, de su media losa de coche_piezas.dds a la entera de coche_interior.dds"""
+    q = s.U * 4; m = q.mean(1); k = (s.M == PIEZAS) & (np.floor(m[:, 1]) == 1) & (m[:, 0] >= 2) & (m[:, 0] < 4); U = s.U.copy(); U[k] = (q[k] - [2, 1]) / [2, 1]; M = s.M.copy(); M[k] = INTERIOR; return Sopa(s.C, s.N, U, M)
 
 
 def junta(p, d):

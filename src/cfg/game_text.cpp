@@ -25,7 +25,7 @@ std::wstring wide(std::string_view s, unsigned page, bool strict = false) {
     if (n > 0) MultiByteToWideChar(page, f, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
 }
-std::wstring from_utf8(const std::string& s) { return is_valid_utf8(s) ? wide(s, CP_UTF8) : wide(s, CP_ACP); }
+std::wstring from_utf8(const std::string& s) { return is_valid_utf8(s) ? wide(s, CP_UTF8) : wide(s, text_page()); }
 bool ascii(std::string_view s) {
     return std::none_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
 }
@@ -272,6 +272,7 @@ std::string to_latin(const std::string& u8) { return ascii(u8) ? u8 : convert(u8
 
 unsigned page_of(std::string_view s, unsigned usual) {
     if (!usual) usual = game_page();
+    if (usual == CP_UTF8) usual = text_page(); // (asked only for what is no UTF-8)
     std::size_t high = 0, run = 0, in_runs = 0, alone = 0;
     std::size_t polish = 0, inside = 0, turkish = 0, icelandic = 0;
     const auto at = [&](std::size_t i) { return i < s.size() ? static_cast<unsigned char>(s[i]) : 0u; };

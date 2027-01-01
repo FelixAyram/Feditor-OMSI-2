@@ -6,8 +6,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "routegen/art.hpp"
 
@@ -37,6 +39,7 @@ struct RoadPaint {
     bool bus_yellow = true;          // its line (else white)
     bool bus_red = true;             // reddish asphalt
     bool bike_red = false;           // (else green)
+    signed char worn = 0;            // its asphalt where no photo tells: 1 older and patched more than elsewhere, -1 newer
 };
 
 constexpr int kSetts = 4;
@@ -70,5 +73,20 @@ bool keep_style(const std::filesystem::path& dir, const StreetStyle& s);
 void street_guess(const StreetStyle& st, const Tags& t, const std::string& name, RoadClass& c);
 // The picture of a crossing paved like that, 6 x 6 m, in the library's texture folder.
 [[nodiscard]] std::string street_tile(int surf, int tone);
+// The word on a stop sign there ("AR": PARE), UTF-8. "": STOP.
+std::string stop_word(const std::string& cc);
+
+// How a country paints its streets ("AR")
+[[nodiscard]] RoadPaint paint_of(const std::string& cc);
+// Is the line between its two ways yellow? lon: where it is, for a country nobody told (cc "")
+[[nodiscard]] bool yellow_middle(const std::string& cc, double lon);
+// The word of a stop sign (stop_word) as it is painted on the asphalt: capitals word_ink() has, or strokes (its first character under ' ': road_quads)
+[[nodiscard]] std::string road_word(const std::string& cc);
+struct BrushStroke { // of a brush, in a box of 10 x 10: y down
+    float x0, y0, x1, y1;
+};
+[[nodiscard]] std::span<const BrushStroke> road_strokes(char c); // of the letters under ' ' (none: it is not one)
+// Such a word laid flat before who drives towards +y, in a lane so wide, m: about 0, 0
+[[nodiscard]] std::vector<std::vector<V2d>> road_quads(const std::string& word, double lane);
 
 } // namespace omsi::routegen

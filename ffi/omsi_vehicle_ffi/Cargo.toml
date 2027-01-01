@@ -20,9 +20,12 @@ omsi-cfg = { path = "../../third_party/openOMSI/crates/omsi-cfg" }
 omsi-content = { path = "../../third_party/openOMSI/crates/omsi-content" }
 omsi-texture = { path = "../../third_party/openOMSI/crates/omsi-texture" }
 omsi-map = { path = "../../third_party/openOMSI/crates/omsi-map" }
+omsi-o3d = { path = "../../third_party/openOMSI/crates/omsi-o3d" }
+omsi-geometry = { path = "../../third_party/openOMSI/crates/omsi-geometry" }
 omsi-scenery = { path = "../../third_party/openOMSI/crates/omsi-scenery" }
 omsi-timetable = { path = "../../third_party/openOMSI/crates/omsi-timetable" }
 hashbrown = "0.17"
+omsi-weather = { path = "../../third_party/openOMSI/crates/omsi-weather" }
 omsi-input = { path = "../../third_party/openOMSI/crates/omsi-input" }
 glam = "0.30"
 parking_lot = "0.13"

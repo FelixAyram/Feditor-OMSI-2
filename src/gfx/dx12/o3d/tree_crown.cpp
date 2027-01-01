@@ -4,6 +4,7 @@
 // shape. One mesh a picture, made on a worker and shared by all its trees; those near the camera draw it (draw.cpp),
 // the far ones and the shadows stay with the boards.
 
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
@@ -226,6 +227,30 @@ bool grow(const CpuRgbaImage& img, std::vector<omsi::o3d::Vertex>& vs, std::vect
     return is.size() > 600;
 }
 
+// A tree's two boards as make_tree_billboard_mesh(1, 1) has them, both faces, each in 12 x 16 pieces: four corners cannot
+// bend round a bus.
+void boards_in_pieces(std::vector<omsi::o3d::Vertex>& vs, std::vector<std::uint32_t>& is) {
+    constexpr int kAcross = 12, kUp = 16;
+    for (int board = 0; board < 2; ++board)
+        for (const float face : {1.f, -1.f}) {
+            const auto first = static_cast<std::uint32_t>(vs.size());
+            for (int y = 0; y <= kUp; ++y)
+                for (int x = 0; x <= kAcross; ++x) {
+                    const float u = static_cast<float>(x) / kAcross, h = static_cast<float>(y) / kUp;
+                    omsi::o3d::Vertex o{};
+                    o.position[board] = u - 0.5f, o.position[2] = h;
+                    o.normal[board == 0 ? 1 : 0] = board == 0 ? -face : face;
+                    o.uv[0] = u, o.uv[1] = 1.f - h;
+                    vs.push_back(o);
+                }
+            for (std::uint32_t y = 0; y < kUp; ++y)
+                for (std::uint32_t x = 0; x < kAcross; ++x) {
+                    const std::uint32_t a = first + y * (kAcross + 1) + x, b = a + kAcross + 1;
+                    is.insert(is.end(), {a, a + 1, b + 1, a, b + 1, b});
+                }
+        }
+}
+
 } // namespace
 
 struct TreeCrownJobs {
@@ -242,7 +267,7 @@ struct TreeCrownJobs {
 void HelloO3dRenderer::grow_tree_crown(std::size_t chunk_index, const std::filesystem::path& picture) {
     if (!impl_ || gl_ || chunk_index >= impl_->mesh_chunks.size()) return;
     auto& d = *impl_;
-    const std::string name = picture.lexically_normal().string();
+    const std::string name = omsi::path_utf8(picture.lexically_normal());
     d.tree_crown_of[d.mesh_chunks[chunk_index].vertex_buffer_view.BufferLocation] = name;
     if (!d.tree_crowns.emplace(name, nullptr).second) return; // (there, or being made)
     if (!d.tree_crown_jobs) d.tree_crown_jobs = std::make_shared<TreeCrownJobs>();
@@ -264,8 +289,18 @@ void HelloO3dRenderer::grow_tree_crown(std::size_t chunk_index, const std::files
 
 // Before a frame is recorded: at most two finished crowns go to the card.
 void HelloO3dRenderer::plant_tree_crowns() {
-    if (!impl_ || !impl_->tree_crown_jobs) return;
+    if (!impl_) return;
     auto& d = *impl_;
+    if (d.bus_boxes > 0 && !d.bent_boards && begin_proc_upload()) { // (the first time the bus goes out)
+        std::vector<omsi::o3d::Vertex> vs;
+        std::vector<std::uint32_t> is;
+        boards_in_pieces(vs, is);
+        auto c = std::make_shared<HelloO3dRenderer::Impl::TreeCrown>();
+        proc_upload_into_chunk(d, c->mesh, vs.data(), static_cast<std::uint32_t>(vs.size()), is.data(), static_cast<std::uint32_t>(is.size()));
+        c->all = c->half = c->few = static_cast<std::uint32_t>(is.size());
+        d.bent_boards = std::move(c);
+    }
+    if (!d.tree_crown_jobs) return;
     for (int n = 0; n < 2; ++n) {
         TreeCrownJobs::Ready r;
         {

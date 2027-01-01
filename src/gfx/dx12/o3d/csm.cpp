@@ -141,8 +141,10 @@ void draw_chunk_shadow(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd
         for (std::size_t bi = 0; bi < count; ++bi) {
             const MaterialDrawBatch& b = batches[bi];
             if (b.index_count == 0) continue;
+            // (with a [matl_transmap] what lets the light through is in its alpha, three further on: the texture's own
+            //  only says how much it mirrors, and a shelter cast the shadow of its panes)
             if (cutout && b.has_texture)
-                cmd->SetGraphicsRootDescriptorTable(1, b.srv_gpu);
+                cmd->SetGraphicsRootDescriptorTable(1, b.has_transmap && !b.env_mask_file ? offset_gpu_handle(b.srv_gpu, d.srv_stride, 3u) : b.srv_gpu);
             else if (cutout)
                 cmd->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
             if (shadow_lod && b.index_start == 0)

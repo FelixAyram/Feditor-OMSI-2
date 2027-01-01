@@ -8,6 +8,7 @@
     bool ground_stroke_dead = false;              // undone in the middle of a stroke on the ground: nothing more until the button is up
     bool terrain_vertex_pushed = false;           // the vertex being pulled has its step
     int history_step_wanted = 0;                  // a button asked for: -1 undo, 1 redo
+    std::size_t undo_pushed = 0;                  // steps there have ever been (the stack, once full, no longer grows)
     struct CameraSnapshot {
         float target_x = 0.f;
         float target_y = 0.f;
@@ -173,6 +174,7 @@
     auto push_undo = [&](const char* reason) {
         omsi::editor::CommandManager::Get().Note(reason ? reason : "push_undo", session_state());
         undo_stack.push_back(capture_editor_snapshot());
+        ++undo_pushed;
         undo_stack.back().action = reason ? reason : "";
         fill_snapshot_focus(undo_stack.back());
         undo_trim(undo_stack);

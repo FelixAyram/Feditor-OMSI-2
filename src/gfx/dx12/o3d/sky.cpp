@@ -3,6 +3,7 @@
 // star field (helper\stars.dat) and horizon haze from the weather preset.
 // Water, rain and snow live in water.cpp; they share the root signature and constant layout from here.
 
+#include "omsi/path_utf8.hpp"
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -350,7 +351,7 @@ void load_sky_textures(HelloO3dRenderer& r, HelloO3dRenderer::Impl& d, const std
     } else if (d.sw.tex_attempts >= 120) {
         std::string miss;
         for (std::uint32_t i = 0; i < kSwTexCount; ++i)
-            if (!(d.sw.tex_ok & (1u << i))) miss += " " + paths[i].filename().string();
+            if (!(d.sw.tex_ok & (1u << i))) miss += " " + omsi::path_utf8(paths[i].filename());
         omsi::log::warn("SkyWeather: OMSI sky/water textures missing or undecodable:" + miss);
         d.sw.textures_ready = true;
     }
@@ -642,5 +643,23 @@ void HelloO3dRenderer::set_relief_textures(const std::vector<std::pair<std::stri
 void HelloO3dRenderer::set_rain_wetness(float wetness) {
     if (!impl_) return;
     impl_->rain_wetness = (std::clamp)(wetness, 0.f, 1.f);
+}
+void HelloO3dRenderer::set_window_weather(const WindowWeather& w) {
+    if (!impl_) return;
+    auto& o = impl_->window_weather;
+    o.vel[0] = w.vel[0];
+    o.vel[1] = w.vel[1];
+    o.heading = w.heading_rad;
+    o.defrost = (std::clamp)(w.defrost, 0.f, 1.f);
+    o.eye_inside = w.eye_inside;
+    // (how much of the light each film scatters, 8 bits: windscreen, sides, rear)
+    float packed = 0.f;
+    for (int k = 2; k >= 0; --k)
+        packed = packed * 256.f + std::round((1.f - std::exp(-(std::max)(0.f, w.mist[k]))) * 255.f);
+    if (packed != o.mist) {
+        o.mist = packed;
+        for (std::size_t i = 0; i < impl_->mesh_chunks.size(); ++i)
+            if (impl_->mesh_chunks[i].vehicle_self && impl_->mesh_chunks[i].has_uv_vars) scene_dirty_chunk(*impl_, i, "mist");
+    }
 }
 } // namespace omsi::gfx::dx12

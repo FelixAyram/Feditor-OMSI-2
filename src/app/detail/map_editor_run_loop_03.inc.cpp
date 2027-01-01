@@ -1556,6 +1556,8 @@
             const bool ride = bus_drive_active && omsi_bus && !camera.editor_nav;
             const float th0 = camera.theta, ph0 = camera.phi, r0 = camera.radius;
             camera.invert_zoom = panel.imgui_state().invert_zoom;
+            camera.turn_button = panel.imgui_state().camera_turn;
+            camera.move_keys = wasd_moves && !camera.suppress_keys;
             camera.update(window);
             if (ride) {
                 bus_cam_look_dth -= camera.theta - th0;
@@ -1565,6 +1567,7 @@
                 camera.radius = r0;
             }
         }
+        bins_frame(glfwGetTime()); // (mod_street_bins)
         people_frame(sim_paused ? 0.f : script_dt); // (mod_people, after the bus and the traffic have moved)
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
@@ -1754,6 +1757,7 @@
         {
             auto _watch = main_watchdog.phase("save_job_pump");
             pump_save_job();
+            ia_tick(); // (mod_assistant_mcp; here and not with the interface: that is not drawn while minimised)
             pump_keep_edits();
             pump_recovered_ask();
         }

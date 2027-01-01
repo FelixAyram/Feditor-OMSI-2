@@ -1,4 +1,5 @@
 // See omsi/street_tools.hpp: the cross-sections (.sli) and the shapes of streets.
+#include "omsi/utf8_win32.hpp"
 #include "omsi/street_tools.hpp"
 
 #include <algorithm>
@@ -558,9 +559,9 @@ fs::path write_variant(const Def& src, const fs::path& from, const fs::path& oms
         err = tr_lit("no se pudo crear la carpeta");
         return {};
     }
-    std::vector<std::pair<fs::path, std::string>> bring;
+    std::vector<std::pair<fs::path, fs::path>> bring;
     for (auto& t : d.textures) {
-        const auto name = fs::path(t).filename().string();
+        const auto name = path_text(text_path(t).filename());
         if (is_paint(name)) {
             t = name;
             continue;
@@ -570,9 +571,9 @@ fs::path write_variant(const Def& src, const fs::path& from, const fs::path& oms
         // (two streets' textures may be called the same: another name for the second)
         auto to = p->filename();
         for (int n = 2; n < 50 && fs::exists(dir / "texture" / to, ec) && fs::file_size(dir / "texture" / to, ec) != fs::file_size(*p, ec); ++n)
-            to = p->stem().string() + "_" + std::to_string(n) + p->extension().string();
-        bring.emplace_back(*p, to.string());
-        t = to.string();
+            to = p->stem().concat("_" + std::to_string(n)).concat(p->extension().native());
+        bring.emplace_back(*p, to);
+        t = path_text(to);
     }
     std::string text = spline::format_sli(d);
     for (const auto& q : d.hole_profiles) {
@@ -583,11 +584,11 @@ fs::path write_variant(const Def& src, const fs::path& from, const fs::path& oms
     }
     unsigned h = 2166136261u;
     for (const char c : text) h = (h ^ static_cast<unsigned char>(c)) * 16777619u;
-    std::string stem = from.stem().string();
-    if (const auto at = stem.find("__"); at != std::string::npos) stem.resize(at);
+    std::wstring stem = from.stem().wstring();
+    if (const auto at = stem.find(L"__"); at != std::wstring::npos) stem.resize(at);
     char b[16];
     std::snprintf(b, sizeof b, "_%08x", h);
-    const auto file = dir / (stem.substr(0, 60) + "__" + tag + b + ".sli");
+    const auto file = dir / fs::path(stem.substr(0, 60)).concat("__").concat(tag).concat(b).concat(".sli");
     if (fs::exists(file, ec)) return file;
     for (const auto& [p, to] : bring) {
         if (fs::exists(dir / "texture" / to, ec)) continue;
@@ -631,7 +632,7 @@ fs::path generated_ways(const fs::path& sli, int how, std::string& err) {
     namespace rg = routegen;
     static const std::regex re(R"(calle_(\d+)_(\d+)_w(\d+)_e(\d+)_(\d+)_v(\d+)(?:-(\d+))?_t(\d+)(?:_bus(i\d?)?(v\d?)?)?(_adoquin|_hormigon|_tierra)?(?:_bici(\d+)_(\d+))?(?:_a(\d+))?(?:_p(\d+))?(.*))");
     std::smatch m;
-    const std::string stem = sli.stem().string();
+    const std::string stem = omsi::path_utf8(sli.stem());
     if (!std::regex_match(stem, m, re)) return {};
     const auto n = [&](int i) { return m[static_cast<std::size_t>(i)].matched && m[static_cast<std::size_t>(i)].length() ? std::stoi(m[static_cast<std::size_t>(i)].str()) : 0; };
     const auto bus_at = [&](std::size_t i) { return m[i].length() == 0 ? 0 : m[i].length() == 1 ? 1 : m[i].str()[1] - '0'; };
@@ -661,7 +662,7 @@ fs::path generated_ways(const fs::path& sli, int how, std::string& err) {
     // the asphalt as light as the street's own
     rg::Palette pal;
     if (!def->textures.empty())
-        if (const auto im = rg::load_image(dir / "texture" / def->textures[0]); im.ok()) {
+        if (const auto im = rg::load_image(dir / "texture" / text_path(def->textures[0])); im.ok()) {
             double r = 0, g = 0, b = 0;
             int k = 0, yellow = 0;
             for (int y = 3; y < im.h; y += 7)

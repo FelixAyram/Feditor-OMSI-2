@@ -1,5 +1,6 @@
 #pragma once
 
+#include "omsi/path_utf8.hpp"
 #include "gfx/gl/gl_mirror.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
@@ -69,7 +70,7 @@ void gpu_release_later(Microsoft::WRL::ComPtr<ID3D12Resource>&& r);
 // A traffic light's mesh by its name (Ampel_Kfz.o3d, Semaforo..., traffic_light...): 0 no, 1 its housing, 2 a lens (a mesh
 // of its own that shows while its lamp is on). Poles and the crossings named after their lights are not.
 inline int traffic_light_mesh(const std::filesystem::path& p) {
-    std::string n = p.filename().string();
+    std::string n = omsi::path_utf8(p.filename());
     for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     const auto has = [&n](std::initializer_list<const char*> l) {
         for (const char* k : l)
@@ -88,7 +89,7 @@ inline int traffic_light_mesh(const std::filesystem::path& p) {
 
 inline bool wet_texture_name(const std::filesystem::path& p) {
     if (p.empty()) return false;
-    std::string n = p.filename().string();
+    std::string n = omsi::path_utf8(p.filename());
     for (auto& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     static const char* kWet[] = {"asph", "asfal", "strasse", "strase", "street", "road", "fahrbahn", "pflaster",
                                  "cobble", "kopfstein", "gehweg", "sidewalk", "pavement", "bordstein", "curb",
@@ -156,6 +157,7 @@ struct MaterialDrawBatch {
     // [alphascale] var: alpha multiplier driven by a script variable (rain on the windscreen, fades).
     std::string alpha_scale_var;
     float alpha_scale = 1.f;
+    bool rain_film = false; // alpha_scale_var is Rain_Window_*: the water on a window (rain_glass_hlsl.inc)
     bool is_text_texture = false;
     int text_texture_index = -1;
     // its text SRV slot is its own (a loaded mesh's unique slot); a clone's copy shares the prototype's until its
@@ -318,6 +320,8 @@ struct GpuMeshChunk {
     bool interior = false;     // [illumination_interior] names a lamp: lit by its vehicle's [interiorlight]s
     bool vehicle_self = false; // a mesh of the player's bus: its own headlight pools leave it dark
     bool vehicle_mesh = false; // of OMSI's Vehicles folder: AI traffic and parked cars mirror what their material says
+    bool scenery_mesh = false; // of the Sceneryobjects folder: not drawn inside the driven bus (Impl::bus_touch)
+    bool plant_mesh = false;   // of those, a tree, a bush or a hedge by its name: it bends out of the bus's way
     // the reflection's bits of gOpacityMapOn (the player's bus keeps the look it had)
     [[nodiscard]] float env_bits(const MaterialDrawBatch& b) const {
         if (b.pbr) return 0.f;
@@ -399,6 +403,7 @@ struct GpuMeshChunk {
     bool detail_ready = false;   // detail_* valid
     bool detail_active = false;  // camera ring within detail_ring_max this frame
     int detail_ring_max = -1;    // < 0: tile has no detail mesh
+    bool detail_alone = false;   // the base is not drawn behind it
     bool lod_job_submitted = false; // worker building the levels for lod_gen
     std::uint32_t lod_gen = 0;      // bumped when the geometry is replaced (drops stale jobs / buffers)
     std::uint8_t lod_level = 0;     // level used this frame (0 = full quality)
@@ -444,7 +449,8 @@ constexpr std::uint32_t kHeapDescriptorCount = kCbvDescriptorCount + kSrvDescrip
 // share one root table; the live reflections (t10) and the streets' water (t11, street_water.cpp) after them, then the views
 // the mirror is made from (wet_mirror.cpp).
 constexpr std::uint32_t kMirrorSrvSlot = kSrvDescriptorCount - 48u;
-constexpr std::uint32_t kMirCbOffset = 65440; // gMirVP in the ShadowCB (its last 96 bytes)
+constexpr std::uint32_t kMirCbOffset = 65392; // gOwnBus, gMirVP ... in the ShadowCB (its last 144 bytes)
+constexpr std::uint32_t kBusCbOffset = kMirCbOffset - 192; // gBusBox, right before it
 
 // O3D native vertex (32 B): position + normal + uv — UV at byte 24.
 static_assert(sizeof(omsi::o3d::Vertex) == 32);
@@ -647,8 +653,10 @@ cbuffer ShadowCB : register(b3) {
     float4 gXLightInfo;    // x = scenery light count, yz = light grid origin (world XY), w = grid cell (m)
     float4 gXLight[1024];  // 512 lights: (xyz, core m), (rgb x intensity, cut-off m)
     uint4 gXCell[576];     // 48 x 48 world grid cells, 4 per entry: (index offset << 10) | light count
-    uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
-    float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
+    uint4 gXIdx[2457];     // the cells' light indices, 16 bit, 8 per entry
+    float4 gBusBox[12];    // (byte 65200, kBusCbOffset) the driven bus's sections, 3 each (bus_brush_hlsl.inc)
+    float4 gOwnBus[3];     // (byte 65392, kMirCbOffset) the player's vehicle as a box: centre, w = there is one; half across, along, up; its direction xy
+    float4x4 gMirVP;       // the view-projection gMirror was drawn with
     float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
     float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers, z = live reflections, w = fuller trees + 0.4 x how much the clouds hide the sun (ends at 64 KB)
 };
@@ -689,6 +697,15 @@ float WetNoise(float2 p) {
 // over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
 // slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
 R"(
+// Rings where the drops hit standing water (openOMSI puddle_common.wgsl): the bump along the water.
+float2 RainRings(float2 xy, float rain) {
+    const float2 cell = floor(xy), local = frac(xy) - 0.5;
+    const float seed = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
+    const float phase = frac(gTime * (0.8 + seed * 0.9) + seed * 13.0);
+    const float ring = abs(length(local) - phase * 0.45);
+    const float hit = step(1.0 - clamp(0.25 + 0.6 * rain, 0.0, 0.9), frac(seed * 31.7 + floor(gTime * (0.8 + seed * 0.9) + seed * 13.0) * 0.618));
+    return normalize(local + float2(1e-5, 0.0)) * ((1.0 - smoothstep(0.0, 0.07, ring)) * (1.0 - phase) * rain * hit);
+}
 float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
     const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
     const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
@@ -807,6 +824,7 @@ float MirrorEdge(float2 uv) {
 float4 WetMirror(float3 P, float3 R, float foot, float cone) {
     float3 col = float3(0.0, 0.0, 0.0);
     float a = 0.0;
+    float2 seenUv = float2(-1.0, -1.0); // where the ray was last in the open
     [branch] if (gMirCfg.w > 0.5) {
         const float4 c0 = mul(float4(P, 1.0), gMirVP);
         const float4 cd = mul(float4(R, 0.0), gMirVP);
@@ -846,6 +864,7 @@ float4 WetMirror(float3 P, float3 R, float foot, float cone) {
                 if (a > 0.98) break;
             }
             behind = inside;
+            if (!inside) seenUv = uv;
             lo = s;
             s = s * 1.18 + 0.15;
         }
@@ -859,6 +878,34 @@ float4 WetMirror(float3 P, float3 R, float foot, float cone) {
                 a += fa;
             }
         }
+    }
+    // the player's vehicle, as a box: its picture where the ray meets its side and the scene shows that side, dark where
+    // it does not (its underside) - the search through the depth lost it there and the sky shone under the bus
+    [branch] if (a < 0.98 && gOwnBus[0].w > 0.5) {
+        const float2 fw = gOwnBus[2].xy, o2 = P.xy - gOwnBus[0].xy;
+        const float3 o = float3(dot(o2, float2(fw.y, -fw.x)), dot(o2, fw), P.z - gOwnBus[0].z);
+        float3 dl = float3(dot(R.xy, float2(fw.y, -fw.x)), dot(R.xy, fw), R.z);
+        dl = float3(abs(dl.x) < 1e-5 ? 1e-5 : dl.x, abs(dl.y) < 1e-5 ? 1e-5 : dl.y, abs(dl.z) < 1e-5 ? 1e-5 : dl.z);
+        const float3 t0 = (-gOwnBus[1].xyz - o) / dl, t1 = (gOwnBus[1].xyz - o) / dl;
+        const float3 tn = min(t0, t1), tx = max(t0, t1);
+        const float tin = max(max(tn.x, tn.y), max(tn.z, 0.0)), tout = min(tx.x, min(tx.y, tx.z));
+        [branch] if (tout > tin) {
+            float3 bc = float3(gCascadeSplits.w, gShadowBias.xy) * 0.10;
+            const float4 ch = mul(float4(P + R * tin, 1.0), gMirVP);
+            if (tin > 0.01 && ch.w > 0.1 && gMirCfg.w > 0.5) {
+                const float2 uh = MirrorUv(ch);
+                const float near = 1.0 - saturate((abs(ch.w - MirrorZ(saturate(uh))) - 0.35) / 0.5);
+                bc = lerp(bc, MirrorTap(uh, cone * gMirCfg.z * tin / ch.w), near * MirrorEdge(uh));
+            }
+            col = col * a + bc * (1.0 - a);
+            a = 1.0;
+        }
+    }
+    // Lost behind something or over the picture's edge: a soft piece of what it last passed. (The sky's colour stood in:
+    // bright rags with hard edges between the mirrored trees and cars.)
+    [branch] if (a < 0.99 && seenUv.x >= 0.0) {
+        col = col * a + MirrorTap(seenUv, 14.0) * (1.0 - a);
+        a = 1.0;
     }
     return float4(col, a);
 }
@@ -1590,7 +1637,6 @@ R"(
             const float3 rw = reflect(ev, Nr);
             const float nvw = saturate(-dot(ev, Nr));
             const float fw = 1.0 - nvw;
-            const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
             wetFoot = eyeD * gMirCfg2.y / max(nvw, 0.02);
             float3 spec = float3(0.0, 0.0, 0.0);
             const float3 Ls = normalize(gSunDir);
@@ -1603,28 +1649,30 @@ R"(
                 const float at = saturate(1.0 - dl / (rg * 2.5));
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
-            // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
-            // (each noise fades to its mean before its cells get smaller than a pixel: no shimmer far away)
-            const float pn = lerp(WetNoise(pin.worldPos.xy * 0.16), 0.5, saturate(wetFoot * 0.16 - 0.25)) * 0.65 +
-                             lerp(WetNoise(pin.worldPos.xy * 0.63), 0.5, saturate(wetFoot * 0.63 - 0.25)) * 0.35;
-            const float pe = 0.05 + min(0.10 * wetFoot, 0.25);
+            // standing water: it fills the hollows of the road from the deepest up, so a puddle grows with the rain and has
+            // a shore; the asphalt round it is only damp - rough, it mirrors little but at a grazing look. Both by Fresnel
+            // (water, 2 % seen straight on): looking down one sees the road, far ahead the street stands on its head.
+            // (each octave fades to its mean before its cells get smaller than a pixel: no shimmer far away)
+            const float2 pxy = pin.worldPos.xy;
+            const float hollow = lerp(WetNoise(pxy * 0.11 + 7.3), 0.5, saturate(wetFoot * 0.11 - 0.25)) * 0.50 +
+                                 lerp(WetNoise(pxy * 0.43), 0.5, saturate(wetFoot * 0.43 - 0.25)) * 0.32 +
+                                 lerp(WetNoise(pxy * 1.9 + 3.1), 0.5, saturate(wetFoot * 1.9 - 0.25)) * 0.18;
+            const float pdeep = (hollow - lerp(0.84, 0.61, saturate(wetv * 1.3 - 0.25))) * saturate((Nw.z - 0.985) / 0.012);
             // (where the water itself is known the puddle is where it lies, not where the noise has one)
-            const float pud = lerp(smoothstep(0.55 - pe, 0.55 + pe, pn) * saturate(wetv * 1.6 - 0.45), stp, stw.on);
-            lit *= 1.0 - 0.25 * pud * wgt;
-            // rain ripples: while it rains the mirror shivers a little, near the eye only
-            const float ripA = gMirCfg2.x * saturate(1.25 - wetFoot * 6.0) * (0.022 - 0.010 * pud);
+            const float pud = lerp(smoothstep(0.0, 0.035 + min(0.06 * wetFoot, 0.12), pdeep), stp, stw.on);
             float2 rip = float2(0.0, 0.0);
-            if (ripA > 0.0005) {
-                const float2 rp = pin.worldPos.xy * 2.3;
-                rip = (float2(WetNoise(rp + gTime * 0.9), WetNoise(rp.yx - gTime * 0.7)) - 0.5) * ripA;
-            }
-            [branch] if (stp > 0.01 && wetFoot < 0.25) rip += StreetFlow(pin.worldPos.xy, stw.slope, gTime) * 0.10 * stp * saturate(1.25 - wetFoot * 5.0);
+            const float rain = gMirCfg2.x, ripK = rain * pud * saturate(1.3 - wetFoot * 22.0);
+            [branch] if (ripK > 0.003)
+                rip = (RainRings(pxy * 7.0, rain) + RainRings(pxy * 4.3 + 17.7, rain) * 1.3 +
+                       (float2(WetNoise(pxy * 6.0 + gTime * 1.3), WetNoise(pxy.yx * 6.0 - gTime * 1.1)) - 0.5) * 0.25) * ripK * 0.055;
+            [branch] if (stp > 0.01 && wetFoot < 0.25) rip += StreetFlow(pin.worldPos.xy, stw.slope, stw.depth, gTime) * 0.10 * stp * saturate(1.25 - wetFoot * 5.0);
             lit = lerp(lit, float3(0.40, 0.42, 0.43) * (0.12 + 0.88 * saturate(gAmbientScale)), saturate(stw.foam * 0.5) * stw.on * wgt);
             wetR = normalize(rw + float3(rip, 0.0));
-            wetCone = lerp(0.045, 0.006, pud);
-            wetW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
-            wetSpec = spec * wgt;
-            lit *= 1.0 - 0.45 * wgt;
+            wetCone = lerp(0.06, 0.004 + 0.016 * rain, pud);
+            const float f5 = fw * fw * fw * fw * fw;
+            wetW = wgt * lerp(0.03 + 0.08 * fw * fw + 0.55 * f5, 0.04 + 0.95 * f5 + 0.20 * fw * fw, pud);
+            wetSpec = spec * wgt * lerp(0.55, 1.0, pud);
+            lit *= 1.0 - wgt * lerp(0.42, 0.55, pud); // (wet stone is darker, more so under water)
         }
     }
     float fogAmt = 0.0;
@@ -1775,8 +1823,10 @@ cbuffer ShadowCB : register(b3) {
     float4 gXLightInfo;    // x = scenery light count, yz = light grid origin (world XY), w = grid cell (m)
     float4 gXLight[1024];  // 512 lights: (xyz, core m), (rgb x intensity, cut-off m)
     uint4 gXCell[576];     // 48 x 48 world grid cells, 4 per entry: (index offset << 10) | light count
-    uint4 gXIdx[2472];     // the cells' light indices, 16 bit, 8 per entry
-    float4x4 gMirVP;       // (byte 65440, kMirCbOffset) the view-projection gMirror was drawn with
+    uint4 gXIdx[2457];     // the cells' light indices, 16 bit, 8 per entry
+    float4 gBusBox[12];    // (byte 65200, kBusCbOffset) the driven bus's sections, 3 each (bus_brush_hlsl.inc)
+    float4 gOwnBus[3];     // (byte 65392, kMirCbOffset) the player's vehicle as a box: centre, w = there is one; half across, along, up; its direction xy
+    float4x4 gMirVP;       // the view-projection gMirror was drawn with
     float4 gMirCfg;        // xy = its size, z = its pixels per radian, w = its mips (0 = there is none)
     float4 gMirCfg2;       // x = rain falling 0..1 (ripples), y = radians a pixel of the scene covers, z = live reflections, w = fuller trees + 0.4 x how much the clouds hide the sun (ends at 64 KB)
 };
@@ -1817,6 +1867,15 @@ float WetNoise(float2 p) {
 // over it) and gMirrorZ its depth; both are read with the camera THEY were drawn with, so what is mirrored does not
 // slide or jump while the view moves. The mirrored ray is followed through that depth to the thing it meets.
 R"(
+// Rings where the drops hit standing water (openOMSI puddle_common.wgsl): the bump along the water.
+float2 RainRings(float2 xy, float rain) {
+    const float2 cell = floor(xy), local = frac(xy) - 0.5;
+    const float seed = frac(sin(dot(cell, float2(127.1, 311.7))) * 43758.5453);
+    const float phase = frac(gTime * (0.8 + seed * 0.9) + seed * 13.0);
+    const float ring = abs(length(local) - phase * 0.45);
+    const float hit = step(1.0 - clamp(0.25 + 0.6 * rain, 0.0, 0.9), frac(seed * 31.7 + floor(gTime * (0.8 + seed * 0.9) + seed * 13.0) * 0.618));
+    return normalize(local + float2(1e-5, 0.0)) * ((1.0 - smoothstep(0.0, 0.07, ring)) * (1.0 - phase) * rain * hit);
+}
 float3 MirrorTap(float2 uv, float spread) { // spread: how many of its pixels the reflection is blurred over
     const float lod = clamp(log2(max(spread, 1.0)), 0.0, gMirCfg.w - 1.0);
     const float dy = 0.9 * exp2(lod) / gMirCfg.y; // (wet asphalt smears what it mirrors up and down)
@@ -1935,6 +1994,7 @@ float MirrorEdge(float2 uv) {
 float4 WetMirror(float3 P, float3 R, float foot, float cone) {
     float3 col = float3(0.0, 0.0, 0.0);
     float a = 0.0;
+    float2 seenUv = float2(-1.0, -1.0); // where the ray was last in the open
     [branch] if (gMirCfg.w > 0.5) {
         const float4 c0 = mul(float4(P, 1.0), gMirVP);
         const float4 cd = mul(float4(R, 0.0), gMirVP);
@@ -1974,6 +2034,7 @@ float4 WetMirror(float3 P, float3 R, float foot, float cone) {
                 if (a > 0.98) break;
             }
             behind = inside;
+            if (!inside) seenUv = uv;
             lo = s;
             s = s * 1.18 + 0.15;
         }
@@ -1987,6 +2048,34 @@ float4 WetMirror(float3 P, float3 R, float foot, float cone) {
                 a += fa;
             }
         }
+    }
+    // the player's vehicle, as a box: its picture where the ray meets its side and the scene shows that side, dark where
+    // it does not (its underside) - the search through the depth lost it there and the sky shone under the bus
+    [branch] if (a < 0.98 && gOwnBus[0].w > 0.5) {
+        const float2 fw = gOwnBus[2].xy, o2 = P.xy - gOwnBus[0].xy;
+        const float3 o = float3(dot(o2, float2(fw.y, -fw.x)), dot(o2, fw), P.z - gOwnBus[0].z);
+        float3 dl = float3(dot(R.xy, float2(fw.y, -fw.x)), dot(R.xy, fw), R.z);
+        dl = float3(abs(dl.x) < 1e-5 ? 1e-5 : dl.x, abs(dl.y) < 1e-5 ? 1e-5 : dl.y, abs(dl.z) < 1e-5 ? 1e-5 : dl.z);
+        const float3 t0 = (-gOwnBus[1].xyz - o) / dl, t1 = (gOwnBus[1].xyz - o) / dl;
+        const float3 tn = min(t0, t1), tx = max(t0, t1);
+        const float tin = max(max(tn.x, tn.y), max(tn.z, 0.0)), tout = min(tx.x, min(tx.y, tx.z));
+        [branch] if (tout > tin) {
+            float3 bc = float3(gCascadeSplits.w, gShadowBias.xy) * 0.10;
+            const float4 ch = mul(float4(P + R * tin, 1.0), gMirVP);
+            if (tin > 0.01 && ch.w > 0.1 && gMirCfg.w > 0.5) {
+                const float2 uh = MirrorUv(ch);
+                const float near = 1.0 - saturate((abs(ch.w - MirrorZ(saturate(uh))) - 0.35) / 0.5);
+                bc = lerp(bc, MirrorTap(uh, cone * gMirCfg.z * tin / ch.w), near * MirrorEdge(uh));
+            }
+            col = col * a + bc * (1.0 - a);
+            a = 1.0;
+        }
+    }
+    // Lost behind something or over the picture's edge: a soft piece of what it last passed. (The sky's colour stood in:
+    // bright rags with hard edges between the mirrored trees and cars.)
+    [branch] if (a < 0.99 && seenUv.x >= 0.0) {
+        col = col * a + MirrorTap(seenUv, 14.0) * (1.0 - a);
+        a = 1.0;
     }
     return float4(col, a);
 }
@@ -2232,8 +2321,10 @@ float3 CrownNormal(float3 Ng, float3 wp, float3 dx, float3 dy, float2 uv, float2
 }
 )"
 #include "gfx/dx12/o3d/surface_hlsl.inc"
+#include "gfx/dx12/o3d/rain_glass_hlsl.inc"
 R"(
 float4 ps_main(VSOut pin) : SV_TARGET {
+    [branch] if (gMaterialMode > 5.5) return WindowWeather(pin); // (rain_glass_hlsl.inc)
     if (gMaterialMode > 3.5 && gMaterialMode < 4.5) {
         // Same as opaque fixed_lit: multiply wash unless solid (amt>=0.99).
         float4 a = gAlbedo.Sample(gSampler, pin.uv);
@@ -2655,7 +2746,6 @@ R"(
             const float3 rw = reflect(ev, Nr);
             const float nvw = saturate(-dot(ev, Nr));
             const float fw = 1.0 - nvw;
-            const float fres = 0.03 + 0.97 * fw * fw * fw * fw * fw;
             wetFoot = eyeD * gMirCfg2.y / max(nvw, 0.02);
             float3 spec = float3(0.0, 0.0, 0.0);
             const float3 Ls = normalize(gSunDir);
@@ -2668,28 +2758,30 @@ R"(
                 const float at = saturate(1.0 - dl / (rg * 2.5));
                 spec += gLightColorInt[li].rgb * gLightColorInt[li].w * pow(saturate(dot(rw, tl / max(dl, 1e-3))), 40.0) * at * 1.5;
             }
-            // puddles: world-space noise patches that fill as the rain goes on - darker and a near-perfect mirror
-            // (each noise fades to its mean before its cells get smaller than a pixel: no shimmer far away)
-            const float pn = lerp(WetNoise(pin.worldPos.xy * 0.16), 0.5, saturate(wetFoot * 0.16 - 0.25)) * 0.65 +
-                             lerp(WetNoise(pin.worldPos.xy * 0.63), 0.5, saturate(wetFoot * 0.63 - 0.25)) * 0.35;
-            const float pe = 0.05 + min(0.10 * wetFoot, 0.25);
+            // standing water: it fills the hollows of the road from the deepest up, so a puddle grows with the rain and has
+            // a shore; the asphalt round it is only damp - rough, it mirrors little but at a grazing look. Both by Fresnel
+            // (water, 2 % seen straight on): looking down one sees the road, far ahead the street stands on its head.
+            // (each octave fades to its mean before its cells get smaller than a pixel: no shimmer far away)
+            const float2 pxy = pin.worldPos.xy;
+            const float hollow = lerp(WetNoise(pxy * 0.11 + 7.3), 0.5, saturate(wetFoot * 0.11 - 0.25)) * 0.50 +
+                                 lerp(WetNoise(pxy * 0.43), 0.5, saturate(wetFoot * 0.43 - 0.25)) * 0.32 +
+                                 lerp(WetNoise(pxy * 1.9 + 3.1), 0.5, saturate(wetFoot * 1.9 - 0.25)) * 0.18;
+            const float pdeep = (hollow - lerp(0.84, 0.61, saturate(wetv * 1.3 - 0.25))) * saturate((Nw.z - 0.985) / 0.012);
             // (where the water itself is known the puddle is where it lies, not where the noise has one)
-            const float pud = lerp(smoothstep(0.55 - pe, 0.55 + pe, pn) * saturate(wetv * 1.6 - 0.45), stp, stw.on);
-            lit *= 1.0 - 0.25 * pud * wgt;
-            // rain ripples: while it rains the mirror shivers a little, near the eye only
-            const float ripA = gMirCfg2.x * saturate(1.25 - wetFoot * 6.0) * (0.022 - 0.010 * pud);
+            const float pud = lerp(smoothstep(0.0, 0.035 + min(0.06 * wetFoot, 0.12), pdeep), stp, stw.on);
             float2 rip = float2(0.0, 0.0);
-            if (ripA > 0.0005) {
-                const float2 rp = pin.worldPos.xy * 2.3;
-                rip = (float2(WetNoise(rp + gTime * 0.9), WetNoise(rp.yx - gTime * 0.7)) - 0.5) * ripA;
-            }
-            [branch] if (stp > 0.01 && wetFoot < 0.25) rip += StreetFlow(pin.worldPos.xy, stw.slope, gTime) * 0.10 * stp * saturate(1.25 - wetFoot * 5.0);
+            const float rain = gMirCfg2.x, ripK = rain * pud * saturate(1.3 - wetFoot * 22.0);
+            [branch] if (ripK > 0.003)
+                rip = (RainRings(pxy * 7.0, rain) + RainRings(pxy * 4.3 + 17.7, rain) * 1.3 +
+                       (float2(WetNoise(pxy * 6.0 + gTime * 1.3), WetNoise(pxy.yx * 6.0 - gTime * 1.1)) - 0.5) * 0.25) * ripK * 0.055;
+            [branch] if (stp > 0.01 && wetFoot < 0.25) rip += StreetFlow(pin.worldPos.xy, stw.slope, stw.depth, gTime) * 0.10 * stp * saturate(1.25 - wetFoot * 5.0);
             lit = lerp(lit, float3(0.40, 0.42, 0.43) * (0.12 + 0.88 * saturate(gAmbientScale)), saturate(stw.foam * 0.5) * stw.on * wgt);
             wetR = normalize(rw + float3(rip, 0.0));
-            wetCone = lerp(0.045, 0.006, pud);
-            wetW = wgt * lerp(0.10 + 0.75 * fres, 0.55 + 0.40 * fw, pud);
-            wetSpec = spec * wgt;
-            lit *= 1.0 - 0.45 * wgt;
+            wetCone = lerp(0.06, 0.004 + 0.016 * rain, pud);
+            const float f5 = fw * fw * fw * fw * fw;
+            wetW = wgt * lerp(0.03 + 0.08 * fw * fw + 0.55 * f5, 0.04 + 0.95 * f5 + 0.20 * fw * fw, pud);
+            wetSpec = spec * wgt * lerp(0.55, 1.0, pud);
+            lit *= 1.0 - wgt * lerp(0.42, 0.55, pud); // (wet stone is darker, more so under water)
         }
     }
     float fogAmt = 0.0;
@@ -3196,6 +3288,39 @@ struct HelloO3dRenderer::Impl {
     std::unordered_map<std::string, std::shared_ptr<TreeCrown>> tree_crowns;
     std::unordered_map<std::uint64_t, std::string> tree_crown_of; // a tree's boards (their vertex buffer) -> its picture
     std::shared_ptr<struct TreeCrownJobs> tree_crown_jobs;
+    // What the driven bus touches (set_bus_boxes, bus_brush_hlsl.inc): plants bend round it, nothing else shows inside
+    // it. Drawn with twins of the pipelines, only while something touches: the rest of the scene pays nothing.
+    struct BusTwins {
+        struct Row {
+            ComPtr<ID3D12PipelineState> base, cut, bend; // (bend also cuts what is still inside)
+        };
+        std::vector<Row> rows;
+        std::atomic<bool> done{false};
+        [[nodiscard]] ID3D12PipelineState* pick(ID3D12PipelineState* pso, bool plant) const {
+            for (const Row& r : rows)
+                if (r.base.Get() == pso) return plant && r.bend ? r.bend.Get() : r.cut.Get();
+            return nullptr;
+        }
+    };
+    std::shared_ptr<BusTwins> bus_twins_making, bus_twins;
+    std::shared_ptr<TreeCrown> bent_boards; // a tree's two boards in many pieces, for one that has no crown
+    float bus_box[48]{};                    // as gBusBox
+    int bus_boxes = 0;
+    float bus_min[3]{}, bus_max[3]{};       // what they cover of the world
+    // 0 nothing, 1 a thing that may stand inside the bus, 2 a plant by it
+    [[nodiscard]] int bus_touch(const GpuMeshChunk& c) const {
+        if (bus_boxes == 0 || !bus_twins || !c.aabb_cache_valid) return 0;
+        const bool plant = c.wind_sway || c.plant_mesh;
+        const float room = plant ? 6.f : 0.f; // (behind the bus a branch still swings)
+        for (int k = 0; k < 3; ++k)
+            if (c.aabb_cache_min[k] > bus_max[k] + room || c.aabb_cache_max[k] < bus_min[k] - room) return 0;
+        if (plant) return 2;
+        if (!c.scenery_mesh || c.vehicle_self || c.vehicle_mesh || c.interior || c.fixed_lit || c.screen_space || c.decal || c.path_rail ||
+            c.is_terrain || c.surface_bias || c.render_phase == WorldRenderPhase::Surface || c.render_phase == WorldRenderPhase::OnSurface ||
+            c.render_phase == WorldRenderPhase::Spline)
+            return 0;
+        return 1;
+    }
     bool env_live() const { return gfx.live_reflections && env_atlas && env_have == 63u; }
     UINT mirror_px_of(int i) const {
         return i == kViewRt ? view_px : i == kEnvRt ? static_cast<UINT>((std::clamp)(gfx.reflect_px, 64, 1024)) : mirror_px();
@@ -3376,6 +3501,11 @@ struct HelloO3dRenderer::Impl {
             if (const auto it = relief_tex.find(b.relief_key); it != relief_tex.end()) q = it->second;
         return static_cast<float>(q) * 1048576.f;
     }
+    // the weather on the windows (rain_glass_hlsl.inc): the player's vehicle's speed, heading, the mist inside
+    struct WindowWeather {
+        float vel[2] = {0.f, 0.f}, heading = 0.f, defrost = 0.f, mist = 0.f;
+        bool eye_inside = false;
+    } window_weather;
     float rain_wetness = 0.f; // 0..1: wet-road sheen on the wet_ok batches (EnvCB gSunPad); 0 = off
     // What the wet road and the water mirror: the last drawn scene at half size, its depth and its own matrix. One
     // copy for every frame (rests in PIXEL_SHADER_RESOURCE), see wet_mirror.cpp.

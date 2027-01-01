@@ -32,6 +32,10 @@ mod life;
 pub(crate) mod smooth;
 #[path = "traffic_drivers.rs"]
 mod drivers;
+#[path = "traffic_routines.rs"]
+mod routines;
+#[path = "traffic_flats.rs"]
+mod flats;
 #[path = "traffic_strike.rs"]
 pub(crate) mod strike;
 #[path = "traffic_service.rs"]
@@ -50,10 +54,18 @@ pub(crate) mod tyre_sound;
 mod two_wheels;
 #[path = "own_cars.rs"]
 pub(crate) mod own_cars;
+#[path = "car_lamps.rs"]
+pub(crate) mod car_lamps;
 #[path = "car_people.rs"]
 mod car_people;
+#[path = "car_seats.rs"]
+mod car_seats;
+#[path = "breakdown.rs"]
+mod breakdown;
 #[path = "fares.rs"]
 mod fares;
+#[path = "crew.rs"]
+mod crew;
 #[path = "folk.rs"]
 mod folk;
 #[path = "people.rs"]
@@ -107,6 +119,10 @@ pub struct OoTraffic {
     trips_last: u64,
     /// the drivers' traits and nerves (`traffic_drivers.rs`)
     drivers: drivers::Drivers,
+    /// what each of them is out for, and the rain (`traffic_routines.rs`)
+    routines: routines::Routines,
+    /// flat tyres and the help for them (`traffic_flats.rs`)
+    flats: flats::Flats,
     /// which vehicles' meshes are due for the next picture (`traffic_smooth.rs`)
     due: smooth::Due,
     /// who was run down in the last step (`traffic_strike.rs`; the people take it), and (vehicle, where, when) of late
@@ -351,6 +367,8 @@ pub extern "C" fn oo_traffic_create(map_dir: *const c_char, target: i32, spawn_r
             trips_look: 0.0,
             trips_last: 0,
             drivers: Default::default(),
+            routines: Default::default(),
+            flats: Default::default(),
             due: Default::default(),
             strikes: Vec::new(),
             struck: Vec::new(),
@@ -612,6 +630,11 @@ struct Filling {
     /// Lanes near, and those of them cars may appear on.
     lanes: usize,
     open: usize,
+    /// Why the others are not for cars: no street, no traffic wanted, too short, closed to cars.
+    shut: [usize; 4],
+    /// How far off they appear now (m).
+    radius: f64,
+    far: u32,
     seen: u32,
     crossing: u32,
     no_type: u32,
@@ -641,10 +664,17 @@ fn filling_word(t: &mut OoTraffic, target: usize) {
     }
     f.said = Some(now);
     say(1, &format!(
-        "traffic: only {have} of {target} cars for {:.0} s: {} lanes near, {} of them for cars; places tried: {} in view or too near, {} on a crossing, {} where no group of vehicles drives now (unsched_trafficdens.txt, [rule] trafficdensity), {} taken; {} times a vehicle was still being read",
-        now - since, f.lanes, f.open, f.seen, f.crossing, f.no_type, f.no_room, f.reading
+        "traffic: only {have} of {target} cars for {:.0} s: {} lanes near, {} of them for cars ({} no street, {} without traffic, {} too short, {} closed to cars); places tried up to {:.0} m: {} too far, {} in view or too near, {} on a crossing, {} where no group of vehicles drives now (unsched_trafficdens.txt, [rule] trafficdensity), {} taken; {} times a vehicle was still being read",
+        now - since, f.lanes, f.open, f.shut[0], f.shut[1], f.shut[2], f.shut[3], f.radius, f.far, f.seen, f.crossing, f.no_type, f.no_room, f.reading
     ));
-    (f.seen, f.crossing, f.no_type, f.no_room, f.reading) = (0, 0, 0, 0, 0);
+    (f.far, f.seen, f.crossing, f.no_type, f.no_room, f.reading) = (0, 0, 0, 0, 0, 0);
+}
+
+/// Would a car that appears at `to` (from the eye, which looks along `ahead`) be seen doing it: ahead of the camera
+/// within its view, except far off, or close by. (`world`: the first ones, the world as it loads.)
+fn seen_coming(to: DVec2, ahead: DVec2, world: bool) -> bool {
+    let d = to.length();
+    if world { d < 25.0 } else { d < 70.0 || (d < 260.0 && to.normalize_or_zero().dot(ahead) > 0.35) }
 }
 
 /// May a car appear `s` metres along lane `i`: not where the other lanes or the footpaths of its junction cross it or
@@ -656,6 +686,9 @@ fn clear_of_crossings(net: &omsi_sim::traffic::Network, i: usize, s: f32) -> boo
         && net.walks.get(i).is_none_or(|w| w.iter().all(|x| s > x.1 + 5.0 || (!light && s < x.1 - 9.0)))
         && !(light && s < 10.0)
 }
+
+/// Cars `populate` took off for being too far away, and for being done where nobody looks (for the log).
+static LEFT: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Keep the population around (cx, cy, cz): cars out of range go; new ones appear out of sight.
 fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
@@ -681,6 +714,7 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
             d > far || ((at_end || c.gone) && out_of_view) || (c.stopped > 240.0 && out_of_view)
         };
         if remove {
+            LEFT[usize::from(d <= far)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = t.sim.take_off(i, Removal::Finished);
         } else {
             i += 1;
@@ -710,20 +744,33 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
     }
     // the lanes cars may appear on, each as likely as metres of it times its [rule] trafficdensity (openOMSI
     // population.rs): by lanes, the short ones of the junctions drew most of the tries
-    let near = t.sim.net.lanes_starting_near(center, t.sim.spawn_radius);
-    let mut open: Vec<(usize, f32)> = Vec::with_capacity(near.len());
-    let mut sum = 0.0f32;
-    for &i in &near {
-        let l = &t.sim.net.lanes[i];
-        if l.kind != LaneKind::Street || l.density <= 0.0 || l.length() < 8.0 || (l.no_cars && !l.rule_bus && !l.rule_trucks) {
-            continue;
+    // (none of them anywhere out of sight: from further off, where they still are not taken away)
+    let (mut open, mut sum): (Vec<(usize, f32)>, f32) = (Vec::new(), 0.0);
+    for radius in [t.sim.spawn_radius, t.sim.spawn_radius * 1.5] {
+        let near = t.sim.net.lanes_starting_near(center, radius);
+        (open, sum) = (Vec::with_capacity(near.len()), 0.0);
+        let (mut shut, mut room) = ([0; 4], false);
+        for &i in &near {
+            let l = &t.sim.net.lanes[i];
+            let no = [l.kind != LaneKind::Street, l.density <= 0.0, l.length() < 8.0, l.no_cars && !l.rule_bus && !l.rule_trucks];
+            if let Some(k) = no.iter().position(|n| *n) {
+                shut[k] += 1;
+                continue;
+            }
+            // (one whose way ends just ahead, only now and then)
+            let on = if t.sim.net.reach.get(i).is_some_and(|r| *r < 120.0) { 0.2 } else { 1.0 };
+            sum += l.length() * l.density.clamp(0.05, 4.0) * on;
+            open.push((i, sum));
+            room = room || [0.1, 0.5, 0.9].iter().any(|k| {
+                let to = (l.at(l.length() * k).0 - center).truncate();
+                to.length() <= radius && !seen_coming(to, f2, t.initial)
+            });
         }
-        // (one whose way ends just ahead, only now and then)
-        let on = if t.sim.net.reach.get(i).is_some_and(|r| *r < 120.0) { 0.2 } else { 1.0 };
-        sum += l.length() * l.density.clamp(0.05, 4.0) * on;
-        open.push((i, sum));
+        (t.filling.lanes, t.filling.shut, t.filling.radius) = (near.len(), shut, radius);
+        if room {
+            break;
+        }
     }
-    t.filling.lanes = near.len();
     t.filling.open = open.len();
     if open.is_empty() {
         filling_word(t, target);
@@ -749,9 +796,11 @@ fn populate(t: &mut OoTraffic, center: DVec3, forward: DVec3) {
         let (pos, heading) = t.sim.net.lanes[li].at(s);
         let to = glam::DVec2::new(pos.x - center.x, pos.y - center.y);
         let d = to.length();
-        // (out of sight: not ahead of the camera within its view, except far off)
-        let seen = if t.initial { d < 25.0 } else { d < 70.0 || (d < 260.0 && to.normalize_or_zero().dot(f2) > 0.35) };
-        if d > t.sim.spawn_radius || seen {
+        if d > t.filling.radius {
+            t.filling.far += 1;
+            continue;
+        }
+        if seen_coming(to, f2, t.initial) {
             t.filling.seen += 1;
             continue;
         }
@@ -834,6 +883,8 @@ pub extern "C" fn oo_traffic_tick(t: *mut OoTraffic, dt: f32, cx: f64, cy: f64, 
         strike::look(t);
         patience(t, dt);
         drivers::nerves(t, dt);
+        routines::step(t, dt);
+        flats::step(t, center, fwd, dt);
         standing(t);
         life::unjam(t, dt);
         service::carry_on(t, dt);
@@ -1128,8 +1179,13 @@ pub extern "C" fn oo_traffic_car_mesh_world(t: *mut OoTraffic, i: i32, k: i32, o
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_stats(t: *mut OoTraffic, buf: *mut c_char, cap: usize) -> usize {
     with_t(t, 0, |t| {
+        // (why cars left the road, since the start: the street ended, too far away, done and unseen, their lanes were
+        //  replaced, all the rest - jams, the player's bus, the editor)
+        let [far, done] = [0, 1].map(|k| LEFT[k].load(std::sync::atomic::Ordering::Relaxed));
+        let (ran_out, lanes) = (t.sim.ran_out, t.sim.removals[Removal::InvalidRoute as usize]);
+        let rest = t.sim.removals.iter().sum::<u64>().saturating_sub(ran_out + lanes + far + done);
         let s = format!(
-            "cars={} wanted={} lanes={} lights={} held_at_red={} types={}",
+            "cars={} wanted={} lanes={} lights={} held_at_red={} types={} left_end={ran_out} left_far={far} left_done={done} left_lanes={lanes} left_rest={rest}",
             t.sim.cars.len(),
             t.life.wanted,
             t.sim.net.lanes.len(),
@@ -1166,10 +1222,16 @@ pub extern "C" fn oo_traffic_set_bus(t: *mut OoTraffic, bus: *mut crate::OoBus) 
         // its indicators: a bus at its stop signalling towards the road is let out by the cars coming up behind
         // (openOMSI obstacles.rs letting_out, as OMSI's traffic lets a bus leave) - never set, nobody let it out
         t.sim.player_blinker = indicator(v);
+        // (the car on his hook goes with him)
+        let hung: Vec<_> = t.sim.cars.iter().filter(|c| c.tow.is_some_and(|w| w.by == omsi_sim::ai_traffic::tow::Puller::Player)).map(|c| {
+            let bb = c.vehicle.ty.def.bounding_box.unwrap_or([1.8, 4.5, 1.5, 0.0, 0.0, 0.7]);
+            omsi_sim::ai_traffic::light_paths::box_outline(c.vehicle.position, c.vehicle.heading, bb, speed)
+        }).collect();
+        t.sim.others.extend(hung.into_iter().enumerate().map(|(k, b)| (0xFFFF_0100 + k as u32, b)));
         for (k, tp) in v.trailers.iter().enumerate() {
-            if let Some(bb) = tp.ty.def.bounding_box {
-                t.sim.others.push((0xFFFF_0001 + k as u32, omsi_sim::ai_traffic::light_paths::box_outline(tp.position, tp.heading, bb, speed)));
-            }
+            // (one without a box of its own is there all the same)
+            let bb = tp.ty.def.bounding_box.unwrap_or([2.5, 7.0, 3.0, 0.0, 0.0, 1.5]);
+            t.sim.others.push((0xFFFF_0001 + k as u32, omsi_sim::ai_traffic::light_paths::box_outline(tp.position, tp.heading, bb, speed)));
         }
     })
 }

@@ -61,14 +61,14 @@ pub struct More {
     chats: Vec<Chat>,
     families: Vec<Family>,
     /// Who was asked already whether they have a family with them.
-    alone: std::collections::HashSet<u32>,
+    pub(super) alone: std::collections::HashSet<u32>,
     next_look: f64,
     next_family: f64,
     next_word: f64,
     heard: f32,
 }
 
-fn place_of(sim: &PeopleSim, id: u32) -> Option<usize> {
+pub(super) fn place_of(sim: &PeopleSim, id: u32) -> Option<usize> {
     sim.people.iter().position(|q| q.id == id)
 }
 
@@ -77,7 +77,7 @@ fn heading_to(d: DVec2) -> f64 {
 }
 
 /// Back to walking: they look for the pavement at once.
-fn walks_on(q: &mut Person) {
+pub(super) fn walks_on(q: &mut Person) {
     q.state = State::Standing;
     q.t_state = 4.0;
 }
@@ -163,6 +163,12 @@ pub fn idles(id: u32, t: &Traits, time: f64) -> (u8, f32) {
         return (0, 0.0);
     };
     (what, (into * 2.5).min((long - into) * 2.5).clamp(0.0, 1.0))
+}
+
+impl More {
+    pub(super) fn helps(&self, id: u32) -> bool {
+        self.helps.iter().any(|h| h.who == id)
+    }
 }
 
 impl Folk {
@@ -269,7 +275,7 @@ impl Folk {
             let here = Obb::from_box([5.0, 5.0, 2.0, 0.0, 0.0, 1.0], at, 0.0);
             near.extend(world.collision().obstacles_near(&here).iter().map(wall).filter(|h| h.z1 > at.z + 0.2 && !h.holds(at + DVec3::Z * 0.9, 0.0)));
         }
-        let ground = |x: f64, y: f64, was: f64| world.walk_height(x, y).filter(|z| *z < was + 0.5 && *z > was - 3.0).unwrap_or(was);
+        let ground = |x: f64, y: f64, was: f64| world.walk_height_near(x, y, was).unwrap_or(was);
         let now = f.step(&ty.rig, dt, &ground, &near);
         let p = &mut sim.people[i];
         (p.vel, p.state, p.t_state, p.stuck) = (DVec2::ZERO, State::Idle, 0.0, 0.0);
@@ -472,10 +478,14 @@ impl Folk {
                         && self.lives.get(&q.id).is_some_and(|l| l.kind == Kind::Plain)
                         && !self.more.helps.iter().any(|h| h.who == q.id)
                         && q.age > 14.0
-                        && Traits::person(q.id).kindness > 0.55
+                        && (Traits::person(q.id).kindness > 0.55 || self.city.is_police(q.id))
                         && !t.is_some_and(|t| crosses_street(&t.sim.net, q.position.truncate(), at.truncate()))
                 })
-                .min_by(|&a, &b| (sim.people[a].position - at).length().total_cmp(&(sim.people[b].position - at).length()));
+                .min_by(|&a, &b| {
+                    // (the police before the others)
+                    let far = |i: usize| (sim.people[i].position - at).length() - if self.city.is_police(sim.people[i].id) { 25.0 } else { 0.0 };
+                    far(a).total_cmp(&far(b))
+                });
             if let Some(i) = who {
                 let id = sim.people[i].id;
                 self.more.helps.push(Help { who: id, to, since: now, there: None });

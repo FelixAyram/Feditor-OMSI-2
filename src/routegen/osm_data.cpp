@@ -657,7 +657,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
                     ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course|beach_resort)$\"]" + x + ";node[leisure=beach_resort]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[tourism~\"^(camp_site|caravan_site)$\"]" + x + ";rel[type=multipolygon][tourism~\"^(camp_site|caravan_site)$\"]" + x + ";way[place=square]" + x +
-                    ";node[amenity~\"^(bench|waste_basket|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
+                    ";node[amenity~\"^(bench|waste_basket|waste_disposal|recycling|fountain)$\"]" + x + ";node[historic~\"^(monument|memorial)$\"]" + x +
                     // (the biggest left out: a river's is the whole river)
                     ";rel[type=multipolygon][natural=water]" + x + "(if:count_members()<160)" +
                     ";way[waterway~\"^(riverbank|dock|river|canal|stream|drain|ditch)$\"]" + x + ";way[man_made~\"^(pier|breakwater|groyne)$\"]" + x +
@@ -667,7 +667,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
-                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge|monorail)$\"]" + x + ";way[railway~\"^(platform|platform_edge)$\"]" + x + ";node[railway=tram_stop]" + x + ";node[railway~\"^(station|halt)$\"][building]" + x + ";rel[type=multipolygon][building=train_station]" + x + ";node[crossing=traffic_signals]" + x +
+                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge|monorail|subway)$\"]" + x + ";node[railway~\"^(station|halt|stop|subway_entrance|train_station_entrance)$\"]" + x + ";way[railway~\"^(platform|platform_edge)$\"]" + x + ";node[railway=tram_stop]" + x + ";rel[type=multipolygon][building=train_station]" + x + ";node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
                     ";way[\"area:highway\"=traffic_island]" + x +
                     ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
@@ -678,7 +678,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v14");
+        const fs::path file = named("v16");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -696,6 +696,8 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                 t = overpass(ask, err, &job, spare ? 1 : 3);
                 const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
                     if (stale) return file;
+                    if (const auto near_ = named("v15"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the metro)
+                    if (const auto near_ = named("v14"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the refuse containers)
                     if (const auto near_ = named("v12"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the platforms and tram stops)
                     if (const auto near_ = named("v11"); !near_.empty() && fs::exists(near_, ec)) return near_;
                     if (const auto near_ = named("v10"); !near_.empty() && fs::exists(near_, ec)) return near_;
@@ -715,7 +717,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
-            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v12")) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
+            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v15")) : void(), t.empty() ? read_kept(named("v14")) : void(), t.empty() ? read_kept(named("v12")) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
                 err.clear(); // (nobody answers: as it was fetched before, without the beaches, or the kerbs and islands)
             } else if (from_region(err)) {
                 err.clear();
@@ -1310,7 +1312,7 @@ struct Zip {
 #ifdef _WIN32
         _wfopen_s(&f, p.c_str(), L"rb");
 #else
-        f = std::fopen(p.string().c_str(), "rb");
+        f = std::fopen(omsi::path_utf8(p).c_str(), "rb");
 #endif
         if (!f) return;
         file = f;
@@ -1495,6 +1497,7 @@ std::string catalogue_text(const fs::path& cache) {
 struct Own {
     const char *id, *provider, *place, *cc, *url, *page, *license;
     double s, n, w, e;
+    const char* twin = ""; // the catalogue's own entry of the same agency, that leads to no file
 };
 constexpr Own kOwn[] = {
     {"liguria-atc", "ATC Esercizio", "La Spezia, Liguria", "IT", "https://api.transitous.org/gtfs/it_liguria-atc-esercizio.gtfs.zip",
@@ -1503,12 +1506,28 @@ constexpr Own kOwn[] = {
      "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-639", "CC BY 4.0 - Regione Liguria", 43.76, 44.15, 7.49, 8.25},
     {"liguria-tpl", "TPL Linea", "Savona, Liguria", "IT", "", "https://dati.regione.liguria.it/api/3/action/package_show?id=ds-638", "CC BY 4.0 - Regione Liguria", 43.95,
      44.55, 8.00, 8.70},
+    // (the city's server answers in Turkey alone, and its list of stops was cut by a spreadsheet: ways_of)
+    {"tr_istanbul-iett", "IETT", "Istanbul", "TR", "https://api.transitous.org/gtfs/tr_istanbul-iett.gtfs.zip", "https://data.ibb.gov.tr/en/dataset/iett-gtfs-verisi",
+     "CC BY 4.0 - IBB", 40.78, 41.48, 27.99, 29.91, "mdb-3128"},
+    {"tr_ankara", "EGO Ankara", "Ankara", "TR", "https://api.transitous.org/gtfs/tr_ankara.gtfs.zip", "", "", 38.93, 40.55, 31.34, 33.54},
+    {"tr_konya", "Konya ATUS", "Konya", "TR", "https://api.transitous.org/gtfs/tr_konya.gtfs.zip", "", "", 37.64, 38.24, 32.32, 32.91},
 };
 
 std::string zip_on_page(const std::string& t) { // (the first one)
     const auto z = t.find(".zip\"");
     const auto a = z == std::string::npos ? z : t.rfind('"', z);
     return a != std::string::npos && t.compare(a + 1, 4, "http") == 0 ? t.substr(a + 1, z + 4 - a - 1) : std::string();
+}
+
+// "Buenos Aires, Argentina" and "Subterráneos de Buenos Aires": the town's own name, whole, in one of those texts.
+bool names_town(const std::string& town, const std::vector<std::string>& texts) {
+    const auto spaced = [](const std::string& s) {
+        std::string o = " ";
+        for (const auto& w : tokens(s)) o += w + " ";
+        return o;
+    };
+    const std::string t = spaced(town.substr(0, town.find(',')));
+    return t.size() >= 6 && std::any_of(texts.begin(), texts.end(), [&](const std::string& x) { return spaced(x).find(t) != std::string::npos; });
 }
 
 fs::path feed_file(const Feed& f, const fs::path& cache) {
@@ -1525,7 +1544,27 @@ bool fetch_feed(const Feed& f, const fs::path& file, std::string& err, std::atom
             return !stop;
         });
     };
-    const auto good = [](const http::HttpResponse& r) { return r.status == 200 && r.error.empty(); };
+    const auto good = [&](http::HttpResponse& r) {
+        if (r.status != 200 || !r.error.empty()) return false;
+        std::string t(2, '\0');
+        std::ifstream in(file, std::ios::binary);
+        if (in.read(t.data(), 2) && t == "PK") return true;
+        // (a page where the file should be: kept as the .zip it would be in the way for good. It may lead to the file.)
+        in.clear(), in.seekg(0);
+        t.assign(std::istreambuf_iterator<char>(in), {});
+        in.close();
+        std::error_code ec;
+        fs::remove(file, ec);
+        const auto url = zip_on_page(t);
+        r.error = tr_lit("No se pudo abrir el archivo GTFS (.zip)");
+        if (url.empty() || stop) return false;
+        r = fetch(url);
+        std::ifstream again(file, std::ios::binary);
+        if (r.status == 200 && r.error.empty() && again.get() == 'P' && again.get() == 'K') return true;
+        again.close();
+        fs::remove(file, ec);
+        return false;
+    };
     http::HttpResponse r;
     if (!f.url.empty()) r = fetch(f.url);
     if (good(r)) return true;
@@ -1569,10 +1608,13 @@ std::vector<Feed> find_feeds(const CityHit& city, const fs::path& cache, std::st
     while (p < e) {
         const auto r = csv_row(p, e);
         auto at = [&](std::size_t i) { return i < r.size() ? r[i] : std::string(); };
-        if (at(c_type) != "gtfs" || (at(c_st) == "deprecated") != gone || at(c_s).empty()) continue;
+        if (at(c_type) != "gtfs" || (at(c_st) == "deprecated") != gone) continue;
+        if (std::any_of(std::begin(kOwn), std::end(kOwn), [&](const Own& o) { return *o.twin && at(c_id) == o.twin; })) continue;
+        const bool told = !at(c_s).empty(); // (where it is: a hundred files of the catalogue do not say, and then its town's name has to)
+        if (!told && (at(c_cc).empty() || at(c_cc) != cc || !names_town(city.name, {at(c_mun), at(c_sub), at(c_prov)}))) continue;
         const double s = std::strtod(at(c_s).c_str(), nullptr), n = std::strtod(at(c_n).c_str(), nullptr), w = std::strtod(at(c_w).c_str(), nullptr),
                      o = std::strtod(at(c_e).c_str(), nullptr);
-        if (la < s - 0.09 || la > n + 0.09 || lo < w - 0.12 || lo > o + 0.12) continue; // (or ends some 10 km short of its middle: the next region's, that comes in)
+        if (told && (la < s - 0.09 || la > n + 0.09 || lo < w - 0.12 || lo > o + 0.12)) continue; // (or ends some 10 km short of its middle: the next region's, that comes in)
         // (another country's: a stray stop at 0, 0 makes a small town's box span half the world)
         if (!cc.empty() && !at(c_cc).empty() && at(c_cc) != cc) continue;
         if (at(c_cc).empty() && (n - s) * (o - w) > 60.0) continue;
@@ -2805,6 +2847,18 @@ void fill_hours(std::vector<GtfsStop>& v) {
 }
 } // namespace
 
+// Some agencies (all of Tuscany's) draw the way to each stop's pole and back into the line, a few metres there and the same
+// back: no bus drives that, and a line with them turns round at every stop.
+void drop_spurs(std::vector<std::pair<double, double>>& p) {
+    std::vector<std::pair<double, double>> q;
+    const auto far_ = [](const auto& a, const auto& b) { return metres(a.first, a.second, b.first, b.second); };
+    for (const auto& s : p) {
+        if (q.size() >= 2 && far_(q[q.size() - 2], s) < 1.0 && far_(q.back(), s) < 30.0) q.pop_back();
+        else q.push_back(s);
+    }
+    if (q.size() >= 2) p = std::move(q);
+}
+
 bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, std::string& err) {
     Zip z(zip);
     if (!z.ok) {
@@ -2881,6 +2935,7 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
         using P = std::pair<int, std::pair<double, double>>;
         in_order<P>(pts, [](const P& p) { return static_cast<double>(p.first); }, {}, [](const P& p) { return p.second; });
         for (const auto& p : pts) out.shape.push_back(p.second);
+        drop_spurs(out.shape);
     }
     if (out.shape.size() < 2) out.shape = loose_shape(z, out.stops);
     out.drawn = out.shape.size() >= 2;

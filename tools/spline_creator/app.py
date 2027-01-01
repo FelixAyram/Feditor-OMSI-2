@@ -3986,6 +3986,8 @@ class App:
                 self.cancel_modes()
         elif ctrl and e.key == pygame.K_a:
             self.select_all()
+        elif ctrl and e.key == pygame.K_z and e.mod & pygame.KMOD_SHIFT:
+            self.do_redo()
         elif ctrl and e.key == pygame.K_z:
             self.do_undo()
         elif ctrl and e.key == pygame.K_y:

@@ -187,11 +187,14 @@ std::vector<std::pair<V2d, double>> Gen::add_outdoors(map::MapTileData& t) {
     const auto take = [&](V2d p, double r) { full[cell(p, 8)].push_back({p, r}), put_here.push_back({p, r}); };
     for (const auto& o : t.objects) {
         const auto name = path_utf8(o.sco_path.filename());
-        if (name.rfind("casas_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("via_", 0) == 0 || name.rfind("muelle_", 0) == 0 || name.rfind("cruce_", 0) == 0) continue;
-        full[cell(fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), 8)].push_back({fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), name.rfind("juegos", 0) == 0 ? 5.5 : 1.0});
+        if (name.rfind("casas_", 0) == 0 || name.rfind("pasos_", 0) == 0 || name.rfind("bordes_", 0) == 0 || name.rfind("tumbas_", 0) == 0 || name.rfind("via_", 0) == 0 || name.rfind("muelle_", 0) == 0 || name.rfind("cruce_", 0) == 0 || name.rfind("placas_", 0) == 0) continue;
+        full[cell(fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), 8)].push_back({fr.from_file({o.position.x, o.position.y}, t.grid_x, t.grid_y), name.rfind("juegos", 0) == 0 ? 5.5 : name.rfind("refugio_parada_", 0) == 0 ? 2.8 : 1.0});
     }
     for (const auto& s : stops)
         if (inside(s.p)) full[cell(s.p, 8)].push_back({s.p, 3.5});
+    for (const auto& [p, r] : foot_taken(t)) full[cell(p, 8)].push_back({p, r});
+    if (const auto it = deck_keep.find({t.grid_x, t.grid_y}); it != deck_keep.end())
+        for (const auto& [p, r] : it->second) full[cell(p, 8)].push_back({p, (std::min)(r, 2.6)});
     std::map<std::pair<int, int>, o3d::WritableMesh> cells;
     std::map<std::pair<int, int>, double> level;
     const auto mid = [&](std::pair<int, int> c) { return V2d{org.x + (c.first + 0.5) * 64.0, org.y + (c.second + 0.5) * 64.0}; };

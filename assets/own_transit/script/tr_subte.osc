@@ -1,0 +1,81 @@
+'	Puertas, luces de cola y pantografo de los vehiculos de transporte de Feditor
+
+{macro:tr_todo}
+	(L.L.AI_Scheduled_AtStation) 0.5 > (L.L.Velocity) abs 0.8 < &&
+	{if}
+		(L.L.AI_Scheduled_AtStation_Side) 1.5 > (S.L.tr_x)
+		(L.L.AI_Scheduled_AtStation_Side) 0.5 < (L.L.tr_x) max (S.L.tr_td)
+		(L.L.AI_Scheduled_AtStation_Side) 0.5 > (S.L.tr_ti)
+		(L.L.train_me_reverse) 0.5 >
+		{if}
+			(L.L.tr_td) (S.L.tr_y)
+			(L.L.tr_ti) (S.L.tr_td)
+			(L.L.tr_y) (S.L.tr_ti)
+		{endif}
+	{else}
+		(L.L.tr_od) (S.L.tr_td)
+		(L.L.tr_oi) (S.L.tr_ti)
+	{endif}
+	(L.L.Velocity) abs 3 >
+	{if}
+		0 (S.L.tr_od)
+		0 (S.L.tr_oi)
+		0 (S.L.tr_td)
+		0 (S.L.tr_ti)
+	{endif}
+	(L.S.Timegap) 0.5556 * (S.L.tr_t)
+	(L.L.tr_td) (L.L.tr_puerta_d) - (L.L.tr_t) min 0 (L.L.tr_t) - max (L.L.tr_puerta_d) + (S.L.tr_puerta_d)
+	(L.L.tr_puerta_d) 8 * 1 min (S.L.tr_puerta_d_sale)
+	(L.L.tr_ti) (L.L.tr_puerta_i) - (L.L.tr_t) min 0 (L.L.tr_t) - max (L.L.tr_puerta_i) + (S.L.tr_puerta_i)
+	(L.L.tr_puerta_i) 8 * 1 min (S.L.tr_puerta_i_sale)
+	(L.L.tr_td) (L.L.tr_sd) >
+	{if}
+		(T.L.ev_tr_abre)
+	{endif}
+	(L.L.tr_td) (L.L.tr_sd) <
+	{if}
+		(T.L.ev_tr_cierra)
+	{endif}
+	(L.L.tr_td) (S.L.tr_sd)
+	(L.L.tr_ti) (L.L.tr_si) >
+	{if}
+		(T.L.ev_tr_abre)
+	{endif}
+	(L.L.tr_ti) (L.L.tr_si) <
+	{if}
+		(T.L.ev_tr_cierra)
+	{endif}
+	(L.L.tr_ti) (S.L.tr_si)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry0_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit0_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Entry1_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Exit1_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry2_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit2_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Entry3_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Exit3_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry4_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit4_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Entry5_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Exit5_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Entry6_Open)
+	(L.L.tr_puerta_d) 0.75 > (S.L.PAX_Exit6_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Entry7_Open)
+	(L.L.tr_puerta_i) 0.75 > (S.L.PAX_Exit7_Open)
+{end}
+
+{trigger:bus_doorfront0}
+	(L.L.tr_od) 0.5 < (S.L.tr_od)
+{end}
+
+{trigger:bus_dooraft}
+	(L.L.tr_oi) 0.5 < (S.L.tr_oi)
+{end}
+
+{frame}
+	(M.L.tr_todo)
+{end}
+
+{frame_ai}
+	(M.L.tr_todo)
+{end}

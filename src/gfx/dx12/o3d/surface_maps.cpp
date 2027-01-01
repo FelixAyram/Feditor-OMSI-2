@@ -664,14 +664,15 @@ void see_cache_key(Renderer& d, MapState& s, const std::string& key, D3D12_GPU_D
     const bool has_file = file != d.texture_slot_files.end() && !file->second.empty();
     const std::size_t file_hash = has_file ? std::hash<std::wstring_view>{}(file->second.native()) : name_hash;
     if (known(file_hash)) return;
-    const fs::path named{std::string(name)};
+    const auto utf8 = [](std::string_view s) { return fs::path(std::u8string(s.begin(), s.end())); }; // (the keys are path_utf8)
+    const fs::path named = utf8(name);
     const bool own = has_file && relief_texture_key(file->second) == relief_texture_key(named);
     if (!own && known(name_hash)) return;
     const std::uint32_t count =
         key.find("#trans#", at) != std::string::npos ? 4u : key.find("#night#", at) != std::string::npos ? 3u : 2u;
     see_material(d, s, slot, count, own ? file->second : named, own ? file_hash : name_hash);
     // (with a transmap t5 is taken: its shape without the windows)
-    see_night(d, s, slot, count == 3u ? fs::path(key.substr(key.find("#night#", at) + 7u)) : fs::path{}, named);
+    see_night(d, s, slot, count == 3u ? utf8(std::string_view(key).substr(key.find("#night#", at) + 7u)) : fs::path{}, named);
 }
 
 } // namespace

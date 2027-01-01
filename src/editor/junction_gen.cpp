@@ -1,11 +1,14 @@
 ﻿#include "omsi/junction_gen.hpp"
+#include "omsi/utf8_win32.hpp"
 #include "editor/junction_plate.hpp"
+#include "editor/junction_posts.hpp"
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
 #include "omsi/crossing_height_deform.hpp"
+#include "editor/post_share.hpp"
 #include "ui/i18n.hpp"
 
 #include <algorithm>
@@ -1402,7 +1405,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         auto def = spline::load_sli_shared(sp.sli_path);
         if (!def) continue;
         if (def->paths.empty() && def->profiles.empty()) {
-            res.warnings.push_back(i18n::tr_lit("sin paths: ") + sp.sli_path.filename().string());
+            res.warnings.push_back(i18n::tr_lit("sin paths: ") + omsi::path_utf8(sp.sli_path.filename()));
             continue;
         }
         Arm a;
@@ -1655,7 +1658,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         // a drawn road no lane spline lies on: nothing to join
         for (std::size_t i = arms.size(); i-- > 0;)
             if (arms[i].mesh_only) {
-                res.warnings.push_back(i18n::tr_lit("sin paths: ") + arms[i].sp->sli_path.filename().string());
+                res.warnings.push_back(i18n::tr_lit("sin paths: ") + omsi::path_utf8(arms[i].sp->sli_path.filename()));
                 arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
             }
         // a road that runs on into the junction from its end (a lane spline from one mouth across to the far side, a
@@ -1667,7 +1670,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             const float dl = vlen(v);
             if (dl > 3.f && dot(arms[i].d, v) / dl > 0.7f && arms.size() > 2) {
                 res.warnings.push_back(i18n::tr_lit("Una calle pasa de largo por el cruce (cortala ahí): ") +
-                                       arms[i].sp->sli_path.filename().string() + " id " + std::to_string(arms[i].sp->id));
+                                       omsi::path_utf8(arms[i].sp->sli_path.filename()) + " id " + std::to_string(arms[i].sp->id));
                 arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
@@ -1684,7 +1687,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
             if (behind && arms.size() > 2) {
                 res.warnings.push_back(i18n::tr_lit("Se dejó afuera un tramo más lejano de una calle ya elegida: ") +
-                                       arms[i].sp->sli_path.filename().string() + " id " + std::to_string(arms[i].sp->id));
+                                       omsi::path_utf8(arms[i].sp->sli_path.filename()) + " id " + std::to_string(arms[i].sp->id));
                 arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
@@ -1800,7 +1803,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 }
             }
             if (si < 0 || ci < 0 || best > 6.f) {
-                res.warnings.push_back(i18n::tr_lit("No hay carril al lado para el carril extra: ") + a.sp->sli_path.filename().string());
+                res.warnings.push_back(i18n::tr_lit("No hay carril al lado para el carril extra: ") + omsi::path_utf8(a.sp->sli_path.filename()));
                 continue;
             }
             LaneDesc pk = a.lanes[static_cast<std::size_t>(si)];
@@ -2114,6 +2117,73 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
             }
             plate = prm.kind == 1 ? plate_shape(ms, strips, fills, 1.2f, 8.f, {C.x, C.y, (std::max)(1.5f, prm.ring_radius - prm.ring_width)}, cuts)
                                   : plate_shape(ms, strips, fills, 0.6f, 8.f, {}, cuts);
+            // a mapped island in the wedge between two roads that leave side by side, off the asphalt so far: the ground
+            // under it and from there in to where the two part is the crossing's too
+            for (int i = 0; i < n && plate.ok && prm.kind == 0 && n > 2; ++i) {
+                const Arm &A = arms[static_cast<std::size_t>(i)], &B = arms[static_cast<std::size_t>((i + 1) % n)];
+                const float cr = cross(A.d, B.d);
+                if (dot(A.d, B.d) < 0.3f || std::fabs(cr) < 0.02f) continue;
+                const V2 Pa = A.xy(A.road_l), Pb = B.xy(B.road_r);
+                const float ta = cross(Pb - Pa, B.d) / cr, tb = cross(Pb - Pa, A.d) / cr;
+                if (ta > -0.05f || tb > -0.05f || ta < -60.f || tb < -60.f) continue;
+                const V2 X = Pa + A.d * ta;
+                // what of it lies left of A's road and right of B's
+                const auto wedge = [&](std::vector<V2> p) {
+                    for (const auto& [o, r] : {std::pair{Pa - A.r * 0.3f, A.r * -1.f}, std::pair{Pb + B.r * 0.3f, B.r}}) {
+                        std::vector<V2> w;
+                        for (std::size_t k = 0; k < p.size(); ++k) {
+                            const V2 a = p[k], b = p[(k + 1) % p.size()];
+                            const float x = dot(a - o, r), y = dot(b - o, r);
+                            if (x >= 0.f) w.push_back(a);
+                            if ((x >= 0.f) != (y >= 0.f)) w.push_back(a + (b - a) * (x / (x - y)));
+                        }
+                        p = std::move(w);
+                    }
+                    return p;
+                };
+                const auto size = [](const std::vector<V2>& p) {
+                    float s = 0.f;
+                    for (std::size_t k = 0; k < p.size(); ++k) s += 0.5f * cross(p[k], p[(k + 1) % p.size()]);
+                    return std::fabs(s);
+                };
+                for (const auto& ri : prm.real_islands) {
+                    if (!ri.mapped || ri.x.size() < 3 || ri.x.size() != ri.y.size()) continue;
+                    std::vector<V2> rim, pts{X};
+                    V2 mid{};
+                    float on = 0.f, out = 1e9f, wide = 0.f;
+                    for (std::size_t k = 0; k < ri.x.size(); ++k) {
+                        const V2 q{ri.x[k], ri.y[k]};
+                        rim.push_back(q), mid = mid + q * (1.f / static_cast<float>(ri.x.size()));
+                        wide = (std::max)(wide, vlen(q - rim[0]));
+                        on += plate.at(q.x, q.y) < 0.f ? 1.f : 0.f;
+                        out = (std::min)(out, (std::min)(dot(q - A.E, A.d), dot(q - B.E, B.d)));
+                        for (const V2 g : {V2{1.2f, 0.f}, V2{-1.2f, 0.f}, V2{0.f, 1.2f}, V2{0.f, -1.2f}}) pts.push_back(q + g);
+                    }
+                    // (beside at least one of the two mouths' roads inside the crossing, small, and not on the asphalt yet)
+                    if (wide > 20.f || out > 0.f || on > 0.5f * static_cast<float>(rim.size()) || plate.at(mid.x, mid.y) < 0.f) continue;
+                    if (size(wedge(rim)) < 0.5f * size(rim)) continue;
+                    // the smallest round all of it
+                    std::sort(pts.begin(), pts.end(), [](V2 a, V2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+                    std::vector<V2> hull;
+                    for (int side = 0; side < 2; ++side) {
+                        const std::size_t from = hull.size();
+                        for (const V2 q : pts) {
+                            while (hull.size() >= from + 2 && cross(hull.back() - hull[hull.size() - 2], q - hull.back()) <= 0.f) hull.pop_back();
+                            hull.push_back(q);
+                        }
+                        hull.pop_back();
+                        std::reverse(pts.begin(), pts.end());
+                    }
+                    std::vector<PlatePt> f;
+                    for (const V2 q : wedge(hull)) f.push_back({q.x, q.y});
+                    if (f.size() < 3) continue;
+                    auto more = fills;
+                    more.push_back(std::move(f));
+                    auto again = plate_shape(ms, strips, more, 0.6f, 8.f, {}, cuts);
+                    if (!again.ok || again.order != plate.order || again.holes.size() != plate.holes.size()) continue;
+                    plate = std::move(again), fills = std::move(more);
+                }
+            }
             // where an island is mapped, what the streets leave open right there is a guess at that one: paved but for what
             // is the mapped one's too (that stays open, so the lanes keep off it), and the rest of the mapped one is put on
             if (plate.ok && prm.kind == 0 && !plate.holes.empty()) {
@@ -3766,7 +3836,8 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     for (const auto& zb : zebras) {
         const std::size_t i = static_cast<std::size_t>(zb.arm);
         const float th = throat[i], h = zhalf(i);
-        zdep[i] = (std::clamp)(th - h - 0.3f, h + 0.9f, (std::max)(kZebraDepth, h + 0.9f)); // (past the stop line)
+        const float room = prm.signals.enabled && prm.signals.place.real ? prm.signals.place.gap : 0.f; // (for the lights' post between them)
+        zdep[i] = (std::clamp)(th - h - 0.3f, h + 0.9f, (std::max)(kZebraDepth, h + 0.9f) + room); // (past the stop line)
         const auto* o = arm_opt(arms[i].sp->id);
         const float asked = o && o->zebra_dep > 0.f ? o->zebra_dep : 0.f;
         if (raised && std::fabs(zturn[i]) < 0.27f) { // (a few degrees off square: a table is laid square)
@@ -4283,6 +4354,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
     // vehicles stop; at a roundabout's entries a dashed give-way line ---
     // (Britain, without lights: 1 gives way, 2 the main street, which has no line of its own)
     std::vector<int> yields(static_cast<std::size_t>(n), 0);
+    std::vector<float> stop_at(static_cast<std::size_t>(n), 0.f);
     if (prm.british && !circ && !prm.signals.enabled && n >= 3) {
         for (auto& y : yields) y = 1;
         const auto named = [&](const Arm& A) {
@@ -4358,6 +4430,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
                 continue;
             }
             const float d0 = mid - 0.2f, d1 = mid + 0.2f;
+            stop_at[static_cast<std::size_t>(i)] = mid;
             const int nu = (std::max)(1, static_cast<int>(std::ceil((u1 - u0) / 0.5f)));
             auto vtx = [&](float u, float dep, float tv) {
                 const V2 p = A.xy(u) - A.d * dep;
@@ -8187,7 +8260,7 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         ai.moves_possible = arm_possible[ai_i];
         ai.links = arm_links[ai_i];
         ai.in_sli = arm_in_sli[ai_i];
-        ai.sli_name = a.sp->sli_path.filename().string();
+        ai.sli_name = omsi::path_utf8(a.sp->sli_path.filename());
         ai.member_ids = a.members.empty() ? std::vector<std::int32_t>{a.sp->id} : a.members;
         if (ai.member_ids.size() > 1) ai.sli_name += " +" + std::to_string(ai.member_ids.size() - 1);
         ai.road_width = a.road_r - a.road_l;
@@ -8211,11 +8284,13 @@ JunctionResult build_junction_once(const std::vector<map::SplineInst>& splines, 
         for (const auto& zb : zebras)
             if (zb.arm == static_cast<int>(ai_i)) {
                 ai.zebra_dep = zdep[ai_i];
+                ai.zebra_half = zhalf(ai_i);
                 ai.zebra_dl = zmid(ai_i, a.road_l), ai.zebra_dr = zmid(ai_i, a.road_r);
                 ai.zebra_ul = kerb_u(zb.arm, ai.zebra_dl, true), ai.zebra_ur = kerb_u(zb.arm, ai.zebra_dr, false);
             }
         ai.side_l = a.side_l;
         ai.side_r = a.side_r;
+        ai.stop_dep = stop_at[ai_i];
         {
             const float zl = a.surf_z(a.road_l) + a.kerb_l, zr = a.surf_z(a.road_r) + a.kerb_r;
             ai.z_l = spline::evaluate_spline(*a.sp, a.along_at(a.road_l), a.road_l * a.k, zl).z;
@@ -8907,6 +8982,7 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
         // one mast for the heads close together (under 3 m, the same sidewalk): the pedestrian head on the vehicle
         // signal's mast, lower, the vehicle head higher - a vehicle signal's mast first, then any pedestrian one
         auto& P = r.signals.poles;
+        share_posts(P); // (two vehicle signals in one place: one mast)
         std::vector<int> guests(P.size(), 0);
         for (int pass = 0; pass < 2; ++pass)
             for (std::size_t i = 0; i < P.size(); ++i) {
@@ -8935,6 +9011,7 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
                 if (h.kind != 2) h.head_h = 2.95f;
             }
         }
+        stack_heads(P);
         // the bus lanes' own post (last: nothing hangs on it, nor moves it): on the kerb between them and the other lanes
         for (int a = 0; a < n; ++a) {
             if (bus_light[static_cast<std::size_t>(a)] < 0) continue;
@@ -8990,6 +9067,7 @@ void plan_junction_signals(JunctionResult& r, const JunctionSignalParams& sp) {
             p.arm = a;
             r.signals.poles.push_back(p);
         }
+        if (sp.place.real) stand_signal_posts(r, sp);
     }
 }
 
@@ -9066,6 +9144,17 @@ void note_scalars(P& p, F&& f) {
     f("sig.min_green", s.min_green);
     f("sig.min_turn", s.min_turn);
     f("sig.ped_speed", s.ped_speed);
+    auto& w = s.place; // (written only where it is asked for: note_text_at)
+    f("sig.place", w.real);
+    f("sig.place.near", w.near_side);
+    f("sig.place.far", w.beyond);
+    f("sig.place.far_lanes", w.far_lanes);
+    f("sig.place.arm_lanes", w.arm_lanes);
+    f("sig.place.arm_far", w.arm_far);
+    f("sig.place.per_lane", w.per_lane);
+    f("sig.place.both_lanes", w.both_lanes);
+    f("sig.place.far_most", w.far_most);
+    f("sig.place.gap", w.gap);
 }
 
 template <class P, class F>
@@ -9097,6 +9186,7 @@ std::string note_text_at(const JunctionNote& src, float cx, float cy, float cz, 
     const auto& p = src.prm;
     o << "\n#fed v " << src.version << "\n";
     note_scalars(p, [&](const char* name, const auto& v) {
+        if (!p.signals.place.real && std::string_view(name).starts_with("sig.place")) return;
         o << "#fed p " << name << ' ';
         if constexpr (std::is_same_v<std::decay_t<decltype(v)>, float>) o << num(v);
         else o << static_cast<int>(v);
@@ -9754,7 +9844,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
             if (src && std::filesystem::exists(*src, ec)) {
                 const auto name = src->filename();
                 bring(*src, dir / "texture" / name);
-                mat.texture = name.string();
+                mat.texture = omsi::path_text(name);
                 // the texture's own .cfg / .surf (surface, night map) travel with it
                 for (const char* ext : {".cfg", ".surf"}) {
                     auto side = *src;
@@ -9766,7 +9856,7 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
                     }
                 }
             } else {
-                mat.texture = std::filesystem::path(m.token).filename().string();
+                mat.texture = omsi::path_text(omsi::text_path(m.token).filename());
             }
         } else {
             mat.fixed.diffuse[0] = mat.fixed.diffuse[1] = mat.fixed.diffuse[2] = 0.45f;
@@ -9813,9 +9903,10 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
             std::erase_if(alpha, [&](const auto& a) { return !uses(mesh, a.first); });
         }
     }
-    const auto o3d_path = dir / "model" / (stem + ".o3d");
-    const auto sco_path = dir / (stem + ".sco");
-    if (!paint.triangles.empty() && !o3d::write_o3d_file(dir / "model" / (stem + "_pintura.o3d"), paint)) {
+    const std::string game_stem = omsi::path_text(omsi::text_path(stem)); // (as the game reads it)
+    const auto o3d_path = dir / "model" / omsi::text_path(stem + ".o3d");
+    const auto sco_path = dir / omsi::text_path(stem + ".sco");
+    if (!paint.triangles.empty() && !o3d::write_o3d_file(dir / "model" / omsi::text_path(stem + "_pintura.o3d"), paint)) {
         err = i18n::tr_lit("no se pudo escribir o3d");
         return {};
     }
@@ -9828,16 +9919,16 @@ std::filesystem::path write_junction_sco(const JunctionResult& r, const std::fil
         err = i18n::tr_lit("no se pudo escribir sco");
         return {};
     }
-    sco << "[friendlyname]\n" << stem << "\n\n";
+    sco << "[friendlyname]\n" << game_stem << "\n\n";
     sco << "Feditor junction: " << r.arms.size() << " arms, " << r.car_links << " lane links, " << r.ped_links
         << " pedestrian corners\n\n";
     // (OMSI looks the meshes up in the .sco's own model folder: the bare file name, as Felix's crossings have it;
     // the collision mesh the same model, so buses and walkers stand on it)
-    sco << "[collision_mesh]\n" << stem << ".o3d\n\n";
-    sco << "[mesh]\n" << stem << ".o3d\n";
+    sco << "[collision_mesh]\n" << game_stem << ".o3d\n\n";
+    sco << "[mesh]\n" << game_stem << ".o3d\n";
     for (const auto& [tex, mode] : alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
     if (!paint.triangles.empty()) {
-        sco << "\n[mesh]\n" << stem << "_pintura.o3d\n";
+        sco << "\n[mesh]\n" << game_stem << "_pintura.o3d\n";
         for (const auto& [tex, mode] : paint_alpha) sco << "\n[matl]\n" << tex << "\n0\n\n[matl_alpha]\n" << mode << "\n";
     }
     // (as Felix's crossings. [surface]: wheels stand on it - without it a vehicle falls through, the collision mesh

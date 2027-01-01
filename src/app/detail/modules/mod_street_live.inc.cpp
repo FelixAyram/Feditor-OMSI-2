@@ -215,8 +215,9 @@
             std::filesystem::path sco;
             std::string err;
         };
-        bool adapt = true, click = false;
-        bool join = true; // a street brought up against another gets its crossing
+        bool adapt = false, click = false; // (adapt, join, guides: as kept in the settings, off to begin with)
+        bool join = false; // a street brought up against another gets its crossing
+        bool guides = false; // the street in hand tinted, with its measures
         std::vector<std::pair<float, float>> meets, todo; // where the street in hand would / those still to be made
         double meets_t = 0.0;
         bool todo_undo = true;
@@ -242,6 +243,9 @@
         std::unordered_map<std::string, std::vector<float>> failed; // shapes that gave no crossing: not tried again
         std::string msg;
     } lc;
+    lc.join = editor_ui_settings.street_auto_cross;
+    lc.adapt = editor_ui_settings.street_cross_follow;
+    lc.guides = editor_ui_settings.street_guides;
     auto lc_sig = [&](const std::vector<std::int32_t>& ids, std::vector<float>& out) {
         out.clear();
         const map::SplineInst* first = nullptr;
@@ -268,8 +272,8 @@
         return true;
     };
     auto lc_dir = [&]() {
-        auto name = cfg.global.root.filename().string();
-        if (name.empty()) name = cfg.global.root.parent_path().filename().string();
+        auto name = cfg.global.root.filename();
+        if (name.empty()) name = cfg.global.root.parent_path().filename();
         return (cfg.omsi_root.empty() ? cfg.global.root.parent_path().parent_path() : cfg.omsi_root) / "Sceneryobjects" / "f4_cruces" / name;
     };
     // the few options a one-click crossing is made with, beside its .sco (so it follows its streets after a restart too)
@@ -903,6 +907,10 @@
     auto street_live_tick = [&]() {
         namespace i18n = omsi::ui::i18n;
         const double now = glfwGetTime();
+        if (auto& u = editor_ui_settings; lc.join != u.street_auto_cross || lc.adapt != u.street_cross_follow || lc.guides != u.street_guides) {
+            u.street_auto_cross = lc.join, u.street_cross_follow = lc.adapt, u.street_guides = lc.guides;
+            save_ui_settings_soon();
+        }
         float fw = 1.f, fh = 1.f, sx = 1.f, sy = 1.f, wvp[16]{};
         junc_screen(fw, fh, wvp, sx, sy);
         auto proj = [&](float x, float y, float z, ImVec2& out) {
@@ -930,7 +938,7 @@
             if (now - lc.sel_t < 0.6 || edit_mode == EditMode::SplineFollow) cur = &s;
             if (edit_mode == EditMode::SplineFollow || edit_mode == EditMode::Grab || (lmb && now - lc.sel_t < 0.2)) lc.fresh = s.id;
         }
-        if (cur && dl) street_tint(*cur, proj, dl);
+        if (lc.guides && cur && dl) street_tint(*cur, proj, dl);
         // where it would get a crossing
         if (lc.join && !view_only && cur && dl && !junc.active) {
             if (now - lc.meets_t > 0.12) lc.meets_t = now, lc.meets = lc_meets(*cur);
@@ -999,7 +1007,7 @@
         if (view_only) return;
         const bool busy = lmb || edit_mode != EditMode::None;
         // the creator's own preview follows its streets too
-        if (junc.active && junc.have && lc.adapt && now - lc.scan_t > (busy ? 0.4 : 0.15)) {
+        if (junc.active && junc.have && now - lc.scan_t > (busy ? 0.4 : 0.15)) {
             lc.scan_t = now;
             static std::vector<float> was;
             static std::vector<std::int32_t> was_ids;
@@ -1121,6 +1129,9 @@
     // Herramientas: these tools' entries
     ui::set_extra_tools_menu([&]() {
         namespace i18n = omsi::ui::i18n;
+        ImGui::MenuItem(i18n::tr_lit("Asistente: pedir cambios con palabras"), nullptr, &panel.imgui_state().assistant_open);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::tr_lit("Escribís «poné árboles a los dos lados de esta calle» y te muestra qué cambiaría antes de hacerlo. Funciona sin internet."));
         if (ImGui::MenuItem(i18n::tr_lit("Cruces de un clic"), nullptr, lc.click)) {
             lc.click = !lc.click;
             panel.set_status(lc.click ? i18n::tr_lit("Cruces de un clic: pasá el mouse donde se juntan calles y hacé clic. En medio de una calle, el clic abre una calle al costado.")

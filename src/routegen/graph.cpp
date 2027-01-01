@@ -1,5 +1,7 @@
 #include "routegen/graph.hpp"
+#include "routegen/signal_looks.hpp"
 #include "routegen/smooth.hpp"
+#include "routegen/bend_width.hpp"
 
 #include "omsi/logger.hpp"
 
@@ -260,7 +262,7 @@ RoadClass classify(const Edge& e, bool left_hand) {
     const bool can_park = c.rank < 3 && !link && e.highway != "service" && !e.roundabout;
     if (can_park) {
         const int cyc = c.cyc_l_dm + c.cyc_r_dm;
-        const double spare = width > 0 ? width - lane_sum : surface_of(e.tags) == 3 ? 0.0 : (c.rank <= 1 ? (e.oneway && c.fwd > 1 ? 2.0 : 4.0) : 0.0) - 0.1 * cyc;
+        const double spare = width > 0 ? width - lane_sum : surface_of(e.tags) == 3 || e.highway == "living_street" ? 0.0 : (c.rank <= 1 ? (e.oneway && c.fwd > 1 ? 2.0 : 4.0) : 0.0) - 0.1 * cyc;
         // (one strip only: on the side without the bike lane, else where it always is)
         const bool on_right = (c.cyc_l_dm > 0) != (c.cyc_r_dm > 0) ? c.cyc_l_dm > 0 : left_hand;
         if (spare >= 3.6) c.park_l_dm = c.park_r_dm = 20;
@@ -303,17 +305,29 @@ RoadClass classify(const Edge& e, bool left_hand) {
         if (bay & 1) c.park_l_dm = 30;
         if (bay & 2) c.park_r_dm = 30;
     }
+    // "feditor:avenue" (route_edits.cpp: tell_avenue): one lane each way is what the map counts, not how wide it is. Kerb to
+    // kerb as much as it says: a row of parked cars on each side, what is left over makes the lanes broader.
+    if (const int wide = std::atoi(tag(e.tags, "feditor:avenue").c_str()); wide > 0 && !e.oneway && !contra && c.fwd == 1 && c.back == 1 && can_park && !c.bus_lane && !c.bus_f && !c.bus_b && width == 0 && surface_of(e.tags) != 3)
+        if (const int cyc = c.cyc_l_dm + c.cyc_r_dm; cyc == 0 || wide >= 120) { // (no room for both on the plain ones)
+            for (int* park : {&c.park_l_dm, &c.park_r_dm}) *park = (std::max)(*park, 20);
+            c.lane_dm = (std::max)(c.lane_dm, (wide - 40 - cyc) / 10 * 5);
+        }
     // One lane and nobody parked is still a street a lorry gets past a stopped car in, kerb to kerb: 3 m only where somebody
     // measured it (trees over the street hide the rest of it from the aerial).
+    const int broad = std::atoi(tag(e.tags, "feditor:broad").c_str()); // (kerb to kerb, decimetres; route_edits.cpp: tell_lanes)
     if (e.oneway && c.fwd == 1 && c.back == 0 && c.rank < 3 && !link && !c.bus_lane && !e.roundabout && e.highway != "service" && std::atof(tag(e.tags, "width").c_str()) <= 0)
     {
         const int cyc = c.cyc_l_dm + c.cyc_r_dm;
         // (Vicente López or Azcuénaga in Recoleta: one lane and no parking on the map, a row of parked cars and room to pass in the street)
-        if (!tag(e.tags, "feditor:broad").empty() && c.park_l_dm + c.park_r_dm == 0) (c.cyc_l_dm > 0 || left_hand ? c.park_r_dm : c.park_l_dm) = 20;
-        const int least = tag(e.tags, "feditor:broad").empty() ? 48 : cyc ? 55 : 70;
+        if (broad > 0 && c.park_l_dm + c.park_r_dm == 0) (c.cyc_l_dm > 0 || left_hand ? c.park_r_dm : c.park_l_dm) = 20;
+        const int least = broad <= 0 ? 48 : cyc ? 55 : broad;
         c.lane_dm = (std::max)(c.lane_dm, least - c.park_l_dm - c.park_r_dm);
+    } else if (e.oneway && c.fwd == 2 && c.back == 0 && broad >= 80 && e.highway == "residential" && width == 0 && !e.roundabout) {
+        // (two lanes and no parking on the map: nobody parks there, the kerbs are where they are in the next street)
+        c.lane_dm = (std::max)(c.lane_dm, (broad - c.park_l_dm - c.park_r_dm - c.cyc_l_dm - c.cyc_r_dm) / 10 * 5);
     }
     if (!c.bus_lane) c.surf = surface_of(e.tags);
+    if (e.highway == "living_street" && tag(e.tags, "surface").empty()) c.surf = 1; // (people walk on it: it is paved with stones)
     return c;
 }
 
@@ -615,7 +629,7 @@ std::vector<Edge> rail_paths(const OsmData& d, const Frame& fr, const std::funct
     const auto set = [](const Tags& t, const char* k) { return !tag(t, k).empty() && tag(t, k) != "no"; };
     for (const auto& [id, w] : d.ways) {
         const auto &r = tag(w.tags, "railway"), &s = tag(w.tags, "service");
-        if (w.nodes.size() < 2 || (r != "rail" && r != "light_rail" && r != "tram" && r != "narrow_gauge" && r != "monorail")) continue;
+        if (w.nodes.size() < 2 || (r != "rail" && r != "light_rail" && r != "tram" && r != "narrow_gauge" && r != "monorail" && r != "subway")) continue;
         // (a tram's yard track in a street is its way round at the end of the line, or into the depot; a railway's own yard
         // is left out, but for the tracks at the platforms: a terminus has nothing else)
         if (r != "tram" && (s == "yard" || s == "spur") && !(by_platform && by_platform(w))) continue;
@@ -1135,6 +1149,9 @@ static double middle_aside(const Edge& e, bool left_hand) {
     return (std::clamp)(a * 0.1 * c.lane_dm - 0.05 * (c.park_l_dm + c.cyc_l_dm - c.park_r_dm - c.cyc_r_dm), -7.0, 7.0);
 }
 
+// A street of both ways whose width is only the usual one of an avenue (classify): where something says otherwise it gives way.
+static bool wide_avenue(const Edge& e) { return !e.oneway && e.cls.fwd == 1 && e.cls.back == 1 && !tag(e.tags, "feditor:avenue").empty(); }
+
 // Every street onto the middle of its carriageway. At a crossing it comes in where it really does; where it only runs on
 // into another one the two meet halfway.
 // Where a mapped island reaches into it - widths are assumed, and few draw a way right to the metre - it gives way: first
@@ -1161,16 +1178,17 @@ static void put_in_place(Network& net, const std::vector<Island>& isles) {
         const double all = e.pts.size() < 2 ? 0 : line_len(e.pts);
         if (e.roundabout || e.layer != 0 || all < 4) continue;
         // (a short one from crossing to crossing: moved, the two end up on top of each other)
-        if (all < 50 && meets[e.osm.front()] > 2 && meets[e.osm.back()] > 2) continue;
+        const bool stays = all < 50 && meets[e.osm.front()] > 2 && meets[e.osm.back()] > 2;
         constexpr double kMost = 2.5;
         struct Hit {
             double s, push; // push > 0: to the right
         };
         std::vector<Hit> hits;
         int seen = 0;
-        double s0 = 0;
         const double skip = (std::min)(6.0, all * 0.3); // (inside the crossing everything lies on everything)
-        double next = skip;
+        const auto look = [&] {
+        hits.clear(), seen = 0;
+        double s0 = 0, next = skip;
         for (std::size_t k = 1; k < e.pts.size(); ++k) {
             const V2d d = norm(e.pts[k] - e.pts[k - 1]), r = right_of(d);
             const double l = len(e.pts[k] - e.pts[k - 1]);
@@ -1202,7 +1220,17 @@ static void put_in_place(Network& net, const std::vector<Island>& isles) {
             }
             s0 += l;
         }
-        if (hits.empty()) continue;
+        };
+        look();
+        // (made broad because nobody had measured it: the island beside it did. As narrow as it is drawn, in its place)
+        const bool told = !tag(e.tags, "feditor:broad").empty(), avenue = wide_avenue(e);
+        if ((avenue || (e.oneway && e.cls.back == 0 && (e.cls.fwd == 1 || (told && e.cls.fwd == 2 && e.cls.lane_dm > 32)))) && e.cls.rank < 3 && !e.cls.bus_lane && e.highway != "service" && std::atof(tag(e.tags, "width").c_str()) <= 0 &&
+            !hits.empty() && (all < 50 || hits.size() * 3 >= static_cast<std::size_t>(seen))) {
+            if (avenue ? e.cls.rank >= 2 : told && e.cls.fwd == 1) e.cls.park_l_dm = e.cls.park_r_dm = 0;
+            e.cls.lane_dm = (std::min)(e.cls.lane_dm, e.cls.rank >= 2 ? 32 : 30);
+            look();
+        }
+        if (hits.empty() || stays) continue;
         double mid = 0, end[2] = {0, 0};
         const auto more = [](double& a, double b) {
             if (std::fabs(b) > std::fabs(a)) a = b;
@@ -1532,6 +1560,7 @@ static void fit_sidewalks(Network& net) {
                         const double free = dist - rh - o.cls.road_half();
                         if (free < -rh) continue; // (the same street mapped twice)
                         if (o.oneway && e.oneway) least = (std::min)(least, free * rh / (rh + o.cls.road_half()));
+                        else if (wide_avenue(e)) least = (std::min)(least, free); // (the other one's width may be known)
                         g[side] = (std::min)(g[side], o.cls.side_dm() > 0 ? free * 0.5 : free);
                     }
                 }
@@ -1564,7 +1593,8 @@ static void fit_sidewalks(Network& net) {
         if (over < 0.25) continue;
         for (int* park : {&c.park_l_dm, &c.park_r_dm})
             if (over > 0.6 && *park > 0) over -= *park * 0.05, *park = 0;
-        if (over > 0.1) c.lane_dm = (std::max)((std::min)(27, c.lane_dm), c.lane_dm - static_cast<int>(std::ceil(over * 20.0 / (c.fwd + c.back))));
+        const int narrow = wide_avenue(net.edges[i]) ? (c.rank >= 2 ? 32 : 30) : 27;
+        if (over > 0.1) c.lane_dm = (std::max)((std::min)(narrow, c.lane_dm), c.lane_dm - static_cast<int>(std::ceil(over * 20.0 / (c.fwd + c.back))));
     }
 }
 
@@ -2184,6 +2214,16 @@ Network build_network(const OsmData& d,
                     if (q.first.rfind("sidewalk", 0) == 0) ne.tags.push_back(q);
             }
         }
+        if (const std::string wide = tag(nb.tags, "feditor:avenue"); wide != tag(ne.tags, "feditor:avenue")) {
+            // the town begins or ends: the road through the fields is not as broad as its avenue (at a zebra, or a short stretch: as above)
+            const auto z = d.nodes.find(n);
+            const double la = line_len(ne.pts), lb = line_len(nb.pts);
+            if ((std::min)(la, lb) > 60 && (z == d.nodes.end() || tag(z->second.tags, "highway") != "crossing")) continue;
+            if (lb > la) {
+                std::erase_if(ne.tags, [](const auto& q) { return q.first == "feditor:avenue"; });
+                if (!wide.empty()) ne.tags.emplace_back("feditor:avenue", wide);
+            }
+        }
         if (cycle_of(ne.tags) != cycle_of(nb.tags)) continue; // (its bike lane begins or ends here)
         if (ne.osm.front() == nb.osm.back()) { // (a closed ring stays two halves, a loop to turn round in is one)
             auto p = ne.pts;
@@ -2342,6 +2382,11 @@ Network build_network(const OsmData& d,
         for (const auto i : g.edges) net.edges[i].cls = c;
     }
     fit_sidewalks(net);
+    for (auto& e : net.edges) { // (the line's own are opened as wide as a bus needs them)
+        const RoadClass was = e.cls;
+        if (e.on_route || e.roundabout || e.old || !open_or_slim(e.pts, e.cls)) continue;
+        e.length = line_len(e.pts), e.slim = was < e.cls || e.cls < was;
+    }
     // Two streets that run on into each other with the same lanes: as wide on both sides, or every lane jumps a little
     // sideways there. The narrower one leads (it was made so for the room there is; a Metrobus' width is only assumed).
     {
@@ -2367,7 +2412,8 @@ Network build_network(const OsmData& d,
         }
     }
 
-    put_in_place(net, traffic_islands(d, fr));
+    const auto refuges = traffic_islands(d, fr);
+    put_in_place(net, refuges);
     ramps_aside(net);
     const auto mids = split_at_lights(net, d, fr);
 
@@ -2445,6 +2491,23 @@ Network build_network(const OsmData& d,
             arms[static_cast<std::size_t>(cb)].push_back({i, norm(e.pts[e.pts.size() - 2] - e.pts.back())});
         }
     };
+    // A mapped island (no long median) right beside this street: what goes round it is one crossing, the island in it.
+    const auto by_island = [&](const Edge& e) {
+        for (const auto& q : refuges) {
+            V2d lo = q.rim[0], hi = lo;
+            double area = 0, gap = 1e9;
+            for (std::size_t k = 0; k < q.rim.size(); ++k) {
+                const V2d p = q.rim[k];
+                lo = {(std::min)(lo.x, p.x), (std::min)(lo.y, p.y)}, hi = {(std::max)(hi.x, p.x), (std::max)(hi.y, p.y)};
+                area += 0.5 * cross(p, q.rim[(k + 1) % q.rim.size()]);
+            }
+            if (std::fabs(area) < 8 || len(hi - lo) > 25 || len((lo + hi) * 0.5 - e.pts[0]) > e.length + 25) continue;
+            for (const V2d p : q.rim)
+                for (std::size_t k = 1; k < e.pts.size(); ++k) gap = (std::min)(gap, seg_dist(p, e.pts[k - 1], e.pts[k]));
+            if (gap < e.cls.road_half() + 2.5) return true;
+        }
+        return false;
+    };
     for (int it = 0; it < 6; ++it) {
         refresh();
         bool changed = false;
@@ -2460,7 +2523,7 @@ Network build_network(const OsmData& d,
             const double tb = trim_at(arms, cb, e, norm(e.pts[e.pts.size() - 2] - e.pts.back())) + crad[static_cast<std::size_t>(cb)] * 0.5;
             // (streets that leave at a narrow angle ask for thirty metres of mouth each: between two quiet corners that
             // made one field of asphalt of forty metres. Each keeps its own there, and what is between them is the street)
-            if (e.length > 20.0 && e.cls.rank < 3 && (std::max)(ta, tb) > 22.0 && arms[static_cast<std::size_t>(ca)].size() == 3 && arms[static_cast<std::size_t>(cb)].size() == 3) continue;
+            if (e.length > 20.0 && e.cls.rank < 3 && (std::max)(ta, tb) > 22.0 && arms[static_cast<std::size_t>(ca)].size() == 3 && arms[static_cast<std::size_t>(cb)].size() == 3 && !by_island(e)) continue;
             // too short to be a street between two crossings
             if (e.length > ta + tb + 3.0 || e.length > 45.0) continue;
             if (len(cen[static_cast<std::size_t>(ca)] - cen[static_cast<std::size_t>(cb)]) * 0.5 +
@@ -2524,6 +2587,9 @@ Network build_network(const OsmData& d,
     for (int i = 0; i < static_cast<int>(net.edges.size()); ++i)
         if (net.edges[static_cast<std::size_t>(i)].inner) inside_of[net.edges[static_cast<std::size_t>(i)].a].push_back(i);
     const auto lit = has_light;
+    std::vector<V2d> mapped_lights;
+    for (const auto& [id, nd] : d.nodes)
+        if (has_light(nd.tags)) mapped_lights.push_back(fr.to_plane(nd.lat, nd.lon));
     for (auto& c : net.clusters) {
         bool taper = false;
         if (c.edges.size() == 2 && c.nodes.size() == 1 && c.edges[0] != c.edges[1]) {
@@ -2536,6 +2602,9 @@ Network build_network(const OsmData& d,
             const int pl = flip ? B.park_r_dm + B.cyc_r_dm : B.park_l_dm + B.cyc_l_dm;
             const double shift = (p.cls.road_half() - 0.1 * (p.cls.park_l_dm + p.cls.cyc_l_dm)) - (B.road_half() - 0.1 * pl); // of its lanes, sideways
             taper = (p.cls.fwd != f || p.cls.back != k || std::fabs(shift) > 0.45 || std::fabs(p.cls.half() - B.half()) > 0.6) && !p.cls.bus_lane && !B.bus_lane;
+            // (one of them was made narrower for its bend, maybe on one side only: no step in the kerb there either)
+            if ((p.slim || q.slim) && !p.cls.bus_lane && !B.bus_lane)
+                taper = taper || std::fabs(p.cls.road_half() - B.road_half()) > 0.2 || std::abs(p.cls.side_l_dm - (flip ? B.side_r_dm : B.side_l_dm)) > 6 || std::abs(p.cls.side_r_dm - (flip ? B.side_l_dm : B.side_r_dm)) > 6;
             c.joint = !taper;
             if (const auto m = mids.find(c.nodes[0]); m != mids.end()) c.mid = m->second.first, c.mid_cut = m->second.second, c.joint = false;
             // two streets that leave it the same way: where the map's edge cut the third one off, no crossing to make
@@ -2685,6 +2754,7 @@ Network build_network(const OsmData& d,
                 double s = 0;
                 const auto& on = e.osm;
                 V2d was{};
+                std::vector<LitNode> lamps;
                 for (std::size_t i = 0; i < on.size() && !e.roundabout && s < 32; ++i) {
                     const auto it = d.nodes.find(on[side ? on.size() - 1 - i : i]);
                     if (it == d.nodes.end()) continue;
@@ -2692,20 +2762,24 @@ Network build_network(const OsmData& d,
                     if (i) s += len(q - was);
                     was = q;
                     if (s < 32 && lit(it->second.tags)) c.signals = true;
+                    if (i && s < 32 && lit(it->second.tags)) lamps.push_back({s, light_for(d, e, on[side ? on.size() - 1 - i : i], side == 1), tag(it->second.tags, "highway") != "traffic_signals"});
                 }
+                // (they stop where the map has their light)
+                if (!lamps.empty() && !taper && !c.mid && !c.roundabout && c.edges.size() > 2 && (side ? e.cls.fwd : e.cls.back) > 0)
+                    (side ? e.cut_b : e.cut_a) = (std::min)(stop_cut(cut, lamps, e.oneway), line_len(e.pts));
             }
         }
         for (const auto n : c.nodes) {
             const auto it = d.nodes.find(n);
             if (it != d.nodes.end() && lit(it->second.tags)) c.signals = true;
         }
-        // two avenues that meet have lights, also where nobody mapped them
+        // two avenues that meet have lights, also where nobody mapped any
         std::set<std::string> big;
         for (const int ei : c.edges) {
             const auto& e = net.edges[static_cast<std::size_t>(ei)];
             if (e.cls.rank == 2 && !e.name.empty()) big.insert(e.name);
         }
-        if (big.size() >= 2) c.signals = true;
+        if (big.size() >= 2 && !c.signals && !lights_mapped(mapped_lights, c.c)) c.signals = true;
         if ((c.edges.size() < 3 && !c.mid) || c.roundabout) c.signals = false;
         if (c.mid) c.signals = true;
     }

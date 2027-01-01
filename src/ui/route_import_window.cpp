@@ -22,6 +22,7 @@
 #include "ui/object_list_window.hpp"
 #include "ui/texture_options.hpp"
 #include "routegen/zone.hpp"
+#include "routegen/resume.hpp"
 #include "ui/theme.hpp"
 
 #include <imgui.h>
@@ -407,8 +408,13 @@ void draw_extend(bool busy) {
         const ImVec2 m = ImGui::GetIO().MousePos;
         over = {x0 + static_cast<int>((m.x - at.x) / cs), y1 - static_cast<int>((m.y - at.y) / cs)}; // (north up)
         const bool can = !s_have.count(over) && beside(over);
-        if (can && !busy && ImGui::IsItemClicked())
-            if (!s_pick.erase(over)) s_pick.insert(over);
+        // (held down it goes on over the others, marking or unmarking as the first one did)
+        static bool s_mark = true;
+        if (can && !busy && ImGui::IsItemClicked()) s_mark = !s_pick.count(over);
+        if (can && !busy && ImGui::IsItemActive()) {
+            if (s_mark) s_pick.insert(over);
+            else s_pick.erase(over);
+        }
         ImGui::SetTooltip("%d, %d%s%s", over.first, over.second, can ? "" : " - ", can ? "" : s_have.count(over) ? tr_lit("ya está en el mapa") : tr_lit("no está al lado del mapa"));
     }
     auto* dl = ImGui::GetWindowDrawList();
@@ -421,6 +427,14 @@ void draw_extend(bool busy) {
             else if (beside(k)) dl->AddRect(a, b, ImGui::GetColorU32(k == over ? ImGuiCol_Text : ImGuiCol_Border), 2.f);
         }
     ImGui::EndChild();
+    ImGui::BeginDisabled(busy);
+    if (ImGui::SmallButton(tr_lit("Todos"))) // the whole ring round the map
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+                if (const Key k{x, y}; !s_have.count(k) && beside(k)) s_pick.insert(k);
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr_lit("Ninguno"))) s_pick.clear();
+    ImGui::EndDisabled();
     ImGui::TextDisabled("%s", tr_lit("Guardá el mapa antes: las calles nuevas se unen a lo que está guardado."));
     char b[80];
     std::snprintf(b, sizeof(b), tr_lit("Ampliar el mapa (%d tiles)"), static_cast<int>(s_pick.size()));
@@ -1424,7 +1438,7 @@ void step_what() {
     draw_spline_pack(omsi_root_for_merge(), o.pack);
     draw_city_models(omsi_root_for_merge());
     (void)draw_decor(o.decor);
-    draw_train_source(omsi_root_for_merge(), o.train, o.tram);
+    draw_train_source(omsi_root_for_merge(), o.train, o.tram, o.metro, o.metro_train);
 }
 
 // Somewhere on the lines chosen, for what depends on the place.
@@ -1601,6 +1615,43 @@ void draw_window() {
 
 } // namespace
 
+// What was cut by closing the program or by a power cut: offered once, until it is answered.
+static void draw_cut_jobs() {
+    static std::vector<rg::CutJob> s_cut;
+    static std::string s_why;
+    static bool s_looked = false, s_later = false, s_was = false;
+    const bool busy = rg::global_job().running();
+    if (s_was && !busy) s_looked = false; // (the one gone on with may have failed)
+    s_was = busy;
+    if (busy || s_later) return;
+    if (!s_looked && !omsi_root_for_merge().empty()) s_looked = true, s_cut = rg::cut_jobs(omsi_root_for_merge());
+    if (s_cut.empty()) return;
+    const auto c = s_cut.front();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y - 46.f), ImGuiCond_Appearing, ImVec2(0.5f, 1.f));
+    if (ImGui::Begin((std::string(tr_lit("Quedó un mapa a medias")) + "###feditor_cut").c_str(), nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings)) {
+        ImGui::PushTextWrapPos(430.f);
+        char b[400];
+        std::snprintf(b, sizeof(b), c.kind == rg::CutJob::extend ? tr_lit("Se cortó la ampliación de %s. El mapa está como antes de ampliarlo.") : c.kind == rg::CutJob::update ? tr_lit("Se cortó la actualización de %s. El mapa está como antes de actualizarlo.") : tr_lit("Se cortó la generación de %s."),
+                      (c.friendly.empty() ? c.folder : c.friendly).c_str());
+        ImGui::TextUnformatted(b);
+        ImGui::TextDisabled("%s", tr_lit("Al seguir se usa lo que ya se había bajado y los cruces ya resueltos; los tiles se hacen de nuevo."));
+        if (!s_why.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s_why.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button(tr_lit("Seguir generando"))) {
+            s_why = rg::resume_cut(rg::global_job(), omsi_root_for_merge(), c);
+            if (s_why.empty()) is().strip_closed = false, s_cut.erase(s_cut.begin());
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr_lit("Más tarde"))) s_later = true;
+        ImGui::SameLine();
+        if (ImGui::Button(tr_lit("No seguir"))) rg::forget_cut(c), s_cut.erase(s_cut.begin()), s_why.clear();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("No se vuelve a preguntar. Lo que hay en el disco queda como está."));
+    }
+    ImGui::End();
+}
+
 bool route_bus_combo(const char* id, std::string& bus) { return bus_combo(id, bus); }
 
 void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around) {
@@ -1630,10 +1681,19 @@ void open_route_import() {
     s.open = s.focus = s.type_here = true;
 }
 
+void open_route_import_line(const std::string& line) {
+    open_route_import();
+    auto& s = is();
+    if (line.empty()) return;
+    std::snprintf(s.line, sizeof(s.line), "%s", line.c_str());
+    s.zone.clear(), s.link_said.clear();
+}
+
 void draw_route_import() {
     auto& s = is();
     if (s_thanks)
         if (const auto q = rg::global_job().snapshot(); !q.running && (q.done || q.failed || q.cancelled)) s_thanks = false, omsi::ui::g_support_again = q.done;
+    draw_cut_jobs();
     if (s.open) {
         draw_window();
         return;

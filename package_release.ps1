@@ -24,7 +24,9 @@ if (Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -like "sl.*.dll
 Copy-Item "assets\*" -Destination (Join-Path $stage "assets") -Recurse -Force
 # our own cars are a download of their own (include\omsi\vehicle_pack.hpp), packed at the end
 Copy-Item "assets\own_cars\creditos.txt" -Destination (Join-Path $stage "assets\own_cars_credits.txt")
-if (Test-Path (Join-Path $stage "assets\own_cars")) { Remove-Item (Join-Path $stage "assets\own_cars") -Recurse -Force }
+foreach ($d in "own_cars", "own_transit") {
+    if (Test-Path (Join-Path $stage "assets\$d")) { Remove-Item (Join-Path $stage "assets\$d") -Recurse -Force }
+}
 # Nothing else to install: the Visual C++ runtime next to the exe (app-local, Microsoft's redistributable files) ...
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
@@ -65,6 +67,12 @@ $za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.Zi
 try {
     Get-ChildItem $croot -Recurse -File | ForEach-Object {
         [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $_.FullName, $_.FullName.Substring($croot.Length).Replace('\', '/'), [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
+    # the metro, train, trolleybus and tram-bus (tools\own_transit), in a folder of their own
+    $troot = (Resolve-Path "assets\own_transit").Path.TrimEnd('\') + '\'
+    if (-not (Test-Path (Join-Path $troot "version.txt"))) { throw "run tools\own_transit\cierra.py first" }
+    Get-ChildItem $troot -Recurse -File | ForEach-Object {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $_.FullName, "transit/" + $_.FullName.Substring($troot.Length).Replace('\', '/'), [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
     }
 } finally { $za.Dispose(); $fs.Dispose() }
 Write-Host "Vehicle pack: $pack ($([math]::Round((Get-Item $pack).Length / 1MB, 1)) MB)"

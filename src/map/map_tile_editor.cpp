@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/map_tile_editor.hpp"
@@ -33,7 +34,7 @@ bool global_cfg_prefers_utf16(const std::filesystem::path& map_dir) {
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(map_dir, ec)) {
         if (ec || !e.is_regular_file()) continue;
-        const auto fn = e.path().filename().string();
+        const auto fn = omsi::path_utf8(e.path().filename());
         if (fn.rfind("tile_", 0) != 0) continue;
         if (e.path().extension() != ".map") continue;
         if (map_file_is_utf16_le(e.path())) return true;
@@ -80,6 +81,9 @@ bool write_text_lines_utf16_aware(const std::filesystem::path& path, const std::
     omsi::fsutil::break_link(path); // copy-on-write workspace: never write through a link
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f) return false;
+    // (without a mark the game reads no UTF-8: whatever is not plain ASCII goes in UTF-16)
+    for (const auto& line : lines)
+        for (const char c : line) utf16_le |= static_cast<unsigned char>(c) >= 0x80;
     if (utf16_le) {
         const unsigned char bom[2] = {0xFF, 0xFE};
         f.write(reinterpret_cast<const char*>(bom), 2);
@@ -100,7 +104,7 @@ bool finalize_new_tile_map_file(const std::filesystem::path& tile_path, const st
     auto lines = normalize_omsi_new_tile_map_lines(cfg::read_cfg_lines(tile_path));
     if (lines.empty()) return false;
     if (!write_text_lines_utf16_aware(tile_path, lines, utf16)) return false;
-    if (utf16) log::info("tile .map UTF-16 LE: " + tile_path.filename().string());
+    if (utf16) log::info("tile .map UTF-16 LE: " + omsi::path_utf8(tile_path.filename()));
     return true;
 }
 
@@ -142,7 +146,7 @@ bool create_new_tile(GlobalMap& global, const std::int32_t grid_x, const std::in
     const auto tile_path = write_root / fname;
     std::error_code exists_ec;
     if (std::filesystem::exists(tile_path, exists_ec)) {
-        log::warn("create_new_tile: file already on disk " + tile_path.string());
+        log::warn("create_new_tile: file already on disk " + omsi::path_utf8(tile_path));
         return false;
     }
     const auto template_map = omsi_root / "template" / "map" / "newmap.map";
@@ -215,7 +219,7 @@ bool create_new_tile(GlobalMap& global, const std::int32_t grid_x, const std::in
     ref.grid_y = grid_y;
     ref.tile_path = tile_path;
     global.tiles.push_back(std::move(ref));
-    log::info("create_new_tile " + fname + " write=" + tile_path.string());
+    log::info("create_new_tile " + fname + " write=" + omsi::path_utf8(tile_path));
     return true;
 }
 

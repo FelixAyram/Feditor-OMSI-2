@@ -1,0 +1,699 @@
+    // ---------------------------------------------------------------------------------------------------------------
+    // The Assistant for an AI of the person's own (omsi/mcp.hpp): what each tool reads of the map and changes in it. A change
+    // is a plan of the Assistant like any other - counted, marked on the map, with its one Ctrl+Z - and waits for the same
+    // "Aplicar", unless the person has let it go ahead on its own. Also the model asked when the word lists do not understand.
+    //   Everything here runs in the editor's thread, one request at a time; the long ones go on over several frames.
+    // ---------------------------------------------------------------------------------------------------------------
+    namespace mcp = omsi::mcp;
+    struct ConnectedAi {
+        mcp::Settings set = mcp::load_settings();
+        std::string problem, exe;
+        // the request in hand
+        std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now(); // of its present step
+        std::vector<std::string> lines;                                                 // what its plan said
+        std::filesystem::path shot;
+        int quiet = 0; // frames without anything loading
+        // the files there are, as the tools take them and in small letters: objects, streets
+        struct Files {
+            std::vector<std::pair<std::string, std::string>> v;
+            std::chrono::steady_clock::time_point at{};
+        } files[2];
+        ~ConnectedAi() { mcp::attend(false); } // (the map is being closed: whoever waits is told)
+    } ia_;
+    enum IaStep { ia_new, ia_person, ia_doing, ia_picture, ia_looking };
+    {
+        wchar_t me[1024]{};
+        GetModuleFileNameW(nullptr, me, static_cast<DWORD>(std::size(me) - 1));
+        ia_.exe = omsi::wide_to_utf8(me);
+    }
+    auto ia_switch = [&]() { // as the boxes say
+        ia_.problem.clear();
+        if (std::string why; ia_.set.on && !mcp::start(ia_.set, why)) {
+            ia_.set.on = false;
+            ia_.problem = std::string(omsi::ui::i18n::tr_lit("No se pudo abrir la conexión: los puertos están ocupados")) + " (" + why + ")";
+        }
+        if (!ia_.set.on) mcp::stop();
+        mcp::attend(ia_.set.on);
+    };
+    if (ia_.set.on) {
+        const int port = ia_.set.port;
+        ia_switch();
+        if (ia_.set.on && ia_.set.port != port) mcp::save_settings(ia_.set);
+    }
+
+    // ---- what it is told ----
+    const auto ia_num = [](double v) { return mcp::Json::make_number(std::round(v * 100.0) / 100.0); };
+    const auto ia_str = [](std::string s) { return mcp::Json::make_string(std::move(s)); };
+    const auto ia_yes = [](bool b) { return mcp::Json::make_bool(b); };
+    const auto ia_not = [](std::string why) { return mcp::Answer{false, std::move(why), {}}; };
+    const auto ia_says = [](const mcp::Json& j) { return mcp::Answer{true, bng::json_write_compact(j), {}}; };
+    const auto ia_xyz = [&](double x, double y, double z) {
+        auto v = mcp::Json::make_array();
+        v.push_back(ia_num(x)), v.push_back(ia_num(y)), v.push_back(ia_num(z));
+        return v;
+    };
+    const auto ia_ids = [&](const std::vector<std::int32_t>& ids) {
+        auto v = mcp::Json::make_array();
+        for (const auto id : ids) v.push_back(mcp::Json::make_number(id));
+        return v;
+    };
+    // "Sceneryobjects\...\x.sco"; of what is not under OMSI, its name alone (nobody else needs to know this PC's folders)
+    auto ia_file = [&](const std::filesystem::path& p) -> std::string {
+        auto a = p.native(), root = as_root().native();
+        for (auto* s : {&a, &root}) std::replace(s->begin(), s->end(), L'/', L'\\');
+        while (!root.empty() && root.back() == L'\\') root.pop_back();
+        if (!root.empty() && a.size() > root.size() + 1 && a[root.size()] == L'\\' && _wcsnicmp(a.c_str(), root.c_str(), root.size()) == 0) return omsi::wide_to_utf8(a.substr(root.size() + 1));
+        return p.is_relative() ? omsi::wide_to_utf8(a) : omsi::wide_to_utf8(p.filename().native());
+    };
+    auto ia_path = [&](const std::string& text, bool street) -> std::filesystem::path { // "": not one of OMSI's
+        const auto p = std::filesystem::path(omsi::utf8_to_wide(text)).lexically_normal();
+        if (p.empty() || p.has_root_path() || p.native().find(L':') != std::wstring::npos) return {};
+        for (const auto& part : p)
+            if (part == L"..") return {};
+        if (_wcsicmp(p.begin()->c_str(), street ? L"Splines" : L"Sceneryobjects") != 0 || _wcsicmp(p.extension().c_str(), street ? L".sli" : L".sco") != 0) return {};
+        std::error_code ec;
+        auto full = as_root() / p;
+        full.make_preferred();
+        return std::filesystem::is_regular_file(full, ec) ? full : std::filesystem::path{};
+    };
+    const auto ia_kind = [&](const map::MapObjectInst& o) -> const char* {
+        if (as_is_stop(o)) return "stop";
+        static constexpr std::pair<asst::Thing, const char*> kNames[] = {{asst::Thing::tree, "tree"}, {asst::Thing::lamp, "lamp"}, {asst::Thing::house, "house"}, {asst::Thing::bench, "bench"}, {asst::Thing::bin, "bin"}};
+        for (const auto& [t, n] : kNames)
+            if (as_is(o, t)) return n;
+        return nullptr;
+    };
+    const auto ia_thing = [](const std::string& s) {
+        return s == "tree" ? asst::Thing::tree : s == "lamp" ? asst::Thing::lamp : s == "house" ? asst::Thing::house : s == "bench" ? asst::Thing::bench : s == "bin" ? asst::Thing::bin : asst::Thing::chosen;
+    };
+    auto ia_hangs = [&](std::int32_t id) { // on a street or on another object: its place is the other's
+        return spline_attach_obj_to_entry.count(id) != 0 || std::any_of(edit_attachments.begin(), edit_attachments.end(), [&](const auto& a) { return a.child_id == id; });
+    };
+    auto ia_of_a_run = [&](std::int32_t id) { // one of many along a street that the map keeps as one
+        const auto it = spline_attach_obj_to_entry.find(id);
+        return it != spline_attach_obj_to_entry.end() && it->second < edit_spline_attachments.size() && edit_spline_attachments[it->second].att.is_repeater;
+    };
+    auto ia_loaded = [&](float x, float y) { return find_tile_mut_xy(x, y) != nullptr; };
+    constexpr const char* kIaFar = " is outside the part of the map that is loaded: call look_at there first.";
+    const auto ia_point = [](const mcp::Json& a) { return std::array<float, 2>{a.get("x").as_float(), a.get("y").as_float()}; };
+    auto ia_around = [&](const mcp::Json& a) { return a.find("x") && a.find("y") ? ia_point(a) : std::array<float, 2>{camera.target_x, camera.target_y}; };
+
+    auto ia_status = [&]() {
+        auto j = mcp::Json::make_object();
+        j.set("map", ia_str(cfg.global.friendly_name));
+        auto v = mcp::Json::make_object();
+        v.set("at", ia_xyz(camera.target_x, camera.target_y, camera.target_z));
+        v.set("distance", ia_num(camera.radius));
+        v.set("heading", ia_num(std::fmod(std::atan2(-std::cos(camera.theta), -std::sin(camera.theta)) * 57.2957795 + 360.0, 360.0)));
+        v.set("tilt", ia_num(camera.phi * 57.2957795));
+        j.set("view", std::move(v));
+        auto l = mcp::Json::make_object();
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (const auto& t : world.tiles()) {
+            const auto [x, y] = tile_rel(t.grid_x, t.grid_y);
+            x0 = (std::min)(x0, x), x1 = (std::max)(x1, x + 300.f), y0 = (std::min)(y0, y), y1 = (std::max)(y1, y + 300.f);
+        }
+        l.set("tiles", mcp::Json::make_number(static_cast<double>(world.tiles().size())));
+        if (x1 > x0) l.set("from", ia_xyz(x0, y0, 0.0)), l.set("to", ia_xyz(x1, y1, 0.0));
+        l.set("objects", mcp::Json::make_number(static_cast<double>(edit_objects.size())));
+        l.set("streets", mcp::Json::make_number(static_cast<double>(edit_splines.size())));
+        l.set("still_loading", ia_yes(sa_pause_lists || stream_busy()));
+        j.set("loaded", std::move(l));
+        std::vector<std::int32_t> ob = group_sel_obj_ids, sp = group_sel_spl_ids;
+        if (selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size())
+            if (const auto id = edit_objects[static_cast<std::size_t>(selected_object)].id; std::find(ob.begin(), ob.end(), id) == ob.end()) ob.push_back(id);
+        if (selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size())
+            if (const auto id = edit_splines[static_cast<std::size_t>(selected_spline)].id; std::find(sp.begin(), sp.end(), id) == sp.end()) sp.push_back(id);
+        if (ob.size() > 300) ob.resize(300);
+        if (sp.size() > 300) sp.resize(300);
+        j.set("chosen_objects", ia_ids(ob)), j.set("chosen_streets", ia_ids(sp));
+        j.set("steps_to_undo", mcp::Json::make_number(static_cast<double>(undo_stack.size())));
+        j.set("steps_to_redo", mcp::Json::make_number(static_cast<double>(redo_stack.size())));
+        j.set("unsaved_changes", ia_yes(!dirty_tile_keys.empty()));
+        j.set("only_to_look_at", ia_yes(view_only));
+        j.set("person_is_driving", ia_yes(bus_drive_active || coop_walk_active));
+        j.set("changes_without_asking", ia_yes(ia_.set.alone));
+        if (as_.foreign) {
+            auto w = mcp::Json::make_array();
+            for (const auto& s : as_.lines) w.push_back(ia_str(s));
+            j.set("waiting_for_the_person", std::move(w));
+        }
+        return ia_says(j);
+    };
+    auto ia_streets = [&](const mcp::Json& a) {
+        const auto c = ia_around(a);
+        const float reach = a.find("radius") ? a.get("radius").as_float() : 150.f;
+        const auto most = static_cast<std::size_t>(a.get("limit").as_int(50));
+        std::vector<std::pair<float, const map::SplineInst*>> v;
+        for (const auto& s : edit_splines) {
+            if (std::fabs(s.position.x - c[0]) > s.length + reach || std::fabs(s.position.y - c[1]) > s.length + reach) continue;
+            const auto e = spline::evaluate_spline(s, (std::clamp)(street_along(s, c[0], c[1]), 0.f, static_cast<float>(s.length)));
+            if (const float d = std::hypot(e.x - c[0], e.y - c[1]); d <= reach) v.push_back({d, &s});
+        }
+        std::sort(v.begin(), v.end());
+        auto all = mcp::Json::make_array();
+        for (std::size_t i = 0; i < v.size() && i < most; ++i) {
+            const auto& s = *v[i].second;
+            const auto p = spline::evaluate_spline(s, 0.f), q = spline::evaluate_spline(s, s.length);
+            auto j = mcp::Json::make_object();
+            j.set("id", mcp::Json::make_number(s.id));
+            j.set("file", ia_str(ia_file(s.sli_path)));
+            j.set("from", ia_xyz(p.x, p.y, p.z)), j.set("to", ia_xyz(q.x, q.y, q.z));
+            j.set("length", ia_num(s.length));
+            if (s.radius != 0.f) j.set("curve_radius", ia_num(s.radius));
+            if (const auto w = asst::way_of(s)) {
+                using K = asst::Way::Kind;
+                j.set("for", ia_str(w->kind == K::rail ? "trains" : w->kind == K::foot ? "people" : "cars"));
+                j.set("width", ia_num(w->r - w->l)), j.set("width_with_sidewalks", ia_num(w->er - w->el));
+            }
+            if (const auto def = spline::load_sli_shared(s.sli_path); def && lc_has_cars(s)) {
+                bool with = false, against = false;
+                for (const auto& k : def->paths)
+                    if (k.typ == 0) with = with || k.direction != 1, against = against || k.direction != 0;
+                j.set("one_way", ia_yes(with != against));
+            }
+            j.set("distance", ia_num(v[i].first));
+            all.push_back(std::move(j));
+        }
+        auto r = mcp::Json::make_object();
+        r.set("found", mcp::Json::make_number(static_cast<double>(v.size())));
+        r.set("streets", std::move(all));
+        return ia_says(r);
+    };
+    auto ia_objects = [&](const mcp::Json& a) {
+        const auto c = ia_around(a);
+        const float reach = a.find("radius") ? a.get("radius").as_float() : 150.f;
+        const auto most = static_cast<std::size_t>(a.get("limit").as_int(50));
+        const auto kind = a.get("kind").as_string(), name = asst::fold(a.get("name").as_string());
+        std::vector<std::pair<float, const map::MapObjectInst*>> v;
+        for (const auto& o : edit_objects) {
+            const float d = std::hypot(o.position.x - c[0], o.position.y - c[1]);
+            if (d > reach || (kind == "stop" ? !as_is_stop(o) : !kind.empty() && !as_is(o, ia_thing(kind)))) continue;
+            if (!name.empty() && asst::fold(ia_file(o.sco_path)).find(name) == std::string::npos && (o.strings.empty() || !as_is_stop(o) || asst::fold(o.strings[0]).find(name) == std::string::npos)) continue;
+            v.push_back({d, &o});
+        }
+        std::sort(v.begin(), v.end());
+        auto all = mcp::Json::make_array();
+        for (std::size_t i = 0; i < v.size() && i < most; ++i) {
+            const auto& o = *v[i].second;
+            auto j = mcp::Json::make_object();
+            j.set("id", mcp::Json::make_number(o.id));
+            j.set("file", ia_str(ia_file(o.sco_path)));
+            if (const char* k = ia_kind(o)) j.set("kind", ia_str(k));
+            if (as_is_stop(o) && !o.strings.empty() && !o.strings[0].empty()) j.set("name", ia_str(o.strings[0]));
+            j.set("at", ia_xyz(o.position.x, o.position.y, st_height(o)));
+            j.set("turn", ia_num(o.rotation_deg.x));
+            if (ia_hangs(o.id)) j.set("attached", ia_yes(true));
+            j.set("distance", ia_num(v[i].first));
+            all.push_back(std::move(j));
+        }
+        auto r = mcp::Json::make_object();
+        r.set("found", mcp::Json::make_number(static_cast<double>(v.size())));
+        r.set("objects", std::move(all));
+        return ia_says(r);
+    };
+    auto ia_waited = [&]() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - ia_.since).count(); };
+    auto ia_search = [&](const mcp::Json& a) -> std::optional<mcp::Answer> {
+        const bool street = a.get("what").as_string() == "street";
+        auto& f = ia_.files[street ? 1 : 0];
+        if (f.v.empty() || std::chrono::steady_clock::now() - f.at > std::chrono::minutes(5)) {
+            const auto root = as_root() / (street ? "Splines" : "Sceneryobjects");
+            std::vector<std::filesystem::path> v;
+            if (!omsi::ui::asset_search::files_under(root, street, 200000, v)) { // (its folders are still being read)
+                if (!omsi::ui::asset_search::status(root).scanning) {
+                    bool later = false;
+                    (void)omsi::ui::asset_search::query({root, root, {}, street}, later);
+                }
+                if (ia_waited() < 30.0) return std::nullopt;
+                return ia_not("Feditor is still reading OMSI's folders for the first time. Try again in a minute.");
+            }
+            f.v.clear(), f.v.reserve(v.size());
+            for (const auto& p : v) {
+                auto n = ia_file(p);
+                auto low = asst::fold(n);
+                f.v.emplace_back(std::move(n), std::move(low));
+            }
+            f.at = std::chrono::steady_clock::now();
+        }
+        std::vector<std::string> words;
+        std::istringstream in(asst::fold(a.get("text").as_string()));
+        for (std::string w; in >> w;) words.push_back(std::move(w));
+        if (words.empty()) return ia_not("Say what to look for.");
+        std::vector<std::pair<int, const std::string*>> v; // (those with the words in the name itself first)
+        for (const auto& [n, low] : f.v) {
+            const auto cut = low.find_last_of('\\');
+            int off = 0;
+            bool all = true;
+            for (const auto& w : words) {
+                const auto at = low.rfind(w);
+                all = all && at != std::string::npos;
+                off += cut != std::string::npos && at != std::string::npos && at < cut ? 1 : 0;
+            }
+            if (all) v.push_back({off, &n});
+        }
+        std::stable_sort(v.begin(), v.end(), [](const auto& p, const auto& q) { return p.first < q.first; });
+        auto all = mcp::Json::make_array();
+        for (std::size_t i = 0; i < v.size() && i < static_cast<std::size_t>(a.get("limit").as_int(40)); ++i) all.push_back(ia_str(*v[i].second));
+        auto r = mcp::Json::make_object();
+        r.set("found", mcp::Json::make_number(static_cast<double>(v.size())));
+        r.set("files", std::move(all));
+        return ia_says(r);
+    };
+    auto ia_select = [&](const mcp::Json& a) {
+        std::vector<int> ob, sp;
+        int lost = 0;
+        for (const auto& q : a.get("objects").items()) {
+            const auto it = std::find_if(edit_objects.begin(), edit_objects.end(), [&](const auto& o) { return o.id == q.as_int(); });
+            if (it == edit_objects.end()) ++lost;
+            else ob.push_back(static_cast<int>(it - edit_objects.begin()));
+        }
+        for (const auto& q : a.get("streets").items()) {
+            const auto it = std::find_if(edit_splines.begin(), edit_splines.end(), [&](const auto& s) { return s.id == q.as_int(); });
+            if (it == edit_splines.end()) ++lost;
+            else sp.push_back(static_cast<int>(it - edit_splines.begin()));
+        }
+        group_sel_obj.clear(), group_sel_obj_ids.clear(), group_sel_spl.clear(), group_sel_spl_ids.clear();
+        selected_object = selected_spline = -1;
+        if (ob.size() + sp.size() == 1) {
+            if (ob.empty()) selected_spline = sp[0];
+            else selected_object = ob[0];
+        } else {
+            for (const int i : ob) group_sel_obj.push_back(i), group_sel_obj_ids.push_back(edit_objects[static_cast<std::size_t>(i)].id);
+            for (const int i : sp) group_sel_spl.push_back(i), group_sel_spl_ids.push_back(edit_splines[static_cast<std::size_t>(i)].id);
+        }
+        return mcp::Answer{true, "Chosen: " + std::to_string(ob.size()) + " objects and " + std::to_string(sp.size()) + " streets." + (lost ? " " + std::to_string(lost) + " of those numbers are not loaded." : ""), {}};
+    };
+    auto ia_look = [&](const mcp::Json& a) -> std::string { // "": on its way
+        if (bus_drive_active || coop_walk_active) return "The person is driving or walking in the map: the view is theirs now.";
+        const float away = a.find("distance") ? a.get("distance").as_float() : 0.f;
+        if (const auto& name = a.get("place").as_string(); !name.empty()) {
+            asst::Order q;
+            q.act = asst::Act::go, q.text = name;
+            if (!asst::limit(q)) return "Say the name of the place.";
+            if (auto why = as_go(q.text); !why.empty()) return why;
+        } else if (a.find("object")) {
+            const auto* o = find_edit_obj_mut(a.get("object").as_int());
+            if (!o) return "That object is not loaded.";
+            as_look(o->position.x, o->position.y, st_height(*o), away > 0.f ? away : 60.f);
+        } else if (a.find("street")) {
+            const auto* s = st_find(a.get("street").as_int());
+            if (!s) return "That street is not loaded.";
+            const auto e = spline::evaluate_spline(*s, s->length * 0.5f);
+            as_look(e.x, e.y, e.z, away > 0.f ? away : (std::clamp)(static_cast<float>(s->length), 40.f, 300.f));
+        } else if (a.find("x") && a.find("y")) {
+            const auto p = ia_point(a);
+            as_look(p[0], p[1], ia_loaded(p[0], p[1]) ? sample_terrain_editor_xy(p[0], p[1]) : camera.target_z, away > 0.f ? away : camera.radius);
+        } else if (!a.find("distance") && !a.find("heading") && !a.find("tilt")) {
+            return "Say where: place, object, street, or x and y.";
+        }
+        if (away > 0.f) camera.radius = away;
+        if (a.find("heading")) {
+            const float h = a.get("heading").as_float() * 0.0174532925f;
+            camera.theta = std::atan2(-std::cos(h), -std::sin(h));
+        }
+        if (a.find("tilt")) camera.phi = (std::clamp)(a.get("tilt").as_float() * 0.0174532925f, 0.1f, 1.5f);
+        camera_track_last = {camera.target_x, camera.target_y, camera.target_z, camera.radius};
+        return {};
+    };
+
+    // ---- what it asks to change: into the plan; what they return is why not ("": done) ----
+    auto ia_missing = [&](const mcp::Json& ids, bool street) -> std::string {
+        for (const auto& q : ids.items())
+            if (street ? st_find(q.as_int()) == nullptr : find_edit_obj_mut(q.as_int()) == nullptr) return std::string(street ? "Street " : "Object ") + std::to_string(q.as_int()) + " is not loaded.";
+        return {};
+    };
+    auto ia_plan_words = [&](const std::string& request) -> std::string {
+        const auto r = asst::read(request);
+        if (r.orders.empty())
+            return r.why == asst::Why::negated ? "That says what not to do." : r.why == asst::Why::stops ? "The assistant does not delete stops by kind: give their numbers to delete." : "The assistant did not understand that. Use the other tools: they say exactly what to do.";
+        const auto alone = [](asst::Act a) { return a == asst::Act::help || a == asst::Act::go || a == asst::Act::line || a == asst::Act::undo || a == asst::Act::one_way || a == asst::Act::both_ways || a == asst::Act::bump; };
+        if (r.orders.size() > 1 && std::any_of(r.orders.begin(), r.orders.end(), [&](const auto& q) { return alone(q.act); })) return "Ask for those one at a time.";
+        switch (r.orders.front().act) {
+        case asst::Act::help: return "There is a tool for each thing it can do.";
+        case asst::Act::go: return "Use look_at for that.";
+        case asst::Act::line: return "Use open_line_generator for that.";
+        case asst::Act::undo: return "Use undo for that.";
+        default: return as_plan(r.orders);
+        }
+    };
+    auto ia_plan_put = [&](const std::string& tool, const mcp::Json& a) -> std::string { // the ones the Assistant has too
+        asst::Order q;
+        q.every = a.get("every").as_float(), q.around = a.get("radius").as_float(), q.many = a.get("most").as_int();
+        if (tool == "place_along_street" || tool == "fill_block") {
+            q.act = tool == "fill_block" ? asst::Act::fill : asst::Act::row;
+            q.where = tool == "fill_block" ? asst::Where::block : asst::Where::street;
+            q.thing = ia_thing(a.get("thing").as_string());
+            const auto& side = a.get("side").as_string();
+            q.side = side == "left" ? asst::Side::left : side == "right" ? asst::Side::right : side == "alternate" ? asst::Side::turns : side == "both" ? asst::Side::both : asst::Side::unsaid;
+            if (const auto& f = a.get("file").as_string(); !f.empty()) {
+                as_.file = ia_path(f, false);
+                if (as_.file.empty()) return "There is no such object file: take one from search_catalogue.";
+            } else if (q.thing == asst::Thing::chosen) {
+                return "For \"file\", say which file.";
+            }
+            if (auto why = ia_missing(a.get("streets"), true); !why.empty()) return why;
+            for (const auto& s : a.get("streets").items()) as_.only_streets.push_back(s.as_int());
+        } else {
+            q.act = tool == "add_bus_stop" ? asst::Act::stop : asst::Act::bump;
+            q.text = a.get("name").as_string(), q.shelter = a.get("shelter").as_bool();
+        }
+        if (a.find("x") && a.find("y")) {
+            as_.at = ia_point(a);
+            if (!ia_loaded((*as_.at)[0], (*as_.at)[1])) return std::string("That point") + kIaFar;
+        }
+        return as_plan({q});
+    };
+    auto ia_plan_objects = [&](const mcp::Json& a) -> std::string {
+        using omsi::ui::i18n::tr_lit;
+        for (const auto& q : a.get("objects").items()) {
+            const auto p = ia_point(q);
+            const auto f = ia_path(q.get("file").as_string(), false);
+            if (f.empty()) return "There is no such object file: \"" + q.get("file").as_string().substr(0, 260) + "\". Take it from search_catalogue.";
+            if (!ia_loaded(p[0], p[1])) return "An object" + std::string(kIaFar);
+            if (!as_add(f, p[0], p[1], q.find("height") ? std::optional<float>(q.get("height").as_float()) : std::nullopt, q.get("turn").as_float())) return "This object file cannot be read: \"" + q.get("file").as_string().substr(0, 260) + "\".";
+        }
+        as_count_line(tr_lit("Poner"), tr_lit("objetos"), as_.put.size());
+        as_models_line(0);
+        return {};
+    };
+    auto ia_plan_change = [&](const mcp::Json& a) -> std::string {
+        using omsi::ui::i18n::tr_lit;
+        std::unordered_set<std::int32_t> seen;
+        for (const auto& q : a.get("objects").items()) {
+            const auto* o = find_edit_obj_mut(q.get("id").as_int());
+            const auto who = "Object " + std::to_string(q.get("id").as_int());
+            if (!o) return who + " is not loaded.";
+            if (!seen.insert(o->id).second) return who + " is there twice.";
+            if (ia_hangs(o->id)) return who + " hangs on a street or on another object: it goes where that one goes.";
+            auto m = *o;
+            if (q.find("x")) m.position.x = q.get("x").as_float();
+            if (q.find("y")) m.position.y = q.get("y").as_float();
+            if (!ia_loaded(m.position.x, m.position.y)) return who + ": that place" + kIaFar;
+            if (q.find("turn")) m.rotation_deg.x = std::fmod(q.get("turn").as_float() + 720.f, 360.f);
+            const auto* was = sco::load_sco(o->sco_path);
+            const auto* now = was;
+            if (const auto& f = q.get("file").as_string(); !f.empty()) {
+                m.sco_path = ia_path(f, false);
+                now = m.sco_path.empty() ? nullptr : sco::load_sco(m.sco_path);
+                if (!now) return "There is no such object file: \"" + f.substr(0, 260) + "\". Take it from search_catalogue.";
+                if (as_is_stop(*o) != as_is_stop(m)) return who + ": a stop can only be swapped for another stop (timetables use it).";
+                if (!as_is_stop(*o)) m.strings.clear(), m.string_line_count = 0, m.path_rules.clear();
+                m.tree_texture.clear();
+                fill_sco_map_extras(m);
+            }
+            // (over the ground as it was, unless a height is given; some files count theirs from 0 and not from the ground)
+            const float over = st_height(*o) - sample_terrain_editor_xy(o->position.x, o->position.y);
+            const float z = q.find("height") ? q.get("height").as_float() : sample_terrain_editor_xy(m.position.x, m.position.y) + over;
+            m.position.z = z - terrain_add(now && sco::skip_terrain_add(*now), m.position.x, m.position.y);
+            as_.moves.push_back(std::move(m));
+        }
+        as_count_line(tr_lit("Mover o cambiar"), tr_lit("objetos"), as_.moves.size());
+        return {};
+    };
+    auto ia_plan_delete = [&](const mcp::Json& a, bool& stops) -> std::string {
+        using omsi::ui::i18n::tr_lit;
+        if (auto why = ia_missing(a.get("objects"), false); !why.empty()) return why;
+        if (auto why = ia_missing(a.get("streets"), true); !why.empty()) return why;
+        std::size_t n_stops = 0;
+        std::unordered_set<std::int32_t> seen;
+        for (const auto& q : a.get("objects").items()) {
+            if (!seen.insert(q.as_int()).second) continue;
+            if (ia_of_a_run(q.as_int())) return "Object " + std::to_string(q.as_int()) + " is one of a run along a street that the map keeps as one: the person can take it away from the street's panel.";
+            if (as_is_stop(*find_edit_obj_mut(q.as_int()))) ++n_stops;
+            as_.gone.push_back(q.as_int());
+        }
+        seen.clear();
+        for (const auto& q : a.get("streets").items())
+            if (seen.insert(q.as_int()).second) as_.streets_gone.push_back(q.as_int());
+        if (as_.gone.size() > n_stops) as_count_line(tr_lit("Borrar"), tr_lit("objetos"), as_.gone.size() - n_stops);
+        if (n_stops) as_count_line(tr_lit("Borrar"), tr_lit("paradas (los horarios las usan)"), n_stops);
+        if (!as_.streets_gone.empty()) as_count_line(tr_lit("Borrar"), tr_lit("tramos de calle, con lo que tienen enganchado"), as_.streets_gone.size());
+        // (stops, or a street with one hanging from it, are always the person's to say)
+        stops = n_stops > 0 || std::any_of(edit_spline_attachments.begin(), edit_spline_attachments.end(), [&](const auto& e) { return seen.count(e.parent_spline_id) && as_is_stop(map::MapObjectInst{0, e.att.sco_path}); });
+        return {};
+    };
+    auto ia_plan_street = [&](const mcp::Json& a) -> std::string {
+        using omsi::ui::i18n::tr_lit;
+        AssistantState::Draw d;
+        float len = 0.f;
+        for (const auto& q : a.get("points").items()) {
+            const auto p = ia_point(q);
+            if (!ia_loaded(p[0], p[1])) return "A point" + std::string(kIaFar);
+            if (!d.at.empty()) {
+                const float l = std::hypot(p[0] - d.at.back()[0], p[1] - d.at.back()[1]);
+                if (l < 2.f) return "Two points are less than 2 m apart.";
+                len += l;
+            }
+            d.at.push_back(p);
+        }
+        if (len > 5000.f) return "That is more than 5 km: draw it in parts.";
+        if (const auto& f = a.get("file").as_string(); !f.empty()) {
+            d.sli = ia_path(f, true);
+            if (d.sli.empty()) return "There is no such street file: take one from search_catalogue with what = street.";
+        } else {
+            StreetTools::Spot at;
+            const auto* s = st_street_at(d.at[0][0], d.at[0][1], 500.f, at) ? st_find(at.id) : nullptr;
+            if (!s) return "There is no street near to take the type from: give a file from search_catalogue with what = street.";
+            d.sli = s->sli_path;
+        }
+        // (the same way it will be laid, to know now whether it can be)
+        const int kind = st.draw_kind;
+        st.only_sli = d.sli, st.draw_kind = d.at.size() == 2 ? 0 : 2;
+        std::vector<StreetTools::Pt> pts;
+        for (const auto& p : d.at) pts.push_back(st_draw_at(p[0], p[1], sample_terrain_editor_xy(p[0], p[1])));
+        const auto pieces = st_draw_pieces(pts);
+        st.only_sli.clear(), st.draw_kind = kind;
+        if (pieces.empty()) return tr_lit("Esos puntos no dan una calle: probá con esquinas más abiertas.");
+        char b[160];
+        std::snprintf(b, sizeof b, tr_lit("Calle nueva de %.0f m"), static_cast<double>(len));
+        as_.lines.push_back(b);
+        as_.lines.push_back(omsi::path_utf8(d.sli.filename()));
+        as_.draw = std::move(d);
+        return {};
+    };
+    auto ia_plan = [&](const std::string& tool, const mcp::Json& a, bool& stops) -> std::string {
+        using omsi::ui::i18n::tr_lit;
+        if (tool == "ask_assistant") return ia_plan_words(a.get("request").as_string());
+        if (tool == "add_objects") return ia_plan_objects(a);
+        if (tool == "change_objects") return ia_plan_change(a);
+        if (tool == "delete") return ia_plan_delete(a, stops);
+        if (tool == "draw_street") return ia_plan_street(a);
+        if (tool == "set_street_direction") {
+            if (auto why = ia_missing(a.get("streets"), true); !why.empty()) return why;
+            for (const auto& s : a.get("streets").items()) as_.only_streets.push_back(s.as_int());
+            asst::Order q;
+            q.act = a.get("direction").as_string() == "one_way" ? asst::Act::one_way : asst::Act::both_ways;
+            return as_plan({q});
+        }
+        if (tool == "undo" || tool == "redo") {
+            const bool back = tool == "undo";
+            const int have = static_cast<int>(back ? undo_stack.size() : redo_stack.size()), n = (std::min)(have, a.get("steps").as_int(1));
+            if (n == 0) return back ? "There is nothing to undo." : "There is nothing to do again.";
+            as_.steps = back ? -n : n;
+            as_count_line(back ? tr_lit("Deshacer") : tr_lit("Rehacer"), tr_lit("pasos"), static_cast<std::size_t>(n));
+            return {};
+        }
+        if (tool == "save_map") {
+            as_.save = true;
+            as_.lines.push_back(tr_lit("Guardar el mapa"));
+            return {};
+        }
+        return ia_plan_put(tool, a);
+    };
+
+    // ---- one request, over as many frames as it takes ----
+    auto ia_go_on = [&](mcp::Job& j) -> std::optional<mcp::Answer> {
+        using omsi::ui::i18n::tr_lit;
+        const auto next = [&](int step) { return j.step = step, ia_.since = std::chrono::steady_clock::now(), std::optional<mcp::Answer>{}; };
+        const auto& a = j.args;
+        switch (j.step) {
+        case ia_new: {
+            if (j.tool == "get_status") return ia_status();
+            if (j.tool == "wait_for_person") {
+                if (as_.foreign) return next(ia_person);
+                if (as_.decided == 0) return ia_not("No change is waiting.");
+                return next(as_.decided > 0 ? ia_doing : ia_person);
+            }
+            if (j.tool == "open_line_generator") {
+                asst::Order q;
+                q.act = asst::Act::line, q.text = a.get("line").as_string();
+                if (!asst::limit(q)) return ia_not("Say which line.");
+                omsi::ui::map_hub::open_route_import_line(q.text);
+                return mcp::Answer{true, "The generator is open with that line. The person chooses the country and the route there; it makes a new map, this one does not change.", {}};
+            }
+            if (j.tool == "get_picture") {
+                if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) return ia_not("Feditor is minimised, so it draws nothing: ask the person to bring its window back.");
+                std::error_code ec;
+                ia_.shot = std::filesystem::temp_directory_path(ec) / ("feditor_vista_" + std::to_string(GetCurrentProcessId()) + ".bmp");
+                std::filesystem::remove(ia_.shot, ec);
+                renderer.set_pending_screenshot(ia_.shot);
+                return next(ia_picture);
+            }
+            // (the loading worker has the lists meanwhile: here they are empty)
+            if (sa_pause_lists || as_.placing || as_.stepping != 0 || save_job_active) return ia_waited() < 40.0 ? std::optional<mcp::Answer>{} : ia_not("Feditor is still loading or busy. Try again in a while.");
+            if (j.tool == "list_streets") return ia_streets(a);
+            if (j.tool == "list_objects") return ia_objects(a);
+            if (j.tool == "search_catalogue") return ia_search(a);
+            if (j.tool == "select") return edit_mode != EditMode::None ? ia_not("The person is moving something now. Try again in a while.") : ia_select(a);
+            if (j.tool == "look_at") {
+                if (auto why = ia_look(a); !why.empty()) return ia_not(why);
+                ia_.quiet = 0;
+                return next(ia_looking);
+            }
+            // from here on, what changes the map
+            if (view_only) return ia_not("This map is open only to look at it: nothing can be changed.");
+            if (as_.foreign) return ia_not("Another change is still waiting for the person: call wait_for_person.");
+            if (as_has_plan() || as_.thinking) return ia_not("The person has a change of their own waiting in the Assistant (Asistente). Ask them to apply or cancel it.");
+            as_forget();
+            as_.note.clear(), as_.examples = false, as_.decided = 0;
+            bool ask = !ia_.set.alone;
+            bool stops = false;
+            if (const auto why = ia_plan(j.tool, a, stops); !why.empty() || !as_has_plan()) {
+                as_forget();
+                as_.examples = true;
+                return ia_not("Nothing was changed. " + (why.empty() ? std::string("There is nothing to do.") : why));
+            }
+            ask = ask || stops;
+            as_.undo_was = as_undo_now();
+            as_.foreign = true, as_.ask = ask;
+            ia_.lines = as_.lines;
+            log::info("mcp: " + j.tool + (ask ? ", waits for the person" : ""));
+            if (ask) {
+                panel.imgui_state().assistant_open = true;
+                FLASHWINFO f{sizeof f, glfwGetWin32Window(window), FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+                FlashWindowEx(&f); // (its button in the task bar, if another window is in front)
+            }
+            next(ia_person);
+            [[fallthrough]];
+        }
+        case ia_person:
+            if (as_.foreign && !as_.ask) {
+                if (!as_apply() && as_.foreign) { // (the person is moving something, or the map is loading)
+                    if (ia_waited() < 40.0) return std::nullopt;
+                    const auto why = as_.note;
+                    as_forget();
+                    return ia_not("Nothing was changed. " + why);
+                }
+            }
+            if (as_.foreign) {
+                if (ia_waited() < 45.0) return std::nullopt;
+                return mcp::Answer{true, "Not done yet: the change is waiting for the person to press Apply (Aplicar) in the Assistant window of Feditor. Tell them, and call wait_for_person.", {}};
+            }
+            if (std::exchange(as_.decided, as_.decided > 0 ? 1 : 0) <= 0) return ia_not("The person did not apply that change, so nothing was changed." + (as_.note.empty() ? std::string{} : " " + as_.note));
+            next(ia_doing);
+            [[fallthrough]];
+        case ia_doing: {
+            if (as_.placing || as_.stepping != 0 || history_step_wanted != 0 || save_job_active || !st.make.empty() || st.waiting) {
+                if (ia_waited() < 45.0) return std::nullopt;
+                return mcp::Answer{true, "Applied, and Feditor is still working on it. Look with get_status in a while.", {}};
+            }
+            auto r = mcp::Json::make_object();
+            auto l = mcp::Json::make_array();
+            for (const auto& s : ia_.lines) l.push_back(ia_str(s));
+            r.set("done", std::move(l));
+            if (!as_.note.empty()) r.set("note", ia_str(as_.note));
+            if (!as_.made.empty()) r.set("new_objects", ia_ids(as_.made));
+            if (!as_.made_streets.empty()) r.set("new_streets", ia_ids(as_.made_streets));
+            r.set("steps_to_undo", mcp::Json::make_number(static_cast<double>(undo_stack.size())));
+            r.set("unsaved_changes", ia_yes(!dirty_tile_keys.empty()));
+            as_.decided = 0;
+            return ia_says(r);
+        }
+        case ia_picture: {
+            std::error_code ec;
+            if (!std::filesystem::exists(ia_.shot, ec)) return ia_waited() < 15.0 ? std::optional<mcp::Answer>{} : ia_not("The picture could not be taken: Feditor is not drawing now.");
+            auto jpg = ia_.shot;
+            jpg.replace_extension(L".jpg");
+            const auto im = routegen::half_image(routegen::load_image(ia_.shot), 2000);
+            std::string bytes;
+            if (im.ok() && routegen::save_jpeg(jpg, im)) {
+                std::ifstream f(jpg, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(f), {});
+            }
+            std::filesystem::remove(ia_.shot, ec), std::filesystem::remove(jpg, ec);
+            if (bytes.empty()) return ia_not("The picture could not be read.");
+            return mcp::Answer{true, {}, mcp::base64(bytes)};
+        }
+        case ia_looking:
+            ia_.quiet = sa_pause_lists || stream_busy() ? 0 : ia_.quiet + 1;
+            if ((ia_.quiet < 10 || ia_waited() < 0.7) && ia_waited() < 45.0) return std::nullopt;
+            return ia_status();
+        default: return ia_not("?");
+        }
+    };
+    auto ia_tick = [&]() { // every frame, also without anything drawn
+        as_tick();
+        as_model_tick();
+        const auto j = mcp::next_job();
+        if (!j) return;
+        if (j->left) { // (it was told that it was not done)
+            if (as_.foreign) as_forget();
+            return mcp::finish(j, {});
+        }
+        if (j->step == ia_new && j->since > ia_.since) ia_.since = std::chrono::steady_clock::now();
+        std::optional<mcp::Answer> a;
+        try {
+            a = ia_go_on(*j);
+        } catch (const std::exception& e) {
+            log::warn("mcp: " + j->tool + ": " + e.what());
+            if (!as_.placing) as_forget(); // (nothing half prepared stays behind)
+            a = ia_not("Something went wrong in Feditor. Look with get_status before trying again.");
+        }
+        if (a) mcp::finish(j, std::move(*a));
+    };
+
+    // ---- a model of the person's own, for what the word lists do not understand ----
+    auto ia_chosen = [&]() { // all it is told of the map
+        const auto n = [](std::size_t group, int one) { return group > 0 ? group : one >= 0 ? std::size_t{1} : std::size_t{0}; };
+        return std::to_string(n(group_sel_spl.size(), selected_spline)) + " streets, " + std::to_string(n(group_sel_obj.size(), selected_object)) + " objects";
+    };
+    as_ask_model = [&]() {
+        if (!ia_.set.model || ia_.set.model_name.empty() || asst::address_of(ia_.set.model_url) != asst::Address::fine) return false;
+        const auto t = std::make_shared<AssistantState::Thinking>();
+        as_.thinking = t;
+        as_.note = omsi::ui::i18n::tr_lit("Preguntándole al modelo…");
+        std::thread([t, m = asst::Model{ia_.set.model_url, ia_.set.model_name, ia_.set.model_key}, typed = as_.typed, chosen = ia_chosen()] {
+            try {
+                t->said = asst::ask_model(m, typed, chosen);
+            } catch (...) {
+                t->said.error = "?";
+            }
+            t->done.store(true, std::memory_order_release);
+        }).detach();
+        return true;
+    };
+
+    auto assistant_frame = [&]() {
+        auto& open = panel.imgui_state().assistant_open;
+        if (!open) {
+            if (!as_.placing && as_has_plan() && !(as_.foreign && !as_.ask)) as_forget(); // (closed: as Cancelar)
+            return;
+        }
+        as_marks();
+        omsi::ui::AssistantView v;
+        v.open = &open;
+        v.lines = &as_.lines;
+        v.note = &as_.note;
+        v.examples = as_.examples;
+        v.foreign = as_.foreign;
+        v.thinking = as_.thinking != nullptr;
+        v.done = as_.placing ? static_cast<float>(as_.next) / static_cast<float>((std::max)(std::size_t{1}, as_.put.size())) : -1.f;
+        v.ask = as_ask;
+        v.apply = [&]() { (void)as_apply(); };
+        v.cancel = [&]() { as_forget(), as_.thinking = nullptr, as_.note.clear(), as_.examples = true; };
+        v.ai = &ia_.set;
+        v.ai_problem = &ia_.problem;
+        v.exe = &ia_.exe;
+        v.sent = ia_chosen();
+        v.ai_changed = [&](bool connection) {
+            if (connection) ia_switch();
+            if (!mcp::save_settings(ia_.set)) ia_.problem = omsi::ui::i18n::tr_lit("No se pudo guardar el ajuste junto al programa.");
+        };
+        v.new_key = [&]() {
+            mcp::stop();
+            ia_.set.key = mcp::new_key();
+            ia_switch();
+            mcp::save_settings(ia_.set);
+        };
+        omsi::ui::draw_assistant_window(v);
+    };

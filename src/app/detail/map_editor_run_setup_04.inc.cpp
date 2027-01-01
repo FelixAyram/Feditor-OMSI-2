@@ -1179,6 +1179,7 @@
                                                     {"f4_bake", root / "Sceneryobjects" / "f4_bake"},
                                                     {"OMSI 2", root}};
     };
+#include "modules/mod_sco_texture.inc.cpp" // (the pictures of the chosen .sco; several baked to one)
 #include "modules/mod_mesh_sco.inc.cpp"
 #include "modules/mod_junction.inc.cpp"
 #include "modules/mod_row_objects.inc.cpp"

@@ -565,7 +565,7 @@ FILE* open_file(const fs::path& p, bool write) {
     _wfopen_s(&f, p.c_str(), write ? L"wb" : L"rb");
     return f;
 #else
-    return std::fopen(p.string().c_str(), write ? "wb" : "rb");
+    return std::fopen(omsi::path_utf8(p).c_str(), write ? "wb" : "rb");
 #endif
 }
 } // namespace

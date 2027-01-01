@@ -51,8 +51,8 @@ struct GraphicsSettings {
     float brightness = 0.f;     // -1..1 on top of the style
     float relief = 0.3f;        // relief read out of every texture (normal map on the fly), 0 = off
     bool material_maps = true;  // the _nn / _height / _orm ... files of the textures that have them are drawn
-    bool window_rooms = false;   // rooms behind the windows of the houses, found in their night textures, each with its own lamp
-    bool wall_shapes = false;    // windows set back, joints, cobbles and ledges in relief near by, read out of the textures
+    bool window_rooms = false;  // rooms behind the windows of the houses, found in their night textures, each with its own lamp
+    bool wall_shapes = false;   // windows set back, joints, cobbles and ledges in relief near by, read out of the textures
     bool simple_shading = false; // short pixel shaders: no relief, no material maps, plain light in the trees
     bool fixed_reflections = true; // the picture OMSI's glass and paint mirror ([matl_envmap])
     bool edge_fog = true;       // the loaded edge dissolves in the horizon

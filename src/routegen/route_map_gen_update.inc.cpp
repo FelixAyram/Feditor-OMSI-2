@@ -718,11 +718,13 @@ static bool run_update(Job& job) {
     Update u;
     u.root = opt->omsi_root;
     u.live = u.root / "maps" / fs::u8path(opt->folder);
+    undo_cut_extensions(u.root);
     (void)map::stash_crashed_workspace(u.live);
     if (const auto why = update_problem(u.live); !why.empty()) return fail(why);
     Recipe old;
     if (!read_recipe(u.live / kRecipe, old)) return fail(tr_lit("La receta del mapa está dañada: no se puede actualizar"));
     u.old_lib = old.lib;
+    const auto pending = note_pending(job, u.root, "actualizar", opt->folder, &*opt, {});
     for (const auto& [dir, lib] : unfinished_updates(u.root)) remove_update({u.root, {}, dir, {}, lib, {}});
     std::error_code ec;
     // a library's name that nothing has
@@ -844,6 +846,13 @@ std::vector<Leftover> find_leftovers(const fs::path& root, std::atomic<float>& p
         if (library_name(lib)) l.paths.push_back(root / "Splines" / lib), l.paths.push_back(root / "Sceneryobjects" / lib), waiting.insert(low(lib));
         v.push_back(std::move(l));
     }
+    for (const auto& d : fs::directory_iterator(data / "cortado", ec)) { // (maps half made, put aside when they were gone on with)
+        Leftover l;
+        l.kind = Leftover::unfinished;
+        l.name = path_utf8(d.path().filename());
+        l.paths = {d.path()};
+        v.push_back(std::move(l));
+    }
     std::set<std::string> of_maps;
     auto since = fs::file_time_type::max();
     for (const auto& d : fs::directory_iterator(root / "Splines", ec))
@@ -892,7 +901,7 @@ std::vector<Leftover> find_leftovers(const fs::path& root, std::atomic<float>& p
         l.paths = {d.path()};
         v.push_back(std::move(l));
     }
-    const std::pair<const char*, std::vector<fs::path>> kept[] = {{"aerial", {data / "osm" / "aerial"}}, {"dem", {data / "osm" / "dem"}}, {"gtfs", {data / "gtfs"}}, {"regiones", {data / "osm" / "regiones"}}};
+    const std::pair<const char*, std::vector<fs::path>> kept[] = {{"aerial", {data / "osm" / "aerial"}}, {"dem", {data / "osm" / "dem", data / "osm" / "copas"}}, {"gtfs", {data / "gtfs"}}, {"regiones", {data / "osm" / "regiones"}}};
     for (const auto& [n, p] : kept) {
         Leftover l;
         l.kind = Leftover::download;

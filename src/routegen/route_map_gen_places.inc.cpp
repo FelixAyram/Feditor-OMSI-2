@@ -26,7 +26,7 @@ places::Site Gen::site_of(const std::vector<V2d>& ring, V2d c, double k) const {
     double reach = 0;
     for (const V2d p : ring) s.ring.push_back((p - c) * k), reach = (std::max)(reach, len(p - c) * k);
     auto rails = std::make_shared<std::vector<V2d>>();
-    for (const auto& t : tracks) {
+    for (const auto& t : surface()) {
         if (t.e.pieces.empty() || tag(t.e.tags, "tunnel") == "yes" || std::atof(tag(t.e.tags, "layer").c_str()) < 0) continue;
         for (double q = 0; q <= t.e.length; q += 1.5)
             if (const V2d p = (spot(t.e, q).p - c) * k; len(p) < reach + 30) rails->push_back(p);
@@ -85,9 +85,10 @@ void Gen::make_small_stations() {
         if (std::any_of(areas.begin(), areas.end(), [&](const Area& b) { // (its building is on the map too)
                 return b.kind == 0 && b.tags && tag(*b.tags, "building") == "train_station" && len((b.lo + b.hi) * 0.5 - c) * k < 150;
             })) continue;
+        if (std::any_of(station_halls.begin(), station_halls.end(), [&](const StationHall& h) { return len(h.h.a - c) * k < 150; })) continue; // (plan_stations made it)
         double near_ = 60;
         V2d d{}, at{};
-        for (const auto& t : tracks)
+        for (const auto& t : surface())
             for (double q = 0; !t.e.pieces.empty() && q <= t.e.length; q += 2)
                 if (const Spot o = spot(t.e, q); len(o.p - c) * k < near_) near_ = len(o.p - c) * k, d = o.d, at = o.p;
         if (near_ >= 60) continue;

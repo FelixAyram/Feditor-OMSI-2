@@ -13,6 +13,7 @@ use omsi_sim::ai_traffic::curb::Character;
 use omsi_sim::ai_traffic::model::AiCar;
 use omsi_sim::traffic::AiState;
 
+use super::routines::{Trip, in_rain, today};
 use super::{OoTraffic, with_t};
 use crate::traits::{Traits, between};
 
@@ -26,6 +27,9 @@ struct Nerves {
     headway: f32,
     accept_gap: f32,
     honk: f32,
+    desire: f32,
+    /// the rain his numbers are for
+    rain: f32,
 }
 
 #[derive(Default)]
@@ -93,8 +97,9 @@ pub fn fed_up(was: f32, t: &Traits, held: bool, rolling: bool, dt: f32) -> f32 {
 
 /// Somebody new at the wheel, or the mood of the traffic was changed and his numbers were set anew. (A bus's driver's and
 /// a rider's are not, then: they keep theirs.)
-pub fn meet(d: &mut Drivers, c: &mut AiCar) {
-    let t = Traits::driver(c.seed);
+/// `trip`: what he is out for, `rain`: how hard it rains.
+pub fn meet(d: &mut Drivers, c: &mut AiCar, trip: Option<&Trip>, rain: f32) {
+    let t = today(Traits::driver(c.seed), trip);
     c.nature = nature(&t);
     c.care = t.attention;
     if (c.is_bus() || c.rider.is_some()) && d.nerves.contains_key(&c.id) {
@@ -108,12 +113,26 @@ pub fn meet(d: &mut Drivers, c: &mut AiCar) {
         let heavy = c.is_bus() || c.vehicle.ty.def.mass > 6.0;
         shape(&mut c.state, &t, heavy);
     }
-    d.nerves.insert(c.id, Nerves { fed_up: 0.0, headway: c.state.headway, accept_gap: c.state.accept_gap, honk: c.state.honk_factor });
+    let n = Nerves { fed_up: 0.0, headway: c.state.headway, accept_gap: c.state.accept_gap, honk: c.state.honk_factor, desire: c.state.desire, rain };
+    d.nerves.insert(c.id, n);
+    if c.rider.is_none() && !c.is_bus() {
+        feel(c, &n);
+    }
+}
+
+/// His numbers as they are now: by how fed up he is and by the rain.
+fn feel(c: &mut AiCar, n: &Nerves) {
+    let (slower, further) = in_rain(n.rain);
+    c.state.headway = n.headway * (1.0 - 0.25 * n.fed_up) * further;
+    c.state.accept_gap = (n.accept_gap * (1.0 - 0.35 * n.fed_up)).max(1.5) * (1.0 + 0.2 * n.rain);
+    c.state.honk_factor = (n.honk * (1.0 - 0.5 * n.fed_up)).max(0.2);
+    c.state.desire = n.desire * slower;
 }
 
 /// Twice a second: who has been held up for long drives up closer, takes a smaller gap and is sooner at the horn, and
 /// calms down again on the move.
 pub fn nerves(t: &mut OoTraffic, dt: f32) {
+    let rain = t.routines.rain;
     let d = &mut t.drivers;
     d.next -= dt;
     if d.next > 0.0 {
@@ -132,13 +151,12 @@ pub fn nerves(t: &mut OoTraffic, dt: f32) {
         let Some(n) = d.nerves.get_mut(&c.id) else { continue };
         let v = c.vehicle.physics.speed.abs();
         let now = fed_up(n.fed_up, &Traits::driver(c.seed), v < 1.0 && !c.light_hold && !c.why.0.is_empty(), v > 4.0, span);
-        if now == n.fed_up {
+        if now == n.fed_up && (rain - n.rain).abs() < 0.02 {
             continue;
         }
-        n.fed_up = now;
-        c.state.headway = n.headway * (1.0 - 0.25 * now);
-        c.state.accept_gap = (n.accept_gap * (1.0 - 0.35 * now)).max(1.5);
-        c.state.honk_factor = (n.honk * (1.0 - 0.5 * now)).max(0.2);
+        (n.fed_up, n.rain) = (now, rain);
+        let n = *n;
+        feel(c, &n);
     }
 }
 
@@ -151,7 +169,7 @@ pub extern "C" fn oo_traffic_car_driver(t: *mut OoTraffic, id: u64, out6: *mut f
     }
     with_t(t, 0, |t| {
         let Some(c) = t.sim.cars.iter().find(|c| c.id == id && !c.is_rail()) else { return 0 };
-        let w = Traits::driver(c.seed);
+        let w = today(Traits::driver(c.seed), t.routines.trip(id));
         let v = [w.patience, w.hurry, w.kindness, w.attention, w.boldness, t.drivers.nerves.get(&id).map_or(0.0, |n| n.fed_up)];
         unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out6, 6) };
         1

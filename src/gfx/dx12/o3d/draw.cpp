@@ -5,6 +5,7 @@
 
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
+#include "gfx/gfx_backend.hpp"
 #include "ui/imgui_overlay.hpp"
 #include "ui/ultralight_overlay.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
@@ -577,6 +578,20 @@ inline void pack_env_object(float out[16], float env_strength, float material_mo
     out[15] = detail_distance;
 }
 
+// A Rain_Window_* pane's constants (rain_glass_hlsl.inc says what each carries there)
+inline void pack_window_weather(const HelloO3dRenderer::Impl& d, float out[16], bool own, bool mirror_pass) {
+    const auto& w = d.window_weather;
+    out[0] = own ? w.mist : 0.f;
+    out[1] = d.sw.env_set && d.sw.env.precip_type == 2 ? 7.f : 6.f;
+    out[2] = own ? w.defrost : 0.f;
+    out[3] = own ? w.vel[0] : 0.f;
+    out[4] = own ? w.vel[1] : 0.f;
+    out[5] = own ? w.heading : 0.f;
+    out[9] = own && w.eye_inside && !mirror_pass ? 1.f : 0.f;
+    // (the scripts let the film show at a little over half at most)
+    out[10] = (std::min)(1.f, out[10] * 1.8f);
+}
+
 // 45 floats covering EnvCB indices 11..55 (out[i] maps to cbuffer index 11 + i).
 inline void pack_env_globals(float out[49], float ambient_scale, int light_count, const float lights[4][8],
                              const float sun_dir[3], const float sun_color[3], float sun_shadow_enable,
@@ -628,6 +643,7 @@ void HelloO3dRenderer::render() {
     // leave enabled for the profiling run; only a compact report is emitted.
     ++d.variant_frame;
     if (d.lite_making && d.lite_making->done.load(std::memory_order_acquire)) d.lite = std::move(d.lite_making); // (see LitePsos)
+    if (d.bus_twins_making && d.bus_twins_making->done.load(std::memory_order_acquire)) d.bus_twins = std::move(d.bus_twins_making);
     if (d.lite_simple_making && d.lite_simple_making->done.load(std::memory_order_acquire)) d.lite_simple = std::move(d.lite_simple_making);
     if (d.vb_pool) {
         std::lock_guard<std::mutex> vlk(d.vb_pool->mu);
@@ -1131,6 +1147,8 @@ void HelloO3dRenderer::populate_command_list() {
             std::memcpy(d.shadow_cb_cpu + 224, &d.sky_horizon[1], 2 * sizeof(float)); // gShadowBias.xy
         }
         write_road_mirror_cb(d); // (gMirVP, gMirCfg: the picture the wet road mirrors)
+        static_assert(sizeof(d.bus_box) == kMirCbOffset - kBusCbOffset);
+        if (d.shadow_cb_cpu) std::memcpy(d.shadow_cb_cpu + kBusCbOffset, d.bus_box, sizeof(d.bus_box));
         if (d.shadow_cb_cpu && (d.xlight_dirty || d.xlight_cb_written != d.shadow_cb_cpu)) {
             if (d.xlight_blob.empty()) {
                 const float info[4] = {0.f, 0.f, 0.f, 1.f};
@@ -1504,7 +1522,7 @@ void HelloO3dRenderer::populate_command_list() {
     // prepass (it may discard texels, writes no depth, or moves in the wind). See pipeline.cpp pipeline_state_zpre.
     auto z_prepass_pso = [&](ID3D12PipelineState* pso, const GpuMeshChunk& c,
                              const MaterialDrawBatch& b) -> ID3D12PipelineState* {
-        if (b.alpha_mode != MatlAlphaMode::opaque || c.wind_sway) return nullptr;
+        if (b.alpha_mode != MatlAlphaMode::opaque || c.wind_sway || d.bus_touch(c) != 0) return nullptr;
         if (pso == d.pipeline_state.Get()) return d.pipeline_state_zpre[0].Get();
         if (pso == d.pipeline_state_double_sided.Get()) return d.pipeline_state_zpre[1].Get();
         if (pso == d.pipeline_state_surface_bias.Get()) return d.pipeline_state_zpre[2].Get();
@@ -1553,7 +1571,11 @@ void HelloO3dRenderer::populate_command_list() {
         if (batches.empty()) return;
         const int chunk_near = shapes_now && !shadow_pass && !invert_pass && !wireframe_pass && shape_near(chunk) ? 1 : 0;
         UINT crown_n = 0;
-        const auto* const crown = !shadow_pass && !invert_pass && !wireframe_pass && !detail_pass ? crown_of(chunk, crown_n) : nullptr;
+        const bool plain_pass = !shadow_pass && !invert_pass && !wireframe_pass && !detail_pass;
+        const auto* const crown = plain_pass ? crown_of(chunk, crown_n) : nullptr;
+        const int touch = plain_pass ? d.bus_touch(chunk) : 0; // (the driven bus, see bus_brush_hlsl.inc)
+        const HelloO3dRenderer::Impl::TreeCrown* stand_in = crown; // the mesh drawn in place of the chunk's own
+        if (!stand_in && touch == 2 && chunk.wind_sway && d.bent_boards) stand_in = d.bent_boards.get(), crown_n = stand_in->all;
         // One CB slot per chunk (not per material) â€” avoids matrix stomping when batch count > ring.
         const std::uint32_t slot = std::atomic_ref<std::uint32_t>(d.scene_cb_slot).fetch_add(1u);
         {
@@ -1579,17 +1601,17 @@ void HelloO3dRenderer::populate_command_list() {
         {
             // detail_pass: the terrain tile's cut mesh (its own VB/IB, never LOD'd).
             const D3D12_GPU_VIRTUAL_ADDRESS vb_ptr =
-                crown ? crown->mesh.vertex_buffer_view.BufferLocation
+                stand_in ? stand_in->mesh.vertex_buffer_view.BufferLocation
                 : detail_pass ? chunk.detail_vbv.BufferLocation : chunk.vertex_buffer_view.BufferLocation;
             const bool use_lod =
-                !crown && !detail_pass && chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer;
-            const D3D12_GPU_VIRTUAL_ADDRESS ib_ptr = crown ? crown->mesh.index_buffer_view.BufferLocation
+                !stand_in && !detail_pass && chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer;
+            const D3D12_GPU_VIRTUAL_ADDRESS ib_ptr = stand_in ? stand_in->mesh.index_buffer_view.BufferLocation
                                                      : detail_pass ? chunk.detail_ibv.BufferLocation
                                                      : use_lod   ? chunk.lod_ib[chunk.lod_level - 1].view.BufferLocation
                                                                  : chunk.index_buffer_view.BufferLocation;
             if (t_rc->bc.vb != vb_ptr || t_rc->bc.ib != ib_ptr) {
-                t_rc->cl->IASetVertexBuffers(0, 1, crown ? &crown->mesh.vertex_buffer_view : detail_pass ? &chunk.detail_vbv : &chunk.vertex_buffer_view);
-                t_rc->cl->IASetIndexBuffer(crown ? &crown->mesh.index_buffer_view : detail_pass ? &chunk.detail_ibv
+                t_rc->cl->IASetVertexBuffers(0, 1, stand_in ? &stand_in->mesh.vertex_buffer_view : detail_pass ? &chunk.detail_vbv : &chunk.vertex_buffer_view);
+                t_rc->cl->IASetIndexBuffer(stand_in ? &stand_in->mesh.index_buffer_view : detail_pass ? &chunk.detail_ibv
                                                   : use_lod   ? &chunk.lod_ib[chunk.lod_level - 1].view
                                                               : &chunk.index_buffer_view);
                 t_rc->bc.vb = vb_ptr;
@@ -1813,6 +1835,9 @@ void HelloO3dRenderer::populate_command_list() {
             const bool mirror_tex = !t_mirror_pass && mi >= 0 && mi < HelloO3dRenderer::Impl::kEnvRt &&
                                     d.mirrors[mi].ready && d.mirrors[mi].drawn && material_mode == 0.f;
             if (mirror_tex) material_mode = 4.f;
+            const bool film = batch.rain_film && material_mode == 0.f && batch.alpha_mode == MatlAlphaMode::alpha_blend;
+            if (film && (vehicle_core_pass || (chunk.opacity * batch.alpha_scale < 0.008f && !(chunk.vehicle_self && d.window_weather.mist > 0.5f))))
+                continue; // (a dry, clear pane)
             if (batch.has_envmap && !t_mirror_pass && d.gfx.live_reflections && d.gfx.fixed_reflections)
                 std::atomic_ref<std::uint32_t>(d.env_seen).store(1u, std::memory_order_relaxed);
             const float env_strength =
@@ -1834,7 +1859,14 @@ void HelloO3dRenderer::populate_command_list() {
                             alpha_mode_f, point_sample, chunk.opacity * batch.alpha_scale, d.ambient_scale,
                             static_cast<float>(d.scene_light_count), batch.alpha_ref,
                             (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (chunk.wind_sway ? 8.f : 0.f) + (crown ? 64.f : 0.f) + d.relief_flag(batch, chunk.wind_sway) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + chunk.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (maps && maps->rooms && batch.has_nightmap && !batch.lightmap_mode && !batch.night_always && !chunk.wind_sway && !chunk.vehicle_mesh && !chunk.vehicle_self && !chunk.interior ? 128.f : 0.f) + (chunk.interior ? 131072.f : 0.f) + (chunk.vehicle_self ? 262144.f : 0.f) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
-            if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
+            if (film) {
+                pack_window_weather(d, obj_consts, chunk.vehicle_self, t_mirror_pass);
+                if (pso == d.pipeline_state_alpha.Get()) pso = d.pipeline_state_alpha_nozwrite.Get(); // (water on glass hides nothing)
+                else if (pso == d.pipeline_state_alpha_cull.Get()) pso = d.pipeline_state_alpha_nozwrite_cull.Get();
+            }
+            ID3D12PipelineState* const by_bus = touch != 0 && !film ? d.bus_twins->pick(pso, touch == 2) : nullptr;
+            if (by_bus) pso = by_bus;
+            else if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
             if (t_rc->bc.pso != pso) {
                 t_rc->cl->SetPipelineState(pso);
                 t_rc->bc.pso = pso;
@@ -1845,7 +1877,7 @@ void HelloO3dRenderer::populate_command_list() {
             else if (batch.has_texture) t_rc->cl->SetGraphicsRootDescriptorTable(1, maps ? maps->table : batch.srv_gpu);
             else t_rc->cl->SetGraphicsRootDescriptorTable(1, d.srv_heap_gpu);
             auto issue = [&]() {
-                if (crown)
+                if (stand_in)
                     t_rc->cl->DrawIndexedInstanced(crown_n, 1, 0, 0, 0);
                 else if (!detail_pass && chunk.lod_level > 0 && chunk.lod_ib[chunk.lod_level - 1].buffer &&
                     batch.index_start == 0)
@@ -1872,7 +1904,7 @@ void HelloO3dRenderer::populate_command_list() {
         // Instanced draws take root constants (highlight/opacity) from the group head only.
         UINT crown_any = 0;
         auto per_chunk_state = [&](const GpuMeshChunk& c) {
-            return c.highlight > 0.001f || c.opacity < 0.995f || ground_kind(c) != 0 || c.split_blend || (c.wind_sway && crown_of(c, crown_any));
+            return c.highlight > 0.001f || c.opacity < 0.995f || ground_kind(c) != 0 || c.split_blend || (c.wind_sway && crown_of(c, crown_any)) || d.bus_touch(c) != 0;
         };
         std::size_t i = 0;
         while (i < indices.size()) {
@@ -2030,6 +2062,8 @@ void HelloO3dRenderer::populate_command_list() {
                                     pbr_draw ? batch.pbr_flags : maps ? (maps->shape ? (shape ? kShapeFlag : 0.f) : maps->flags) : (batch.is_text_texture ? 1.f : 0.f), proto.opacity * batch.alpha_scale,
                                     d.ambient_scale, static_cast<float>(d.scene_light_count), batch.alpha_ref,
                                     (batch.pbr_opacity_map ? 1.f : 0.f) + (batch.pbr_tint_rgb ? 2.f : 0.f) + (proto.wind_sway ? 8.f : 0.f) + d.relief_flag(batch, proto.wind_sway) + (batch.wet_ok ? 524288.f : 0.f) + ((!pbr_draw && batch.has_nightmap) ? 4.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode) ? 16.f : 0.f) + proto.env_bits(batch) + ((!pbr_draw && batch.has_nightmap && batch.night_always) ? 65536.f : 0.f) + (maps && maps->rooms && batch.has_nightmap && !batch.lightmap_mode && !batch.night_always && !proto.wind_sway && !proto.vehicle_mesh && !proto.vehicle_self && !proto.interior ? 128.f : 0.f) + (proto.interior ? 131072.f : 0.f) + (proto.vehicle_self ? 262144.f : 0.f) + ((!pbr_draw && batch.has_nightmap && batch.lightmap_mode && batch.lightmap_scale >= 0.f) ? 64.f * (1.f + std::round(std::clamp(batch.lightmap_scale, 0.f, 1.f) * 255.f)) : 0.f), pbr_draw ? batch.pbr_detail_distance : batch.emissive_packed);
+                    if (batch.rain_film && material_mode == 0.f && batch.alpha_mode == MatlAlphaMode::alpha_blend)
+                        pack_window_weather(d, obj_consts, proto.vehicle_self, t_mirror_pass);
                     if (lite_now) pso = lite_now->pick(pso, obj_consts, d.rain_wetness, lite_more, no_live);
                     if (t_rc->bc.pso != pso) {
                         t_rc->cl->SetPipelineState(pso);
@@ -2985,7 +3019,11 @@ void HelloO3dRenderer::populate_command_list() {
     // same depth test and writes, so the picture is the same. OMSI_ZPREPASS=0 turns it off.
     static const bool s_zpre = [] {
         const char* e = std::getenv("OMSI_ZPREPASS");
-        return !(e && *e == '0');
+        // Not through Vulkan: its compiler may work the position out in another order with no pixel shader behind it. Near
+        // by, where a large number is taken from another, that is more than the margin: the object fails against its own
+        // depth and is not there, while farther off it is.
+        if (!e || !*e) return gfx::backend::active() != gfx::backend::Kind::Vulkan;
+        return *e != '0';
     }();
     // Only where shading is what costs: with a light scene (low presets) it was draw calls for nothing. Off again well
     // under the level that turned it on, so it does not flip from frame to frame.
@@ -3152,6 +3190,7 @@ void HelloO3dRenderer::populate_command_list() {
             draw_chunk_batches(dc, dc.detail_batches, false, false, false, true);
     }
     for (std::size_t i : lists.terrain) {
+        if (const auto& tc = d.mesh_chunks[i]; tc.detail_ready && tc.detail_active && tc.detail_alone) continue;
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].opaque_batches, false);
         draw_chunk_batches(d.mesh_chunks[i], d.mesh_chunks[i].alpha_batches, false);
     }
@@ -3408,7 +3447,8 @@ void HelloO3dRenderer::populate_command_list() {
         // was lit in full and then covered by the next. Same picture. OMSI_TREE_CORES=0: as before.
         static const bool s_tree_cores = [] {
             const char* e = std::getenv("OMSI_TREE_CORES");
-            return !(e && *e == '0');
+            if (!e || !*e) return gfx::backend::active() != gfx::backend::Kind::Vulkan; // (two pipelines over the same tree: as the prepass)
+            return *e != '0';
         }();
         static std::vector<std::uint8_t> cored;
         cored.assign(keyed.size(), 0);
@@ -4053,7 +4093,7 @@ void HelloO3dRenderer::populate_command_list() {
         if (d.has_ground_plane) draw_chunk_batches(d.ground_chunk, d.ground_chunk.opaque_batches, false);
         for (const std::size_t i : mlist) {
             const auto& c = d.mesh_chunks[i];
-            if (!c.opaque_batches.empty()) draw_chunk_batches(c, c.opaque_batches, false);
+            if (!c.opaque_batches.empty() && !(c.detail_ready && c.detail_active && c.detail_alone)) draw_chunk_batches(c, c.opaque_batches, false);
             // a terrain tile cut round the roads: its detail mesh is what shows (the base is only an underlay)
             if (c.detail_ready && c.detail_active && !c.detail_batches.empty())
                 draw_chunk_batches(c, c.detail_batches, false, false, false, true);

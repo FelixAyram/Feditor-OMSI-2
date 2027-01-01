@@ -33,6 +33,18 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"tram", tr_lit("Subtes, estaciones y comercios"),
+         tr_lit("Los mapas nuevos traen túneles de subte con sus estaciones y trenes, andenes con techo y cartel, y vidrieras, toldos y kioscos donde los marca OpenStreetMap."), Try::None},
+        {"assistant", tr_lit("Pedí cambios con palabras"),
+         tr_lit("Escribí «poné árboles a los dos lados de esta calle», mirá el cambio en el mapa y aplicalo. Anda sin internet. Si querés, también podés conectar una IA: viene apagado. Está en Herramientas."), Try::None},
+        {"proton", tr_lit("Buses entre Proton y OMSI"),
+         tr_lit("Convertí un bus de Proton a OMSI 2 o de OMSI 2 a Proton, y guardalo en un .zip. Antes te dice qué pasa y qué se pierde. El bus sigue siendo de su autor."), Try::None},
+        {"traffic_life", tr_lit("Pack de vehículos, con subte y tren"),
+         tr_lit("Es opcional: 37 vehículos sin marcas, más un subte, un tren, un trolebús y un trambús. Al instalarlo, Feditor los copia a la carpeta de tu OMSI 2, sin reemplazar nada tuyo."), Try::None},
+        {"rain_glass", tr_lit("Lluvia, nieve y vidrios empañados"),
+         tr_lit("Las gotas corren por los vidrios del bus, el limpiaparabrisas las saca y los vidrios se empañan por dentro. También hay nieve."), Try::None},
+        {"spline_creator", tr_lit("Creador de splines, más cómodo"),
+         tr_lit("Modelá una calle o una vía mirando el resultado, moviéndote con WASD y con deshacer y rehacer. Está en Herramientas."), Try::None},
         {"drive_line", tr_lit("Botón Conducir"),
          tr_lit("Dejá de editar y jugá: a pie, en coche, con un trabajo o en una línea. Escape abre la pausa."), Try::None},
         {"navigator", tr_lit("Celular nuevo"),

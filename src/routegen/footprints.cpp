@@ -1,4 +1,6 @@
+#include "omsi/path_utf8.hpp"
 #include "routegen/footprints.hpp"
+#include "routegen/shop_places.hpp"
 
 #include "omsi/http_client.hpp"
 #include "omsi/logger.hpp"
@@ -216,6 +218,9 @@ struct Feature {
     double height = 0, floors = 0;
     bool under = false; // below the ground
     std::vector<Ring> rings;
+    bool part = false; // of the layer building_part
+    Footprint of;      // what is said of one
+    Tags roof_tags;    // (Footprint::roof_tags)
 };
 struct Layer {
     std::int64_t extent = 4096;
@@ -289,6 +294,11 @@ std::vector<Ring> rings_of(const std::uint8_t* p, const std::uint8_t* end) {
     }
     return out;
 }
+std::uint64_t fnv(const std::string& s) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const unsigned char c : s) h = (h ^ c) * 0x100000001b3ull;
+    return h;
+}
 Layer read_tile(const Bytes& b, const std::string& tile) {
     Layer out;
     const std::uint8_t *p = b.data(), *end = p + b.size();
@@ -307,10 +317,11 @@ Layer read_tile(const Bytes& b, const std::string& tile) {
             else if (f.no == 4 && f.type == 2) values.push_back(value_of(f.p, f.end));
             else if (f.no == 5 && f.type == 0) extent = (std::max)(std::int64_t{1}, static_cast<std::int64_t>(f.n));
         }
-        if (name != "building") continue;
+        if (name != "building" && name != "building_part") continue;
         out.extent = extent;
         for (const Field& r : raw) {
             Feature o;
+            o.part = name != "building";
             std::uint64_t kind = 0, id = 0;
             const std::uint8_t* s = r.p;
             for (Field f; field(s, r.end, f);) {
@@ -328,7 +339,22 @@ Layer read_tile(const Bytes& b, const std::string& tile) {
                         else if (key == "subtype") o.group = val.s;
                         else if (key == "height") o.height = val.n;
                         else if (key == "num_floors") o.floors = val.n;
+                        else if (!o.part && key == "roof_shape") o.roof_tags.push_back({"roof:shape", val.s});
+                        else if (!o.part && key == "roof_color") o.roof_tags.push_back({"roof:colour", val.s});
+                        else if (!o.part && (key == "roof_height" || key == "roof_direction")) o.roof_tags.push_back({key == "roof_height" ? "roof:height" : "roof:direction", val.s.empty() ? std::to_string(val.n) : val.s});
                         else if (key == "is_underground") o.under = val.n != 0 || val.s == "true";
+                        else if (!o.part) continue;
+                        else if (key == "building_id") o.of.parent = fnv(val.s);
+                        else if (key == "min_height") o.of.low = val.n;
+                        else if (key == "min_floor") o.of.low_floors = static_cast<int>((std::clamp)(val.n, 0.0, 200.0));
+                        else if (key == "roof_shape") o.of.roof = val.s;
+                        else if (key == "roof_height") o.of.roof_high = val.n;
+                        else if (key == "roof_direction") o.of.roof_way = val.n;
+                        else if (key == "roof_orientation") o.of.roof_across = val.s == "across";
+                        else if (key == "facade_material") o.of.wall_of = val.s;
+                        else if (key == "roof_material") o.of.roof_of = val.s;
+                        else if (key == "facade_color") o.of.wall_colour = val.s;
+                        else if (key == "roof_color") o.of.roof_colour = val.s;
                     }
                 }
             }
@@ -368,11 +394,6 @@ Ring cut(const Ring& r, std::int64_t extent) {
     for (const auto& q : p) o.push_back({std::llround(q.first), std::llround(q.second)});
     return o;
 }
-std::uint64_t fnv(const std::string& s) {
-    std::uint64_t h = 0xcbf29ce484222325ull;
-    for (const unsigned char c : s) h = (h ^ c) * 0x100000001b3ull;
-    return h;
-}
 
 constexpr int kZoom = 14; // the zoom whose tiles carry every building with all it is known by
 const char* const kBucket = "https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com";
@@ -383,7 +404,7 @@ struct Tile {
 };
 // The tiles' buildings, each once: one on the edge of two tiles is in both, whole in one of them as the tiles overlap a
 // little; a hall too large for that is taken in pieces, each tile's own.
-void join(const std::vector<Tile>& tiles, std::vector<Footprint>& out) {
+void join(const std::vector<Tile>& tiles, std::vector<Footprint>& out, std::vector<Footprint>* parts) {
     struct Piece {
         const Tile* t;
         const Feature* f;
@@ -415,7 +436,8 @@ void join(const std::vector<Tile>& tiles, std::vector<Footprint>& out) {
             for (const auto& ring : p->f->rings) {
                 const Ring r = several_ ? cut(ring, p->t->l.extent) : ring;
                 if (r.size() < 3 || area2(r) <= 0) continue; // (the outer ones run clockwise on the screen, y down)
-                Footprint o;
+                Footprint o = p->f->of;
+                o.part = p->f->part;
                 o.key = fnv(n ? *id + "#" + std::to_string(n) : *id);
                 ++n;
                 for (const auto& [x, y] : r) {
@@ -424,8 +446,9 @@ void join(const std::vector<Tile>& tiles, std::vector<Footprint>& out) {
                 }
                 o.height = std::isfinite(p->f->height) && p->f->height > 0 ? p->f->height : 0;
                 o.floors = p->f->floors >= 0.5 && p->f->floors < 200 ? static_cast<int>(p->f->floors + 0.5) : 0;
-                o.kind = p->f->kind, o.group = p->f->group;
-                out.push_back(std::move(o));
+                o.kind = p->f->kind, o.group = p->f->group, o.roof_tags = p->f->roof_tags;
+                if (!o.part) out.push_back(std::move(o));
+                else if (parts) parts->push_back(std::move(o));
             }
             if (!several_) break;
         }
@@ -447,7 +470,11 @@ std::string newest(const std::string& listing) {
 
 } // namespace
 
-bool load_footprints(const std::vector<Box>& boxes, const fs::path& cache, const std::function<bool()>& stop, std::vector<Footprint>& out, std::string& err) {
+void footprints_of_tile(const std::vector<std::uint8_t>& tile, int x, int y, std::vector<Footprint>& out, std::vector<Footprint>& parts) {
+    join({{x, y, read_tile(tile, std::to_string(x) + "-" + std::to_string(y))}}, out, &parts);
+}
+
+bool load_footprints(const std::vector<Box>& boxes, const fs::path& cache, const std::function<bool()>& stop, std::vector<Footprint>& out, std::string& err, std::vector<Footprint>* parts) {
     std::set<std::pair<int, int>> want;
     const double n = static_cast<double>(1 << kZoom);
     const auto tx = [&](double lon) { return (std::clamp)(static_cast<int>(std::floor((lon + 180) / 360 * n)), 0, (1 << kZoom) - 1); };
@@ -462,7 +489,7 @@ bool load_footprints(const std::vector<Box>& boxes, const fs::path& cache, const
     std::error_code ec;
     if (release.empty()) // (no answer: the newest one kept from an earlier time, if any)
         for (const auto& d : fs::directory_iterator(dir, ec))
-            if (d.is_directory(ec)) release = (std::max)(release, d.path().filename().string());
+            if (d.is_directory(ec)) release = (std::max)(release, omsi::path_utf8(d.path().filename()));
     if (stop()) return err = "stopped", false;
     if (release.empty()) return err = "the Overture server does not answer", false;
 
@@ -519,13 +546,16 @@ bool load_footprints(const std::vector<Box>& boxes, const fs::path& cache, const
     if (stop()) return err = "stopped", false;
     if (failed > 0) err = std::to_string(failed.load()) + " of " + std::to_string(tiles.size()) + " tiles could not be had";
     if (failed >= static_cast<int>(tiles.size())) return false;
-    join(tiles, out);
+    join(tiles, out, parts);
     log::info("routegen: footprints: " + std::to_string(out.size()) + " buildings of Overture " + release + " in " + std::to_string(tiles.size()) + " tiles" + (err.empty() ? "" : "; " + err));
     return true;
 }
 
 } // namespace omsi::routegen
 #include "world_atlas.inc.cpp"
+#include "canopy.inc.cpp"
+#include "shop_places.inc.cpp"
+#include "land_cover.inc.cpp"
 namespace omsi::routegen {
 
 // ---- the heights: GeoTIFFs of 12.5 km a side with a value every half metre, in a folder for each S2 cell of level 7 ----

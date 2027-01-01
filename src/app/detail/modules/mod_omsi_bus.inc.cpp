@@ -27,10 +27,13 @@
         log::info("omsi bus catalog n=" + std::to_string(omsi_bus_catalog.size()) + " (background scan)");
         omsi_bus_catalog_job.reset();
     };
-    if (!cfg.omsi_root.empty()) {
+    // (again once the vehicle pack has been downloaded, mod_own_cars)
+    auto omsi_bus_catalog_scan = [&]() {
+        omsi_bus_catalog_job = std::make_shared<BusCatalogJob>();
         omsi::JobSystem::global().submit_background([job = omsi_bus_catalog_job, root = cfg.omsi_root]() {
             std::vector<omsi::bus_catalog::BusEntry> r;
             try {
+                omsi::vehicle_pack::install_transit(root); // (before the list is made, for them to be in it)
                 r = omsi::bus_catalog::scan_vehicles(root);
             } catch (const std::exception& ex) {
                 log::warn(std::string("omsi bus catalog scan failed: ") + ex.what());
@@ -41,6 +44,9 @@
             job->result = std::move(r);
             job->done = true;
         });
+    };
+    if (!cfg.omsi_root.empty()) {
+        omsi_bus_catalog_scan();
     } else {
         omsi_bus_catalog_job.reset();
         log::warn("omsi bus: OMSI 2 root not configured; no vehicles to list");
@@ -170,6 +176,7 @@
             float key[22]{};                     // what `now` was made for
         };
         bool vol = false;        // it stands on them
+        bool car_works = false;  // a car with an engine, a box and tyres of its own (mod_car_works): no volume wheels
         bool wset_own = false;   // set up by hand (its file in .feditor/ruedas)
         bool wset_dirty = false; // and not saved since
         bool ground_new = false; // the roads or the terrain round it are other ones: its thread's copy of them too
@@ -194,6 +201,8 @@
     int bus_cam_mode = 1;
     // the weather for the bus's scripts (set where the sky is: wet glass, wipers, spray, wet-lane sounds)
     float bus_weather_type = 0.f, bus_weather_rate = 0.f;
+    float bus_air_temp = 15.f, bus_air_dew = 5.f, bus_air_wind[2] = {0.f, 0.f}; // the weather preset's (deg C, m/s)
+    int bus_riders_aboard = 0;                                                 // in the player's bus (mod_people)
     int bus_cam_driver_idx = 0;
     int bus_cam_pax_idx = 0;
     // mouse look kept as an offset from the camera's base direction (rides with the bus)
@@ -404,8 +413,8 @@
                     if (label.empty() || ci.label == label) // (one repaint of the file: its items with that name)
                     for (const auto& ct : part->model.ctc_textures)
                         if (low(ct.var) == low(ci.texture_var) && !ci.texture_file.empty())
-                            m.paint.emplace_back(low(std::filesystem::path(ct.file).filename().string()),
-                                                 paint_file_alt(cti.parent_path() / std::filesystem::path(ci.texture_file)));
+                            m.paint.emplace_back(low(omsi::path_utf8(omsi::text_path(ct.file).filename())),
+                                                 paint_file_alt(cti.parent_path() / omsi::text_path(ci.texture_file)));
             } else {
                 std::string pb(8192, '\0');
                 const std::size_t pn = oo_bus_paint(ob, i, pb.data(), pb.size());
@@ -420,7 +429,7 @@
                     if (tab == std::string::npos || tab == 0 || tab + 1 >= line.size()) continue;
                     std::filesystem::path file = std::filesystem::u8path(line.substr(tab + 1));
                     if (file.is_relative() && part) file = part->model.cfg_path.parent_path().parent_path() / "Texture" / file;
-                    m.paint.emplace_back(low(std::filesystem::u8path(line.substr(0, tab)).filename().string()), file);
+                    m.paint.emplace_back(low(omsi::path_utf8(std::filesystem::u8path(line.substr(0, tab)).filename())), file);
                 }
             }
             out.push_back(std::move(m));
@@ -448,7 +457,7 @@
         return (std::min)(b.susp_rest[w] + panel.imgui_state().gfx.bus_susp_cm * 0.01f, 0.30f);
     };
     auto bus_susp_before = [&](OmsiBusInst& b) {
-        const bool on = panel.imgui_state().gfx.bus_susp_limit && b.susp_known && !b.vol; // (volume wheels have stops of their own)
+        const bool on = panel.imgui_state().gfx.bus_susp_limit && b.susp_known && !b.vol && !b.car_works; // (volume wheels have stops of their own)
         for (int w = 0; w < bus_susp_n(b); ++w) {
             const float now = bus_var(b, kSpringVar[w], -1.f);
             if (now < 0.f) continue; // (this bus has no such variable: only the shown body is held)
@@ -607,7 +616,8 @@
     std::unordered_map<std::wstring, std::shared_ptr<const SurfaceShape>> surface_shapes;
     // (nothing of the editor's in here: it runs on a worker)
     const auto surface_shape_build = [](const std::filesystem::path& sco_path,
-                                        const std::filesystem::path& mesh_file) -> std::shared_ptr<const SurfaceShape> {
+                                        const std::filesystem::path& mesh_file,
+                                        const std::filesystem::path& height_mesh) -> std::shared_ptr<const SurfaceShape> {
         auto shape = std::make_shared<SurfaceShape>();
         if (mesh_file.empty()) return shape;
         // Omsi.exe's ground query (0x7a0814, as openOMSI cut_terrain.rs reads it) casts down only into the
@@ -620,6 +630,10 @@
             const auto& mesh = mapped->mesh();
             std::vector<o3d::Vertex> verts;
             o3d::prepare_o3d_mesh_vertices_for_gpu(mesh, verts);
+            // (a crossing bent by its [crossing_heightdeformation] is stood on as it is drawn, not as the flat file)
+            if (!height_mesh.empty())
+                if (const auto base = sco::load_crossing_height_base(sco::resolve_sco_o3d(sco_path.parent_path(), omsi::path_text(height_mesh))))
+                    if (auto bent = sco::deform_o3d_for_crossing(mesh, *base)) verts = std::move(*bent);
             shape->file = path;
             for (auto& m : mesh.parse_materials()) shape->tex.push_back(std::move(m.texture));
             const auto add = [&](std::uint32_t a, std::uint32_t b2, std::uint32_t c, std::uint16_t material) {
@@ -635,7 +649,7 @@
                 const float vx = t[6] - t[0], vy = t[7] - t[1], vz = t[8] - t[2];
                 const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
                 const float nl = std::sqrt(nx * nx + ny * ny + nz * nz);
-                if (nl < 1e-8f || std::fabs(nz) / nl < 0.5f) return;
+                if (nl < 1e-8f || std::fabs(nz) / nl < 0.3f) return; // (as openOMSI: a steep kerb left out was a slit to the ground below)
                 const auto idx = static_cast<std::uint32_t>(shape->tris.size());
                 shape->tris.push_back(t);
                 shape->tex_of.push_back(material);
@@ -643,8 +657,8 @@
                     shape->reach = (std::max)(shape->reach, std::hypot(t[3 * k], t[3 * k + 1]));
                 const float x0 = (std::min)({t[0], t[3], t[6]}), x1 = (std::max)({t[0], t[3], t[6]});
                 const float y0 = (std::min)({t[1], t[4], t[7]}), y1 = (std::max)({t[1], t[4], t[7]});
-                for (int gy = static_cast<int>(std::floor(y0 / 4.f)); gy <= static_cast<int>(std::floor(y1 / 4.f)); ++gy)
-                    for (int gx = static_cast<int>(std::floor(x0 / 4.f)); gx <= static_cast<int>(std::floor(x1 / 4.f)); ++gx)
+                for (int gy = static_cast<int>(std::floor((y0 - 0.005f) / 4.f)); gy <= static_cast<int>(std::floor((y1 + 0.005f) / 4.f)); ++gy)
+                    for (int gx = static_cast<int>(std::floor((x0 - 0.005f) / 4.f)); gx <= static_cast<int>(std::floor((x1 + 0.005f) / 4.f)); ++gx)
                         shape->grid[(static_cast<std::int64_t>(gx) << 32) ^ static_cast<std::uint32_t>(gy)].push_back(idx);
             };
             if (mesh.long_triangle_indices)
@@ -666,13 +680,15 @@
         if (const auto it = surface_shapes.find(key); it != surface_shapes.end()) return it->second;
         const std::filesystem::path mesh_file =
             !sco.meshes.empty() && sco.meshes.front().is_o3d ? sco.meshes.front().mesh_file : std::filesystem::path{};
-        if (ai_old_way) return surface_shapes.emplace(key, surface_shape_build(o.sco_path, mesh_file)).first->second;
+        const std::filesystem::path height_mesh =
+            sco::should_deform_crossing_mesh(sco, mesh_file) ? omsi::text_path(sco.crossing_height_deformation_mesh) : std::filesystem::path{};
+        if (ai_old_way) return surface_shapes.emplace(key, surface_shape_build(o.sco_path, mesh_file, height_mesh)).first->second;
         auto& job = surface_shape_jobs[key];
         if (!job) {
             job = std::make_shared<SurfaceShapeJob>();
-            omsi::JobSystem::global().submit([j = job, sco_path = o.sco_path, mesh_file, build = surface_shape_build] {
+            omsi::JobSystem::global().submit([j = job, sco_path = o.sco_path, mesh_file, height_mesh, build = surface_shape_build] {
                 try {
-                    j->shape = build(sco_path, mesh_file);
+                    j->shape = build(sco_path, mesh_file, height_mesh);
                 } catch (...) {
                 }
                 j->done.store(true, std::memory_order_release);
@@ -709,8 +725,8 @@
             }
             const float x0 = (std::min)({t[0], t[3], t[6]}), x1 = (std::max)({t[0], t[3], t[6]});
             const float y0 = (std::min)({t[1], t[4], t[7]}), y1 = (std::max)({t[1], t[4], t[7]});
-            for (int gy = static_cast<int>(std::floor(y0 / 4.f)); gy <= static_cast<int>(std::floor(y1 / 4.f)); ++gy)
-                for (int gx = static_cast<int>(std::floor(x0 / 4.f)); gx <= static_cast<int>(std::floor(x1 / 4.f)); ++gx)
+            for (int gy = static_cast<int>(std::floor((y0 - 0.005f) / 4.f)); gy <= static_cast<int>(std::floor((y1 + 0.005f) / 4.f)); ++gy)
+                for (int gx = static_cast<int>(std::floor((x0 - 0.005f) / 4.f)); gx <= static_cast<int>(std::floor((x1 + 0.005f) / 4.f)); ++gx)
                     out->grid[(static_cast<std::int64_t>(gx) << 32) ^ static_cast<std::uint32_t>(gy)].push_back(i);
         }
         slot = std::move(out);
@@ -720,6 +736,7 @@
         std::shared_ptr<const SurfaceShape> shape;
         float x = 0.f, y = 0.f, z = 0.f, c = 1.f, s = 0.f;
         float yaw = 0.f, pitch = 0.f, bank = 0.f; // (deg)
+        bool hole = false; // it cuts the terrain away ([terrainhole])
     };
     // Every [surface] object of the loaded tiles, in 32 m cells (the bus AND the AI cars stand on them).
     // Gathered only within 120 m of the player's bus before, the AI cars anywhere else - and all of them
@@ -763,7 +780,76 @@
     std::vector<std::uint64_t> surface_keys_list; // of bus_surfaces, one for one
     std::int32_t surface_last_id = 0, surface_scan_last_id = 0; // id of the last object looked at
     double surface_full_t = -100.0;
+    // Roads and terrain that came in: what was read there before them (the earth under a road not loaded yet, the edge of
+    // the next tile) is read again. Cars and people kept those heights for good: sunk in the street, or under it.
+    std::unordered_set<std::uint64_t> ground_seen;
+    std::size_t ground_nspl = 0, ground_nter = 0;
+    const void* ground_spl_data = nullptr;
+    std::int32_t ground_spl_last = 0;
+    std::uint64_t ground_ter_sig = 0;
+    // While tiles are read in, the lists of roads and objects are out with a worker (stream_lists_job) and empty here. Taken
+    // for a map without roads, the wheels had only the earth under them until they were back: a fifth of a second, five with
+    // the machine busy, and the bus sank in the street and was thrown up again. What is known stays as it is meanwhile.
+    std::vector<std::array<float, 4>> ground_blind; // squares asked about meanwhile whose roads were not known: read again after
+    auto refresh_ground_arrivals = [&]() {
+        if (stream_lists_job) return;
+        if (!ground_blind.empty()) {
+            ++surface_gen;
+            for (const auto& r : ground_blind) surface_dirty.push_back(SurfDirty{surface_gen, r[0], r[1], r[2], r[3]});
+            ground_blind.clear();
+        }
+        std::uint64_t sig = 1469598103934665603ull;
+        for (const auto& tf : terrain_fields)
+            for (const std::int64_t v : {static_cast<std::int64_t>(std::lround(tf.rel_x)), static_cast<std::int64_t>(std::lround(tf.rel_y)),
+                                         static_cast<std::int64_t>(tf.heights.size())})
+                sig = (sig ^ static_cast<std::uint64_t>(v)) * 1099511628211ull;
+        const std::int32_t last = edit_splines.empty() ? 0 : edit_splines.back().id;
+        if (sig == ground_ter_sig && ground_nter == terrain_fields.size() && ground_nspl == edit_splines.size() &&
+            ground_spl_data == edit_splines.data() && ground_spl_last == last)
+            return;
+        ground_ter_sig = sig;
+        ground_nter = terrain_fields.size();
+        ground_nspl = edit_splines.size();
+        ground_spl_data = edit_splines.data();
+        ground_spl_last = last;
+        std::unordered_set<std::uint64_t> now;
+        now.reserve(edit_splines.size() + terrain_fields.size());
+        std::unordered_map<std::int64_t, std::array<float, 4>> came; // per 100 m, all that is new there
+        const auto note = [&](std::uint64_t key, float x0, float y0, float x1, float y1) {
+            now.insert(key);
+            if (ground_seen.count(key)) return;
+            const auto at = surf_cell_key(static_cast<int>(std::floor((x0 + x1) * 0.005f)), static_cast<int>(std::floor((y0 + y1) * 0.005f)));
+            auto [it, fresh] = came.try_emplace(at, std::array<float, 4>{x0, y0, x1, y1});
+            if (!fresh) {
+                auto& r = it->second;
+                r = {(std::min)(r[0], x0), (std::min)(r[1], y0), (std::max)(r[2], x1), (std::max)(r[3], y1)};
+            }
+        };
+        for (const auto& sp : edit_splines) {
+            if (sp.sli_path.empty()) continue;
+            const std::uint64_t key = (static_cast<std::uint64_t>(static_cast<std::uint32_t>(sp.id)) << 32) ^
+                                      static_cast<std::uint32_t>(std::lround(sp.position.x * 10.f) * 73856093L ^ std::lround(sp.position.y * 10.f) * 19349663L);
+            const float r = sp.length + 20.f;
+            note(key, sp.position.x - r, sp.position.y - r, sp.position.x + r, sp.position.y + r);
+        }
+        for (const auto& tf : terrain_fields) {
+            if (tf.heights.empty()) continue;
+            const std::uint64_t key = 0xFFFFFFFF00000000ull ^ static_cast<std::uint32_t>(std::lround(tf.rel_x) * 73856093L ^ std::lround(tf.rel_y) * 19349663L);
+            note(key, tf.rel_x, tf.rel_y, tf.rel_x + tf.size_m, tf.rel_y + tf.size_m);
+        }
+        ground_seen = std::move(now);
+        if (came.empty()) return;
+        ++surface_gen;
+        if (surface_dirty.size() + came.size() > 512) {
+            surface_dirty.clear();
+            surface_full_gen = surface_gen;
+        } else {
+            for (const auto& [k, r] : came) surface_dirty.push_back(SurfDirty{surface_gen, r[0], r[1], r[2], r[3]});
+        }
+    };
     auto refresh_surface_index = [&]() {
+        if (stream_lists_job) return; // (see ground_blind)
+        refresh_ground_arrivals();
         if (!surface_scanning) {
             if (edit_objects.size() == surface_nobj && edit_objects.data() == surface_obj_data) return;
             const double now = glfwGetTime();
@@ -800,12 +886,17 @@
             surface_scan_n = edit_objects.size();
             surface_scan_data = edit_objects.data();
         }
-        const std::size_t end = (std::min)(surface_scan_n, surface_scan_i + 4000);
+        // (a slow picture takes more at once: at 5 a second a new crossing was not under the wheels for many seconds)
+        static double s_scan_was = 0.0;
+        const double scan_now = glfwGetTime();
+        const double scan_ms = std::clamp((scan_now - s_scan_was) * 1000.0 * 0.05, 0.8, 6.0);
+        s_scan_was = scan_now;
+        const std::size_t end = (std::min)(surface_scan_n, surface_scan_i + static_cast<std::size_t>(4000.0 * scan_ms / 0.8));
         const auto scan_t0 = std::chrono::steady_clock::now();
         for (std::size_t n_looked = 0; surface_scan_i < end; ++surface_scan_i) {
             // (a share of the picture's time, however long each takes to look up)
             if ((++n_looked & 63u) == 0 && !ai_old_way &&
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scan_t0).count() > 0.8) break;
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scan_t0).count() > scan_ms) break;
             const auto& o = edit_objects[surface_scan_i];
             const auto* sco = sco::load_sco(o.sco_path);
             if (!sco || !sco->surface || sco->only_editor_mesh || sco->meshes.empty()) continue;
@@ -816,7 +907,8 @@
             else if (shape->tris.empty()) continue;
             if (shape) shape = surface_tilt(shape, o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z);
             surface_scan.push_back(SurfaceInst{std::move(shape), o.position.x, o.position.y, o.position.z + tz,
-                                               std::cos(yaw), std::sin(yaw), o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z});
+                                               std::cos(yaw), std::sin(yaw), o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z,
+                                               !sco->terrain_hole_mesh.empty()});
             const auto pos_hash = static_cast<std::uint32_t>(std::lround(o.position.x * 10.f) * 73856093L ^
                                                              std::lround(o.position.y * 10.f) * 19349663L);
             surface_scan_keys.push_back((static_cast<std::uint64_t>(static_cast<std::uint32_t>(o.id)) << 32) ^ pos_hash);
@@ -912,7 +1004,17 @@
             const float w0 = ((t[4] - t[7]) * (lx - t[6]) + (t[6] - t[3]) * (ly - t[7])) / d;
             const float w1 = ((t[7] - t[1]) * (lx - t[6]) + (t[0] - t[6]) * (ly - t[7])) / d;
             const float w2 = 1.f - w0 - w1;
-            if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+            if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) {
+                // (5 mm past its edges, as openOMSI's drive_grid: two plates laid side by side leave no crack)
+                constexpr float kSeam = 0.005f;
+                const float a = kSeam / std::fabs(d);
+                if (w0 < -1e-4f - a * std::hypot(t[3] - t[6], t[4] - t[7]) || w1 < -1e-4f - a * std::hypot(t[0] - t[6], t[1] - t[7]) ||
+                    w2 < -1e-4f - a * std::hypot(t[0] - t[3], t[1] - t[4]))
+                    continue;
+                if (lx < (std::min)({t[0], t[3], t[6]}) - kSeam || lx > (std::max)({t[0], t[3], t[6]}) + kSeam ||
+                    ly < (std::min)({t[1], t[4], t[7]}) - kSeam || ly > (std::max)({t[1], t[4], t[7]}) + kSeam)
+                    continue;
+            }
             emit(si.z + w0 * t[2] + w1 * t[5] + w2 * t[8], ti);
         }
     };
@@ -939,6 +1041,13 @@
         std::size_t idx = 0;
         std::int32_t id = 0;
         std::shared_ptr<const spline::SplineDefinition> def;
+        map::SplineInst kept; // as it was then, for while the list is out (see ground_blind)
+    };
+    const auto spline_kept = [](const map::SplineInst& sp) {
+        auto k = sp;
+        k.path_rules = {};
+        k.sli_path.clear();
+        return k;
     };
     struct BusObjCand {
         std::size_t idx = 0;
@@ -955,14 +1064,17 @@
     std::unordered_map<std::int64_t, GroundCellCands> ground_cell_cands; // 100 m cell -> its splines
     float bus_cand_cx = 1e30f, bus_cand_cy = 1e30f;
     std::size_t bus_cand_nspl = 0, bus_cand_nobj = 0;
+    std::uint32_t bus_cand_gen = 0; // counted up when the roads among them change
     const void* bus_cand_spl_data = nullptr;
     const void* bus_cand_obj_data = nullptr;
     std::int32_t bus_cand_spl_last = 0, bus_cand_obj_last = 0; // id of the last entry looked at
     auto refresh_bus_cands = [&](float cx, float cy) {
+        if (stream_lists_job) return; // (see ground_blind)
         if (std::fabs(cx - bus_cand_cx) < 40.f && std::fabs(cy - bus_cand_cy) < 40.f &&
             bus_cand_nspl == edit_splines.size() && bus_cand_spl_data == edit_splines.data() &&
-            bus_cand_nobj == edit_objects.size() && bus_cand_obj_data == edit_objects.data())
-            return;
+            bus_cand_nobj == edit_objects.size() && bus_cand_obj_data == edit_objects.data() &&
+            (edit_splines.empty() || edit_splines.back().id == bus_cand_spl_last) && (edit_objects.empty() || edit_objects.back().id == bus_cand_obj_last))
+            return; // (one tile gone and another come can leave as many of them as before)
         // Streaming only appends: the new entries are looked at, not all ~47k objects and 14k splines again
         // (rebuilt whole each time a tile added objects - most frames while driving). Entries that moved are
         // caught by the id checks of the users and by the full rebuild every 40 m.
@@ -981,6 +1093,7 @@
             bus_cand_cy = cy;
             bus_spl_cands.clear();
             bus_obj_cands.clear();
+            ++bus_cand_gen;
         }
         cx = bus_cand_cx;
         cy = bus_cand_cy;
@@ -996,8 +1109,9 @@
             // a query within 50 m of the centre takes splines starting within 80 m of it
             if (std::fabs(sp.position.x - cx) > 130.f + sp.length || std::fabs(sp.position.y - cy) > 130.f + sp.length) continue;
             auto def = spline::load_sli_shared(sp.sli_path);
-            if (!def || def->only_editor || def->ground_profiles.empty()) continue;
-            bus_spl_cands.push_back({i, sp.id, std::move(def)});
+            if (!def || def->only_editor || (def->ground_profiles.empty() && def->profiles.empty())) continue;
+            bus_spl_cands.push_back({i, sp.id, std::move(def), spline_kept(sp)});
+            ++bus_cand_gen;
         }
         for (std::size_t i = obj_from; i < edit_objects.size(); ++i) {
             const auto& o = edit_objects[i];
@@ -1027,41 +1141,12 @@
     };
     // every face of one road under or over the point (ex, ey): emit(its height, whether inside the road's length - not on
     // the few cm it is stretched past its ends); terrain: the ground's height there. Nothing of the editor's in here either.
+    // (what is drawn of a road without a height profile counts for the wheels alone: bus_scene_probe)
     static const auto spline_faces = [](const map::SplineInst& sp, const spline::SplineDefinition& def, float ex, float ey, float terrain,
                                         auto&& emit) {
-        float along = 0.f, lat = 0.f;
-        if (!spline::world_xy_to_spline_local(sp, ex, ey, along, lat)) return;
-        constexpr float kShoulder = 0.6f;
-        const bool inside = along >= 0.f && along <= sp.length;
-        const float base = spline::evaluate_spline(sp, std::clamp(along, 0.f, (std::max)(sp.length, 0.01f)), 0.f, 0.f).z;
-        bool any = false;
-        float edge_off = -1.e9f, edge_d = 0.f;
-        for (const auto& hp : def.ground_profiles) {
-            const float lo = (std::min)(hp.left, hp.right);
-            const float hi = (std::max)(hp.left, hp.right);
-            const float span = hi - lo, rise = std::fabs(hp.skew - hp.height);
-            if (rise > 0.3f && rise > 1.8f * span) continue; // (the side of a wall: nothing stands on it)
-            auto h_at = [&](float l) {
-                const float t = span > 1.e-5f ? (l - hp.left) / (hp.right - hp.left + 1.e-8f) : 0.f;
-                return hp.height + (hp.skew - hp.height) * std::clamp(t, 0.f, 1.f);
-            };
-            if (lat >= lo - 0.05f && lat <= hi + 0.05f) {
-                emit(base + h_at(lat), inside);
-                any = true;
-            } else {
-                const float d = lat < lo ? lo - lat : lat - hi;
-                if (d < kShoulder && h_at(lat < lo ? lo : hi) > edge_off) {
-                    edge_off = h_at(lat < lo ? lo : hi);
-                    edge_d = d;
-                }
-            }
-        }
-        if (!any && edge_off > -1.e8f) {
-            const float ez = base + edge_off;
-            // the shoulder down to the ground (a kerb or a low bank only: a bridge or an overhead wire has none, it
-            //  tipped over the cars that drove along under the wire's edge)
-            if (ez > terrain && ez - terrain < 1.f) emit(ez + (terrain - ez) * (edge_d / kShoulder), inside);
-        }
+        spline::road_faces(sp, def, ex, ey, terrain, false, [&](float z, bool inside, int kind) {
+            if (kind != spline::kRoadWallTop) emit(z, inside);
+        });
     };
     // (slack: how much higher than z_hint a [surface] object's face may lie)
     auto bus_ground = [&](float ex, float ey, float z_hint, float slack = 0.6f) {
@@ -1071,16 +1156,21 @@
         // found once per cell. Each query went through all edit_splines (get_height_above_all, ~1 ms with
         // 14k splines) for every car wheel entering a new 0.5 m ground cell.
         const std::vector<BusSplCand>* cands = &bus_spl_cands;
+        const bool lists_out = stream_lists_job != nullptr; // (see ground_blind)
         if (std::fabs(ex - bus_cand_cx) > 50.f || std::fabs(ey - bus_cand_cy) > 50.f || bus_cand_nspl == 0) {
             constexpr float kCell = 100.f;
             const int gx = static_cast<int>(std::floor(ex / kCell)), gy = static_cast<int>(std::floor(ey / kCell));
             const std::int64_t key = (static_cast<std::int64_t>(gx) << 32) ^ static_cast<std::uint32_t>(gy);
             auto& cell = ground_cell_cands[key];
-            if (cell.nspl > edit_splines.size() || (cell.nspl > 0 && edit_splines[cell.nspl - 1].id != cell.last_id)) {
+            if (lists_out && cell.nspl == 0) {
+                const std::array<float, 4> r{gx * kCell, gy * kCell, (gx + 1) * kCell, (gy + 1) * kCell};
+                if (std::find(ground_blind.begin(), ground_blind.end(), r) == ground_blind.end()) ground_blind.push_back(r);
+            }
+            if (!lists_out && (cell.nspl > edit_splines.size() || (cell.nspl > 0 && edit_splines[cell.nspl - 1].id != cell.last_id))) {
                 cell.cands.clear();
                 cell.nspl = 0;
             }
-            if (cell.nspl < edit_splines.size()) {
+            if (!lists_out && cell.nspl < edit_splines.size()) {
                 const float ccx = (gx + 0.5f) * kCell, ccy = (gy + 0.5f) * kCell;
                 for (std::size_t i = cell.nspl; i < edit_splines.size(); ++i) {
                     const auto& sp = edit_splines[i];
@@ -1089,12 +1179,12 @@
                     if (std::fabs(sp.position.x - ccx) > 130.f + sp.length || std::fabs(sp.position.y - ccy) > 130.f + sp.length) continue;
                     auto def = spline::load_sli_shared(sp.sli_path);
                     if (!def || def->only_editor || def->ground_profiles.empty()) continue;
-                    cell.cands.push_back({i, sp.id, std::move(def)});
+                    cell.cands.push_back({i, sp.id, std::move(def), spline_kept(sp)});
                 }
                 cell.nspl = edit_splines.size();
                 cell.last_id = edit_splines.empty() ? 0 : edit_splines.back().id;
             }
-            if (ground_cell_cands.size() > 4096) ground_cell_cands.clear(); // (rebuilt as needed)
+            if (!lists_out && ground_cell_cands.size() > 4096) ground_cell_cands.clear(); // (rebuilt as needed)
             else cands = &cell.cands;
             if (cands == &bus_spl_cands) {
                 const float base = world_height::get_height_above_all(
@@ -1112,8 +1202,8 @@
         const float terrain = sample_terrain_editor_xy(ex, ey);
         float best_in = -1.e9f, best_out = -1.e9f;
         for (const auto& c : *cands) {
-            if (c.idx >= edit_splines.size()) continue; // (the list shrank since the candidates were found)
-            const auto& sp = edit_splines[c.idx];
+            if (!lists_out && c.idx >= edit_splines.size()) continue; // (the list shrank since the candidates were found)
+            const auto& sp = lists_out ? c.kept : edit_splines[c.idx];
             if (sp.id != c.id) continue;
             if (std::fabs(sp.position.x - ex) > 80.f + sp.length || std::fabs(sp.position.y - ey) > 80.f + sp.length) continue; // (a long spline reaches far from its start: cars sank into the far part of every one over ~80 m)
             spline_faces(sp, *c.def, ex, ey, terrain, [&](float z, bool inside) {
@@ -1144,6 +1234,7 @@
         return road > terrain - 0.3f && h - road > 0.7f && h - road < 3.f ? road : h;
     };
 
+#include "mod_car_works.inc.cpp"
 #include "mod_bus_wheels.inc.cpp"
 
     auto bus_height = [&](float ex, float ey, float z_hint) {
@@ -2114,7 +2205,7 @@
         // path_text gives ACP text when every character fits, UTF-8 otherwise (Cyrillic/CJK bus folders)
         const std::filesystem::path bus_path = omsi::is_valid_utf8(bus_file)
                                                    ? std::filesystem::path(omsi::utf8_to_wide(bus_file))
-                                                   : std::filesystem::path(bus_file);
+                                                   : omsi::text_path(bus_file);
         const auto doc = omsi::bus::load_bus(bus_path);
         bus_spawn_rail = omsi::bus::is_train(bus_path);
         if (!doc) {
@@ -2137,6 +2228,7 @@
         b->doc = *doc;
         b->model = std::move(*model);
         const bool use_oo = oo_ready();
+        if (use_oo) oo_set_ambient(bus_air_temp, bus_air_dew);
         if (!use_oo) {
         b->rt = std::make_unique<omsi::script::VehicleRuntime>();
         const auto rt_t0 = std::chrono::steady_clock::now();
@@ -2161,7 +2253,7 @@
                 const std::string pick_path = omsi_bus_paint_pick.substr(0, omsi_bus_paint_pick.find('\n'));
                 const std::filesystem::path want = omsi::is_valid_utf8(pick_path)
                                                        ? std::filesystem::path(omsi::utf8_to_wide(pick_path))
-                                                       : std::filesystem::path(pick_path);
+                                                       : omsi::text_path(pick_path);
                 std::error_code pec;
                 if (std::filesystem::exists(want, pec)) cti_pick = want;
             }
@@ -2416,7 +2508,7 @@
                     const std::string pp = omsi_bus_paint_pick.substr(0, nl);
                     const std::string plabel = nl == std::string::npos ? std::string() : omsi_bus_paint_pick.substr(nl + 1);
                     const std::filesystem::path cpath = omsi::is_valid_utf8(pp) ? std::filesystem::path(omsi::utf8_to_wide(pp))
-                                                                                : std::filesystem::path(pp);
+                                                                                : omsi::text_path(pp);
                     if (const auto cd = omsi::cti::load_cti(cpath)) {
                         auto lw = [](std::string s) {
                             for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -2426,8 +2518,8 @@
                             if ((plabel.empty() || ci.label == plabel) && !ci.texture_file.empty())
                                 for (const auto& ct : b->model.ctc_textures)
                                     if (lw(ct.var) == lw(ci.texture_var))
-                                        pick_paint[lw(std::filesystem::path(ct.file).filename().string())] =
-                                            paint_file_alt(cpath.parent_path() / std::filesystem::path(ci.texture_file));
+                                        pick_paint[lw(omsi::path_utf8(omsi::text_path(ct.file).filename()))] =
+                                            paint_file_alt(cpath.parent_path() / omsi::text_path(ci.texture_file));
                     }
                 }
                 auto add_paint = [&](std::size_t chunk, int oi, const std::filesystem::path& cfg_path) {
@@ -2451,7 +2543,7 @@
                         std::filesystem::path file = std::filesystem::u8path(line.substr(tab + 1));
                         if (file.is_relative()) file = cfg_path.parent_path().parent_path() / "Texture" / file;
                         if (!pick_paint.empty()) {
-                            std::string dn = std::filesystem::u8path(line.substr(0, tab)).filename().string();
+                            std::string dn = omsi::path_utf8(std::filesystem::u8path(line.substr(0, tab)).filename());
                             for (char& c : dn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                             if (const auto pit = pick_paint.find(dn); pit != pick_paint.end()) file = pit->second;
                         }
@@ -2686,10 +2778,14 @@
                 XMMATRIX world = body;
                 bool vis = viewpoint_ok(lod->meshes[mi].viewpoint);
                 float lo[3]{};
+                if (vis && oi >= 0) vis = oo_mesh_visible(b.oo, oi) != 0;
+                if (!vis) { // (put in its place once it shows)
+                    renderer.set_chunk_visible(chunk, false);
+                    continue;
+                }
                 if (oi >= 0) {
                     XMFLOAT4X4 m{};
                     if (mesh_place(oi, m, lo)) world = XMLoadFloat4x4(&m);
-                    vis = vis && oo_mesh_visible(b.oo, oi) != 0;
                 }
                 renderer.set_chunk_world_matrix(chunk, store_world_transposed(world).data());
                 renderer.set_chunk_world_lo(chunk, lo[0], lo[1], lo[2]);
@@ -2704,17 +2800,16 @@
                 const int oi = b.sec_oo[k];
                 XMFLOAT4X4 m{};
                 float lo[3]{};
-                if (oi < 0 || !mesh_place(oi, m, lo)) {
+                if (oi < 0 || (k < b.sec_viewpoint.size() && !viewpoint_ok(b.sec_viewpoint[k])) || oo_mesh_visible(b.oo, oi) == 0 ||
+                    !mesh_place(oi, m, lo)) {
                     renderer.set_chunk_visible(chunk, false);
                     continue;
                 }
                 renderer.set_chunk_world_matrix(chunk, store_world_transposed(XMLoadFloat4x4(&m)).data());
                 renderer.set_chunk_world_lo(chunk, lo[0], lo[1], lo[2]);
-                const bool vis = (k >= b.sec_viewpoint.size() || viewpoint_ok(b.sec_viewpoint[k])) &&
-                                 oo_mesh_visible(b.oo, oi) != 0;
-                renderer.set_chunk_visible(chunk, vis);
-                if (vis && k < b.sec_skin.size() && b.sec_skin[k]) bus_skin(b, chunk, oi);
-                if (vis && renderer.chunk_has_uv_vars(chunk))
+                renderer.set_chunk_visible(chunk, true);
+                if (k < b.sec_skin.size() && b.sec_skin[k]) bus_skin(b, chunk, oi);
+                if (renderer.chunk_has_uv_vars(chunk))
                     renderer.apply_chunk_uv_vars(chunk, [&](const std::string& name) { return bus_var(b, name, 0.f); });
             }
             return;
@@ -2777,7 +2872,7 @@
                 const auto path = sco::resolve_sco_o3d(file.parent_path(), omsi::path_text(m.mesh_file));
                 if (!std::filesystem::exists(path, ec)) continue;
                 it->second.any = true;
-                std::string ext = path.extension().string();
+                std::string ext = omsi::path_utf8(path.extension());
                 for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (ext != ".o3d") {
                     it->second.sure = false;
@@ -2788,8 +2883,21 @@
         }
         return it->second;
     };
+    // The sections coupled behind a bus, each as the box it stands in (articulated and double articulated ones).
+    auto bus_rear_boxes = [](const OmsiBusInst& b) {
+        std::vector<omsi::vehicle::Obb> out;
+        for (int s = 0, n = b.oo ? oo_section_count(b.oo) : 0; s < n; ++s) {
+            float m[16], bb[6];
+            if (!oo_section_body(b.oo, s, m, bb)) continue;
+            out.push_back(omsi::vehicle::Obb::from_box(bb, omsi::vehicle::Vec3d{m[12], m[13], m[14]}, std::atan2(m[4], m[5]) * 57.295779513082323));
+        }
+        return out;
+    };
     auto gather_bus_obstacles = [&](const OmsiBusInst& b) {
+        if (stream_lists_job) return; // (the objects are out with the worker: those found last still stand)
         bus_obstacles.clear();
+        auto probes = bus_rear_boxes(b); // (and what stands beside its rear sections)
+        for (auto& p : probes) p.half.x += 1.0, p.half.y += 1.0;
         const float bbb[6] = {b.doc.bbox_half_x * 2.f, b.doc.bbox_half_y * 2.f, b.doc.bbox_half_z * 2.f, b.doc.bbox_center_x,
                               b.doc.bbox_offset_y, b.doc.bbox_center_z};
         omsi::vehicle::Obb probe_box =
@@ -2821,6 +2929,7 @@
                 if (auto shape = omsi::vehicle::load_collision_shape(mesh_path)) {
                     const omsi::vehicle::MeshObstacle mo(shape, pos, o.rotation_deg.x, o.id);
                     mo.parts_near(probe_box, bus_obstacles);
+                    for (const auto& p : probes) mo.parts_near(p, bus_obstacles);
                 }
                 continue;
             }
@@ -2854,9 +2963,13 @@
                 }
                 if (it->second) continue;
             }
-            if (!ob.overlaps_plan(probe_box)) continue;
+            if (!ob.overlaps_plan(probe_box) && std::none_of(probes.begin(), probes.end(), [&](const auto& p) { return ob.overlaps_plan(p); })) continue;
             if (seen.sure && (bb[0] > 1.f || bb[1] > 1.f)) { // (what stands there of it, not its whole box)
-                for (const auto& shape : seen.shapes) omsi::vehicle::MeshObstacle(shape, pos, o.rotation_deg.x, o.id).parts_near(probe_box, bus_obstacles);
+                for (const auto& shape : seen.shapes) {
+                    const omsi::vehicle::MeshObstacle mo(shape, pos, o.rotation_deg.x, o.id);
+                    mo.parts_near(probe_box, bus_obstacles);
+                    for (const auto& p : probes) mo.parts_near(p, bus_obstacles);
+                }
                 continue;
             }
             bus_obstacles.push_back(ob);
@@ -3059,6 +3172,7 @@
     };
 
 #include "mod_bus_dodge.inc.cpp"
+#include "mod_bus_windows.inc.cpp"
 
     // Test autopilot (OMSI_TEST_AUTOPILOT=1): pure pursuit along the spline the bus was spawned on and
     // the splines chained to it (next_id / prev_id), 30 km/h, analog controls into openOMSI.
@@ -4767,9 +4881,10 @@
         // A road or the terrain changed under the bus (edited while it stands or drives there): its heights are read
         // again. The cache only knew of [surface] objects, and the bus stayed sunk in the road as it had been.
         b.ground_fp_t += dt;
-        if (b.ground_fp_t > 0.2f) {
+        if (b.ground_fp_t > 0.2f && !stream_lists_job) {
             b.ground_fp_t = 0.f;
-            std::uint64_t fp = 1469598103934665603ull;
+            refresh_bus_cands(b.x, b.y); // (a load has put them elsewhere in the list)
+            std::uint64_t fp = 1469598103934665603ull, roads_fp = 0; // (the roads summed: a load puts them in another order)
             const auto mix = [&](float v) {
                 std::uint32_t u = 0;
                 std::memcpy(&u, &v, sizeof(u));
@@ -4779,11 +4894,13 @@
                 if (c.idx >= edit_splines.size()) continue;
                 const auto& s = edit_splines[c.idx];
                 if (std::fabs(s.position.x - b.x) > 60.f + s.length || std::fabs(s.position.y - b.y) > 60.f + s.length) continue;
+                fp = 1469598103934665603ull;
                 for (const float v : {s.position.x, s.position.y, s.position.z, s.heading_deg, s.length, s.radius, s.start_grad, s.end_grad,
                                       s.delta_height, s.cant_start, s.cant_end, s.skew_start, s.skew_end})
                     mix(v);
-                fp = (fp ^ std::hash<std::string>{}(omsi::path_text(s.sli_path))) * 1099511628211ull;
+                roads_fp += (fp ^ std::hash<std::string>{}(omsi::path_text(s.sli_path))) * 1099511628211ull;
             }
+            fp = (1469598103934665603ull ^ roads_fp) * 1099511628211ull;
             static std::int64_t s_at = 0;
             static OmsiBusInst* s_of = nullptr;
             const int cx = static_cast<int>(std::floor(b.x / 6.f)), cy = static_cast<int>(std::floor(b.y / 6.f));
@@ -4828,6 +4945,8 @@
                 const double hr = q.heading_deg * 0.017453292519943295;
                 oo_boxes.push_back(OoBox{q.x + std::sin(hr) * q.doc.bbox_offset_y, q.y + std::cos(hr) * q.doc.bbox_offset_y, q.doc.bbox_half_x,
                                          q.doc.bbox_half_y, hr, q.z + 0.2, q.z + q.doc.bbox_half_z * 2.0, -900 - static_cast<int>(k), 0.f, 0.f});
+                for (const auto& r : bus_rear_boxes(q)) // (its rear sections)
+                    oo_boxes.push_back(OoBox{r.center.x, r.center.y, r.half.x, r.half.y, r.heading, r.z0 + 0.2, r.z1, -900 - static_cast<int>(k), 0.f, 0.f});
             }
             for (const auto& o : bus_obstacles)
                 {
@@ -4966,11 +5085,13 @@
             s_street += (std::clamp)(want - s_street, -rate * dt, rate * dt);
             oo_set_weather(b.oo, bus_weather_type, bus_weather_rate, s_street);
             oo_set_time(b.oo, static_cast<double>(panel.imgui_state().sim_hour) * 3600.0); // (its clocks said nine in the morning at any hour)
+            oo_set_air(b.oo, bus_air_temp, bus_air_dew, bus_air_wind[0], bus_air_wind[1]);
+            bus_windows(b, dt);
         }
         bus_wheels_detected(b);
         bus_wheels_sync(b);
         bus_scene_refresh(b, b.ground_new);
-        b.ground_new = false;
+        if (!stream_lists_job) b.ground_new = false; // (not looked at meanwhile: due yet)
         bus_tyres_frame(b, true);
         bus_tracks_feed(b);
         while (b.oo_time_acc > 1e-4f && steps < 6) {
@@ -5025,7 +5146,8 @@
         }
 
         bus_lap(5);
-        b.anim.update(b.model, dt, [&](const std::string& name) { return bus_var(b, name, 0.f); });
+        // (openOMSI poses the meshes; the editor's own animator worked them all out again and nobody looked)
+        if (!b.oo) b.anim.update(b.model, dt, [&](const std::string& name) { return bus_var(b, name, 0.f); });
         update_bus_pose(b, dt);
         bus_wheels_deform(b);
         if (drive) apply_bus_camera(b);
@@ -5427,6 +5549,7 @@
         pose[2] = bus_stand_height(pose[0], pose[1], swap ? omsi_bus->z + 3.f : camera.target_z + 50.f);
         auto pre_oo = std::make_shared<std::atomic<OoBus*>>(nullptr);
         const bool with_oo = oo_ready();
+        if (with_oo) oo_set_ambient(bus_air_temp, bus_air_dew);
         panel.set_status(omsi::ui::i18n::tr_lit("OMSI bus: cargando ") + omsi::path_text(std::filesystem::u8path(bus_file).filename()) + "...");
         omsi::JobSystem::global().submit(
             // (by value: the worker outlives this scope, a reference to prefetch_model_assets dangled at editor close)
@@ -5478,6 +5601,7 @@
         pending_bus_spawn = PendingBusSpawn{bus_file, done, models, 0, 0, pose, pre_oo, keep, swap};
     };
     auto request_spawn_omsi_bus = [&](std::string bus_file) { request_spawn_fn(std::move(bus_file)); };
+#include "mod_bus_brush.inc.cpp"
     auto tick_omsi_bus = [&](float dt) {
         tick_parked_buses(dt);
         if (pending_bus_spawn && pending_bus_spawn->done->load(std::memory_order_acquire)) {
@@ -5523,12 +5647,17 @@
                 bus_preuploaded.clear();
             }
         }
-        if (!omsi_bus) return;
+        if (!omsi_bus) {
+            bus_brush_frame(nullptr, dt);
+            return;
+        }
         auto& b = *omsi_bus;
         if (b.oo) {
             tick_omsi_bus_oo(b, std::clamp(dt, 0.f, 0.25f));
+            bus_brush_frame(omsi_bus.get(), dt);
             return;
         }
+        bus_brush_frame(&b, dt);
         dt = std::clamp(dt, 0.f, 0.05f); // VehicleRuntime clamps the same way
         const bool drive = bus_drive_active;
 

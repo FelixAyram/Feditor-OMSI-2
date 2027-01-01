@@ -561,8 +561,34 @@ void LunaCamera::update(GLFWwindow* window) {
     const float dy_px = static_cast<float>(y - last_y_);
 
     if (editor_nav) {
-        // Middle-button drag = orbit (keep zoom).
-        if (mmb) {
+        const double now = glfwGetTime();
+        const float key_dt = static_cast<float>(std::clamp(now - keys_time_, 0.0, 0.1));
+        keys_time_ = now;
+        if (move_keys) {
+            const auto down = [&](int key) { return glfwGetKey(window, key) == GLFW_PRESS ? 1.f : 0.f; };
+            const float ahead = down(GLFW_KEY_W) - down(GLFW_KEY_S);
+            const float side = (down(GLFW_KEY_D) - down(GLFW_KEY_A)) * (mirror_x ? 1.f : -1.f);
+            const float l = std::sqrt(ahead * ahead + side * side);
+            if (l > 0.f) {
+                // (the whole view goes by in about the same time near and far)
+                const float k = (std::max)(radius, 4.f) * 0.8f * key_dt / l;
+                const float fx = -std::cosf(theta), fy = -std::sinf(theta);
+                target_x += (fx * ahead + fy * side) * k;
+                target_y += (fy * ahead - fx * side) * k;
+                if (sample_ground_xy && ground_follow) {
+                    if (const auto z = sample_ground_xy(target_x, target_y)) target_z = ground_z = *z;
+                }
+                pan_lerp_active_ = false;
+            }
+        }
+        // Middle-button drag = orbit (keep zoom), or the button chosen for it. (The right one turns once it is a drag:
+        // its click takes the view to a place.)
+        const bool alt_down = glfwGetKey(window, GLFW_KEY_LEFT_ALT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS;
+        const bool right_turns = turn_button == 1 || (turn_button == 2 && alt_down);
+        const bool turn = (mmb && turn_button != 1) || (rmb && right_turns && rmb_was_down_ && rmb_drag_px_ >= 12.f);
+        if (mmb && turn_button == 1 && mmb_was_down_)
+            radius = std::clamp(radius * std::pow(1.015f, invert_zoom ? -dy_px : dy_px), min_radius, max_radius);
+        if (turn) {
             const float dtheta = DirectX::XMConvertToRadians(0.25f * dx_px);
             const float dphi = DirectX::XMConvertToRadians(0.25f * dy_px);
             const float signed_dtheta = mirror_x ? -dtheta : dtheta;
@@ -599,7 +625,7 @@ void LunaCamera::update(GLFWwindow* window) {
             } else {
                 rmb_drag_px_ += std::fabs(dx_px) + std::fabs(dy_px);
                 // Vertical drag zooms (up = in, down = out).
-                radius *= std::pow(1.015f, invert_zoom ? -dy_px : dy_px);
+                if (!right_turns) radius *= std::pow(1.015f, invert_zoom ? -dy_px : dy_px);
                 radius = std::clamp(radius, min_radius, max_radius);
             }
         } else if (rmb_was_down_) {

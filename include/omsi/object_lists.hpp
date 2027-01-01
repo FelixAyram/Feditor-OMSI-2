@@ -27,6 +27,8 @@ struct ObjectList {
 };
 
 [[nodiscard]] int usual_face(ObjectKind k);
+// What an object is by what its file and its folder are called, an ObjectKind (-1: none of them). tree: its .sco is a [tree].
+[[nodiscard]] int object_kind(const std::string& path, bool tree);
 
 [[nodiscard]] std::vector<std::string> object_lists(const std::filesystem::path& omsi_root);
 [[nodiscard]] ObjectList load_object_list(const std::filesystem::path& omsi_root, const std::string& name);

@@ -2526,6 +2526,36 @@ int midblock_case(const std::filesystem::path& root) {
     return bad;
 }
 
+// The posts where they stand in reality (JunctionSignalParams::Place): past the stop line and off the zebra, one past the crossing or on the
+// back of the opposite road's; not asked for: as always, and nothing of it in the note.
+int posts_case(const std::filesystem::path& root) {
+    const auto sli = root / "Splines" / "ADDON_SimpleStreets" / "RQ_10,5_2spur_7,5m_Sidewalk.sli";
+    int bad = 0;
+    for (const int far_ : {-1, 0, 1, 2}) { // (-1: not asked for)
+        std::vector<map::SplineInst> s{road(sli, 12.f, 0.f, 90.f, 40.f, false, 841), road(sli, -12.f, 0.f, 270.f, 40.f, false, 842), road(sli, 0.f, 12.f, 0.f, 40.f, false, 843), road(sli, 0.f, -12.f, 180.f, 40.f, false, 844)};
+        editor::JunctionParams p{};
+        p.quiet = p.crossings = true;
+        p.signals.enabled = p.signals.by_axis = true;
+        p.signals.place.real = far_ >= 0;
+        p.signals.place.beyond = (std::max)(far_, 0);
+        p.signals.place.gap = 1.3f;
+        const auto r = editor::build_junction(s, root, p);
+        int at_line = 0, past = 0, shared = 0, before = 0, on_zebra = 0;
+        for (const auto& q : r.signals.poles) {
+            const auto& a = r.arms[static_cast<std::size_t>(q.arm)];
+            const float dep = -((q.x - a.mouth_x) * a.dir_x + (q.y - a.mouth_y) * a.dir_y);
+            if (q.kind == 0) at_line += dep < 6.f, past += dep >= 6.f, shared += q.place == 4 && q.host >= 0, before += dep < 6.f && dep < a.stop_dep + 0.35f;
+            if (q.kind == 2) on_zebra += q.host < 0 && std::fabs(dep - a.zebra_dep) < a.zebra_half - 0.3f;
+        }
+        const bool noted = r.src && editor::junction_note_text(*r.src, 0.f, 0.f, 0.f, root).find("sig.place") != std::string::npos;
+        const bool ok = r.error.empty() && r.signals.dark == 0 && at_line == 4 && noted == (far_ >= 0) &&
+                        (far_ < 0 ? before == 4 && past == 0 : before == 0 && on_zebra == 0 && past == (far_ > 0 ? 4 : 0) && shared == (far_ == 2 ? 4 : 0));
+        std::printf("posts (%d): %s at the line %d (before it %d), past the crossing %d (shared %d), walkers' on the zebra %d, noted %d  %s\n", far_, r.error.c_str(), at_line, before, past, shared, on_zebra, noted, ok ? "OK" : "BAD");
+        if (!ok) ++bad;
+    }
+    return bad;
+}
+
 // A metrobus down the middle of an avenue, its lanes a road of their own beside the avenue's: a light of its own, and
 // the cars that turn over it never green with it.
 int metrobus_case(const std::filesystem::path& root) {
@@ -3301,6 +3331,7 @@ int main(int argc, char** argv) {
     fails += real_case(root);
     fails += metrobus_case(root);
     fails += midblock_case(root);
+    fails += posts_case(root);
     std::printf(fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

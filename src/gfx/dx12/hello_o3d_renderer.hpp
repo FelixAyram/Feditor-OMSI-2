@@ -64,6 +64,14 @@ enum class WorldRenderPhase : std::uint8_t {
     Layer4 = 9,
 };
 
+/// The other pictures of a .x part's [matl]: its texture's own alpha only says how much it mirrors when there is a
+/// [matl_transmap], whose alpha is the transparency then.
+struct ProcMaterialMaps {
+    std::filesystem::path transmap_path;
+    std::filesystem::path envmap_path;
+    float envmap_strength = 0.f;
+};
+
 /// One material draw inside a merged procedural chunk (splines: N strips → 1 VB/IB).
 struct ProcMeshSubrange {
     std::uint32_t index_start = 0;
@@ -185,13 +193,14 @@ public:
     // Optional cfg_mesh supplies [matl]/[matl_alpha] from .sco / model.cfg (decals, glass).
     bool append_o3d(const omsi::o3d::MappedO3D& source,
                     const omsi::model_cfg::ModelCfgMeshEntry* cfg_mesh = nullptr,
-                    const std::vector<omsi::o3d::Vertex>* vertex_override = nullptr);
+                    const std::vector<omsi::o3d::Vertex>* vertex_override = nullptr,
+                    const std::filesystem::path& texture_owner = {}); // (its .sco: resolve_object_texture)
     // Procedural mesh chunk (tree billboards / splines / terrain) with optional OMSI alpha mode (0/1/2).
     bool append_textured_mesh(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                               const std::uint32_t* indices, std::uint32_t index_count,
                               const std::filesystem::path& texture_path, std::uint8_t alpha_mode = 0,
                               int text_texture_index = -1, const float* solid_rgba = nullptr,
-                              const float* emissive_rgb = nullptr);
+                              const float* emissive_rgb = nullptr, const ProcMaterialMaps* maps = nullptr);
     // Several materials / index ranges sharing one VB+IB (stream spline upload).
     bool append_textured_mesh_merged(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                      const std::uint32_t* indices, std::uint32_t index_count,
@@ -232,6 +241,18 @@ public:
     void set_chunk_visible(std::size_t chunk_index, bool visible);
     // Vegetation (tree billboards): vertex wind sway + tilted, translucent lighting.
     void set_chunk_wind_sway(std::size_t chunk_index, bool on);
+    // The driven bus, a box a section (at most 4; world, metres): plants bend out of them and scenery is not drawn inside
+    // (bus_brush_hlsl.inc). n = 0: none.
+    struct BusBox {
+        float centre[3];
+        float forward[2];            // unit, along the ground
+        float half[3];               // across, along, up
+        float rise_along, rise_across; // metres up for each metre forward / to the right
+        float speed;                 // m/s, backwards below 0
+    };
+    void set_bus_boxes(const BusBox* boxes, int n);
+    // The plants made as meshes (no [tree] boards) whose box meets this one: 6 floats each, its least and its greatest x, y, z.
+    int plants_near(const float box_min[3], const float box_max[3], float* out, int cap) const;
     // a tree's boards: a crown with depth is made of their picture for the trees near by (tree_crown.cpp)
     void grow_tree_crown(std::size_t chunk_index, const std::filesystem::path& picture);
     // a mesh of the player's bus: its own headlight pools (SceneLight interior = -1) do not light it
@@ -267,9 +288,11 @@ public:
     void set_chunk_lod_capable(std::size_t chunk_index, bool capable);
     /// Terrain tile detail: attach a second (cut) mesh to a chunk whose own mesh is the cheap uncut grid. The detail is
     /// drawn only while the chunk's tile is within `ring_max` tiles (Chebyshev) of the camera, and the base mesh is
-    /// then drawn behind it as an underlay. Reuses the chunk's texture/material. Returns false on upload failure.
+    /// then drawn behind it as an underlay (not if `alone`: the detail brings its own). Reuses the chunk's
+    /// texture/material. Returns false on upload failure.
     bool set_chunk_detail_mesh(std::size_t chunk_index, const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
-                               const std::uint32_t* indices, std::uint32_t index_count, int ring_max);
+                               const std::uint32_t* indices, std::uint32_t index_count, int ring_max,
+                               bool alone = false);
     void clear_chunk_detail(std::size_t chunk_index);
     [[nodiscard]] bool chunk_has_detail(std::size_t chunk_index) const;
     /// Chebyshev tile distance from the camera to the chunk's tile (300 m tiles); -1 if unknown.
@@ -438,6 +461,7 @@ public:
     struct StreetWaterPicture {
         int n = 0;
         std::vector<float> texels;
+        std::vector<float> flow; // m/s, x and y, of every 4 x 4 cells (not drawn: for who stands in it)
         std::vector<std::uint16_t> blocks;
         float deepest = 0.f;
         double volume = 0.0;
@@ -446,6 +470,15 @@ public:
         float x, y, z, size, vx, vy, vz, alpha;
     };
     void set_street_water(std::shared_ptr<const StreetWaterPicture> picture, const StreetWaterDrop* drops, std::uint32_t count);
+    // The weather on the player's vehicle's windows (rain_glass_hlsl.inc): how it moves, and the mist on their inner side
+    struct WindowWeather {
+        float vel[2] = {0.f, 0.f};           // m/s against the air, world xy
+        float heading_rad = 0.f;
+        float mist[3] = {0.f, 0.f, 0.f};     // optical depth: windscreen, sides, rear
+        float defrost = 0.f;                 // 0..1 of the windscreen cleared
+        bool eye_inside = false;
+    };
+    void set_window_weather(const WindowWeather& w);
     // Relief of single textures (relief_texture_key -> 0..7), over Ajustes > Graficos > Relieve.
     void set_relief_textures(const std::vector<std::pair<std::string, int>>& levels);
 
@@ -573,9 +606,13 @@ private:
     bool upload_axis_gpu();
     bool upload_mesh_gpu(const omsi::o3d::MappedO3D& source,
                          const omsi::model_cfg::ModelCfgMeshEntry* cfg_mesh,
-                         const std::vector<omsi::o3d::Vertex>* vertex_override = nullptr);
+                         const std::vector<omsi::o3d::Vertex>* vertex_override = nullptr,
+                         const std::filesystem::path& texture_owner = {});
     void bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch& batch, const std::filesystem::path& texture_path,
                            std::uint8_t alpha_mode, int text_texture_index, const float* solid_rgba);
+    // false: no room for its table (bind_proc_texture then)
+    bool bind_proc_maps(MaterialDrawBatch& batch, const std::filesystem::path& texture_path, std::uint8_t alpha_mode,
+                        const ProcMaterialMaps& maps);
     void bind_pbr_textures(MaterialDrawBatch& batch, const ProcMeshSubrange& sub);
 
     // OpenGL backend (o3d/gl_render.cpp)

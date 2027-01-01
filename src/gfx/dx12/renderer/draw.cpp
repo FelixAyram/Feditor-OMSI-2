@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/dx12_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/dx12_helpers.hpp"
@@ -47,13 +48,13 @@ void Dx12Renderer::bind_and_draw_batch(const Dx12MeshGpu& gpu, const f4f23ma::ma
 }
 void Dx12Renderer::prepare_mesh(const GpuMesh& mesh, const o3d::MappedO3D& source) {
     (void)mesh;
-    const auto& key = source.path().string();
+    const auto& key = omsi::path_utf8(source.path());
     if (mesh_gpu_cache_.find(key) != mesh_gpu_cache_.end()) return;
     mesh_gpu_cache_.emplace(key, upload_mesh(source));
 }
 
 void Dx12Renderer::draw_mesh(const GpuMesh& mesh, const o3d::MappedO3D& source) {
-    const auto& key = source.path().string();
+    const auto& key = omsi::path_utf8(source.path());
     auto it = mesh_gpu_cache_.find(key);
     if (it == mesh_gpu_cache_.end()) return;
     if (!it->second.batches.empty()) {
@@ -75,7 +76,7 @@ void Dx12Renderer::prepare_buffer_mesh(std::string_view key, const o3d::Vertex* 
     if (!texture_path.empty() && !gpu.batches.empty()) {
         gpu.batches[0].srv_gpu = load_texture_srv(texture_path);
         gpu.batches[0].has_texture = gpu.batches[0].srv_gpu.ptr != 0;
-        if (gpu.batches[0].has_texture) omsi::log::info("texture: " + texture_path.string());
+        if (gpu.batches[0].has_texture) omsi::log::info("texture: " + omsi::path_utf8(texture_path));
     }
     mesh_gpu_cache_.emplace(cache_key, std::move(gpu));
 }

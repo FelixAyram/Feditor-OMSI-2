@@ -1142,7 +1142,7 @@
         omsi::JobSystem::global().submit(
             [tex]() {
                 auto sil = std::make_shared<TreeSilhouette>();
-                if (const auto img = gfx::dx12::load_image_cpu_rgba(std::filesystem::path(tex));
+                if (const auto img = gfx::dx12::load_image_cpu_rgba(omsi::text_path(tex));
                     img && img->width > 0 && img->height > 0 &&
                     img->rgba.size() >= static_cast<std::size_t>(img->width) * img->height * 4u) {
                     const std::uint32_t w = img->width, h = img->height;
@@ -1829,6 +1829,7 @@
     };
     bool sli_bake_pick = false;
     bool sli_bake_ready = false;
+    std::vector<std::int32_t> sli_bake_ids; // the splines it was made of: those are replaced, whatever is picked by then
     std::filesystem::path sli_bake_sco, sli_bake_helper_sco; // (the second: its [onlyeditor] strips, may be empty)
     float sli_bake_cx = 0.f, sli_bake_cy = 0.f, sli_bake_cz = 0.f;
     // --- Shift+S group XY/Z move: dedicated state (does NOT share group_grab_* / rotate) ---

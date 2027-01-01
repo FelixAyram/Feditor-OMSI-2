@@ -281,6 +281,8 @@
             pic->texels.resize(cells * 4u + static_cast<std::size_t>(n) * 4u);
             pic->blocks.resize(static_cast<std::size_t>(n / 16) * (n / 16));
             pic->blocks.resize(oo_water_picture(w, pic->texels.data(), pic->texels.size(), pic->blocks.data(), pic->blocks.size(), &pic->deepest, &pic->volume));
+            pic->flow.resize(cells / 8u); // (2 floats for 16 cells)
+            pic->flow.resize(oo_water_flow(w, pic->flow.data(), pic->flow.size()) * 2u);
             const double took = ms_since(t1);
             step_ms += took;
             step_worst = (std::max)(step_worst, took);
@@ -580,6 +582,15 @@
             if (t[1] < 0.0005f || z < t[0] - t[1] - 0.6f || z > t[0] + 0.03f) return 0.f; // (another street over or under it)
             return std::clamp((std::min)(t[0] - z, t[1] + 0.05f), 0.f, 1.f);
         };
+        // how fast that water runs there (m/s)
+        const auto flow_at = [&](float x, float y) -> std::array<float, 2> {
+            if (!pic || pic->n <= 0) return {};
+            const float* at = pic->texels.data() + static_cast<std::size_t>(pic->n) * pic->n * 4u;
+            const int m = pic->n / 4, ix = static_cast<int>(std::floor((x - at[0]) / (at[2] * 4.f))), iy = static_cast<int>(std::floor((y - at[1]) / (at[2] * 4.f)));
+            const std::size_t k = (static_cast<std::size_t>((std::max)(iy, 0)) * m + static_cast<std::size_t>((std::max)(ix, 0))) * 2u;
+            if (ix < 0 || iy < 0 || ix >= m || iy >= m || k + 1u >= pic->flow.size()) return {};
+            return {pic->flow[k], pic->flow[k + 1u]};
+        };
         // half: half its width, share: how much of it all is thrown up
         const auto wheel = [&](float x0, float y0, float x1, float y1, float z, float half, float share) -> float {
             const float dx = x1 - x0, dy = y1 - y0, len = std::hypot(dx, dy), v = static_cast<float>(len / dt);
@@ -612,7 +623,8 @@
             return d;
         };
 
-        std::vector<float> bus_depth; // (each wheel its own: a puddle on one side pulls that way)
+        std::vector<float> bus_water; // how it flows (x, y) and how deep it is, each wheel its own: a puddle on one side pulls that way
+        bool bus_wet = false;
         if (omsi_bus && !omsi_bus->waiting_stream) {
             auto& b = *omsi_bus;
             std::vector<std::array<float, 4>> at; // x, y, lowest point, half width
@@ -633,13 +645,21 @@
                                       std::clamp(0.25f * (ax.maxwidth - ax.minwidth), 0.12f, 0.4f)});
                     }
             }
+            if (b.oo) { // what it tows
+                std::array<float, 4 * 40> behind;
+                const int k = (std::min)(oo_section_wheels(b.oo, behind.data(), 40), 64 - static_cast<int>((std::min)(at.size(), std::size_t{64})));
+                for (int i = 0; i < k; ++i) at.push_back({behind[i * 4u], behind[i * 4u + 1u], behind[i * 4u + 2u], behind[i * 4u + 3u]});
+            }
             if (s.bus_away) pic = s.under.pic.get(); // (out of the square that is seen)
             const bool known = s.bus_was.size() == at.size();
             if (!known) s.bus_was.assign(at.size(), {});
             for (std::size_t i = 0; i < at.size(); ++i) {
                 const auto& a = at[i];
                 const float x0 = known ? static_cast<float>(s.bus_was[i][0]) : a[0], y0 = known ? static_cast<float>(s.bus_was[i][1]) : a[1];
-                bus_depth.push_back(wheel(x0, y0, a[0], a[1], a[2], a[3], 1.f));
+                const float d = wheel(x0, y0, a[0], a[1], a[2], a[3], 1.f);
+                const std::array<float, 2> v = d > 0.f ? flow_at(a[0], a[1]) : std::array<float, 2>{};
+                bus_water.insert(bus_water.end(), {v[0], v[1], d});
+                bus_wet |= d > 0.f;
                 s.bus_was[i] = {a[0], a[1]};
             }
             if (s.bus_away) push(s.under);
@@ -648,8 +668,8 @@
             s.bus_was.clear();
         }
         if (omsi_bus && omsi_bus->oo) {
-            const bool tell = drive && std::any_of(bus_depth.begin(), bus_depth.end(), [](float d) { return d > 0.f; });
-            if (tell || s.told_bus) oo_set_water(omsi_bus->oo, bus_depth.data(), tell ? static_cast<std::int32_t>(bus_depth.size()) : 0);
+            const bool tell = drive && bus_wet;
+            if (tell || s.told_bus) oo_set_water(omsi_bus->oo, bus_water.data(), tell ? static_cast<std::int32_t>(bus_water.size() / 3u) : 0);
             s.told_bus = tell;
         }
 

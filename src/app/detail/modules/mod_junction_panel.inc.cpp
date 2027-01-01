@@ -5,6 +5,7 @@
     auto junc_draw_tab = [&]() {
         namespace i18n = omsi::ui::i18n;
         namespace th = omsi::ui::theme;
+        namespace dm = omsi::ui::demo;
         auto& p = junc.prm;
         const auto picked = junc_picked_ids();
         const bool enough = picked.size() >= 2;
@@ -96,6 +97,7 @@
                 dl->AddLine(ImVec2(c.x + d * hw * 0.85f, c.y), ImVec2(c.x + d * hw * 1.45f, c.y), mark, 1.4f);
                 dl->AddLine(ImVec2(c.x, c.y + d * hw * 0.78f), ImVec2(c.x, c.y + d * hw * 0.98f), mark, 1.4f);
             }
+            dm::hover(kind == 1 ? dm::Id::RingLanes : dm::Id::Zebra, name);
             const ImVec2 ts = ImGui::CalcTextSize(name);
             dl->AddText(ImVec2(c.x - ts.x * 0.5f, b.y - fs - 7.f), ImGui::GetColorU32(th::rgb(on ? th::accent_hi : th::text)), name);
             return clicked && !on;
@@ -163,10 +165,17 @@
             }
             if (!ids.empty()) ImGui::EndChild();
             const bool on = junc.tex_pick_kind == 3;
-            if (ImGui::Button(on ? i18n::tr_lit("Hacé clic en una calle del mapa...") : i18n::tr_lit("+ Agregar una calle"), ImVec2(-FLT_MIN, 0.f)))
+            if (dm::button(dm::Id::AddRoad, on ? i18n::tr_lit("Hacé clic en una calle del mapa...") : i18n::tr_lit("+ Agregar una calle"), ImVec2(-FLT_MIN, 0.f),
+                           i18n::tr_lit("Después hacé clic en una calle del mapa y se suma al cruce. Esc cancela."), on))
                 junc_street_pick(!on);
-            tip(i18n::tr_lit("Después hacé clic en una calle del mapa y se suma al cruce. Esc cancela."));
             if (out != 0) junc_street_out(out);
+        };
+        const auto hidden_lanes = [&]() {
+            if (dm::check(dm::Id::HiddenLanes, i18n::tr_lit("Sumar también los carriles invisibles"), &junc.auto_lanes,
+                          i18n::tr_lit("Una calle hecha de varias splines (una por carril, invisibles u onlyeditor, o una calle "
+                                       "dibujada sin paths con los carriles encima) se toma como una sola calle del cruce. "
+                                       "Alcanza con elegir una de ellas.")) && junc.have)
+                junc_generate(false, true);
         };
         // the roads picked; and the ways of adding one without Ctrl+click
         auto roads_picker = [&]() {
@@ -180,16 +189,18 @@
             const bool can_add = selected_spline >= 0 && static_cast<std::size_t>(selected_spline) < edit_splines.size();
             const float full = ImGui::GetContentRegionAvail().x;
             ImGui::BeginDisabled(!can_add);
-            if (ImGui::Button(i18n::tr_lit("+ Fijar la calle seleccionada"), ImVec2(full, 0.f)) && can_add) {
+            if (dm::button(dm::Id::AddRoad, i18n::tr_lit("+ Fijar la calle seleccionada"), ImVec2(full, 0.f),
+                           i18n::tr_lit("Deja en la lista la calle seleccionada, para elegir la siguiente con un clic común.")) && can_add) {
                 const auto& s = edit_splines[static_cast<std::size_t>(selected_spline)];
                 if (std::find(junc.added_ids.begin(), junc.added_ids.end(), s.id) == junc.added_ids.end())
                     junc.added_ids.push_back(s.id);
             }
             ImGui::EndDisabled();
-            tip(i18n::tr_lit("Deja en la lista la calle seleccionada, para elegir la siguiente con un clic común."));
             const bool can_obj = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size();
             ImGui::BeginDisabled(!can_obj);
-            if (ImGui::Button(i18n::tr_lit("Tomar las calles de un semáforo u objeto"), ImVec2(full, 0.f)) && can_obj) {
+            if (dm::button(dm::Id::FromLight, i18n::tr_lit("Tomar las calles de un semáforo u objeto"), ImVec2(full, 0.f),
+                           i18n::tr_lit("Seleccioná un semáforo (o el objeto de un cruce) en el mapa: se toman todas las calles que "
+                                        "terminan a su alrededor, también las invisibles u onlyeditor con paths y las dibujadas sin paths.")) && can_obj) {
                 const auto& so = edit_objects[static_cast<std::size_t>(selected_object)];
                 auto is_light = [](const map::MapObjectInst& o) {
                     const auto* sc = sco::load_sco(o.sco_path);
@@ -227,16 +238,8 @@
                 junc.msg_err = added < 2;
             }
             ImGui::EndDisabled();
-            tip(i18n::tr_lit("Seleccioná un semáforo (o el objeto de un cruce) en el mapa: se toman todas las calles que "
-                             "terminan a su alrededor, también las invisibles u onlyeditor con paths y las dibujadas sin paths."));
             if (!junc.added_ids.empty() && ImGui::SmallButton(i18n::tr_lit("Vaciar lista"))) junc.added_ids.clear();
-            if (ImGui::Checkbox(i18n::tr_lit("Sumar también los carriles invisibles"), &junc.auto_lanes) &&
-                junc.have)
-                junc_generate(false, true);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Una calle hecha de varias splines (una por carril, invisibles u onlyeditor, o una calle "
-                                                     "dibujada sin paths con los carriles encima) se toma como una sola calle del cruce. "
-                                                     "Alcanza con elegir una de ellas."));
+            hidden_lanes();
         };
         auto message = [&]() {
             if (junc.msg.empty()) return;
@@ -305,7 +308,7 @@
                 tip("Ctrl+Shift+Z");
                 ImGui::SameLine();
                 if (ImGui::Button(i18n::tr_lit("Otra versión"), ImVec2(w, 0.f))) junc_generate(true);
-                tip(i18n::tr_lit("Otro intento con las opciones de ahora (cambia el radio de las esquinas / la rotonda)."));
+                dm::hover(dm::Id::Again, i18n::tr_lit("Otra versión"), i18n::tr_lit("Otro intento con las opciones de ahora (cambia el radio de las esquinas / la rotonda)."));
             }
             // ---- its streets: any of them out, others in, and it is made again at once ----
             {
@@ -320,10 +323,7 @@
                                              junc.spline_ids.end();
                     if (can_add && ImGui::Button(i18n::tr_lit("+ Fijar la calle seleccionada"), ImVec2(-FLT_MIN, 0.f)))
                         junc_street_in(edit_splines[static_cast<std::size_t>(selected_spline)].id);
-                    if (ImGui::Checkbox(i18n::tr_lit("Sumar también los carriles invisibles"), &junc.auto_lanes)) junc_generate(false, true);
-                    tip(i18n::tr_lit("Una calle hecha de varias splines (una por carril, invisibles u onlyeditor, o una calle "
-                                     "dibujada sin paths con los carriles encima) se toma como una sola calle del cruce. "
-                                     "Alcanza con elegir una de ellas."));
+                    hidden_lanes();
                 }
             }
             // ---- the options, in tabs; the bottom is for saving ----
@@ -339,212 +339,187 @@
                     };
                     tab(i18n::tr_lit("Estilo"), "jstyle", [&]() {
                         note(i18n::tr_lit("Empezá por uno de estos dos y después sacá o agregá lo que quieras."));
+                        // every option: its picture, its name and a switch; the mouse on it shows what it does, moving
+                        const auto opt = [&](dm::Id id, const char* name, bool& v, const char* text) {
+                            const bool hit = dm::check(id, name, &v, text);
+                            marks_changed |= hit;
+                            return hit;
+                        };
+                        const auto part = [&](const char* name, bool open = true) {
+                            return ImGui::CollapsingHeader(name, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+                        };
                         const float w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-                        if (ImGui::Button(i18n::tr_lit("Simple"), ImVec2(w, 30.f))) {
-            p.crossings = true;
-            p.stop_lines = true;
-            p.raised_crossings = false;
-            p.refuges = true;
-            p.turn_islands = true;
-            p.slip_lanes = false;
-            p.island_style = 0;
-            p.lane_arrows = false;
-            p.yellow_kerbs = false;
-            p.median_ext = true;
-            p.lane_lines = true;
-            p.give_way_marks = true;
-            p.island_frames = false;
-            p.turn_guides = false;
-            p.edge_lines = false;
-            p.yellow_box = false;
-            p.splitters = true;
-            p.zebra_islands = false;
-            marks_changed = true;
-        }
-                        tip(i18n::tr_lit("Cebras, líneas de detención y placetas donde sobra lugar. Lo justo."));
+                        const auto preset = [&](dm::Id id, const char* name, const char* text) {
+                            const float ph = w * 0.42f;
+                            const ImVec2 at = ImGui::GetCursorScreenPos(), z(w, ph + ImGui::GetTextLineHeight() + 12.f);
+                            const bool hit = ImGui::InvisibleButton(name, z), hov = ImGui::IsItemHovered();
+                            dm::hover(id, name, text);
+                            ImDrawList* dl = ImGui::GetWindowDrawList();
+                            dl->AddRectFilled(at, ImVec2(at.x + z.x, at.y + z.y), ImGui::GetColorU32(th::rgb(hov ? th::surface_hi : th::surface)), 8.f);
+                            dm::scene(dl, ImVec2(at.x + 4.f, at.y + 4.f), ImVec2(at.x + z.x - 4.f, at.y + ph + 4.f), id, 3.f, true, ImGui::GetStyle().Alpha);
+                            dl->AddRect(at, ImVec2(at.x + z.x, at.y + z.y), ImGui::GetColorU32(th::rgb(hov ? th::accent : th::line)), 8.f);
+                            const float tw = (std::min)(ImGui::CalcTextSize(name).x, w - 8.f);
+                            dl->PushClipRect(at, ImVec2(at.x + z.x - 4.f, at.y + z.y), true);
+                            dl->AddText(ImVec2(at.x + (z.x - tw) * 0.5f, at.y + ph + 7.f), ImGui::GetColorU32(ImGuiCol_Text), name);
+                            dl->PopClipRect();
+                            return hit;
+                        };
+                        if (preset(dm::Id::Simple, i18n::tr_lit("Simple"), i18n::tr_lit("Cebras, líneas de detención y placetas donde sobra lugar. Lo justo."))) {
+                            p.crossings = p.stop_lines = p.refuges = p.turn_islands = p.median_ext = p.lane_lines = p.give_way_marks = p.splitters = true;
+                            p.raised_crossings = p.slip_lanes = p.lane_arrows = p.yellow_kerbs = p.island_frames = p.turn_guides = p.edge_lines = false;
+                            p.yellow_box = p.zebra_islands = false;
+                            p.island_style = 0;
+                            marks_changed = true;
+                        }
                         ImGui::SameLine();
-                        if (ImGui::Button(i18n::tr_lit("Con todos los detalles"), ImVec2(w, 30.f))) {
-            p.crossings = true;
-            p.stop_lines = true;
-            p.raised_crossings = p.kind == 0;
-            p.refuges = true;
-            p.turn_islands = true;
-            p.slip_lanes = true;
-            p.island_style = 1;
-            p.lane_arrows = true;
-            p.yellow_kerbs = true;
-            p.median_ext = true;
-            p.lane_lines = true;
-            p.give_way_marks = true;
-            p.island_frames = true;
-            p.turn_guides = true;
-            p.edge_lines = true;
-            p.splitters = true;
-            p.zebra_islands = p.kind == 0;
-            p.bus_paint = true;
-            marks_changed = true;
-        }
-        tip(i18n::tr_lit("Cruce europeo completo: cebras elevadas, desvíos con isleta, placetas, flechas, líneas de carril y de borde, "
-                         "ceda el paso y guías de giro. Después podés sacar lo que no quieras."));
-                        if (ImGui::CollapsingHeader(i18n::tr_lit("Veredas y peatones"), ImGuiTreeNodeFlags_DefaultOpen)) {
-                            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Veredas y cordón"), &p.sidewalks);
-        tip(i18n::tr_lit("Veredas en las esquinas, con cordón, siguiendo las de las calles."));
-                            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Conectar peatones"), &p.pedestrians);
-        tip(i18n::tr_lit("Paths peatonales por cada esquina de vereda (de una calle a la siguiente)."));
-                            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Pasos peatonales (cebra)"), &p.crossings);
-        tip(i18n::tr_lit("Una senda peatonal pintada en cada boca y paths para que los peatones crucen la calle ahí."));
-        if (p.crossings && p.kind == 0) {
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruces elevados"), &p.raised_crossings);
-            tip(i18n::tr_lit("La senda peatonal sobre una meseta a la altura del cordón, con rampa a cada lado: el peatón cruza a nivel "
-                             "de la vereda y los vehículos frenan. Desmarcalo si la calle se ve elevada."));
-            if (p.refuges) { // (it moves the zebras over the islands: none without them)
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cruzar por las isletas"), &p.zebra_islands);
-                tip(i18n::tr_lit("Donde las isletas de las esquinas quedan a los costados de una calle, su cebra se corre hacia adentro y pasa "
-                                 "por ellas: la isleta se abre y el peatón espera en el hueco, protegido. Solo donde por ahí pasa únicamente "
-                                 "el tránsito de esa calle. La posición de cada cebra también se elige a mano en \"Corregir el perfil de cada calle\"."));
-            }
-        }
+                        if (preset(dm::Id::Full, i18n::tr_lit("Con todos los detalles"),
+                                   i18n::tr_lit("Cruce europeo completo: cebras elevadas, desvíos con isleta, placetas, flechas, líneas de carril y de borde, "
+                                                "ceda el paso y guías de giro. Después podés sacar lo que no quieras."))) {
+                            p.crossings = p.stop_lines = p.refuges = p.turn_islands = p.slip_lanes = p.lane_arrows = p.yellow_kerbs = p.median_ext = true;
+                            p.lane_lines = p.give_way_marks = p.island_frames = p.turn_guides = p.edge_lines = p.splitters = p.bus_paint = true;
+                            p.raised_crossings = p.zebra_islands = p.kind == 0;
+                            p.island_style = 1;
+                            marks_changed = true;
                         }
-                        if (ImGui::CollapsingHeader(i18n::tr_lit("Isletas##jh"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool islands_on = false;
-        if (p.kind == 0) {
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Placetas en el medio"), &p.refuges);
-            tip(i18n::tr_lit("Donde ningún auto pasa (dejando su carril y medio metro a cada lado), pone una isla donde la gente espera al cruzar."));
-            if (p.refuges) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Isletas de giro"), &p.turn_islands);
-                tip(i18n::tr_lit("Las isletas llegan hasta las entradas: separan el carril que dobla del resto cuando las calles están lejos."));
-            }
-            if (has.multi_in) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Desvío separado"), &p.slip_lanes);
-                tip(i18n::tr_lit("En calles con 2 o más carriles de entrada, el carril de la vereda solo dobla hacia ese lado y va aparte del resto, "
-                                 "con una isleta que lo separa del cruce. Los que doblan no esperan detrás de los que siguen derecho."));
-            }
-            if (has.median) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Bulevar hasta el giro"), &p.median_ext);
-                tip(i18n::tr_lit("El cantero central de una avenida sigue dentro del cruce mientras sus carriles van rectos (con punta amarilla)."));
-            }
-            islands_on = p.refuges || (has.multi_in && p.slip_lanes) || has.median;
-        } else {
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Isletas partidoras"), &p.splitters);
-            tip(i18n::tr_lit("En cada boca de la rotonda, una isleta entre la entrada y la salida (la entrada se abre un poco para hacerle lugar)."));
-            islands_on = true; // (the roundabout's island)
-        }
-        if (islands_on) {
-            {
-                const char* st[3] = {i18n::tr_lit("Auto (elevada o pintada)"), i18n::tr_lit("Elevada (vereda y cordón)"), i18n::tr_lit("Pintada (rayada)")};
-                ImGui::SetNextItemWidth(200.f);
-                marks_changed |= ImGui::Combo(i18n::tr_lit("Tipo de isleta"), &p.island_style, st, 3);
-                tip(i18n::tr_lit("Auto: elevada donde hay lugar para pararse, si no una zona pintada rayada donde no debe circular nadie."));
-            }
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cordón amarillo en isletas"), &p.yellow_kerbs);
-            tip(i18n::tr_lit("El cordón de las isletas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse)."));
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Borde pintado"), &p.island_frames);
-            tip(i18n::tr_lit("Una línea blanca pintada alrededor de cada isleta elevada."));
-        }
+                        if (part(i18n::tr_lit("Veredas y peatones"))) {
+                            opt(dm::Id::Walks, i18n::tr_lit("Veredas y cordón"), p.sidewalks, i18n::tr_lit("Veredas en las esquinas, con cordón, siguiendo las de las calles."));
+                            opt(dm::Id::Peds, i18n::tr_lit("Conectar peatones"), p.pedestrians, i18n::tr_lit("Paths peatonales por cada esquina de vereda (de una calle a la siguiente)."));
+                            opt(dm::Id::Zebra, i18n::tr_lit("Pasos peatonales (cebra)"), p.crossings, i18n::tr_lit("Una senda peatonal pintada en cada boca y paths para que los peatones crucen la calle ahí."));
+                            if (p.crossings && p.kind == 0) {
+                                ImGui::Indent(14.f);
+                                opt(dm::Id::Raised, i18n::tr_lit("Cruces elevados"), p.raised_crossings,
+                                    i18n::tr_lit("La senda peatonal sobre una meseta a la altura del cordón, con rampa a cada lado: el peatón cruza a nivel "
+                                                 "de la vereda y los vehículos frenan. Desmarcalo si la calle se ve elevada."));
+                                if (p.refuges) // (it moves the zebras over the islands: none without them)
+                                    opt(dm::Id::IslandZebra, i18n::tr_lit("Cruzar por las isletas"), p.zebra_islands,
+                                        i18n::tr_lit("Donde las isletas de las esquinas quedan a los costados de una calle, su cebra se corre hacia adentro y pasa "
+                                                     "por ellas: la isleta se abre y el peatón espera en el hueco, protegido. Solo donde por ahí pasa únicamente "
+                                                     "el tránsito de esa calle. La posición de cada cebra también se elige a mano en \"Corregir el perfil de cada calle\"."));
+                                ImGui::Unindent(14.f);
+                            }
                         }
-                        if (ImGui::CollapsingHeader(i18n::tr_lit("Pintura de la calle"))) {
-            if (ImGui::Checkbox(i18n::tr_lit("Estilo británico"), &p.british)) {
-                marks_changed = true;
-                if (p.british) {
-                    p.stop_lines = p.give_way_marks = true;
-                    p.centre_yellow = p.guides_yellow = p.corner_zigzag = false;
-                }
-                p.signals.yellow = p.british ? 3.f : 2.f, p.signals.red_yellow = p.british ? 2.f : 1.f, p.signals.far_side = p.british;
-            }
-            tip(i18n::tr_lit("Como en el Reino Unido: sin semáforo, la calle menor cede el paso con doble línea cortada y un triángulo, y la principal no lleva línea. Con semáforo, la senda peatonal son dos filas de puntos."));
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea de detención"), &p.stop_lines);
-            tip(i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la cebra). En las rotondas, línea de ceda el paso."));
-            if (p.kind == 1 || (has.multi_in && p.slip_lanes)) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ceda el paso pintado"), &p.give_way_marks);
-                tip(i18n::tr_lit("Triángulos blancos (dientes de tiburón) donde un desvío se une a la otra calle y en las entradas de las rotondas."));
-            }
-            if (p.kind == 0) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Flechas en los carriles"), &p.lane_arrows);
-                tip(i18n::tr_lit("Flechas pintadas en cada carril que entra (sus giros)."));
-                if (has.multi_lane) {
-                    marks_changed |= ImGui::Checkbox(i18n::tr_lit("Líneas de carril"), &p.lane_lines);
-                    tip(i18n::tr_lit("Líneas entre los carriles dentro del cruce, hasta donde empiezan los giros (calles alejadas)."));
-                }
-                if (has.two_way) {
-                    marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea central amarilla"), &p.centre_yellow);
-                    tip(i18n::tr_lit("La línea entre los dos sentidos doble y amarilla (si no, blanca)."));
-                }
-                if (has.across) {
-                    marks_changed |= ImGui::Checkbox(i18n::tr_lit("Guías de giro"), &p.turn_guides);
-                    tip(i18n::tr_lit("Línea punteada por el lado de afuera de cada giro que cruza el medio: por dónde pasan los autos."));
-                    if (p.turn_guides) {
-                        marks_changed |= ImGui::Checkbox(i18n::tr_lit("amarillas"), &p.guides_yellow);
-                        tip(i18n::tr_lit("Las guías de giro en amarillo en vez de blanco."));
-                    }
-                }
-                // the kerbs at the corners: a plain edge line or a zigzag (one or the other), white or yellow
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Línea de borde"), &p.edge_lines);
-                tip(i18n::tr_lit("Línea blanca a medio metro del cordón en las esquinas."));
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Zigzag en las esquinas"), &p.corner_zigzag);
-                tip(i18n::tr_lit("Línea en zigzag junto al cordón de cada esquina: prohibido detenerse o estacionar ahí (en vez de la línea de borde)."));
-                if (p.edge_lines || p.corner_zigzag) {
-                    marks_changed |= ImGui::Checkbox(i18n::tr_lit("Bordes amarillos"), &p.edge_yellow);
-                    tip(i18n::tr_lit("La línea de borde y el zigzag de las esquinas en amarillo."));
-                }
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Cuadro amarillo"), &p.yellow_box);
-                tip(i18n::tr_lit("Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce)."));
-                ImGui::TextDisabled("%s", i18n::tr_lit("Las líneas nunca se pisan: una guía se corta antes de cruzar otra línea."));
-            }
-            if (has.bike) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Ciclovía roja"), &p.bike_red);
-                tip(i18n::tr_lit("Las ciclovías pintadas de rojo en vez de verde."));
-            }
-            if (has.bus) {
-                marks_changed |= ImGui::Checkbox(i18n::tr_lit("Metrobús pintado"), &p.bus_paint);
-                tip(i18n::tr_lit("Los carriles exclusivos de colectivos pintados de rojo a través del cruce."));
-                if (p.kind == 0) {
-                    marks_changed |= ImGui::Checkbox(i18n::tr_lit("Sin giro cruzando el metrobús"), &p.bus_no_across);
-                    tip(i18n::tr_lit("En una avenida con metrobús en el medio, los autos no doblan cruzándolo (como en Juan B. Justo o 9 de Julio)."));
-                }
-            }
-            if (!has.bike || !has.bus)
-                ImGui::TextDisabled("%s", i18n::tr_lit("Ciclovía o metrobús: marcá el carril en \"Carriles y vehículos...\" o la calle entera en \"Corregir el perfil de cada calle\"."));
+                        if (part(i18n::tr_lit("Isletas##jh"))) {
+                            bool islands_on = true; // (the roundabout's own island)
+                            if (p.kind == 0) {
+                                opt(dm::Id::Refuge, i18n::tr_lit("Placetas en el medio"), p.refuges,
+                                    i18n::tr_lit("Donde ningún auto pasa (dejando su carril y medio metro a cada lado), pone una isla donde la gente espera al cruzar."));
+                                if (p.refuges) {
+                                    ImGui::Indent(14.f);
+                                    opt(dm::Id::TurnIsland, i18n::tr_lit("Isletas de giro"), p.turn_islands,
+                                        i18n::tr_lit("Las isletas llegan hasta las entradas: separan el carril que dobla del resto cuando las calles están lejos."));
+                                    ImGui::Unindent(14.f);
+                                }
+                                if (has.multi_in)
+                                    opt(dm::Id::Slip, i18n::tr_lit("Desvío separado"), p.slip_lanes,
+                                        i18n::tr_lit("En calles con 2 o más carriles de entrada, el carril de la vereda solo dobla hacia ese lado y va aparte del resto, "
+                                                     "con una isleta que lo separa del cruce. Los que doblan no esperan detrás de los que siguen derecho."));
+                                if (has.median)
+                                    opt(dm::Id::Boulevard, i18n::tr_lit("Bulevar hasta el giro"), p.median_ext,
+                                        i18n::tr_lit("El cantero central de una avenida sigue dentro del cruce mientras sus carriles van rectos (con punta amarilla)."));
+                                islands_on = p.refuges || (has.multi_in && p.slip_lanes) || has.median;
+                            } else {
+                                opt(dm::Id::Splitters, i18n::tr_lit("Isletas partidoras"), p.splitters,
+                                    i18n::tr_lit("En cada boca de la rotonda, una isleta entre la entrada y la salida (la entrada se abre un poco para hacerle lugar)."));
+                            }
+                            if (islands_on) {
+                                const char* st[3] = {i18n::tr_lit("Auto (elevada o pintada)"), i18n::tr_lit("Elevada (vereda y cordón)"), i18n::tr_lit("Pintada (rayada)")};
+                                static constexpr dm::Id how[3] = {dm::Id::IslandKind, dm::Id::IslandRaised, dm::Id::IslandPainted};
+                                marks_changed |= dm::combo(dm::Id::IslandKind, i18n::tr_lit("Tipo de isleta"), &p.island_style, st, how, 3,
+                                                           i18n::tr_lit("Auto: elevada donde hay lugar para pararse, si no una zona pintada rayada donde no debe circular nadie."));
+                                opt(dm::Id::YellowKerb, i18n::tr_lit("Cordón amarillo en isletas"), p.yellow_kerbs,
+                                    i18n::tr_lit("El cordón de las isletas y de las puntas de los bulevares pintado de amarillo (prohibido detenerse)."));
+                                opt(dm::Id::Frames, i18n::tr_lit("Borde pintado"), p.island_frames, i18n::tr_lit("Una línea blanca pintada alrededor de cada isleta elevada."));
+                            }
                         }
-                        if (ImGui::CollapsingHeader(i18n::tr_lit("Árboles y faroles"))) {
-        if (has.median || p.kind == 1) {
-            marks_changed |= ImGui::Checkbox(i18n::tr_lit("Césped"), &p.grass);
-            tip(i18n::tr_lit("Césped sobre los bulevares y la isleta central de las rotondas."));
-        }
-        marks_changed |= ImGui::Checkbox(i18n::tr_lit("Árboles"), &p.trees);
-        tip(i18n::tr_lit("Árboles en el centro de la rotonda, sobre los bulevares, en las isletas grandes y en las veredas anchas "
-                         "(objetos de OMSI: Trees_MC)."));
-        marks_changed |= ImGui::Checkbox(i18n::tr_lit("Faroles"), &p.lamps);
-        tip(i18n::tr_lit("Un poste de luz en cada esquina (y cada 25 m alrededor de una rotonda), sobre la vereda junto al cordón."));
-        if (p.lamps) {
-            bool lamp_changed = false;
-            const char* ls[4] = {i18n::tr_lit("Poste de luz"), i18n::tr_lit("Poste alto (avenida)"), i18n::tr_lit("Farol a gas"),
-                                 i18n::tr_lit("Objeto elegido")};
-            ImGui::SetNextItemWidth(170.f);
-            lamp_changed |= ImGui::Combo(i18n::tr_lit("Tipo de farol"), &junc.lamp_style, ls, 4);
-            tip(i18n::tr_lit("Poste de luz: Streetobjects_MC (strlt_gwg_70s_1). Poste alto: strlt_str_ufo_big12. Farol a gas: "
-                             "Streetobjects_RUE. Objeto elegido: el .sco que tomes del mapa con el botón de al lado."));
-            const bool can_take = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size() &&
-                                  edit_objects[static_cast<std::size_t>(selected_object)].id != junc.preview_obj;
-            ImGui::BeginDisabled(!can_take);
-            if (ImGui::SmallButton(i18n::tr_lit("Usar el seleccionado")) && can_take) {
-                junc.lamp_custom = edit_objects[static_cast<std::size_t>(selected_object)].sco_path;
-                junc.lamp_style = 3;
-                lamp_changed = true;
-            }
-            ImGui::EndDisabled();
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", i18n::tr_lit("Seleccioná un farol / poste de luz en el mapa (herramienta Objeto) y usalo para el cruce."));
-            if (junc.lamp_style == 3)
-                ImGui::TextDisabled("%s", junc.lamp_custom.empty() ? i18n::tr_lit("(ningún objeto elegido)")
-                                                                   : junc.lamp_custom.filename().string().c_str());
-            lamp_changed |= ImGui::Checkbox(i18n::tr_lit("Girar 180°"), &junc.lamp_flip);
-            tip(i18n::tr_lit("Para un poste cuyo brazo quedó mirando a la vereda en vez de a la calle."));
-            if (lamp_changed && junc.have && junc.preview_obj != 0) {
-                // only the props again (the crossing's model stays)
-                for (const auto pid : junc.preview_props) junc_remove_obj(pid);
-                junc.preview_props = junc_spawn_props(junc.last, junc.preview_obj, false);
-            }
-        }
+                        if (part(i18n::tr_lit("Pintura de la calle"), false)) {
+                            if (opt(dm::Id::British, i18n::tr_lit("Estilo británico"), p.british,
+                                    i18n::tr_lit("Como en el Reino Unido: sin semáforo, la calle menor cede el paso con doble línea cortada y un triángulo, y la principal no lleva línea. Con semáforo, la senda peatonal son dos filas de puntos."))) {
+                                if (p.british) {
+                                    p.stop_lines = p.give_way_marks = true;
+                                    p.centre_yellow = p.guides_yellow = p.corner_zigzag = false;
+                                }
+                                p.signals.yellow = p.british ? 3.f : 2.f, p.signals.red_yellow = p.british ? 2.f : 1.f, p.signals.far_side = p.british;
+                            }
+                            opt(dm::Id::StopLine, i18n::tr_lit("Línea de detención"), p.stop_lines,
+                                i18n::tr_lit("Una línea blanca sobre los carriles que entran, donde frenan los vehículos (antes de la cebra). En las rotondas, línea de ceda el paso."));
+                            if (p.kind == 1 || (has.multi_in && p.slip_lanes))
+                                opt(dm::Id::GiveWay, i18n::tr_lit("Ceda el paso pintado"), p.give_way_marks,
+                                    i18n::tr_lit("Triángulos blancos (dientes de tiburón) donde un desvío se une a la otra calle y en las entradas de las rotondas."));
+                            if (p.kind == 0) {
+                                opt(dm::Id::Arrows, i18n::tr_lit("Flechas en los carriles"), p.lane_arrows, i18n::tr_lit("Flechas pintadas en cada carril que entra (sus giros)."));
+                                if (has.multi_lane)
+                                    opt(dm::Id::LaneLines, i18n::tr_lit("Líneas de carril"), p.lane_lines,
+                                        i18n::tr_lit("Líneas entre los carriles dentro del cruce, hasta donde empiezan los giros (calles alejadas)."));
+                                if (has.two_way)
+                                    opt(dm::Id::CentreYellow, i18n::tr_lit("Línea central amarilla"), p.centre_yellow, i18n::tr_lit("La línea entre los dos sentidos doble y amarilla (si no, blanca)."));
+                                if (has.across) {
+                                    opt(dm::Id::Guides, i18n::tr_lit("Guías de giro"), p.turn_guides,
+                                        i18n::tr_lit("Línea punteada por el lado de afuera de cada giro que cruza el medio: por dónde pasan los autos."));
+                                    if (p.turn_guides) {
+                                        ImGui::Indent(14.f);
+                                        opt(dm::Id::GuidesYellow, i18n::tr_lit("amarillas"), p.guides_yellow, i18n::tr_lit("Las guías de giro en amarillo en vez de blanco."));
+                                        ImGui::Unindent(14.f);
+                                    }
+                                }
+                                // the kerbs at the corners: a plain edge line or a zigzag (one or the other), white or yellow
+                                opt(dm::Id::EdgeLines, i18n::tr_lit("Línea de borde"), p.edge_lines, i18n::tr_lit("Línea blanca a medio metro del cordón en las esquinas."));
+                                opt(dm::Id::ZigZag, i18n::tr_lit("Zigzag en las esquinas"), p.corner_zigzag,
+                                    i18n::tr_lit("Línea en zigzag junto al cordón de cada esquina: prohibido detenerse o estacionar ahí (en vez de la línea de borde)."));
+                                if (p.edge_lines || p.corner_zigzag) {
+                                    ImGui::Indent(14.f);
+                                    opt(dm::Id::EdgeYellow, i18n::tr_lit("Bordes amarillos"), p.edge_yellow, i18n::tr_lit("La línea de borde y el zigzag de las esquinas en amarillo."));
+                                    ImGui::Unindent(14.f);
+                                }
+                                opt(dm::Id::Box, i18n::tr_lit("Cuadro amarillo"), p.yellow_box, i18n::tr_lit("Cuadrícula amarilla en el medio del cruce: no detenerse ahí (no bloquear el cruce)."));
+                            }
+                            if (has.bike) opt(dm::Id::BikeRed, i18n::tr_lit("Ciclovía roja"), p.bike_red, i18n::tr_lit("Las ciclovías pintadas de rojo en vez de verde."));
+                            if (has.bus) {
+                                opt(dm::Id::BusPaint, i18n::tr_lit("Metrobús pintado"), p.bus_paint, i18n::tr_lit("Los carriles exclusivos de colectivos pintados de rojo a través del cruce."));
+                                if (p.kind == 0)
+                                    opt(dm::Id::BusNoAcross, i18n::tr_lit("Sin giro cruzando el metrobús"), p.bus_no_across,
+                                        i18n::tr_lit("En una avenida con metrobús en el medio, los autos no doblan cruzándolo (como en Juan B. Justo o 9 de Julio)."));
+                            }
+                            if (p.kind == 0) note(i18n::tr_lit("Las líneas nunca se pisan: una guía se corta antes de cruzar otra línea."));
+                            if (!has.bike || !has.bus)
+                                note(i18n::tr_lit("Ciclovía o metrobús: marcá el carril en \"Carriles y vehículos...\" o la calle entera en \"Corregir el perfil de cada calle\"."));
+                        }
+                        if (part(i18n::tr_lit("Árboles y faroles"), false)) {
+                            if (has.median || p.kind == 1) opt(dm::Id::Grass, i18n::tr_lit("Césped"), p.grass, i18n::tr_lit("Césped sobre los bulevares y la isleta central de las rotondas."));
+                            opt(dm::Id::Trees, i18n::tr_lit("Árboles"), p.trees,
+                                i18n::tr_lit("Árboles en el centro de la rotonda, sobre los bulevares, en las isletas grandes y en las veredas anchas "
+                                             "(objetos de OMSI: Trees_MC)."));
+                            opt(dm::Id::Lamps, i18n::tr_lit("Faroles"), p.lamps, i18n::tr_lit("Un poste de luz en cada esquina (y cada 25 m alrededor de una rotonda), sobre la vereda junto al cordón."));
+                            if (p.lamps) {
+                                ImGui::Indent(14.f);
+                                bool lamp_changed = false;
+                                const char* ls[4] = {i18n::tr_lit("Poste de luz"), i18n::tr_lit("Poste alto (avenida)"), i18n::tr_lit("Farol a gas"),
+                                                     i18n::tr_lit("Objeto elegido")};
+                                ImGui::SetNextItemWidth(-FLT_MIN);
+                                lamp_changed |= ImGui::Combo("##lamp_style", &junc.lamp_style, ls, 4);
+                                dm::hover(dm::Id::Lamps, i18n::tr_lit("Tipo de farol"),
+                                          i18n::tr_lit("Poste de luz: Streetobjects_MC (strlt_gwg_70s_1). Poste alto: strlt_str_ufo_big12. Farol a gas: "
+                                                       "Streetobjects_RUE. Objeto elegido: el .sco que tomes del mapa con el botón de al lado."));
+                                const bool can_take = selected_object >= 0 && static_cast<std::size_t>(selected_object) < edit_objects.size() &&
+                                                      edit_objects[static_cast<std::size_t>(selected_object)].id != junc.preview_obj;
+                                ImGui::BeginDisabled(!can_take);
+                                if (ImGui::Button(i18n::tr_lit("Usar el seleccionado"), ImVec2(-FLT_MIN, 0.f)) && can_take) {
+                                    junc.lamp_custom = edit_objects[static_cast<std::size_t>(selected_object)].sco_path;
+                                    junc.lamp_style = 3;
+                                    lamp_changed = true;
+                                }
+                                ImGui::EndDisabled();
+                                tip(i18n::tr_lit("Seleccioná un farol / poste de luz en el mapa (herramienta Objeto) y usalo para el cruce."));
+                                if (junc.lamp_style == 3)
+                                    note(junc.lamp_custom.empty() ? i18n::tr_lit("(ningún objeto elegido)") : junc.lamp_custom.filename().string().c_str());
+                                lamp_changed |= dm::check(dm::Id::LampFlip, i18n::tr_lit("Girar 180°"), &junc.lamp_flip,
+                                                          i18n::tr_lit("Para un poste cuyo brazo quedó mirando a la vereda en vez de a la calle."));
+                                ImGui::Unindent(14.f);
+                                if (lamp_changed && junc.have && junc.preview_obj != 0) {
+                                    // only the props again (the crossing's model stays)
+                                    for (const auto pid : junc.preview_props) junc_remove_obj(pid);
+                                    junc.preview_props = junc_spawn_props(junc.last, junc.preview_obj, false);
+                                }
+                            }
                         }
                     });
                     tab(i18n::tr_lit("Calles"), "jroads", [&]() {
@@ -577,19 +552,24 @@
                         if (p.kind == 0 && r.arms.size() >= 3) {
                             ImGui::Spacing();
             const auto& ra = junc.last.arms;
-            ImGui::TextUnformatted(i18n::tr_lit("Calle principal:"));
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Marcá las dos calles de la avenida que sigue de largo (los números del mapa). "
+            const auto main_help = [&]() {
+                dm::hover(dm::Id::MainRoad, i18n::tr_lit("Calle principal:"), i18n::tr_lit("Marcá las dos calles de la avenida que sigue de largo (los números del mapa). "
                                                      "Mantiene su ancho de una boca a la otra: los cordones siguen sus bordes, las "
                                                      "esquinas de las calles laterales no se meten en ella y sus carriles van rectos "
                                                      "aunque la calle doble."));
+            };
+            dm::icon(dm::Id::MainRoad);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(i18n::tr_lit("Calle principal:"));
+            main_help();
+            dm::gap();
             bool main_changed = false;
             for (std::size_t ai = 0; ai < ra.size(); ++ai) {
                 const auto& a = ra[ai];
                 bool on = std::find(p.main_roads.begin(), p.main_roads.end(), a.spline_id) != p.main_roads.end();
                 char lbl[48];
                 std::snprintf(lbl, sizeof lbl, "%d##junc_main%d", static_cast<int>(ai + 1), static_cast<int>(ai));
-                ImGui::SameLine();
+                if (ai) ImGui::SameLine();
                 if (ImGui::Checkbox(lbl, &on)) {
                     p.main_roads.erase(std::remove(p.main_roads.begin(), p.main_roads.end(), a.spline_id), p.main_roads.end());
                     if (on) {
@@ -814,26 +794,39 @@
                 }
                             ImGui::Spacing();
                         }
-                        if (ImGui::Button(i18n::tr_lit("Ancho y vehículos de cada carril..."), ImVec2(-FLT_MIN, 0.f)))
+                        if (dm::button(dm::Id::LaneCars, i18n::tr_lit("Ancho y vehículos de cada carril..."), ImVec2(-FLT_MIN, 0.f),
+                                       i18n::tr_lit("Ventana con los paths de cada calle: ancho y tipo de vehículo (ailists) de sus uniones."), junc.lanes_win))
                             junc.lanes_win = !junc.lanes_win;
-                        tip(i18n::tr_lit("Ventana con los paths de cada calle: ancho y tipo de vehículo (ailists) de sus uniones."));
                         if (!p.lane_opts.empty())
                             ImGui::TextDisabled(i18n::tr_lit("%d paths con opciones"), static_cast<int>(p.lane_opts.size()));
                     });
                     if (p.kind == 0) tab(i18n::tr_lit("Semáforos"), "jlights", [&]() { junc_draw_signals(); });
                     tab(i18n::tr_lit("Forma"), "jshape", [&]() {
-        ImGui::SetNextItemWidth(160.f);
-        junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Altura del cruce (m)"), &p.z_offset, -1.f, 1.f, "%.2f");
-        tip(i18n::tr_lit("Sube o baja todo el cruce (calzada, marcas y paths) si quedó más alto o más bajo que las calles. Ctrl+click para escribir el valor."));
-        ImGui::SetNextItemWidth(160.f);
+        // a measure: its picture, its name and its value on one line, the slider under them
+        const auto measure = [&](dm::Id id, const char* name, float* v, float lo, float hi, const char* fmt, const char* text = nullptr) {
+            dm::icon(id);
+            ImGui::BeginGroup();
+            ImGui::PushStyleColor(ImGuiCol_Text, th::rgb(th::muted));
+            ImGui::TextUnformatted(name);
+            ImGui::PopStyleColor();
+            ImGui::PushID(name);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const bool ch = ImGui::SliderFloat("##m", v, lo, hi, fmt);
+            ImGui::PopID();
+            ImGui::EndGroup();
+            dm::hover(id, name, text);
+            return ch;
+        };
+        junc.live_dirty |= measure(dm::Id::CrossHeight, i18n::tr_lit("Altura del cruce (m)"), &p.z_offset, -1.f, 1.f, "%.2f",
+                                   i18n::tr_lit("Sube o baja todo el cruce (calzada, marcas y paths) si quedó más alto o más bajo que las calles. Ctrl+click para escribir el valor."));
         if (p.kind == 0) {
-            if (ImGui::Checkbox(i18n::tr_lit("Esquinas según la foto aérea"), &junc.aerial)) {
+            if (dm::check(dm::Id::Aerial, i18n::tr_lit("Esquinas según la foto aérea"), &junc.aerial,
+                          i18n::tr_lit("Lee el radio de cada esquina en la foto aérea del tile, o en la foto de cerca de este cruce si la bajás acá."))) {
                 junc.aerial_none = false;
                 if (!junc.aerial) p.corner_radii.clear();
                 else if (junc.have) junc.aerial_none = !junc_read_aerial(junc.last);
                 if (junc.have && !junc.aerial_none) junc_generate(false, true);
             }
-            tip(i18n::tr_lit("Lee el radio de cada esquina en la foto aérea del tile, o en la foto de cerca de este cruce si la bajás acá."));
             if (junc.have) {
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 if (ImGui::BeginCombo("##jphoto", map::satellite_provider_label(junc.photo_from))) {
@@ -857,8 +850,7 @@
             }
             if (junc.aerial_none)
                 ImGui::TextDisabled("%s", i18n::tr_lit("No hay foto aérea acá, o no se distinguen las esquinas."));
-            ImGui::SetNextItemWidth(160.f);
-            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
+            junc.live_dirty |= measure(dm::Id::CornerRadius, i18n::tr_lit("Radio de esquina (m)"), &p.corner_radius, 1.f, 30.f, "%.1f");
             if (junc.have && !junc.last.corners.empty() && ImGui::TreeNode(i18n::tr_lit("Radio de cada esquina"))) {
                 const std::size_t nc = junc.last.corners.size();
                 if (p.corner_radii.size() < nc) p.corner_radii.resize(nc, 0.f);
@@ -878,25 +870,25 @@
                 ImGui::TreePop();
             }
         } else {
-            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 3.5f, 45.f, "%.1f");
-            ImGui::SetNextItemWidth(160.f);
-            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 2.5f, 14.f, "%.1f");
-            ImGui::SetNextItemWidth(160.f);
-            junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
-            ImGui::SetNextItemWidth(160.f);
-            junc.live_dirty |= ImGui::SliderInt(i18n::tr_lit("Carriles del anillo"), &p.ring_lanes, 1, 3);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Cuántos carriles tiene el anillo. Al entrar, los carriles de la derecha van al "
-                                                     "carril de afuera y los de la izquierda al de adentro; de cualquier carril se "
-                                                     "puede salir en cualquier calle."));
+            junc.live_dirty |= measure(dm::Id::RingRadius, i18n::tr_lit("Radio rotonda (m)"), &p.ring_radius, 3.5f, 45.f, "%.1f");
+            junc.live_dirty |= measure(dm::Id::RingWidth, i18n::tr_lit("Ancho del anillo (m)"), &p.ring_width, 2.5f, 14.f, "%.1f");
+            junc.live_dirty |= measure(dm::Id::Flare, i18n::tr_lit("Abocinado (m)"), &p.flare, 1.f, 15.f, "%.1f");
+            float ring_lanes = static_cast<float>(p.ring_lanes);
+            if (measure(dm::Id::RingLanes, i18n::tr_lit("Carriles del anillo"), &ring_lanes, 1.f, 3.f, "%.0f",
+                        i18n::tr_lit("Cuántos carriles tiene el anillo. Al entrar, los carriles de la derecha van al "
+                                     "carril de afuera y los de la izquierda al de adentro; de cualquier carril se "
+                                     "puede salir en cualquier calle.")) &&
+                static_cast<int>(ring_lanes + 0.5f) != p.ring_lanes) {
+                p.ring_lanes = static_cast<int>(ring_lanes + 0.5f);
+                junc.live_dirty = true;
+            }
             ImGui::TextDisabled(i18n::tr_lit("Carril del anillo: %.1f m   Centro: radio %.1f m"),
                                 p.ring_width / static_cast<float>((std::max)(1, p.ring_lanes)), (std::max)(1.5f, p.ring_radius - p.ring_width));
-            if (ImGui::Checkbox(i18n::tr_lit("Mini rotonda (domo pintado, se puede pisar)"), &p.dome) && junc.have) junc_generate(false, true);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::tr_lit("Como en Londres: el centro es un domo blanco bajo, de la altura de un cordón."));
+            if (dm::check(dm::Id::Dome, i18n::tr_lit("Mini rotonda (domo pintado, se puede pisar)"), &p.dome,
+                          i18n::tr_lit("Como en Londres: el centro es un domo blanco bajo, de la altura de un cordón.")) && junc.have)
+                junc_generate(false, true);
         }
-        ImGui::SetNextItemWidth(160.f);
-        junc.live_dirty |= ImGui::SliderFloat(i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
+        junc.live_dirty |= measure(dm::Id::TexScale, i18n::tr_lit("Escala de textura"), &p.texture_scale, 0.25f, 4.f, "%.2f");
         if (ImGui::TreeNodeEx(i18n::tr_lit("Texturas"), 0)) {
             const char* names[4] = {i18n::tr_lit("Calle"), i18n::tr_lit("Vereda"), i18n::tr_lit("Bordillo"),
                                     i18n::tr_lit("Centro de rotonda")};
@@ -972,23 +964,18 @@
                 ImGui::EndCombo();
             }
                         if (ImGui::CollapsingHeader(i18n::tr_lit("Vista##jh"), ImGuiTreeNodeFlags_DefaultOpen)) {
-                if (ImGui::Checkbox(i18n::tr_lit("Ocultar modelo 3D"), &junc.hide_model)) junc_apply_hide();
-                ImGui::SameLine();
-                ImGui::Checkbox(i18n::tr_lit("Ver ancho real de los paths"), &junc.show_width);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", i18n::tr_lit("Cada path del cruce con su ancho. Con semáforos se pintan del color de su luz."));
-                ImGui::Checkbox(i18n::tr_lit("Manijas (radios, centro, esquinas)"), &junc.gizmos);
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", i18n::tr_lit("Arrastrá en el mapa: el borde y el centro de la rotonda, el radio de cada esquina."));
+                if (dm::check(dm::Id::HideModel, i18n::tr_lit("Ocultar modelo 3D"), &junc.hide_model)) junc_apply_hide();
+                dm::check(dm::Id::PathWidth, i18n::tr_lit("Ver ancho real de los paths"), &junc.show_width,
+                          i18n::tr_lit("Cada path del cruce con su ancho. Con semáforos se pintan del color de su luz."));
+                dm::check(dm::Id::Handles, i18n::tr_lit("Manijas (radios, centro, esquinas)"), &junc.gizmos,
+                          i18n::tr_lit("Arrastrá en el mapa: el borde y el centro de la rotonda, el radio de cada esquina."));
                 if (!p.corner_radii.empty() || !p.corner_kerbs.empty()) {
-                    ImGui::SameLine();
                     if (ImGui::SmallButton(i18n::tr_lit("Esquinas iguales"))) {
                         p.corner_radii.clear(), p.corner_kerbs.clear();
                         junc_generate(false, true);
                     }
                 }
                 if (p.ring_dx != 0.f || p.ring_dy != 0.f) {
-                    ImGui::SameLine();
                     if (ImGui::SmallButton(i18n::tr_lit("Rotonda al centro"))) {
                         p.ring_dx = p.ring_dy = 0.f;
                         junc_generate(false, true);

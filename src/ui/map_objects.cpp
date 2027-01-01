@@ -1,3 +1,4 @@
+#include "omsi/utf8_win32.hpp"
 #include "ui/map_objects.hpp"
 
 #include "omsi/options.hpp"
@@ -54,9 +55,9 @@ std::wstring read_text(const fs::path& p, std::size_t max = static_cast<std::siz
     const char* s = b.data() + (u8 ? 3 : 0);
     const int len = static_cast<int>(b.size() - (u8 ? 3 : 0));
     if (len <= 0) return w;
-    const int n = MultiByteToWideChar(u8 ? CP_UTF8 : CP_ACP, 0, s, len, nullptr, 0);
+    const int n = MultiByteToWideChar(u8 ? CP_UTF8 : omsi::text_page(), 0, s, len, nullptr, 0);
     w.resize(static_cast<std::size_t>((std::max)(0, n)));
-    if (n > 0) MultiByteToWideChar(u8 ? CP_UTF8 : CP_ACP, 0, s, len, w.data(), n);
+    if (n > 0) MultiByteToWideChar(u8 ? CP_UTF8 : omsi::text_page(), 0, s, len, w.data(), n);
     return w;
 }
 

@@ -100,6 +100,10 @@ struct EditorUiSettings {
     bool autofill_spline_ends = false;
     bool spline_stick_chain = false;
     bool spline_fill_chain = false;
+    // what laying a street sets off by itself: nothing, until it is asked for
+    bool street_auto_cross = false;   // a street brought up against another gets its crossing
+    bool street_cross_follow = false; // a crossing is made again when its streets change
+    bool street_guides = false;       // the street in hand tinted, with its length, radius and angles
     int terrain_brush_mode = 0; // 0=Higher .. 4=RubberLayer
     float terrain_brush_size_m = 20.f;
     float terrain_brush_speed = 3.f;
@@ -147,6 +151,8 @@ struct EditorUiSettings {
     bool spline_set_mode = true;     // "Conjunto de spline": the parts of a set are seen / edited as one spline
     bool ui_animations = true;        // window fade/slide, shadows, click ripples
     bool invert_zoom = false;         // right-drag zoom the other way round
+    bool camera_wasd = false;         // W A S D move the editor's view over the map
+    int camera_turn = 0;              // what turns it, dragged: 0 middle button, 1 right, 2 Alt + right (and the middle one)
     bool ui_sounds = true;            // soft click on controls / menus   // "End in mesh": a placed / edited spline's end node goes to the ground (delta H)     // XYZ arrows follow the object's / spline's rotation (F8) instead of the world
     int sim_month = 6;
     int sim_day = 21;

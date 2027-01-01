@@ -269,8 +269,11 @@ void Gen::add_zebras(map::MapTileData& t) {
 // On the ground on their own bed; where they run in a street, or across one, only the rails in its asphalt.
 void Gen::lay_rails() {
     tracks.clear();
+    open_tracks = 0;
+    metro_pts.clear(), metro_at.clear(), metro_halls.clear(), metro_stops.clear();
     Network n;
     find_passages();
+    if (!opt.metro) std::erase_if(osm.ways, [](const auto& w) { return tag(w.second.tags, "railway") == "subway"; });
     n.edges = rail_chains();
     const std::size_t chains = n.edges.size();
     {
@@ -302,6 +305,10 @@ void Gen::lay_rails() {
         }, by_platform);
         for (auto& e : rest) n.edges.push_back(std::move(e));
     }
+    std::vector<char> deep(n.edges.size(), 0);
+    for (std::size_t i = 0; i < own_chains && metro_on; ++i) deep[i] = under_ground(n.edges[i].tags);
+    if (metro_on)
+        for (auto& e : metro_paths()) n.edges.push_back(std::move(e)), deep.push_back(1);
     if (n.edges.empty()) return;
     std::vector<std::pair<V2d, V2d>> shared; // the tramways that go over by a street's bridge
     for (const auto& [id, w] : osm.ways)
@@ -320,6 +327,7 @@ void Gen::lay_rails() {
         const Beside by = beside(p);
         return by.side <= 0 ? by.z : natural(p);
     });
+    if (metro_on) sink_metro(n, deep, own_chains);
     const auto on_deck = [&](V2d p) { // a street up in the air, or over the sunken one
         const auto c = cell(p);
         for (int a = -1; a <= 1; ++a)
@@ -343,17 +351,25 @@ void Gen::lay_rails() {
             cur.e = whole;
             cur.e.pieces.clear();
             cur.chain = ei < own_chains ? static_cast<int>(ei) : -1;
+            cur.edge = ei;
         };
+        const bool mono = is_monorail(whole.tags);
         flush();
         for (const auto& pc : whole.pieces) {
             // cut where it runs into a street and out of it
             const int k = (std::max)(1, static_cast<int>(std::lround(pc.length / 2.0)));
+            std::vector<metro::Section> section; // (deep)
             std::vector<int> how; // 0 a bed of its own, 1 in the road, 2 on a deck over a sunken street, -1 nowhere (in one, off the map)
             for (int i = 0; i < k; ++i) {
                 const Spot at = spot(whole, pc.s0 + (i + 0.5) * pc.length / k);
                 const V2d p = at.p;
                 TileKey t;
                 fr.tile_of(p, t.first, t.second);
+                if (deep[ei]) { // in its tunnel, or not deep enough for one: in a cutting
+                    section.push_back(metro_section(ei, pc.s0 + (i + 0.5) * pc.length / k, at, mono));
+                    how.push_back(!tile_order.count(t) ? -1 : !section.back().hall && metro_open(at) ? 0 : 4);
+                    continue;
+                }
                 double sunk = 1e9, zs = 0;
                 (void)road_gap(p, -1, nullptr, nullptr, true, &sunk, &zs);
                 const bool road = beside(p).gap < 0.6;
@@ -374,7 +390,8 @@ void Gen::lay_rails() {
             }
             for (int i = 0; i < k;) {
                 int j = i + 1;
-                while (j < k && how[static_cast<std::size_t>(j)] == how[static_cast<std::size_t>(i)]) ++j;
+                const auto same = [&](int q) { return section.empty() || how[static_cast<std::size_t>(i)] != 4 || section[static_cast<std::size_t>(q)] == section[static_cast<std::size_t>(i)]; };
+                while (j < k && how[static_cast<std::size_t>(j)] == how[static_cast<std::size_t>(i)] && same(j)) ++j;
                 if (how[static_cast<std::size_t>(i)] < 0) {
                     flush();
                     i = j;
@@ -390,6 +407,12 @@ void Gen::lay_rails() {
                 };
                 q.g0 = i == 0 ? pc.g0 : slope(s0), q.g1 = j == k ? pc.g1 : slope(s1);
                 q.id = next_id++;
+                if (const bool under = how[static_cast<std::size_t>(i)] == 4; deep[ei]) {
+                    if (!cur.e.pieces.empty() && under != cur.deep) flush();
+                    cur.deep = under;
+                    if (under) cur.sections.push_back(section[static_cast<std::size_t>(i)]);
+                }
+                if (cur.e.pieces.empty()) cur.from = s0;
                 q.s0 = cur.e.pieces.empty() ? 0.0 : cur.e.pieces.back().s0 + cur.e.pieces.back().length;
                 cur.e.pieces.push_back(q);
                 cur.in_road.push_back(static_cast<char>(how[static_cast<std::size_t>(i)]));
@@ -407,10 +430,14 @@ void Gen::lay_rails() {
                 more.push_back({q.p, q.z, 2.0, -1, 0, q.d, 1.8, 0, 0}); // (the ground is levelled for it, nothing is built on it)
             }
     }
+    std::stable_partition(tracks.begin(), tracks.end(), [](const Rail& r) { return !r.deep; });
+    for (const auto& r : tracks) open_tracks += !r.deep;
+    if (metro_on) find_metro_mouths(more), write_metro_splines();
     for (const auto& r : more) {
         rs_grid[cell(r.p)].push_back(static_cast<int>(rs.size()));
         rs.push_back(r);
     }
+    plan_rims();
     if (m > 0) {
         char b[120];
         std::snprintf(b, sizeof(b), tr_lit("Vías de tren y tranvía: %.1f km"), m / 1000);
@@ -423,10 +450,13 @@ std::vector<fs::path> Gen::write_rail_road() const {
     std::vector<fs::path> out;
     if (tracks.empty()) return out;
     std::error_code ec;
-    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / "f4_via_puente.sli", ec) && fs::exists(lib_dir / "f4_tranvia_losa.sli", ec) && fs::exists(lib_dir / "f4_monorriel.sli", ec)) return out;
+    if (fs::exists(lib_dir / "f4_via.sli", ec) && fs::exists(lib_dir / "f4_tranvia.sli", ec) && fs::exists(lib_dir / rail_deck_file(0), ec) && fs::exists(lib_dir / rail_deck_file(3), ec) && fs::exists(lib_dir / "f4_tranvia_losa.sli", ec) && fs::exists(lib_dir / "f4_monorriel.sli", ec)) return out;
+    const auto note = [&](const fs::path& p) { // (only what was not there: an enlargement that fails takes these out again)
+        if (!fs::exists(p, ec)) out.push_back(p);
+    };
+    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", rail_deck_file(0), rail_deck_file(1), rail_deck_file(2), rail_deck_file(3), "f4_tranvia_losa.sli", "f4_monorriel.sli"}) note(lib_dir / f);
+    for (const char* f : {"f4_via.bmp", "f4_riel.bmp"}) note(lib_dir / "texture" / f);
     (void)write_rails(lib_dir);
-    for (const char* f : {"f4_via.sli", "f4_tranvia.sli", "f4_via_puente.sli", "f4_tranvia_losa.sli", "f4_monorriel.sli"}) out.push_back(lib_dir / f);
-    for (const char* f : {"f4_via.bmp", "f4_riel.bmp"}) out.push_back(lib_dir / "texture" / f);
     return out;
 }
 

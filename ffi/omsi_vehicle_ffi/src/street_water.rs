@@ -34,6 +34,8 @@ const RUNS: f32 = 0.004;
 const WALL: f32 = 1.0e6;
 /// Cells a side of a block the picture is drawn in.
 pub const BLOCK: usize = 16;
+/// Cells a side of a square its flow is told for (what a wheel stirs up by itself is mostly lost in it).
+pub const FLOW: usize = 4;
 /// A block with water deeper than this (m) somewhere has a surface of its own to be drawn.
 const SURFACE_FROM: f32 = 0.018;
 
@@ -547,6 +549,31 @@ impl OoWater {
         k
     }
 
+    /// How fast the water goes (x, y; m/s) in every square of `FLOW` x `FLOW` cells, row after row from the south-west: what
+    /// flows there over what stands there. A film under 2 mm takes nothing along. `out` holds 2 floats a square.
+    pub fn flows(&self, out: &mut [f32]) -> usize {
+        let (n, m) = (self.n, self.n / FLOW);
+        if out.len() < m * m * 2 {
+            return 0;
+        }
+        for (k, v) in out.chunks_exact_mut(2).take(m * m).enumerate() {
+            let (x0, y0) = (k % m * FLOW, k / m * FLOW);
+            let (mut h, mut x_way, mut y_way) = (0.0f32, 0.0f32, 0.0f32);
+            for y in y0..y0 + FLOW {
+                for x in x0..x0 + FLOW {
+                    let i = y * n + x;
+                    let (west, south) = (if x > 0 { self.qx[i - 1] } else { 0.0 }, if y > 0 { self.qy[i - n] } else { 0.0 });
+                    h += self.h[i];
+                    x_way += 0.5 * (west + self.qx[i]);
+                    y_way += 0.5 * (south + self.qy[i]);
+                }
+            }
+            let deep = h > 0.002 * (FLOW * FLOW) as f32;
+            v.copy_from_slice(&if deep { [(x_way / h).clamp(-V_MAX, V_MAX), (y_way / h).clamp(-V_MAX, V_MAX)] } else { [0.0, 0.0] });
+        }
+        m * m
+    }
+
     /// All of it (m3).
     pub fn volume(&self) -> f64 {
         self.h.iter().map(|h| *h as f64).sum::<f64>() * (self.cell as f64) * (self.cell as f64)
@@ -646,6 +673,15 @@ pub extern "C" fn oo_water_picture(w: *mut OoWater, texels: *mut f32, floats: us
     })
 }
 
+/// How fast the water goes (see `OoWater::flows`): 2 floats for each of (n / 4) x (n / 4) squares. Returns how many.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_water_flow(w: *mut OoWater, out: *mut f32, floats: usize) -> usize {
+    if out.is_null() {
+        return 0;
+    }
+    with(w, 0, |w| w.flows(unsafe { std::slice::from_raw_parts_mut(out, floats) }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,6 +760,17 @@ mod tests {
             sound(&w);
             let (is, by_him) = (w.h[32 * 64 + 32], (0.016 * q / slope.sqrt()).powf(0.6));
             assert!((is / by_him - 1.0).abs() < 0.15, "{slope} {q}: {is} m deep, not {by_him}");
+            // (what is told of its flow: down the slope, as fast as that depth runs, and as much of it as came in less what the
+            //  street and its drains took on the way, a fifth of the first one's)
+            let mut v = vec![0.0; (w.n / FLOW).pow(2) * 2];
+            assert_eq!(w.flows(&mut v) * 2, v.len());
+            let k = (8 * (w.n / FLOW) + 8) * 2;
+            let (r, row) = (w.rates, &w.h[33 * w.n..34 * w.n]);
+            let taken: f32 = row[..34].iter().map(|h| (r.road + r.after * h + r.drain * (h - r.drain_from).max(0.0)) * w.cell).sum();
+            let deep = row[32..36].iter().sum::<f32>() / 4.0;
+            let (through, by_him) = (v[k] * deep, deep.powf(2.0 / 3.0) * slope.sqrt() / 0.016);
+            assert!((through / (q - taken) - 1.0).abs() < 0.02, "{slope} {q}: {through} m2/s go by, {taken} were taken");
+            assert!((v[k] / by_him - 1.0).abs() < 0.15 && v[k + 1].abs() < 0.01, "{slope} {q}: {} m/s down and {} across, not {by_him}", v[k], v[k + 1]);
         }
     }
 

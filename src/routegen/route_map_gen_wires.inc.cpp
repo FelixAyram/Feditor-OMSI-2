@@ -40,7 +40,7 @@ void Gen::plan_wires() {
         return false;
     };
     if (!fed.empty())
-        for (const auto& t : tracks) {
+        for (const auto& t : surface()) {
             if (tag(t.e.tags, "railway") != "tram") continue;
             Line l;
             const auto flush = [&] {
@@ -124,7 +124,7 @@ void Gen::plan_wires() {
             for (int b = -r; b <= r; ++b) over[{cx + a, cy + b}].push_back(k);
     };
     for (const auto& k : decks) roof(k);
-    for (const auto& t : tracks)
+    for (const auto& t : surface())
         for (std::size_t i = 0; i < t.e.pieces.size(); ++i)
             if (t.in_road[i] == 2) {
                 const auto& pc = t.e.pieces[i];
@@ -198,8 +198,34 @@ void Gen::plan_wires() {
     }
     for (const auto& r : rs) // (the crossings)
         if (r.edge < 0 && r.road != 1.8) asphalt[cell(r.p, 20)].push_back({r.p, r.d, r.z, r.road, r.wl, r.wr, 1e9});
+    struct Cross {
+        std::vector<V2d> ring;
+        double z;
+    };
+    std::map<std::pair<int, int>, std::vector<Cross>> crosses; // the crossings' own asphalt, between the mouths of their streets; by 20 m
+    for (std::size_t ci = 0; ci < net.clusters.size(); ++ci) {
+        std::vector<wires::Mouth> m;
+        double z = 0;
+        for (const int ei : net.clusters[ci].edges) {
+            const auto& e = net.edges[static_cast<std::size_t>(ei)];
+            if (e.inner || e.pieces.empty()) continue;
+            for (const bool end : {false, true})
+                if ((end ? e.b : e.a) == static_cast<int>(ci)) {
+                    const Spot s = spot(e, end ? e.length : 0);
+                    m.push_back({s.p, s.d * (end ? -1.0 : 1.0), e.cls.road_half()}), z += s.z;
+                }
+        }
+        if (m.size() < 2) continue;
+        z /= static_cast<double>(m.size());
+        const auto ring = wires::between(std::move(m));
+        V2d lo = ring.front(), hi = lo;
+        for (const V2d q : ring) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+        const auto a = cell(lo, 20), b = cell(hi, 20);
+        for (int x = a.first; x <= b.first; ++x)
+            for (int y = a.second; y <= b.second; ++y) crosses[{x, y}].push_back({ring, z});
+    }
     std::map<std::pair<int, int>, std::vector<V2d>> rails, keep_off, slim; // tracks; stops and entrances (3.5 m); lamps and trees (0.9 m)
-    for (const auto& t : tracks)
+    for (const auto& t : surface())
         for (double s = 0; s <= t.e.length; s += 1) rails[cell(spot(t.e, s).p, 20)].push_back(spot(t.e, s).p);
     for (const auto& s : stops)
         if (!s.start_only && s.edge >= 0) {
@@ -246,11 +272,11 @@ void Gen::plan_wires() {
     }
     if (opt.lamps) // (as add_lamps has them: on the one side or the other)
         for (const auto& e : net.edges) {
-            if (e.inner || e.cls.side_dm() == 0 || e.pieces.empty()) continue;
-            for (double s = 9; s < e.length - 4; s += e.cls.rank >= 2 ? 34 : 30)
+            for (const LampSpot& l : lamps_of(e))
                 for (const double side : {-1.0, 1.0}) {
-                    const Spot q = spot(e, s);
-                    const V2d p = q.p + right_of(q.d) * (side * (e.cls.road_half() + 0.45));
+                    if (l.twin && side != l.side) continue; // (that one never changes sides)
+                    const Spot q = spot(e, l.s);
+                    const V2d p = q.p + right_of(q.d) * (side * (e.cls.road_half() + l.out));
                     slim[cell(p, 20)].push_back(p);
                 }
         }
@@ -261,7 +287,7 @@ void Gen::plan_wires() {
     std::map<std::pair<int, int>, std::vector<Front>> fronts;
     for (const auto& [k, v] : lots)
         for (const auto& l : v) {
-            if (l.stock >= 0) continue;
+            if (l.stock >= 0 || l.bare) continue; // (no wall along its outline)
             for (std::size_t i = 0; i < l.h.poly.size(); ++i) {
                 const V2d a = l.h.poly[i], b = l.h.poly[(i + 1) % l.h.poly.size()];
                 std::set<std::pair<int, int>> in;
@@ -288,6 +314,7 @@ void Gen::plan_wires() {
                 if (g < gap) gap = g, by = &r;
                 return g < 0.4;
             })) return false;
+        if (near_of(crosses, p, [&](const Cross& c) { return std::fabs(c.z - z) < 3 && wires::on(c.ring, p, 0.4); })) return false;
         TileKey k;
         fr.tile_of(p, k.first, k.second);
         if (!tile_order.count(k)) return false;

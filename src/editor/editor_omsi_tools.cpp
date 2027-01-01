@@ -195,7 +195,7 @@ bool write_tile_lightmap_bmp(const std::filesystem::path& tile_map_path, const s
                              const std::vector<LightmapPoint>& lights) {
     if (omsi::vfs::write_blocked(tile_map_path)) return false;
     const auto bgr = bake_lightmap_bgr_from_heights(heights, 300.f, lights);
-    const auto path = std::filesystem::path(tile_map_path.string() + ".LM.bmp");
+    const auto path = std::filesystem::path(tile_map_path).concat(".LM.bmp");
     if (!write_bmp24_topdown(path, kLm, kLm, bgr)) return false;
     log::info("wrote lightmap " + path.filename().string() + " lights=" + std::to_string(lights.size()));
     return true;

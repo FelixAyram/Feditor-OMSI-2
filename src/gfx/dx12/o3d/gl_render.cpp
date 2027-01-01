@@ -9,6 +9,7 @@
 // The scene is drawn into an offscreen target (RGBA8 + 32-bit float depth, reverse-Z like D3D12) at
 // `render_scale` of the window, then stretched to the window; the UI (ImGui) is drawn at full resolution on top.
 
+#include "omsi/path_utf8.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "gfx/dx12/common/dx12_common.hpp"
 #include "gfx/dx12/o3d/internal.hpp"
@@ -395,7 +396,7 @@ void HelloO3dRenderer::gl_save_screenshot(const std::filesystem::path& path) {
     put32(34, data);
     f.write(reinterpret_cast<const char*>(hdr), 54);
     f.write(reinterpret_cast<const char*>(px.data()), static_cast<std::streamsize>(px.size()));
-    omsi::log::info("GL screenshot " + path.string());
+    omsi::log::info("GL screenshot " + omsi::path_utf8(path));
 }
 
 void HelloO3dRenderer::gl_render() {
@@ -809,7 +810,7 @@ void HelloO3dRenderer::gl_render() {
         }();
         if (detail) {
             draw_batches(c, c.gl_detail, c.detail_batches, 0, -0.002f);
-            draw_batches(c, c.gl_mesh, c.opaque_batches, 0, -0.40f); // underlay behind gaps of the cut
+            if (!c.detail_alone) draw_batches(c, c.gl_mesh, c.opaque_batches, 0, -0.40f); // underlay behind gaps of the cut
         } else {
             draw_batches(c, c.gl_mesh, c.opaque_batches, 0, -0.002f);
         }

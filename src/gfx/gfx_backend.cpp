@@ -1,6 +1,7 @@
 #include "gfx/gfx_backend.hpp"
 #include "gfx/gpu_choice.hpp"
 
+#include "omsi/editor_version.hpp"
 #include "omsi/logger.hpp"
 
 #include <windows.h>
@@ -26,6 +27,30 @@ std::filesystem::path exe_dir() {
     wchar_t buf[MAX_PATH * 4]{};
     const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
     return std::filesystem::path(std::wstring(buf, n)).parent_path();
+}
+
+// The Vulkan DLLs come in several ages, the newest first: each asks more of the driver than the one after it (README.txt
+// there). One that does not start is not tried again by this version: <exe>/gfx_vulkan.txt says which one is next.
+constexpr const wchar_t* kVulkanSets[] = {L"vkd3d", L"vkd3d\\vulkan13", L"vkd3d\\vulkan11", L"vkd3d\\vulkan11min"};
+constexpr int kVulkanSetN = static_cast<int>(std::size(kVulkanSets));
+int g_vulkan_set = -1;         // the one this process loaded
+bool g_vulkan_stepped = false; // it failed here, and an older one is next
+bool vulkan_set_there(int i) {
+    std::error_code ec;
+    for (const wchar_t* f : {L"dxgi.dll", L"d3d12.dll"})
+        if (!std::filesystem::exists(exe_dir() / kVulkanSets[i] / f, ec)) return false;
+    return true;
+}
+int vulkan_set_from(int i) {
+    while (i < kVulkanSetN && !vulkan_set_there(i)) ++i;
+    return i; // (kVulkanSetN: none)
+}
+int vulkan_set() {
+    std::ifstream f(exe_dir() / L"gfx_vulkan.txt");
+    int i = 0;
+    std::string version;
+    if (!(f >> i >> version) || version != kEditorVersion || i < 0 || i >= kVulkanSetN) i = 0;
+    return vulkan_set_from(i);
 }
 
 std::wstring lower(std::wstring s) {
@@ -67,9 +92,14 @@ bool preload_vkd3d() {
                         "), cannot switch");
         return false;
     }
-    const auto dir = exe_dir() / L"vkd3d";
+    g_vulkan_set = vulkan_set();
+    g_vulkan_stepped = false;
+    if (g_vulkan_set >= kVulkanSetN) return false;
+    const auto dir = exe_dir() / kVulkanSets[g_vulkan_set];
     for (const wchar_t* f : {L"dxgi.dll", L"d3d12core.dll", L"d3d12.dll"}) {
         const auto p = dir / f;
+        std::error_code ec;
+        if (std::wstring(f) == L"d3d12core.dll" && !std::filesystem::exists(p, ec)) continue; // (all in d3d12.dll before 2.9)
         if (!LoadLibraryExW(p.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
             omsi::log::warn("GFX_BACKEND vulkan: cannot load " + narrow(p.wstring()) + " err=" +
                             std::to_string(GetLastError()));
@@ -187,10 +217,7 @@ bool use_warp() { return g_active == Kind::Warp || g_active == Kind::OpenGL; }
 bool use_opengl() { return g_active == Kind::OpenGL; }
 
 bool vulkan_available() {
-    const auto dir = exe_dir() / L"vkd3d";
-    std::error_code ec;
-    for (const wchar_t* f : {L"dxgi.dll", L"d3d12core.dll", L"d3d12.dll"})
-        if (!std::filesystem::exists(dir / f, ec)) return false;
+    if (vulkan_set() >= kVulkanSetN) return false;
     // (only looked for, not loaded: the Vulkan loader loads the system dxgi.dll to sort the adapters, and then
     //  vkd3d's dxgi could no longer be preloaded - the Vulkan backend always fell back)
     wchar_t found[MAX_PATH]{};
@@ -273,6 +300,23 @@ void save(Kind k) {
     omsi::log::info(std::string("GFX_BACKEND saved choice=") + name(k));
 }
 
+// The Vulkan DLLs of this start (or of the one before, which did not come back) failed: true if older ones are next.
+bool vulkan_older() {
+    if (g_vulkan_stepped) return true;
+    const int was = g_vulkan_set >= 0 ? g_vulkan_set : vulkan_set(), next = was < kVulkanSetN ? vulkan_set_from(was + 1) : kVulkanSetN;
+    if (next >= kVulkanSetN) return false;
+    {
+        std::ofstream f(exe_dir() / L"gfx_vulkan.txt", std::ios::trunc);
+        if (!(f << next << ' ' << kEditorVersion << '\n')) return false; // (nowhere to remember it: it would go round for ever)
+    }
+    omsi::log::warn("GFX_BACKEND vulkan: " + narrow(kVulkanSets[was]) + " did not start, next " + narrow(kVulkanSets[next]));
+    return g_vulkan_stepped = true;
+}
+void vulkan_forget() {
+    std::error_code ec;
+    std::filesystem::remove(exe_dir() / L"gfx_vulkan.txt", ec);
+}
+
 bool needs_relaunch(Kind k) {
     if (k == Kind::Auto) return g_requested != Kind::Auto && g_active != Kind::D3D12;
     return k != g_active;
@@ -308,6 +352,7 @@ bool relaunch_next() {
                     L"Feditor", MB_OK | MB_ICONERROR);
         return false;
     }
+    if (g_active == Kind::Vulkan && g_vulkan_set >= 0 && vulkan_older()) return start_again(Kind::Vulkan);
     return start_again(next_of(g_active));
 }
 void set_restart_args(const std::wstring& args) { g_restart_args = args; }

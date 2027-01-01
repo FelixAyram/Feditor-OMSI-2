@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/logger.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -241,7 +242,7 @@ bool try_open(const std::filesystem::path& path) {
     if (std::filesystem::exists(path, ec)) {
         const auto sz = std::filesystem::file_size(path, ec);
         if (!ec && sz > 32ull * 1024ull * 1024ull) {
-            std::filesystem::rename(path, path.string() + ".old", ec);
+            std::filesystem::rename(path, std::filesystem::path(path).concat(".old"), ec);
         }
     }
 
@@ -306,12 +307,12 @@ void init(const std::filesystem::path& log_path) {
 
     if (opened) {
         g_file << "\n=== session start " << timestamp() << " ===\n";
-        g_file << "log_file=" << g_path.string() << "\n";
+        g_file << "log_file=" << omsi::path_utf8(g_path) << "\n";
         g_file.flush();
         g_last_flush = std::chrono::steady_clock::now();
         g_dirty = false;
         // Always print where the file is (not rate-limited).
-        std::cerr << "[" << timestamp() << "] [INFO] log file OPEN: " << g_path.string() << '\n';
+        std::cerr << "[" << timestamp() << "] [INFO] log file OPEN: " << omsi::path_utf8(g_path) << '\n';
     } else {
         g_path.clear();
         std::cerr << "[" << timestamp()

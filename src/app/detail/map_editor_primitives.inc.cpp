@@ -60,6 +60,7 @@ model_cfg::ModelCfgMeshEntry sco_matl_cfg(const sco::SceneryObject& sco, const s
 struct XPartBind {
     int text_texture_index = -1;
     std::uint8_t alpha_mode = 0;
+    const model_cfg::ModelCfgMaterial* mat = nullptr; // (in the .sco's own list)
 };
 
 std::string x_part_tex_key(std::string_view name) {
@@ -96,6 +97,7 @@ XPartBind bind_x_part(const sco::SceneryObject& sco, int mesh_idx, const std::ve
         return out;
     }
     out.alpha_mode = static_cast<std::uint8_t>(exact->alpha_mode);
+    out.mat = exact;
     if (exact->use_text_texture) out.text_texture_index = *exact->use_text_texture;
     return out;
 }

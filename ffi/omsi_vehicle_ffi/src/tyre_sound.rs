@@ -254,11 +254,11 @@ impl TyreSound {
     }
 
     pub(crate) fn update(&mut self, audio: &AudioEngine, v: &VehicleInstance, dt: f32) {
-        let Some(rb) = v.rigid.as_ref().filter(|rb| !rb.volume.is_empty()) else { return self.stop(audio) };
+        let Some(rb) = v.rigid.as_ref().filter(|rb| !rb.volume.is_empty() || rb.car.is_some()) else { return self.stop(audio) };
         if dt < 1.0e-4 {
             return;
         }
-        let n = rb.volume.len().min(rb.wheels.len());
+        let n = if rb.car.is_some() { rb.wheels.len() } else { rb.volume.len().min(rb.wheels.len()) };
         self.wheels.resize_with(n, Wheel::default);
         let kmh = v.physics.velocity_kmh().abs();
         let street = v.host.street_cond;
@@ -276,13 +276,20 @@ impl TyreSound {
             placed: true,
         };
         for (i, w) in self.wheels.iter_mut().enumerate() {
-            let (tyre, wheel) = (&rb.volume[i], &rb.wheels[i]);
-            let rest = tyre.rest_load().max(500.0);
+            let (tyre, wheel) = (rb.volume.get(i), &rb.wheels[i]);
+            let own = rb.car.as_ref().and_then(|c| c.wheels.get(i));
+            let rest = tyre.map_or(wheel.rest_load, |t| t.rest_load()).max(500.0);
             let load = if wheel.on_ground { wheel.load / rest } else { 0.0 };
-            let (slip, angle) = if wheel.on_ground { (tyre.slip.abs(), tyre.slip_angle.abs()) } else { (0.0, 0.0) };
+            // (a car's: it begins to squeal a little before its peak, 0.09 of slip here)
+            let (slip, angle) = match (tyre, own) {
+                _ if !wheel.on_ground => (0.0, 0.0),
+                (Some(t), _) => (t.slip.abs(), t.slip_angle.abs()),
+                (_, Some(o)) => (o.slip * 0.105, 0.0),
+                _ => (0.0, 0.0),
+            };
             let slide_ms = (slip.hypot(angle.sin()) - 0.04).max(0.0) * kmh / 3.6;
             // (warm air inside presses harder)
-            let pressure = tyre.setup.psi / tyre.setup.psi_nominal.max(1.0) * (273.0 + w.temp) / (273.0 + AIR);
+            let pressure = tyre.map_or(1.0, |t| t.setup.psi / t.setup.psi_nominal.max(1.0)) * (273.0 + w.temp) / (273.0 + AIR);
             w.temp = heat(w.temp, AIR, kmh, load, pressure, slide_ms, wet, dt);
 
             // snow lies on whatever is under it; the change from one surface to the next takes the tyre's own length
@@ -311,7 +318,10 @@ impl TyreSound {
                 wet,
                 slide: ((slip.hypot(angle.sin()) - 0.09) / 0.35).clamp(0.0, 1.0) * (kmh / 12.0).min(1.0),
             };
-            let at = Some(tyre.point.as_vec3() + Vec3::Z * 0.1);
+            let at = Some(match tyre {
+                Some(t) => t.point.as_vec3() + Vec3::Z * 0.1,
+                None => (rb.position + rb.orientation.mul_vec3(wheel.attach - rb.cog).as_dvec3()).as_vec3() - Vec3::Z * (wheel.radius - 0.1),
+            });
             let say = |gain: f32, pitch: f32| VoiceParams { gain, pitch, position: at, range: 3.5, ..Default::default() };
             let all = [&c.hum, &c.roar, &c.stones, &c.gravel, &c.soft, &c.metal, &c.wet, &c.pits, &c.squeal];
             let moving = ((kmh - 0.6) / 3.0).clamp(0.0, 1.0) * w.heard;
@@ -361,6 +371,13 @@ pub extern "C" fn oo_tyre_surface(bus: *mut OoBus, i: i32, kind: i32, coarse: f3
         if let Some(w) = usize::try_from(i).ok().and_then(|i| b.tyres.wheels.get_mut(i)) {
             w.kind = (kind.max(0) as usize).min(SURFACES - 1);
             w.told = (coarse.clamp(0.0, 1.0), holes.clamp(0.0, 1.0));
+        }
+        // (a car's grip goes by it too: metal and planks are as slippery as a smooth floor)
+        if let (Some(w), Ok(k)) = (b.v.rigid.as_mut().filter(|r| r.car.is_some()).and_then(|r| r.wheels.get_mut(i.max(0) as usize)), u8::try_from(kind)) {
+            w.surface = match k {
+                8 | 9 => 2,
+                k => k.min(7),
+            };
         }
     })
 }

@@ -14,7 +14,7 @@ std::string Gen::hill_texture() {
             return fs::exists(to / name, ec);
         };
         if (const char* lawn = first_there(opt.omsi_root / "Texture", {kLawns[0], kLawns[1], kLawns[2], kLawns[3], kLawns[4]}))
-            if (const std::string name = "f4_ladera" + fs::path(lawn).extension().string(); bring(opt.omsi_root / "Texture" / lawn, name)) hill_tex = name;
+            if (const std::string name = "f4_ladera" + omsi::path_utf8(fs::path(lawn).extension()); bring(opt.omsi_root / "Texture" / lawn, name)) hill_tex = name;
         if (hill_tex.empty() && bring(lib_dir / "texture" / "f4_pasto_seco.bmp", "f4_ladera.bmp")) hill_tex = "f4_ladera.bmp";
         if (hill_tex.empty()) hill_tex = "f4_hormigon.bmp";
         (void)write_concrete(to);

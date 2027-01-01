@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/map_tile_layout.hpp"
 
 #include <algorithm>
@@ -215,7 +216,7 @@ TileCatalogEntry make_tile_metric(const MapTileRef& ref, const bool map_world_co
     entry.grid_y = ref.grid_y;
     entry.tile_path = ref.tile_path;
 
-    const auto stem = ref.tile_path.stem().string();
+    const auto stem = omsi::path_utf8(ref.tile_path.stem());
     entry.is_global = is_global_coordinate_tile_name(stem);
     entry.world_coordinates = map_world_coordinates && !entry.is_global;
 
@@ -304,7 +305,7 @@ TileFit tile_fit(const GlobalMap& global, const std::int32_t grid_y) {
 
 void fit_tile_to_grid(MapTileData& tile, const GlobalMap& global) {
     unfit_tile(tile);
-    if (is_global_coordinate_tile_name(tile.path.stem().string())) return;
+    if (is_global_coordinate_tile_name(omsi::path_utf8(tile.path.stem()))) return;
     const TileFit f = tile_fit(global, tile.grid_y);
     if (f.s <= 0.0) return;
     scale_tile_contents(tile, f, false);

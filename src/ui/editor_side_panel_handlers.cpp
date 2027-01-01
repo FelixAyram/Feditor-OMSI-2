@@ -1121,7 +1121,7 @@ void EditorSidePanel::set_tt_lists(const std::vector<std::filesystem::path>& tra
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
         for (const auto& p : items) {
             tt_paths_.push_back(p);
-            const std::wstring label = to_wide(p.filename().string());
+            const std::wstring label = p.filename().wstring();
             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         (void)base;

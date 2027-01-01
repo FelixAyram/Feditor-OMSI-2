@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/options.hpp"
 
 #include "omsi/cfg_document.hpp"
@@ -46,7 +47,7 @@ std::filesystem::path session_cfg_path(const std::filesystem::path& omsi_root) {
 
 void apply_last_map_string(OmsiOptions& opts, const std::string& last_map) {
     if (last_map.empty()) return;
-    std::filesystem::path p = last_map;
+    std::filesystem::path p = omsi::text_path(last_map);
     if (!p.is_absolute()) p = opts.omsi_root / p;
     opts.last_map_cfg = std::move(p);
 }
@@ -60,7 +61,7 @@ OmsiOptions load_options(const std::filesystem::path& omsi_root) {
     const auto path = omsi_root / "options.cfg";
     const auto doc = cfg::load_cfg_file(path);
     if (!doc) {
-        log::warn("options.cfg not found, using defaults: " + path.string());
+        log::warn("options.cfg not found, using defaults: " + omsi::path_utf8(path));
     } else {
         apply_last_map_string(opts, first_line(*doc, "[last_map]"));
         opts.language = first_line(*doc, "[language]");
@@ -78,7 +79,7 @@ OmsiOptions load_options(const std::filesystem::path& omsi_root) {
             parse_size(first_line(*session, "[last_entrypoint]"), opts.last_entrypoint_index);
     }
 
-    log::info("options last_map=" + opts.last_map_cfg.string() +
+    log::info("options last_map=" + omsi::path_utf8(opts.last_map_cfg) +
               " last_entry=" + std::to_string(opts.last_entrypoint_index) +
               " tile_dist=" + std::to_string(opts.tile_dist_max) +
               " texmax256=" + std::string(opts.tex_max_256 ? "1" : "0"));
@@ -94,9 +95,9 @@ std::optional<std::filesystem::path> resolve_last_map(const OmsiOptions& opts) {
 void save_editor_session(const std::filesystem::path& omsi_root, const std::filesystem::path& global_cfg,
                          const std::size_t entrypoint_index) {
     if (omsi_root.empty() || global_cfg.empty()) return;
-    std::string rel = global_cfg.string();
-    const auto root_s = omsi_root.lexically_normal().string();
-    auto norm = global_cfg.lexically_normal().string();
+    std::string rel = omsi::path_utf8(global_cfg);
+    const auto root_s = omsi::path_utf8(omsi_root.lexically_normal());
+    auto norm = omsi::path_utf8(global_cfg.lexically_normal());
     // Prefer path relative to omsi_root when possible.
     if (norm.size() > root_s.size()) {
         const auto prefix = root_s + "\\";
@@ -106,13 +107,13 @@ void save_editor_session(const std::filesystem::path& omsi_root, const std::file
         else {
             std::error_code ec;
             const auto rel_p = std::filesystem::relative(global_cfg, omsi_root, ec);
-            if (!ec && !rel_p.empty() && !rel_p.string().starts_with("..")) rel = rel_p.string();
+            if (!ec && !rel_p.empty() && !omsi::path_utf8(rel_p).starts_with("..")) rel = omsi::path_utf8(rel_p);
         }
     }
     const auto path = session_cfg_path(omsi_root);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
-        log::warn("could not write editor session: " + path.string());
+        log::warn("could not write editor session: " + omsi::path_utf8(path));
         return;
     }
     out << "[last_map]\r\n" << rel << "\r\n\r\n";
