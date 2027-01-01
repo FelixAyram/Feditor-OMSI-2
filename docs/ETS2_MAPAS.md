@@ -99,7 +99,7 @@ Con mapas de otros, sólo para estudiar. Ni ellos ni sus modelos están en el re
 - **N-Map / Niedersachsenmap 3.5**, de SNmaper (ETS2, versión 901), bajado de modhoster.com, donde lo publicó su autor: 380 km de
   calles, 1.007 tiles y 1.641 cruces. Sin la carpeta del juego, así que con cruces simples y sin casas.
 - **indy500**, de *autodrome* de Vojta Molda (licencia MIT, GitHub), de una versión vieja (854): 1,2 km de calles, 4 tiles.
-- **Otros 24 mods de mapas** (10 de ETS2 y 14 de ATS) bajados de modhoster.com, de versiones 876 a 907 (2018 a diciembre de
+- **Otros 24 mods de mapas** (10 de ETS2 y 14 de ATS) bajados de modhoster.com, de versiones 876 a 907 (mods de 2020 a diciembre de
   2026). Se leyeron enteros todos sus sectores (más de 2.100) y de cada uno se convirtió todo, o un radio de 5 km si no entraba en
   OMSI. De ETS2: Paris Rebuild, Road to Athens, Trucker Meeting A7, Elbtal, Greece, Asia Dream, Heart of Africa, RusCentry,
   Beyond, Road into Wilderness. De ATS: Western Canada, Alaska Expansion, CanaMania, Eastern Expansion, Great America, Mid
