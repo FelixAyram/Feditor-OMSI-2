@@ -222,6 +222,7 @@ static void checks_join(const std::function<void(const char*, bool)>& check) {
 
 static void checks_herramientas(const std::function<void(const char*, bool)>& check) {
     checks_follow(check);
+    check("line: a short street between two crossings is laid, a scrap of one is not", worth_laying(1.2, true, true) && !worth_laying(1.2, true, false) && !worth_laying(1.2, false, true) && worth_laying(3, false, false));
     checks_tiles_gone(check);
     checks_join(check);
 }

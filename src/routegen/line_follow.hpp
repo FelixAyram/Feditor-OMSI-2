@@ -33,4 +33,8 @@ struct WantedStop {
 // Each stop of the line at a pole the map has: on the side the doors open to, in the line's order, none of them twice in a row.
 [[nodiscard]] std::vector<StopAt> stops_on(const std::vector<LaneRun>& lanes, const Followed& f, const std::vector<WantedStop>& want, const std::vector<V2d>& poles, bool left);
 
+// A street of a tile being added: is what is left of it worth laying? Of one cut at the old map's streets a scrap of
+// less than 2 m is not; one that is whole, from a crossing to the next, always is - without it both lack a mouth.
+inline bool worth_laying(double length, bool whole_a, bool whole_b) { return length >= 2 || (whole_a && whole_b); }
+
 } // namespace omsi::routegen

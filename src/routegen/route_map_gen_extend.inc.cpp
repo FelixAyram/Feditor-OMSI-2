@@ -643,7 +643,7 @@ void Gen::fit_to_old() {
             const bool own_a = u0 == 0 && f == 0, own_b = u1 == E.length && g == m;
             R.pieces = std::vector<Piece>(R.pieces.begin() + static_cast<std::ptrdiff_t>(f), R.pieces.begin() + static_cast<std::ptrdiff_t>(g));
             measure_again(R);
-            if (R.length < 2) continue;
+            if (!worth_laying(R.length, own_a, own_b)) continue;
             const int id = used++ == 0 ? ei : static_cast<int>(net.edges.size());
             if (id == ei) net.edges[i] = R;
             else net.edges.push_back(R);
