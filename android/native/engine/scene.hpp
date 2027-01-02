@@ -1,0 +1,171 @@
+#pragma once
+// A map as it is drawn: read by tiles on the worker threads, ready for the graphics card. Nothing here draws.
+#include "engine/mat.hpp"
+#include "engine/textures.hpp"
+
+#include "omsi/map_tile_layout.hpp"
+#include "omsi/map_types.hpp"
+#include "omsi/sco_types.hpp"
+#include "omsi/spline_types.hpp"
+
+#include <atomic>
+#include <list>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+namespace feditor {
+namespace fs = std::filesystem;
+namespace om = omsi::map;
+
+struct Vtx { // 24 bytes
+    float p[3];
+    float uv[2];
+    std::int8_t n[4];
+};
+static_assert(sizeof(Vtx) == 24);
+inline std::int8_t n8(float v) { return static_cast<std::int8_t>(std::lround(std::fmax(-1.f, std::fmin(1.f, v)) * 127.f)); }
+
+enum class Layer : std::uint8_t { ground, road, normal }; // ground: under the terrain's height; road: lies on it
+struct Part {
+    std::uint32_t first = 0, count = 0;
+    Texture* tex = nullptr;
+    std::uint8_t alpha = 0; // 0 opaque, 1 cut out, 2 see-through
+    bool two_sided = false;
+    std::uint8_t lod = 0;   // index into Model::lods
+    std::int16_t mesh = -1; // (a vehicle: its mesh, moved and hidden on its own)
+    float color[3] = {1, 1, 1};
+    bool glow = false;
+    std::int16_t text = -1; // texttexture index: the picture is the instance's own
+};
+struct Mesh { // vertices and triangles on their way to the card
+    std::vector<Vtx> v;
+    std::vector<std::uint32_t> i;
+};
+struct Model {
+    std::string key;
+    Mesh mesh; // (emptied once it is on the card)
+    std::vector<Part> parts;
+    std::vector<float> lods{0.f}; // screen size from which each level is shown, finest first
+    V3 centre;
+    float radius = 1.f;
+    float box_lo[3] = {0, 0, 0}, box_hi[3] = {0, 0, 0};
+    Layer layer = Layer::normal;
+    bool helper = false; // a mark of the editor (entry points, parking places): not drawn while driving
+    std::size_t bytes = 0;
+    // the card's side (drawing thread only)
+    std::uint32_t vao = 0, vbo = 0, ibo = 0;
+    bool wide = false; // 32-bit indices
+    std::uint64_t used = 0;
+};
+
+enum class Kind : std::uint8_t { none, object, attached, on_spline, spline, terrain };
+struct Instance {
+    std::shared_ptr<Model> model;
+    Mat at;           // in its tile
+    std::int32_t id = 0;
+    Kind kind = Kind::object;
+    float scale = 1.f; // (trees)
+};
+struct Strip { // the splines of a tile with one picture
+    Texture* tex = nullptr;
+    std::uint8_t alpha = 0;
+    std::uint32_t first = 0, count = 0;
+};
+struct SplineSpan { // which triangles are whose, for picking and for hiding the one being moved
+    std::int32_t id = 0;
+    std::uint32_t first = 0, count = 0;
+};
+struct GroundLayer {
+    Texture* tex = nullptr;
+    float repeat = 60.f; // metres
+    std::vector<std::uint8_t> mask; // empty: the whole tile
+    int mask_w = 0, mask_h = 0;
+};
+struct TileBuild {
+    int gx = 0, gy = 0;
+    float ox = 0, oy = 0, size = 300; // its corner in the map's metres
+    std::shared_ptr<const om::MapTileData> data;
+    std::vector<float> heights; // as drawn: pulled to the roads
+    Mesh ground;
+    std::vector<GroundLayer> layers;
+    Mesh roads;
+    std::vector<Strip> strips;
+    std::vector<SplineSpan> spans;
+    std::vector<Instance> instances;
+    float z_lo = 0, z_hi = 0;
+    std::uint32_t version = 0;
+    int missing = 0; // objects whose file is not there
+};
+
+struct TileKey {
+    int x = 0, y = 0;
+    auto operator<=>(const TileKey&) const = default;
+};
+
+class Scene {
+public:
+    Scene(Textures& tex, fs::path omsi) : tex_(tex), omsi_(std::move(omsi)) {}
+    bool open(const fs::path& global_cfg, std::string& error);
+    const om::GlobalMap& global() const { return global_; }
+    const fs::path& omsi() const { return omsi_; }
+    std::vector<TileKey> tiles() const;
+    bool has(TileKey k) const;
+    void corner(TileKey k, float& x, float& y, float& size) const;
+    TileKey tile_at(float x, float y) const; // (one of the map, or the cell where there is none)
+
+    // the contents of a tile's file, on the map's grid; what was edited stays
+    std::shared_ptr<const om::MapTileData> data(TileKey k);
+    std::shared_ptr<const std::vector<float>> heights(TileKey k); // its .terrain
+    void set_data(TileKey k, std::shared_ptr<const om::MapTileData> d);
+    void set_heights(TileKey k, std::shared_ptr<const std::vector<float>> h);
+    void forget_far(const std::vector<TileKey>& keep); // (edited ones are kept)
+
+    std::shared_ptr<TileBuild> build(TileKey k);
+    std::shared_ptr<Model> model(const fs::path& sco);
+    std::shared_ptr<Model> tree(const fs::path& sco, const std::string& picture);
+    // the faces of one spline, in metres from the corner (x, y)
+    bool spline_faces(const om::SplineInst& sp, float x, float y, TileBuild& out);
+    float ground_z(float x, float y); // of the tiles read so far
+
+    std::uint32_t version(TileKey k);
+    void touch(TileKey k); // its picture is out of date
+    void drop_models(std::uint64_t); // models nobody uses
+    std::size_t model_count();
+    // The .terrain is read by other threads too: a tile's drawn heights, once built
+    void keep_drawn(TileKey k, std::shared_ptr<const std::vector<float>> h);
+
+private:
+    struct Kept {
+        std::shared_ptr<const om::MapTileData> data;
+        std::shared_ptr<const std::vector<float>> heights, drawn;
+        bool edited = false;
+        std::uint32_t version = 1;
+    };
+    std::shared_ptr<Model> make_model(const fs::path& sco, const std::string& key);
+    fs::path file_of(TileKey k) const;
+    Textures& tex_;
+    fs::path omsi_;
+    om::GlobalMap global_;
+    om::MapTileLayout layout_;
+    std::map<TileKey, std::size_t> index_;
+    std::mutex mu_, parse_mu_;
+    std::map<TileKey, Kept> kept_;
+    std::mutex model_mu_;
+    std::unordered_map<std::string, std::shared_ptr<Model>> models_;
+};
+
+// The pieces of make_model that a vehicle shares
+struct ModelMaker {
+    Textures& tex;
+    Model& m;
+    std::unordered_map<std::string, Texture*> found;
+    Texture* picture(const fs::path& mesh, const fs::path& owner, const std::string& name, bool alpha);
+    bool add(const fs::path& mesh_file, const fs::path& owner, const std::vector<omsi::model_cfg::ModelCfgMaterial>& mats, int lod, int mesh_no, const V3& offset,
+             const std::vector<omsi::o3d::Vertex>* other_vertices = nullptr, const std::vector<std::string>* defaults = nullptr);
+    void finish(); // bounds, and the parts with the same look put together
+};
+std::vector<float> flat_heights(float z);
+} // namespace feditor
