@@ -10,7 +10,8 @@ void read_caps() {
     caps = {};
     const auto text = [](GLenum e) { const auto* s = reinterpret_cast<const char*>(glGetString(e)); return std::string(s ? s : ""); };
     const std::string v = text(GL_VERSION), x = text(GL_EXTENSIONS);
-    caps.es2 = v.find("ES 3") == std::string::npos;
+    const auto es = v.find("ES "); // (the first: some name their maker's own version after it)
+    caps.es2 = es == std::string::npos || es + 3 >= v.size() || v[es + 3] < '3';
     const auto has = [&](const char* n) { return (x + " ").find(std::string(n) + " ") != std::string::npos; };
     if (caps.es2) caps.npot = has("GL_OES_texture_npot"), caps.wide_index = has("GL_OES_element_index_uint"), caps.etc1 = has("GL_OES_compressed_ETC1_RGB8_texture");
     if (has("GL_EXT_texture_filter_anisotropic")) glGetFloatv(0x84FF, &caps.aniso);

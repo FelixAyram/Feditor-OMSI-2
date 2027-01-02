@@ -12,6 +12,7 @@ PKG = "io.github.felixayram.feditor"
 apk, demo, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 out.mkdir(parents=True, exist_ok=True)
 shots = 0
+sdk = 34
 
 
 def adb(*a, check=True, binary=False, timeout=120):
@@ -29,7 +30,10 @@ def shot(name):
 
 def nodes():
     for _ in range(4):
-        x = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+        if sdk >= 24:
+            x = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+        else:
+            x = adb("shell", "uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1; cat /data/local/tmp/ui.xml; rm /data/local/tmp/ui.xml", check=False)
         v = []
         for n in re.findall(r"<node [^>]*>", x):
             g = lambda k: (re.search(rf' {k}="([^"]*)"', n) or [None, ""])[1]
