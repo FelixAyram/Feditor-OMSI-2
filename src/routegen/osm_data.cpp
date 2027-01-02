@@ -1057,6 +1057,7 @@ double metres(double la, double lo, double la2, double lo2) {
 // one place of a Nominatim reply
 struct Place {
     std::string cls, name, town, state, country, cc;
+    std::string spot; // the town itself where "city" is its whole district (Cleveleys, in Wyre)
     double la = 0, lo = 0, bb[4]{};
 };
 Place read_place(Reader& r) {
@@ -1078,6 +1079,7 @@ Place read_place(Reader& r) {
     });
     for (const char* k : {"city", "town", "village", "municipality", "county", "state_district", "state"})
         if (p.town.empty() && !a[k].empty()) p.town = a[k];
+    p.spot = !a["town"].empty() ? a["town"] : p.town;
     p.state = a["state"].empty() ? a["province"] : a["state"];
     p.country = a["country"];
     p.cc = a["country_code"];
@@ -1102,6 +1104,17 @@ http::HttpResponse nominatim(const std::string& what) {
     last = std::chrono::steady_clock::now();
     if (r.status == 200 && r.body.size() > 2) keep_answer(what, std::string(r.body.begin(), r.body.end()));
     return r;
+}
+
+std::pair<std::string, std::string> town_at(double lat, double lon, int zoom, bool spot = false) { // and its country
+    char u[160];
+    std::snprintf(u, sizeof(u), "reverse?format=json&zoom=%d&addressdetails=1&lat=%.4f&lon=%.4f", zoom, lat, lon);
+    const auto r = nominatim(u);
+    if (r.status != 200) return {};
+    const std::string t(r.body.begin(), r.body.end());
+    Reader rd{t.data(), t.data() + t.size()};
+    const Place p = read_place(rd);
+    return {spot ? p.spot : p.town, p.country};
 }
 
 LineVariant variant_of(const ORelation& r) {
@@ -1208,16 +1221,6 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
         const auto it = e.ways.find(m.ref);
         return it == e.ways.end() ? std::string() : tag(it->second.tags, "name");
     };
-    const auto town_at = [](double lat, double lon, int zoom) -> std::pair<std::string, std::string> { // and its country
-        char u[160];
-        std::snprintf(u, sizeof(u), "reverse?format=json&zoom=%d&addressdetails=1&lat=%.4f&lon=%.4f", zoom, lat, lon);
-        const auto r = nominatim(u);
-        if (r.status != 200) return {};
-        const std::string t(r.body.begin(), r.body.end());
-        Reader rd{t.data(), t.data() + t.size()};
-        const Place p = read_place(rd);
-        return {p.town, p.country};
-    };
     // A line with no stops and no ends told, only its streets, in any order: the two streets the list began and ended with said
     // nothing (the X93 from Middlesbrough to Scarborough was "Bagdale -> Guisborough Road"). Its two farthest places, by town.
     int asked = 0;
@@ -1261,6 +1264,8 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
 }
 
 } // namespace
+
+std::string town_near(double lat, double lon) { return town_at(lat, lon, 14, true).first; }
 
 int line_rank(const LineVariant& v, const std::string& line) { return rank_of(v.ref, v.name, ref_key(line)); }
 std::string plain_text(const std::string& s) { return no_accents(s); }
@@ -2371,7 +2376,7 @@ static void complete_ways(Zip& z, const fs::path& zip, std::vector<LineVariant>&
         v.gtfs_shape = *pick, v.gtfs_zip = zip;
         v.from = q.front()->name, v.to = q.back()->name;
         v.name = v.ref + " -> " + (runs[*pick].head.empty() ? v.to : runs[*pick].head);
-        v.lat = q.front()->lat, v.lon = q.front()->lon;
+        v.lat = q.front()->lat, v.lon = q.front()->lon, v.end_lat = q.back()->lat, v.end_lon = q.back()->lon;
         v.stops = static_cast<int>(q.size()), v.part = 0;
         log::info("gtfs: the way back of " + out[i].name + " is in a route without a number: " + v.name);
         out.push_back(std::move(v));
@@ -2709,7 +2714,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             for (const bool first : {true, false})
                 if (const auto s = stops.find(first ? t->second.first : t->second.last); s != stops.end()) {
                     (first ? v.from : v.to) = s->second.name;
-                    if (first) v.lat = s->second.lat, v.lon = s->second.lon;
+                    (first ? v.lat : v.end_lat) = s->second.lat, (first ? v.lon : v.end_lon) = s->second.lon;
                     row.here = row.here || inside(s->second.lat, s->second.lon);
                 }
         }
@@ -2719,6 +2724,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             for (std::size_t i = 0; i + 1 < q.size(); ++i) m += metres(std::get<1>(q[i]), std::get<2>(q[i]), std::get<1>(q[i + 1]), std::get<2>(q[i + 1]));
             v.km = m / 1000;
             if (v.lat == 0 && v.lon == 0) v.lat = std::get<1>(q.front()), v.lon = std::get<2>(q.front());
+            if (v.end_lat == 0 && v.end_lon == 0) v.end_lat = std::get<1>(q.back()), v.end_lon = std::get<2>(q.back());
             if (v.from.empty()) v.from = nearest(std::get<1>(q.front()), std::get<2>(q.front()));
             if (v.to.empty()) v.to = nearest(std::get<1>(q.back()), std::get<2>(q.back()));
             for (std::size_t i = 0; i < q.size() && !row.here; ++i) row.here = inside(std::get<1>(q[i]), std::get<2>(q[i]));

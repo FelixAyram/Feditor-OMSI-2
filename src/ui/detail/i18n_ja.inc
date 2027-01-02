@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + 右"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "「右」では、ホイールを押しながらのドラッグでズームします。右を短くクリックすると、これまでどおりその場所へ視点が移ります。"},
 {"Move the view with WASD", "WASDで視点を移動"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "「%s」を含む路線はありません。公式データには町の名前がないことがあります。これらはその番号の全路線です。見つからない場合は季節運行かもしれません。データには現在運行中の路線だけが含まれます。"},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W、A、S、Dで地図上の視点を動かします。遠いほど速く動きます。自動補完はAからShift+Aに変わります。運転とメッシュ編集は変わりません。"},
 {"Branches and variants: %d", "支線と経路違い: %d"},
 {"%d trips", "%d 便"},

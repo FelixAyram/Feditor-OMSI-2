@@ -6674,6 +6674,8 @@
 {"Alt + right button", "Alt + правая"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "С правой кнопкой масштаб меняется перетаскиванием с зажатым колесом. Короткий правый клик по-прежнему переносит вид в это место."},
 {"Move the view with WASD", "Двигать вид клавишами WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Ни в одном нет «%s»: в официальных данных город указан не всегда. Здесь все маршруты с этим номером. Если вашего нет, он может быть сезонным: в данных есть только маршруты, которые ходят сейчас."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S и D двигают вид по карте; чем он дальше, тем быстрее. Автозаполнение переходит с A на Shift+A. Вождение и правка сетки не меняются."},
 {"Branches and variants: %d", "Ответвления и варианты: %d"},
 {"%d trips", "Рейсов: %d"},

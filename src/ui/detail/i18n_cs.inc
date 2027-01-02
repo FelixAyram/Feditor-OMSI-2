@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + pravé"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "S pravým tlačítkem se přibližuje tažením se stisknutým kolečkem. Krátké kliknutí pravým stále přenese pohled na dané místo."},
 {"Move the view with WASD", "Posouvat pohled klávesami WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Žádná neobsahuje „%s“: oficiální data ne vždy uvádějí město. Toto jsou všechny linky s tímto číslem. Pokud tu vaše není, může být sezónní: data obsahují jen linky, které jezdí teď."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S a D posouvají pohled po mapě; čím je dál, tím rychleji. Automatické vyplnění se přesouvá z A na Shift+A. Řízení ani úpravy sítě se nemění."},
 {"Branches and variants: %d", "Větve a varianty: %d"},
 {"%d trips", "Spoje: %d"},

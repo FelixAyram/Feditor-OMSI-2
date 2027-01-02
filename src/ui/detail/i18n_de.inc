@@ -6769,6 +6769,8 @@
 {"Convert to Proton Bus", "In Proton Bus umwandeln"},
 {"Convert to OMSI", "In OMSI umwandeln"},
 {"Done: the bus is now in Proton Bus.", "Fertig: der Bus ist jetzt in Proton Bus."},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Keine enthält „%s“: Die offiziellen Daten nennen nicht immer die Stadt. Das sind alle mit dieser Nummer. Fehlt deine, fährt sie vielleicht nur saisonal: Die Daten enthalten nur Linien, die jetzt verkehren."},
 {"Done: the bus is now in OMSI, in the vehicle list.", "Fertig: der Bus ist jetzt in OMSI, in der Fahrzeugliste."},
 {"Claude, or any program on this PC that speaks MCP, can look at the open map and change it with the editor's tools.", "Claude oder jedes Programm auf diesem PC, das MCP spricht, kann die offene Karte ansehen und mit den Werkzeugen des Editors ändern."},
 {"Let an AI connect to Feditor", "Einer KI erlauben, sich mit Feditor zu verbinden"},

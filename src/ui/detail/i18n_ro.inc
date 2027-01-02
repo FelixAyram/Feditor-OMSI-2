@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + dreapta"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Cu butonul din dreapta, zoomul se face trăgând cu rotița apăsată. Un clic scurt dreapta duce în continuare vederea în acel loc."},
 {"Move the view with WASD", "Mută vederea cu WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Niciuna nu conține „%s”: datele oficiale nu numesc întotdeauna orașul. Acestea sunt toate cele cu acest număr. Dacă a ta lipsește, poate fi sezonieră: datele conțin doar liniile care circulă acum."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S și D mută vederea pe hartă; mai repede cu cât e mai departe. Completarea automată trece de la A la Shift+A. Condusul și editarea mesh-urilor nu se schimbă."},
 {"Branches and variants: %d", "Ramificații și variante: %d"},
 {"%d trips", "Curse: %d"},

@@ -117,6 +117,7 @@ void search_world(const std::string& line, const std::string& cc, const std::sha
 [[nodiscard]] std::vector<LineVariant> official_of(const std::vector<LineVariant>& found, const std::vector<LineVariant>& osm);
 // The line a pasted OpenStreetMap link (or its number) stands for, with its town and country. No ref and no name: err.
 [[nodiscard]] LineVariant line_of_link(const std::string& link, std::string& err);
+[[nodiscard]] std::string town_near(double lat, double lon); // "" nobody said. One question over the network.
 [[nodiscard]] std::string plain_text(const std::string& s); // small letters with no accents, to compare
 // "AR" -> "Argentina", in the editor's language.
 [[nodiscard]] std::string country_name(const std::string& cc);

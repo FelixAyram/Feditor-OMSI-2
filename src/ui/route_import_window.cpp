@@ -168,22 +168,6 @@ std::string sign_of(const rg::LineVariant& l) {
     return rg::plain_text(l.to).find(rg::plain_text(sign)) != std::string::npos ? ends_of(l) : sign + "  ·  " + ends_of(l);
 }
 
-// The way it goes most and, where it is known, the way back; with the stretches that go on from them, where its company
-// runs it by parts.
-std::vector<std::size_t> there_and_back(const std::vector<rg::LineVariant>& v) {
-    std::vector<std::size_t> usual;
-    for (std::size_t i = 0; i < v.size(); ++i)
-        if (v[i].part == 0) usual.push_back(i);
-    if (usual.size() > 2) {
-        const auto& a = v[usual[0]];
-        const auto back = std::find_if(usual.begin() + 1, usual.end(), [&](std::size_t k) { return !a.from.empty() && lower(a.from) == lower(v[k].to) && lower(a.to) == lower(v[k].from); });
-        return back == usual.end() ? std::vector<std::size_t>{usual[0]} : std::vector<std::size_t>{usual[0], *back};
-    }
-    for (std::size_t i = 0; i < v.size(); ++i)
-        if (v[i].part == 1) usual.push_back(i);
-    return usual;
-}
-
 template <class T> bool ready(std::future<T>& f) {
     return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
@@ -642,7 +626,7 @@ bool in_map(const ImportState::Take& t) {
     return std::any_of(t.got.begin(), t.got.end(), [](const auto& v) { return is().chosen_at(v) >= 0; });
 }
 void put_in(const ImportState::Take& t) {
-    for (const std::size_t i : there_and_back(t.got)) is().choose(t.got[i], true);
+    for (const std::size_t i : rg::there_and_back(t.got)) is().choose(t.got[i], true);
 }
 
 void tick(const rg::LineHit& h, bool on) {
@@ -1101,6 +1085,35 @@ void draw_state(const rg::LineFinder::View& v) {
     }
 }
 
+// No agency has it: whether OpenStreetMap knows of it, to take it from there.
+void draw_osm(const rg::LineFinder::View& v) {
+    auto& s = is();
+    if (v.osm_state == 0 && !v.text.empty() && ImGui::SmallButton((std::string(tr_lit("Buscar")) + ": OpenStreetMap##ask").c_str())) s.finder.try_osm(); // (what one types goes there only with this)
+    if (v.osm_state == 1) say_dim(tr_lit("Miro si al menos figura en OpenStreetMap..."));
+    else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
+    else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
+    else if (v.osm_state == 2) {
+        // (an agency that did not answer may have the official one: that one goes first)
+        const bool may = v.silent.empty();
+        say(may ? tr_lit("En OpenStreetMap sí figura. No es el recorrido oficial: lo dibujan voluntarios, y puede estar viejo o incompleto. Si te sirve igual, marcalo:")
+                : tr_lit("En OpenStreetMap sí figura, pero no es el recorrido oficial. Primero tocá Reintentar: quizás lo tenga una de las empresas que no respondieron."),
+            theme::rgb(theme::warning));
+        for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
+            const auto& l = v.osm[i];
+            std::string t = l.ref + "   " + ends_of(l);
+            for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
+                if (!w->empty()) t += "  ·  " + *w;
+            bool on = s.chosen_at(l) >= 0;
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::BeginDisabled(!may && !on);
+            if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###osm").c_str(), &on)) s.choose(l, on);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+            tip(t.c_str());
+        }
+    }
+}
+
 // Nothing found: why, and what to try.
 void draw_none(const rg::LineFinder::View& v) {
     auto& s = is();
@@ -1130,30 +1143,7 @@ void draw_none(const rg::LineFinder::View& v) {
         say(b, theme::rgb(theme::warning));
     }
     if (!v.silent.empty()) say_dim(tr_lit("Puede estar en una de las que no respondieron: tocá Reintentar."));
-    if (v.osm_state == 0 && !v.text.empty() && ImGui::SmallButton((std::string(tr_lit("Buscar")) + ": OpenStreetMap##ask").c_str())) s.finder.try_osm(); // (what one types goes there only with this)
-    if (v.osm_state == 1) say_dim(tr_lit("Miro si al menos figura en OpenStreetMap..."));
-    else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
-    else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
-    else if (v.osm_state == 2) {
-        // (an agency that did not answer may have the official one: that one goes first)
-        const bool may = v.silent.empty();
-        say(may ? tr_lit("En OpenStreetMap sí figura. No es el recorrido oficial: lo dibujan voluntarios, y puede estar viejo o incompleto. Si te sirve igual, marcalo:")
-                : tr_lit("En OpenStreetMap sí figura, pero no es el recorrido oficial. Primero tocá Reintentar: quizás lo tenga una de las empresas que no respondieron."),
-            theme::rgb(theme::warning));
-        for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
-            const auto& l = v.osm[i];
-            std::string t = l.ref + "   " + ends_of(l);
-            for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
-                if (!w->empty()) t += "  ·  " + *w;
-            bool on = s.chosen_at(l) >= 0;
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::BeginDisabled(!may && !on);
-            if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###osm").c_str(), &on)) s.choose(l, on);
-            ImGui::EndDisabled();
-            ImGui::PopID();
-            tip(t.c_str());
-        }
-    }
+    draw_osm(v);
     ImGui::Spacing();
     if (!v.own) {
         draw_by_hand(v.text);
@@ -1378,6 +1368,12 @@ void step_line() {
         const int shown = static_cast<int>(v.hits.size());
         if (shown < v.found) std::snprintf(b, sizeof(b), tr_lit("Hay %d y muestro las primeras %d: escribí el número, la empresa o el barrio para achicar la lista."), v.found, shown);
         else std::snprintf(b, sizeof(b), tr_lit("Encontré %d. Marcá la tuya:"), v.found);
+        if (v.loose) {
+            char c[700];
+            std::snprintf(c, sizeof(c), tr_lit("Ninguna dice «%s»: los datos oficiales no siempre nombran la ciudad. Estas son todas las que llevan ese número. Si la tuya no está, puede ser de temporada: esos datos sólo traen las que circulan ahora."), v.text.c_str());
+            say(c, theme::rgb(theme::warning));
+            if (!v.reading) draw_osm(v);
+        }
         say(b, ImGui::GetStyleColorVec4(ImGuiCol_Text));
         draw_all(v);
         draw_hits(v, (std::max)(170.f, ImGui::GetContentRegionAvail().y - s_below - ImGui::GetStyle().ItemSpacing.y));

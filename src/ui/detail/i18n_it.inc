@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + destro"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Con il destro, lo zoom si fa trascinando con la rotella premuta. Un breve clic destro porta ancora la vista in quel punto."},
 {"Move the view with WASD", "Muovi la vista con WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Nessuna riporta «%s»: i dati ufficiali non sempre indicano la città. Queste sono tutte quelle con quel numero. Se la tua non c'è, può essere stagionale: quei dati contengono solo le linee in servizio adesso."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S e D muovono la vista sulla mappa, più veloce quanto più è lontana. Il riempimento automatico passa da A a Maiusc+A. La guida e la modifica delle mesh non cambiano."},
 {"Branches and variants: %d", "Diramazioni e varianti: %d"},
 {"%d trips", "%d corse"},

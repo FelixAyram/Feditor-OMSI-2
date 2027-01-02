@@ -6824,6 +6824,8 @@
 {"Este bus se convirtió de Proton Bus a OMSI 2.", "Este bus se convirtió de Proton Bus a OMSI 2.", "This bus was converted from Proton Bus to OMSI 2."},
 {"Este bus se convirtió de OMSI 2 a Proton Bus.", "Este bus se convirtió de OMSI 2 a Proton Bus.", "This bus was converted from OMSI 2 to Proton Bus."},
 {"Copiá las carpetas de este .zip adentro de la carpeta de OMSI 2.", "Copiá las carpetas de este .zip adentro de la carpeta de OMSI 2.", "Copy the folders of this .zip into the OMSI 2 folder."},
+// 1.50: streets, lines, stops
+{"Ninguna dice «%s»: los datos oficiales no siempre nombran la ciudad. Estas son todas las que llevan ese número. Si la tuya no está, puede ser de temporada: esos datos sólo traen las que circulan ahora.", "Ninguna dice «%s»: los datos oficiales no siempre nombran la ciudad. Estas son todas las que llevan ese número. Si la tuya no está, puede ser de temporada: esos datos sólo traen las que circulan ahora.", "None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now."},
 {"Copiá la carpeta «buses» de este .zip adentro de la carpeta de mods de Proton Bus.", "Copiá la carpeta «buses» de este .zip adentro de la carpeta de mods de Proton Bus.", "Copy the \"buses\" folder of this .zip into the Proton Bus mods folder."},
 {"Caja manual", "Caja manual", "Manual gearbox"},
 {"Guardar también en un .zip para compartir, con un léeme", "Guardar también en un .zip para compartir, con un léeme", "Save it in a .zip to share as well, with a read-me"},

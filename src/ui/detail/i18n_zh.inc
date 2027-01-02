@@ -6675,6 +6675,8 @@
 {"Alt + right button", "Alt + 右键"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "选择右键后，按住滚轮拖动来缩放。短按右键仍会把视角移到该处。"},
 {"Move the view with WASD", "用 WASD 移动视角"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "没有线路包含“%s”：官方数据不一定写明城市。以下是该号码的所有线路。如果没有您要的线路，它可能是季节性线路：数据只包含目前运营的线路。"},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W、A、S、D 在地图上移动视角；离得越远移动越快。自动填充由 A 改为 Shift+A。驾驶和网格编辑不变。"},
 {"Branches and variants: %d", "支线和变体：%d"},
 {"%d trips", "%d 班次"},

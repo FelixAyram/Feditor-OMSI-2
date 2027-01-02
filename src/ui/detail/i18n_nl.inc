@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + rechts"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Met de rechterknop zoom je door te slepen met het wiel ingedrukt. Een korte rechtsklik brengt het beeld nog steeds naar die plek."},
 {"Move the view with WASD", "Beeld bewegen met WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Geen enkele vermeldt \"%s\": de officiële gegevens noemen niet altijd de plaats. Dit zijn alle lijnen met dat nummer. Staat de jouwe er niet bij, dan rijdt die misschien alleen in het seizoen: de gegevens bevatten alleen lijnen die nu rijden."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S en D bewegen het beeld over de kaart; sneller naarmate het verder weg is. Automatisch vullen gaat van A naar Shift+A. Rijden en mesh bewerken veranderen niet."},
 {"Branches and variants: %d", "Takken en varianten: %d"},
 {"%d trips", "%d ritten"},

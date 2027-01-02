@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + права"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "З правою кнопкою масштаб змінюється перетягуванням із затиснутим коліщатком. Короткий правий клік, як і раніше, переносить вид у це місце."},
 {"Move the view with WASD", "Рухати вид клавішами WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Жоден не містить «%s»: в офіційних даних місто вказано не завжди. Тут усі маршрути з цим номером. Якщо вашого немає, він може бути сезонним: у даних є лише маршрути, які курсують зараз."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S і D рухають вид по карті; що він далі, то швидше. Автозаповнення переходить з A на Shift+A. Керування й редагування сітки не змінюються."},
 {"Branches and variants: %d", "Відгалуження й варіанти: %d"},
 {"%d trips", "Рейсів: %d"},

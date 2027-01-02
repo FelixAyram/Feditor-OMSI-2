@@ -6664,6 +6664,8 @@
 {"Alt + right button", "Alt + direito"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Com o botão direito, o zoom passa a ser arrastar com a roda pressionada. Um clique direito curto ainda leva a vista a esse lugar."},
 {"Move the view with WASD", "Mover a vista com WASD"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Nenhuma menciona «%s»: os dados oficiais nem sempre indicam a cidade. Estas são todas as que têm esse número. Se a sua não estiver aqui, pode ser sazonal: esses dados só trazem as que circulam agora."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S e D movem a vista pelo mapa; mais rápido quanto mais longe ela está. O preenchimento automático passa de A para Shift+A. A direção e a edição de malhas não mudam."},
 {"Branches and variants: %d", "Ramais e variantes: %d"},
 {"%d trips", "%d viagens"},

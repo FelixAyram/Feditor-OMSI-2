@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + 오른쪽"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "오른쪽 버튼을 쓰면 휠을 누른 채 끌어서 확대합니다. 오른쪽을 짧게 클릭하면 여전히 그곳으로 시점이 이동합니다."},
 {"Move the view with WASD", "WASD로 시점 이동"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "\"%s\"이(가) 들어간 노선이 없습니다. 공식 데이터에 도시 이름이 없는 경우가 있습니다. 아래는 그 번호의 모든 노선입니다. 찾는 노선이 없다면 계절 노선일 수 있습니다. 데이터에는 지금 운행하는 노선만 있습니다."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S, D로 지도 위 시점을 움직입니다. 멀수록 빠릅니다. 자동 채우기는 A에서 Shift+A로 바뀝니다. 운전과 메시 편집은 그대로입니다."},
 {"Branches and variants: %d", "지선 및 변형: %d"},
 {"%d trips", "%d회 운행"},

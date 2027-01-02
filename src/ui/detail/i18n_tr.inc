@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + sağ"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Sağ düğme seçilince yakınlaştırma, tekerleğe basılı sürükleyerek yapılır. Kısa sağ tık görünümü yine o yere götürür."},
 {"Move the view with WASD", "Görünümü WASD ile taşı"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Hiçbirinde \"%s\" geçmiyor: resmî veriler şehri her zaman belirtmez. Bunlar o numarayı taşıyan tüm hatlardır. Sizinki yoksa mevsimlik olabilir: bu verilerde yalnızca şu anda çalışan hatlar bulunur."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S ve D görünümü haritada taşır; uzaktayken daha hızlıdır. Otomatik doldurma A yerine Shift+A olur. Sürüş ve ağ düzenleme değişmez."},
 {"Branches and variants: %d", "Kollar ve varyantlar: %d"},
 {"%d trips", "%d sefer"},

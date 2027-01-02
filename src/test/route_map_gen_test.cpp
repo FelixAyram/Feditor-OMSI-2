@@ -411,7 +411,7 @@ static int self_test(const char* only = "") {
         {"estacion", checks_estacion}, {"pasos", checks_pasos}, {"semaforos", checks_semaforos}, {"paradas", checks_paradas},
         {"faroles", checks_faroles}, {"comercios", checks_comercios}, {"esquinas", checks_esquinas}, {"vias", checks_vias},
         {"bordes", checks_bordes}, {"suelo", checks_suelo}, {"nafta", checks_nafta}, {"anchos", checks_anchos},
-        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas},
+        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas},
     };
     for (const auto& [name, part] : kParts)
         if (!std::strcmp(only, name)) {
@@ -1583,12 +1583,17 @@ int main(int argc, char** argv) {
         };
         for (int k = 4; k < argc; ++k) {
             wait(argv[k]);
-            std::printf("\"%s\": %d lines read, %d found\n", argv[k], v ? v->lines : 0, v ? v->found : 0);
+            std::printf("\"%s\": %d lines read, %d found%s\n", argv[k], v ? v->lines : 0, v ? v->found : 0, v && v->loose ? ", by the number alone" : "");
             const auto s = std::make_shared<Sweep>();
             for (std::size_t i = 0; v && i < v->hits.size() && i < 6; ++i) {
                 std::printf("  %s | %s | %s\n", v->hits[i].line.ref.c_str(), v->hits[i].line.name.c_str(), v->hits[i].firm().c_str());
                 if (i < 1)
-                    for (const auto& l : ways_of(v->hits[i], argv[3], argv[2], s)) std::printf("    %s -> %s (%d)\n", l.from.c_str(), l.to.c_str(), l.stops);
+                {
+                    const auto w = ways_of(v->hits[i], argv[3], argv[2], s);
+                    const auto in = there_and_back(w);
+                    for (std::size_t k = 0; k < w.size(); ++k)
+                        std::printf("  %c %s -> %s (%d)%s\n", std::find(in.begin(), in.end(), k) != in.end() ? '*' : ' ', w[k].from.c_str(), w[k].to.c_str(), w[k].stops, w[k].osm_id ? " OpenStreetMap" : "");
+                }
             }
             std::fflush(stdout);
         }

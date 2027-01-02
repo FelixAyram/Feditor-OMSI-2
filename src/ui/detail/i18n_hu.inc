@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + jobb"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "A jobb gombbal a nagyítás a lenyomott görgővel való húzásra kerül. A rövid jobb kattintás továbbra is oda viszi a nézetet."},
 {"Move the view with WASD", "Nézet mozgatása WASD-vel"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Egyikben sem szerepel, hogy „%s”: a hivatalos adatok nem mindig nevezik meg a várost. Ezek mind az ilyen számú vonalak. Ha a tiéd nincs köztük, lehet, hogy idényjellegű: az adatok csak a most közlekedő vonalakat tartalmazzák."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "A W, A, S és D mozgatja a nézetet a térképen; minél messzebb van, annál gyorsabban. Az automatikus kitöltés A helyett Shift+A lesz. A vezetés és a hálószerkesztés nem változik."},
 {"Branches and variants: %d", "Ágak és változatok: %d"},
 {"%d trips", "%d járat"},

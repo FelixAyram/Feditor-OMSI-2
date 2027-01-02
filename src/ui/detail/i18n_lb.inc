@@ -6678,6 +6678,8 @@
 {"Alt + right button", "Alt + riets"},
 {"With the right button, zooming moves to dragging with the wheel pressed. A short right click still takes the view to that place.", "Mat riets gëtt gezoomt andeems ee mam gedréckte Rad zitt. E kuerze Rietsklick bréngt d'Vue nach ëmmer op déi Plaz."},
 {"Move the view with WASD", "D'Vue mat WASD beweegen"},
+// 1.50: streets, lines, stops
+{"None of them says \"%s\": the official data does not always name the town. These are all the ones with that number. If yours is not here, it may be seasonal: that data only has the lines that run now.", "Keng enthält „%s“: Déi offiziell Donnéeë nennen net ëmmer d'Stad. Dat sinn all déi mat där Nummer. Wann Är feelt, fiert se vläicht just an der Saison: d'Donnéeën enthale just Linnen, déi elo fueren."},
 {"W, A, S and D move the view over the map; faster the farther away it is. Autofill moves from A to Shift+A. Driving and mesh editing do not change.", "W, A, S an D beweegen d'Vue iwwer d'Kaart; méi séier wat se méi wäit ewech ass. Automatescht Fëllen wiesselt vun A op Shift+A. Fueren a Mesh-Beaarbechtung änneren net."},
 {"Branches and variants: %d", "Ofzweigungen a Varianten: %d"},
 {"%d trips", "%d Faarten"},

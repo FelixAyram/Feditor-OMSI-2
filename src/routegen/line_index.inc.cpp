@@ -123,6 +123,13 @@ std::uint64_t hash_of(const std::string& s) {
     return h;
 }
 
+// Companies whose file has them by another name than the one on their buses.
+constexpr const char* kAlsoCalled[][2] = {
+    {"coastliner buses", "transpora north west"}, // (Blackpool: bought and renamed in 2022, its timetables still come as before)
+    {"athens urban transport", "oasa"},
+    {"oseth", "oasth salonica"},
+};
+
 void set_words(Entry& x, const Feed& f) {
     x.key = ref_key(x.l.ref);
     if (x.key.empty()) x.key = no_accents(x.l.ref);
@@ -130,6 +137,8 @@ void set_words(Entry& x, const Feed& f) {
     for (const auto& w : tokens(x.l.ref + " " + x.l.name)) x.text += w + " ";
     x.who = x.text.size() - 1;
     for (const auto& w : tokens(x.l.op + " " + x.l.zone + " " + f.provider)) x.text += w + " ";
+    for (const auto& [file, street] : kAlsoCalled)
+        if (x.text.find(std::string(" ") + file, x.who) != std::string::npos) x.text += std::string(street) + " ";
     std::string name;
     for (const auto& w : tokens(x.l.name)) name += w;
     x.firm = hash_of(x.key + "|" + no_accents(x.l.op.empty() ? f.provider : x.l.op));
@@ -615,6 +624,22 @@ struct Question {
     }
 };
 
+// "Bus Station Stand 11 - Market Place" -> "busstation", "marketplace": where a line says it ends, but for the bay.
+std::set<std::string> ends_said(const std::string& name) {
+    std::set<std::string> v;
+    const auto k = name.find(" - ");
+    if (k == std::string::npos || name.find(" - ", k + 3) != std::string::npos) return v;
+    for (const auto& part : {name.substr(0, k), name.substr(k + 3)}) {
+        std::string s;
+        for (const auto& w : tokens(part)) {
+            if (!s.empty() && (w == "stand" || w == "stop" || w == "bay" || w == "stance" || w == "platform")) break;
+            s += w;
+        }
+        if (s.size() > 3) v.insert(s);
+    }
+    return v;
+}
+
 // The lines that fit, each once, company by company.
 void look(const std::vector<FinderState::File>& files, const fs::path& cache, const fs::path& zip, LineFinder::View& v) {
     struct Hit {
@@ -637,6 +662,18 @@ void look(const std::vector<FinderState::File>& files, const fs::path& cache, co
         q = Question(base_of(q.want));
         go();
         for (auto& h : all) h.rank = 2;
+    }
+    if (all.empty() && !q.plain) { // ("X93 Scarborough", and its file never says Scarborough: every X93 there is, and say so)
+        std::string number;
+        std::istringstream words(v.text);
+        for (std::string w; words >> w;) // (as written: "X93" is one)
+            if (number.empty() && w.size() < 7 && std::any_of(w.begin(), w.end(), is_digit)) number = w;
+        if (!number.empty()) {
+            q = Question(number);
+            go();
+            std::erase_if(all, [](const Hit& h) { return h.rank > 1; });
+            v.loose = !all.empty();
+        }
     }
     std::vector<signed char> here(files.size(), -1);
     const auto on_disk = [&](std::size_t i) {
@@ -685,6 +722,15 @@ void look(const std::vector<FinderState::File>& files, const fs::path& cache, co
         const int n = std::atoi(h.e->key.c_str());
         rows.push_back({g->second, &g->first, n > 0 ? n : INT_MAX, h});
     }
+    // the other sections of each: same company and number, and one of its ends
+    std::unordered_map<std::uint64_t, std::vector<std::pair<std::size_t, const Entry*>>> family;
+    if (v.found <= 120) {
+        for (const auto& r : rows) family[r.h.e->firm];
+        for (std::size_t i = 0; i < files.size(); ++i)
+            if (files[i].lines && !files[i].feed->old)
+                for (const auto& e : *files[i].lines)
+                    if (const auto f = family.find(e.firm); f != family.end()) f->second.emplace_back(i, &e);
+    }
     std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
         return std::tie(a.first, *a.who, a.h.rank, a.number, a.h.e->key, a.h.e->l.name) < std::tie(b.first, *b.who, b.h.rank, b.number, b.h.e->key, b.h.e->l.name);
     });
@@ -700,6 +746,23 @@ void look(const std::vector<FinderState::File>& files, const fs::path& cache, co
         x.here = on_disk(r.h.file);
         x.rank = r.h.rank;
         x.id = f.feed->id + "|" + x.line.ref + "|" + x.line.name + "|" + x.line.op;
+        if (const auto k = family.find(r.h.e->firm); k != family.end()) {
+            auto& all_of = k->second;
+            std::stable_partition(all_of.begin(), all_of.end(), [&](const auto& o) { return o.first == r.h.file; }); // (the file it is in first)
+            auto ends = ends_said(x.line.name);
+            std::set<std::uint64_t> had{r.h.e->same};
+            for (bool more = true; more && !ends.empty();) {
+                more = false;
+                for (const auto& [i, e] : all_of) {
+                    if (x.kin.size() >= 4 || had.count(e->same)) continue;
+                    const auto of = ends_said(e->l.name);
+                    if (std::none_of(of.begin(), of.end(), [&](const std::string& s) { return ends.count(s) > 0; })) continue;
+                    had.insert(e->same), ends.insert(of.begin(), of.end());
+                    x.kin.push_back({e->l, files[i].feed, files[i].size});
+                    more = true;
+                }
+            }
+        }
         v.hits.push_back(std::move(x));
     }
 }
@@ -899,6 +962,98 @@ CityHit where_of(const fs::path& zip) {
     return c;
 }
 
+static double apart(double a, double b, double c, double d) { return a == 0 || c == 0 ? 1e9 : metres(a, b, c, d); }
+
+std::vector<std::size_t> there_and_back(const std::vector<LineVariant>& v) {
+    std::vector<std::size_t> usual;
+    for (std::size_t i = 0; i < v.size(); ++i)
+        if (v[i].part == 0) usual.push_back(i);
+    const bool many = usual.size() > 2;
+    if (many) {
+        const auto& a = v[usual[0]];
+        const auto back = std::find_if(usual.begin() + 1, usual.end(), [&](std::size_t k) {
+            return (!a.from.empty() && no_accents(a.from) == no_accents(v[k].to) && no_accents(a.to) == no_accents(v[k].from)) ||
+                   (apart(a.lat, a.lon, v[k].end_lat, v[k].end_lon) < 400 && apart(a.end_lat, a.end_lon, v[k].lat, v[k].lon) < 400);
+        });
+        usual = back == usual.end() ? std::vector<std::size_t>{usual[0]} : std::vector<std::size_t>{usual[0], *back};
+    }
+    for (bool more = true; more;) { // (of one line with many ways, only what goes on from the ones taken)
+        more = false;
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            if (v[i].part != 1 || std::find(usual.begin(), usual.end(), i) != usual.end()) continue;
+            if (many && std::none_of(usual.begin(), usual.end(), [&](std::size_t k) {
+                    return apart(v[k].end_lat, v[k].end_lon, v[i].lat, v[i].lon) < 400 || apart(v[i].end_lat, v[i].end_lon, v[k].lat, v[k].lon) < 400;
+                })) continue;
+            usual.push_back(i);
+            more = true;
+        }
+    }
+    return usual;
+}
+
+static void join_more(std::vector<LineVariant>& v, const std::vector<LineVariant>& more) {
+    constexpr double kTouch = 400; // (two sides of a town's square)
+    std::vector<char> in(more.size(), 0);
+    struct Joint { // where one was put in, and whether it goes on from there or comes up to there
+        double la, lo;
+        bool on;
+    };
+    std::vector<Joint> joints;
+    for (bool again = true; again;) {
+        again = false;
+        for (std::size_t i = 0; i < more.size(); ++i) {
+            const auto& m = more[i];
+            if (const double l = apart(m.lat, m.lon, m.end_lat, m.end_lon); in[i] || l < 1000 || l > 1e8) continue;
+            bool on = false, up = false;
+            for (const auto& k : v) {
+                if (k.part > 1 || k.ref != m.ref) continue;
+                const bool after = apart(k.end_lat, k.end_lon, m.lat, m.lon) < kTouch, before = apart(m.end_lat, m.end_lon, k.lat, k.lon) < kTouch;
+                // (not one that turns back along it, a bus that goes only half way: it goes further than that one does)
+                const double l = apart(k.lat, k.lon, k.end_lat, k.end_lon) * 1.05;
+                if (after != before && (after ? apart(k.lat, k.lon, m.end_lat, m.end_lon) : apart(m.lat, m.lon, k.end_lat, k.end_lon)) > l) (after ? on : up) = true; // (both: the way back)
+            }
+            const bool known = std::any_of(v.begin(), v.end(), [&](const LineVariant& k) {
+                return apart(k.lat, k.lon, m.lat, m.lon) < kTouch && apart(k.end_lat, k.end_lon, m.end_lat, m.end_lon) < kTouch;
+            });
+            // (one from each place and one to it: the most used, which is in already)
+            const auto taken = [&](double la, double lo, bool way) {
+                return std::any_of(joints.begin(), joints.end(), [&](const Joint& j) { return j.on == way && apart(j.la, j.lo, la, lo) < kTouch; });
+            };
+            if (known || !(on || up) || (on && taken(m.lat, m.lon, true)) || (up && taken(m.end_lat, m.end_lon, false))) continue;
+            if (on) joints.push_back({m.lat, m.lon, true});
+            if (up) joints.push_back({m.end_lat, m.end_lon, false});
+            in[i] = 1, again = true;
+            v.push_back(m);
+            v.back().part = 1;
+        }
+    }
+}
+
+void join_ways(std::vector<LineVariant>& v, std::vector<LineVariant> more) {
+    // (two sections may be of one name in their file, and all be here: the way there and back of one, and the rest as the others)
+    if (std::count_if(v.begin(), v.end(), [](const LineVariant& k) { return k.part == 0; }) > 2) {
+        const auto pair = there_and_back(v);
+        std::vector<LineVariant> first, rest;
+        for (std::size_t i = 0; i < v.size(); ++i) (v[i].part != 0 || std::find(pair.begin(), pair.end(), i) != pair.end() ? first : rest).push_back(v[i]);
+        more.insert(more.begin(), rest.begin(), rest.end());
+        const std::size_t spare = rest.size();
+        v = std::move(first);
+        join_more(v, more);
+        for (std::size_t i = 0; i < spare; ++i)
+            if (std::none_of(v.begin(), v.end(), [&](const LineVariant& k) { return same_way(k, rest[i]); })) v.push_back(rest[i]);
+        return;
+    }
+    join_more(v, more);
+}
+
+bool no_town_said(const std::string& stop) {
+    static const std::set<std::string> kAny{"bus", "coach", "rail", "railway", "train", "station", "stn", "stand", "stop", "bay", "stance", "platform", "market", "place", "square",
+                                            "town", "city", "centre", "center", "hall", "interchange", "high", "main", "street", "road", "st", "rd", "the", "arrival", "arrivals", "departures",
+                                            "hospital", "entrance", "university", "college", "church", "post", "office", "asda", "tesco", "morrisons", "sainsburys", "terminus", "opp", "adj"};
+    const auto w = tokens(stop);
+    return !w.empty() && std::all_of(w.begin(), w.end(), [](const std::string& s) { return s.size() < 3 || is_digit(s[0]) || kAny.count(s) > 0; });
+}
+
 std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const fs::path& cache, const std::shared_ptr<Sweep>& s) {
     const auto say = [&](const std::string& now, const std::string& error) {
         std::lock_guard<std::mutex> lk(s->mu);
@@ -950,6 +1105,39 @@ std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const 
             std::erase_if(v, [&](const LineVariant& x) { return line_rank(x, h.line.ref) > 0; });
             for (auto& x : v) x.place = h.line.zone, x.cc = cc;
         }
+    }
+    if (!v.empty() && v[0].osm_id == 0) { // its other sections, where they touch these
+        std::vector<LineVariant> more;
+        for (const auto& k : h.kin) {
+            if (s->stop) break;
+            std::error_code ec;
+            const fs::path file = h.zip.empty() ? feed_file(*k.feed, cache) : h.zip;
+            std::string e;
+            if (!fs::exists(file, ec)) {
+                if (k.size > (150ull << 20)) continue;
+                say(tr_lit("bajando el archivo de su empresa"), {});
+                if (!fetch_feed(*k.feed, file, e, s->bytes, s->stop)) continue; // (what there is of it stays)
+            }
+            say(tr_lit("leyendo su recorrido"), {});
+            for (auto& x : search_gtfs(file, {}, nullptr, e, &k.line)) x.place = k.line.zone, x.cc = cc, more.push_back(std::move(x));
+        }
+        join_ways(v, std::move(more));
+    }
+    if (cc == "GB" || cc == "IE") { // (their stops say "Bus Station" and no more: of which town?)
+        std::vector<std::tuple<double, double, std::string>> known;
+        const auto named = [&](std::string& name, double la, double lo) {
+            if (s->stop || la == 0 || !no_town_said(name)) return;
+            auto it = std::find_if(known.begin(), known.end(), [&](const auto& k) { return apart(std::get<0>(k), std::get<1>(k), la, lo) < 1500; });
+            if (it == known.end()) {
+                if (known.size() >= 6) return;
+                say(tr_lit("leyendo su recorrido"), {});
+                known.emplace_back(la, lo, town_near(la, lo));
+                it = known.end() - 1;
+            }
+            if (!std::get<2>(*it).empty()) name = std::get<2>(*it) + ", " + name;
+        };
+        for (auto& x : v)
+            if (x.osm_id == 0 && x.part < 2) named(x.from, x.lat, x.lon), named(x.to, x.end_lat, x.end_lon);
     }
     say({}, v.empty() ? std::string(tr_lit("Esa línea ya no está en el archivo de su empresa")) : std::string());
     return v;
