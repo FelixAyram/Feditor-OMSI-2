@@ -3424,7 +3424,7 @@
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
         };
         manner(i18n::tr_lit("Los autos sólo retroceden si tocás bocina"), &l.by_horn,
-               i18n::tr_lit("Dos bocinazos: el de adelante.\nIntermitente y un bocinazo: los de ese lado, para atrás o para adelante."));
+               i18n::tr_lit("Dos bocinazos: el de adelante. Intermitente y un bocinazo: los de ese lado, para atrás o para adelante."));
         manner(i18n::tr_lit("No frenan cruzados en tu camino"), &l.clears,
                i18n::tr_lit("Si entran los dos, el que cruza acelera y te deja libre el paso."));
         manner(i18n::tr_lit("Te hacen luces para que pases"), &l.flashes,
