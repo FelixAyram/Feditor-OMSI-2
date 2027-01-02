@@ -293,14 +293,23 @@ void Temporal::objects(const Frame& f) {
             bind(m);
             draw(m);
         } else {
-            cb.cur = wvp_of(now_drawn, w, lo);
-            cb.was = wvp_of(before_, w, lo);
-            cb.k2[0] = std::sqrt(w._11 * w._11 + w._21 * w._21 + w._31 * w._31);
-            cb.k2[1] = w._14;
-            cb.k2[2] = w._24;
-            cb.k2[3] = 1.f;
             UINT n = 0;
-            if (const GpuMeshChunk* const crown = f.crown ? f.crown(m, n) : nullptr) {
+            XMFLOAT4X4 own = w;
+            const GpuMeshChunk* const crown = f.crown ? f.crown(m, n, own) : nullptr;
+            cb.cur = wvp_of(now_drawn, own, lo);
+            cb.was = wvp_of(before_, own, lo);
+            // the wind in the tree's own space, and how many metres a unit of it is that way (WorldToLocalDir of vs_core)
+            const float speed = std::hypot(f.wind[0], f.wind[1]), ux = f.wind[0] / speed, uy = f.wind[1] / speed;
+            const float det = own._11 * own._22 - own._21 * own._12;
+            const float a = (ux * own._22 - uy * own._12) / det, b = (own._11 * uy - own._21 * ux) / det, l = std::hypot(a, b);
+            const bool fine = std::isfinite(l) && l > 1e-6f;
+            cb.k1[0] = fine ? a / l * speed : f.wind[0];
+            cb.k1[1] = fine ? b / l * speed : f.wind[1];
+            cb.k2[0] = fine ? 1.f / l : 1e6f;
+            cb.k2[1] = own._14;
+            cb.k2[2] = own._24;
+            cb.k2[3] = 1.f;
+            if (crown) {
                 bind(*crown);
                 if (n) c->DrawIndexedInstanced(n, 1, 0, 0, 0);
             } else {

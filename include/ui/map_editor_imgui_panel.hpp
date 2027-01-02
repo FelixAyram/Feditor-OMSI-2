@@ -97,6 +97,7 @@ struct MapEditorImGuiArgs {
     float options_union_pct = 0.02f;
     float options_grad_pct = 0.01f;
     map::EditorUiSettings* editor_ui_settings = nullptr;
+    bool start_menu = false; // no map behind it: what needs one is off
     // Solo visualizar: terrain / tile mutations are disabled in the UI and blocked in the run loop.
     bool view_only = false;
     bool unsaved = false; // changes of the open map that are not in its files yet
@@ -123,6 +124,8 @@ void browser_index_ensure(const std::filesystem::path& root);
 [[nodiscard]] bool browser_index_busy();
 
 void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args);
+// The map explorer and the settings alone, before any map (app/start_menu.hpp)
+void build_start_menu_ui(const MapEditorImGuiArgs& args);
 
 // Path editor tab body (Paths / Semaforos / Props / Texturas). Uses panel.path_editor() state.
 void draw_path_editor_tab(EditorSidePanel& panel);

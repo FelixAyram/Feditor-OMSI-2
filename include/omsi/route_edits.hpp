@@ -25,7 +25,7 @@ struct LaneEdit { // per OSM way, along / against its nodes' order; -1: as the m
 struct StopBay { // has the stop here a bay in the street for its buses (bus_bays.hpp)?
     double lat = 0, lon = 0;
     int dir = 0; // where they go, degrees from the north
-    int is = 1;  // 0 the user says no, 1 the user says yes
+    int is = 1;  // 0 the user says no, 1 the user says yes, 3 OpenStreetMap has it on the stop itself
     bool operator==(const StopBay&) const = default;
 };
 

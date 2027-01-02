@@ -32,6 +32,9 @@ struct Job {
     void skip(const char* what, const char* why, int n = 1) {
         if (n > 0) left_out[{what, why}] += n;
     }
+    // one thing, for the list beside the map
+    std::map<std::pair<std::string, std::string>, int> replaced; // which one, why
+    void replace(const std::string& name, const char* why) { ++replaced[{name, why}]; }
     void finish() {
         std::lock_guard<std::mutex> lk(pr.mu);
         for (const auto& [k, n] : left_out) pr.skipped.push_back({tr_lit(k.first.c_str()), tr_lit(k.second.c_str()), n});

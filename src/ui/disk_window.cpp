@@ -1,5 +1,6 @@
 // "Mapas" menu -> "Liberar espacio en el disco…": what Feditor left there that nothing uses any more, or that can be had
 // again, with what it takes up. Nothing is deleted but by a click on it.
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_update.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
@@ -28,6 +29,8 @@ struct Disk {
     std::vector<rg::Leftover> list;
     std::future<std::vector<rg::Leftover>> look;
     std::future<std::uintmax_t> del;
+    std::vector<fs::path> away; // maps whose disk is not there
+    std::future<std::vector<fs::path>> away_look;
     std::atomic<float> at{0.f};
     std::atomic<bool> stop{false};
     std::uintmax_t freed = 0;
@@ -43,6 +46,8 @@ void look_again() {
     if (d.look.valid() || d.del.valid()) return;
     d.at = 0.f;
     d.list.clear();
+    d.away.clear();
+    if (!d.away_look.valid()) d.away_look = std::async(std::launch::async, omsi::map::elsewhere::missing, omsi_root_for_merge());
     d.look = std::async(std::launch::async, [&d, root = omsi_root_for_merge()] { return rg::find_leftovers(root, d.at, d.stop); });
 }
 std::string size_of(std::uintmax_t b) {
@@ -79,6 +84,7 @@ void draw_disk_window() {
     auto& d = ds();
     const auto ready = [](const auto& f) { return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
     if (ready(d.look)) d.list = d.look.get();
+    if (ready(d.away_look)) d.away = d.away_look.get();
     if (ready(d.del)) {
         d.freed += d.del.get();
         look_again();
@@ -92,6 +98,16 @@ void draw_disk_window() {
     ImGui::TextWrapped("%s", tr_lit("Lo que dejó Feditor y ya no usa ningún mapa, o se puede volver a bajar. Tus mapas y los mods no se tocan. Nada se borra sin tu clic."));
     if (d.freed) ImGui::TextColored(theme::rgb(theme::success), "%s %s", tr_lit("Espacio liberado:"), size_of(d.freed).c_str());
     ImGui::Separator();
+    if (!d.away.empty()) {
+        std::string t = tr_lit("No se ofrece borrar calles ni casas: hay mapas en un disco que no está conectado, y no se sabe qué usan.");
+        for (const auto& m : d.away) {
+            const auto u = m.filename().u8string();
+            t += "\n" + std::string(u.begin(), u.end());
+        }
+        ImGui::TextColored(theme::rgb(theme::warning), "%s", "!");
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", t.c_str());
+    }
     const bool making = rg::global_job().running();
     if (d.look.valid()) ImGui::ProgressBar(d.at, ImVec2(-1.f, 0.f), tr_lit("Revisando qué usa cada mapa…"));
     else if (d.del.valid()) ImGui::TextUnformatted(tr_lit("Borrando…"));

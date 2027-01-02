@@ -1,5 +1,5 @@
-// From BeamNG.drive and Euro Truck Simulator 2 into OMSI (proton_window.cpp includes this inside its own namespace). Only
-// this way is shown: the maps taken to those games have not been seen inside them yet.
+// From BeamNG.drive and Euro Truck Simulator 2 into OMSI (proton_window.cpp includes this inside its own namespace). The
+// other way: game_export_tab.inc.cpp.
 
 namespace bm = omsi::beamng_map;
 namespace et = omsi::ets2;
@@ -55,7 +55,8 @@ Others& ot() {
     static Others o;
     return o;
 }
-bool others_busy() { return ot().bng_work.busy() || ot().ets_work.busy(); }
+bool game_out_busy();
+bool others_busy() { return game_out_busy() || ot().bng_work.busy() || ot().ets_work.busy(); }
 
 void find_levels() {
     auto& o = ot();
@@ -112,10 +113,13 @@ void pick_ets(int i) {
 }
 
 // What the window that asks for a file brought (kAsk...)
-constexpr int kAskLevel = 3, kAskLevelDir = 4, kAskEts = 5, kAskEtsDir = 6, kAskEtsGame = 7, kAskBngGame = 8;
+constexpr int kAskLevel = 3, kAskLevelDir = 4, kAskEts = 5, kAskEtsDir = 6, kAskEtsGame = 7, kAskBngGame = 8, kAskOut = 9;
+void take_out_dir(const fs::path& p);
+void show_made();
 void take_other(int what, const fs::path& p) {
     auto& o = ot();
-    if (what == kAskBngGame) o.bng = p;
+    if (what == kAskOut) take_out_dir(p), out_base = p, keep_mods();
+    else if (what == kAskBngGame) o.bng = p;
     else if (what == kAskLevel || what == kAskLevelDir) o.added.insert(o.added.begin(), p), o.pick = -1, find_levels();
     else {
         if (what == kAskEtsGame) o.ets = p;
@@ -125,7 +129,7 @@ void take_other(int what, const fs::path& p) {
     }
 }
 
-template <class P> void draw_work(Work<P>& w) {
+template <class P> void draw_work(Work<P>& w, bool out = false) {
     if (!w.pr) return;
     auto& p = *w.pr;
     std::lock_guard<std::mutex> lk(p.mu);
@@ -142,8 +146,11 @@ template <class P> void draw_work(Work<P>& w) {
         ImGui::PopStyleColor();
         return;
     }
-    ImGui::TextColored(theme::rgb(theme::success), "%s", tr_lit("Listo: el mapa ya está en OMSI."));
-    if (ImGui::Button(tr_lit("Abrir el mapa"))) request_open_map(p.out), st().open = false;
+    if (out) show_made();
+    else {
+        ImGui::TextColored(theme::rgb(theme::success), "%s", tr_lit("Listo: el mapa ya está en OMSI."));
+        if (ImGui::Button(tr_lit("Abrir el mapa"))) request_open_map(p.out), st().open = false;
+    }
     for (const auto& n : p.notes) ImGui::Bullet(), ImGui::TextWrapped("%s", n.c_str());
     const auto lost = [&](const auto& v, auto&& line) {
         if (v.empty() || !ImGui::CollapsingHeader(tr_lit("Lo que no pasó igual"))) return;
@@ -162,6 +169,7 @@ bool draw_name(char (&name)[64], bool quiet) {
     ImGui::InputText(tr_lit("Nombre del mapa nuevo"), name, sizeof(name));
     const auto why = name[0] ? map::invalid_map_folder_reason(omsi_root_for_merge(), name) : std::string();
     if (!why.empty() && !quiet) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
+    draw_map_place(false);
     ImGui::TextDisabled("%s", tr_lit("El mapa sigue siendo de su autor: para publicarlo hace falta su permiso."));
     return name[0] && why.empty();
 }
@@ -279,8 +287,17 @@ void draw_ets_in(bool busy) {
         if (ImGui::Selectable(m.name.c_str(), o.map == i)) pick_ets(i);
         ImGui::PopID();
     }
-    for (const auto& n : o.maps.notes) ImGui::TextWrapped("%s", n.c_str());
+    const auto shut = [&](const std::string& n) { return n.find(tr_lit("El mapa está protegido por su autor: no se abre.")) != std::string::npos || n.find(tr_lit("El archivo está dañado, cifrado o protegido: no se abre.")) != std::string::npos; };
+    for (const auto& n : o.maps.notes)
+        if (!shut(n)) ImGui::TextWrapped("%s", n.c_str());
     ImGui::EndChild();
+    if (std::any_of(o.maps.notes.begin(), o.maps.notes.end(), shut)) { // (out of the list: in there it went by unseen)
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
+        for (const auto& n : o.maps.notes)
+            if (shut(n)) ImGui::TextWrapped("%s", n.c_str());
+        ImGui::PopStyleColor();
+        ImGui::TextWrapped("%s", tr_lit("Feditor no abre ni descifra mapas protegidos. Pedile a su autor una versión sin proteger, o elegí otro de la lista."));
+    }
     ImGui::SetNextItemWidth(220.f);
     ImGui::SliderFloat(tr_lit("Radio"), &o.radius, 0.5f, 10.f, "%.1f km", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(220.f);

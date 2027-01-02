@@ -52,7 +52,7 @@ void Gen::fetch_decor() {
             std::string ask = "nw[man_made~\"^(bridge|lighthouse|chimney|water_tower|silo|storage_tank|crane|obelisk|gasometer)$\"]" + x + ";way[\"bridge:structure\"]" + x + ";node[\"bridge:support\"]" + x +
                               ";nw[power=generator][\"generator:source\"=wind]" + y + ";node[power=tower]" + x + ";way[power=line]" + x + ";way[railway=platform]" + x + ";nw[railway~\"^(station|halt)$\"]" + x + ";node[railway=stop]" + x + ";way[public_transport=platform][train=yes]" + x + ";rel[type=multipolygon][railway=platform]" + x +
                               ";nw[attraction=big_wheel]" + y + ";nw[historic~\"^(monument|memorial|castle|triumphal_arch)$\"][height]" + x + ";node[amenity~\"^(post_box|telephone)$\"]" + x + ";way[building=roof]" + x +
-                              ";nw[man_made~\"^(lighthouse|chimney|water_tower|obelisk)$\"][height]" + y + ";node[highway=street_lamp][lamp_type=floodlight]" + x + ";";
+                              ";nw[man_made~\"^(lighthouse|chimney|water_tower|obelisk)$\"][height]" + y + ";nw[\"tower:type\"=cooling]" + y + ";nw[man_made=cooling_tower]" + y + ";node[highway=street_lamp][lamp_type=floodlight]" + x + ";";
             ask += "node[railway~\"^(level_crossing|subway_entrance|train_station_entrance)$\"]" + x + ";"; // (route_map_gen_steps.inc.cpp)
             ask += "nw[amenity=fuel]" + x + ";"; // (route_map_gen_fuel.inc.cpp)
             ask += "way[amenity=hospital]" + x + ";way[industrial~\"^(logistics|warehouse|distribution|shipyard)$\"]" + x + ";node[barrier=toll_booth]" + x + ";"; // (what stands in their yards)
@@ -434,7 +434,12 @@ void Gen::plan_decor() {
         else if (mm == "water_tower") add("watertower", or_(32), 0, 0, p, d, col);
         else if (mm == "silo") add("silo", or_(16), (std::clamp)(dia > 0 ? dia : 6.0, 3.0, 30.0), 0, p, d, col);
         else if (mm == "storage_tank" || mm == "gasometer") add("tank", or_(mm == "gasometer" ? 30 : 11), (std::clamp)(dia > 0 ? dia : 14.0, 3.0, 90.0), 0, p, d, col);
-        else if (mm == "crane") {
+        else if (decor::cooling_tower(t)) {
+            if (const double l = (std::clamp)(dia > 0 ? dia : h * 0.8, 0.0, 180.0); l * l * 0.785 > decor::kCoolingLeast) {
+                const double rate = number_in(tag(t, "hyperboloid:top_rate"));
+                add("cooling", h > 0 ? (std::min)(h, 210.0) : l * 1.2, l, rate > 0.3 && rate <= 1 ? std::round(rate * 100) : 0, p, d, col);
+            }
+        } else if (mm == "crane") {
             const auto& c = tag(t, "crane:type");
             if (c == "portal_crane" || c == "gantry_crane" || c.find("container") != std::string::npos || c.empty()) add("portcrane", or_(55), 0, 0, p, d, col);
             else if (c == "tower_crane") add("crane", or_(42), 0, 0, p, d);
@@ -576,7 +581,7 @@ void Gen::plan_decor() {
         if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" ||
             s.m.kind == "truck" || s.m.kind == "ambulance" || s.m.kind == "ship" || s.m.kind == "tollbooth") return true; // (these: looked at where they were put)
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
-        return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;
+        return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "cooling" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;
     };
     for (auto& s : marks) {
         const TileKey k = tile_at(s.p);

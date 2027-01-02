@@ -235,7 +235,7 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
     vars_by_sco.reserve((std::min)(objects.size(), static_cast<std::size_t>(2048)));
     // Keyed by the native path string: lexically_normal + UTF-8 per object (3 lookups for each of
     // ~50k objects) made a sync on every streamed tile cost 30-160 ms on the main thread.
-    std::unordered_map<std::wstring, const sco::SceneryObject*> sco_by_path;
+    std::unordered_map<std::filesystem::path::string_type, const sco::SceneryObject*> sco_by_path;
     sco_by_path.reserve((std::min)(objects.size(), static_cast<std::size_t>(4096)));
     auto load_sync_sco = [&](const std::filesystem::path& path) -> const sco::SceneryObject* {
         if (const auto it = sco_by_path.find(path.native()); it != sco_by_path.end()) return it->second;
@@ -627,12 +627,17 @@ void MapSceneryScriptHost::tick(float dt_sec) {
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    if (day_sec_ >= 0.f) sys.get_time = day_sec_;
     now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);
     sys.month = static_cast<float>(local.tm_mon + 1);
     sys.year = static_cast<float>(local.tm_year + 1900);
     sys.day_of_year = static_cast<float>(local.tm_yday + 1);
+    if (date_[0]) {
+        sys.year = static_cast<float>(date_[0]), sys.month = static_cast<float>(date_[1]);
+        sys.day = static_cast<float>(date_[2]), sys.day_of_year = static_cast<float>(date_[3]);
+    }
     for (auto& [_, ctl] : controllers_) advance_controller(ctl, dt_sec);
     for (auto& [_, inst] : scripts_) {
         // openOMSI / Omsi.exe RefreshAmpelParenting: every object runs its script on its OWN
@@ -731,6 +736,18 @@ bool MapSceneryScriptHost::mesh_visible(const map::MapObjectInst& obj, int sco_m
 
 std::int32_t MapSceneryScriptHost::var_owner_of(std::int32_t object_id) const {
     return resolve_var_owner(object_id, varparent_by_id_);
+}
+
+bool MapSceneryScriptHost::mouse_event(std::int32_t object_id, const std::string& event, bool pressed) {
+    const auto it = scripts_.find(object_id);
+    if (it == scripts_.end() || !it->second.loaded) return false;
+    auto& inst = it->second;
+    const std::string name = pressed ? event : event + "_off";
+    if (!inst.vm.has_trigger(name)) return false;
+    inst.vm.bind_vars(&inst.floats, &inst.vars);
+    inst.vm.bind_strings(&inst.strings);
+    inst.vm.fire_trigger(name);
+    return true;
 }
 
 float MapSceneryScriptHost::float_var(std::int32_t object_id, std::string_view name) const {
@@ -867,12 +884,17 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    if (day_sec_ >= 0.f) sys.get_time = day_sec_;
     now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);
     sys.month = static_cast<float>(local.tm_mon + 1);
     sys.year = static_cast<float>(local.tm_year + 1900);
     sys.day_of_year = static_cast<float>(local.tm_yday + 1);
+    if (date_[0]) {
+        sys.year = static_cast<float>(date_[0]), sys.month = static_cast<float>(date_[1]);
+        sys.day = static_cast<float>(date_[2]), sys.day_of_year = static_cast<float>(date_[3]);
+    }
 
     for (auto& [id, inst] : scripts_) {
         if (near_ids.count(id) || near_ids.count(inst.var_owner_id)) {

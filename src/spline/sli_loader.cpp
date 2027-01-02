@@ -134,10 +134,19 @@ std::optional<float> try_float(std::string_view s) {
     s = trim_view(s);
     if (s.empty()) return std::nullopt;
     float v = 0.f;
+#ifdef _LIBCPP_VERSION // (the NDK's library reads no float with from_chars)
+    char num[64];
+    const auto n = s.copy(num, sizeof(num) - 1);
+    num[n] = 0;
+    char* end = nullptr;
+    v = std::strtof(num, &end);
+    if (end == num || num[0] == '+') return std::nullopt;
+#else
     const auto* first = s.data();
     const auto* last = s.data() + s.size();
     const auto [ptr, ec] = std::from_chars(first, last, v);
     if (ec != std::errc{} || ptr == first) return std::nullopt;
+#endif
     return v;
 }
 
@@ -217,7 +226,7 @@ void write_slib_body(std::ostream& out, const SplineDefinition& def) {
                   static_cast<std::streamsize>(def.texture_alpha.size()));
     write_u32(out, static_cast<std::uint32_t>(def.texture_extra.size()));
     for (const auto& ex : def.texture_extra) {
-        const std::uint8_t b[3] = {ex.damage_surf ? 1u : 0u, ex.puddles ? 1u : 0u, ex.moisture ? 1u : 0u};
+        const std::uint8_t b[3] = {std::uint8_t(ex.damage_surf), std::uint8_t(ex.puddles), std::uint8_t(ex.moisture)};
         out.write(reinterpret_cast<const char*>(b), 3);
     }
 

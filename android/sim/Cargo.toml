@@ -1,0 +1,29 @@
+# The vehicle library of the PC editor (ffi/omsi_vehicle_ffi: openOMSI's simulation with Feditor's patch) as a static
+# library for the app. Built by android/build.sh in a copy of the tree, so that the submodule stays as it is.
+[package]
+name = "feditor_sim"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+omsi_vehicle_ffi = { path = "../../ffi/omsi_vehicle_ffi" }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1"
+# (omsi-input names its keys with winit, which wants to know which kind of activity; none of it is used)
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 4
+lto = "thin"
+panic = "unwind"
+strip = "debuginfo"
+
+[workspace]

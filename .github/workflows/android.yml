@@ -1,0 +1,122 @@
+# Feditor for Android: the .apk, as an artifact of each run (never in the repository), and the app tried on an emulator.
+name: android
+on:
+  push:
+    branches: ["claude/hopeful-galileo-ccxzkc"]
+    paths: ["android/**", "src/**", "include/**", "ffi/**", "patches/**", "third_party/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build libegl-dev libgles-dev libgl1-mesa-dri python3-pil libasound2-dev libudev-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            android/out/sim/android/sim/target
+          key: sim-host-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          restore-keys: sim-host-
+      - run: |
+          python3 android/demo/make_demo.py demo
+          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DFEDITOR_SIM="$(android/build.sh --abis host | tail -1)" && ninja -C build-host feditor_tests feditor_cross_test feditor_shot feditor_drive
+          export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+          build-host/feditor_tests work demo
+          build-host/feditor_tests work2 demo drive
+          build-host/feditor_tests work3 demo scripts
+          build-host/feditor_cross_test work4 demo . cross
+          MESA_GLES_VERSION_OVERRIDE=2.0 build-host/feditor_tests work5 demo # (an old phone's card)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossing-pictures
+          path: cross*.png
+  apk: # the phones' one, and the emulator's
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - {abi: arm64-v8a armeabi-v7a, name: Feditor-android}
+          - {abi: x86_64, name: for-the-emulator}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build python3-pil
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            android/out/sim/android/sim/target
+          key: sim-${{ matrix.abi }}-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          restore-keys: |
+            sim-${{ matrix.abi }}-
+            sim-
+      # the same test key each time, so that a new build installs over the last one (made once, kept in the cache)
+      - uses: actions/cache@v4
+        with:
+          path: android/out/test.keystore
+          key: test-key-1
+      - run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" android/build.sh --abis "${{ matrix.abi }}"
+          python3 android/demo/make_demo.py demo
+          python3 android/tests/old_android.py android/out/java/classes "$ANDROID_HOME/platforms/android-35/data/api-versions.xml" 21
+      - if: matrix.abi != 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: android/out/Feditor-android.apk
+      - if: matrix.abi == 'x86_64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            android/out/Feditor-android.apk
+            demo
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # (the second as a Samsung J3 of 2016: Android 5.1, 1.5 GB, 720x1280, OpenGL ES 2)
+          - {name: phone, image: "system-images;android-34;google_apis;x86_64", memory: 4096, width: 1080, height: 2340, density: 440, es: "3"}
+          - {name: old-phone, image: "system-images;android-22;default;x86_64", memory: 1536, width: 720, height: 1280, density: 320, es: "2"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-the-emulator
+          path: got
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "${{ matrix.image }}" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "${{ matrix.image }}" -d pixel_5 -c 800M
+          printf 'hw.ramSize=${{ matrix.memory }}\nhw.gpu.enabled=yes\nhw.lcd.width=${{ matrix.width }}\nhw.lcd.height=${{ matrix.height }}\nhw.lcd.density=${{ matrix.density }}\nskin.name=${{ matrix.width }}x${{ matrix.height }}\nskin.path=_no_skin\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+      - run: |
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory ${{ matrix.memory }} $([ ${{ matrix.es }} = 2 ] && echo "-feature -GLESDynamicVersion") > emulator.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 15
+          timeout 1300 python3 android/tests/phone.py got/android/out/Feditor-android.apk got/demo pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-pictures
+          path: |
+            pictures
+            emulator.log

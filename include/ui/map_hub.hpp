@@ -5,6 +5,7 @@
 // restore points of the open map. Drawn by the editor panel every frame; actions that need the editor
 // (open a map, restore a point) come back through take_request().
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -20,6 +21,9 @@ void set_context(const std::filesystem::path& omsi_root, const std::filesystem::
 
 void open_browser();
 [[nodiscard]] bool browser_is_open();
+// "Ajustes" in the explorer: the editor's own settings window, drawn in front of it
+[[nodiscard]] bool take_settings_request();
+void keep_browser_behind(bool on); // the settings are open: a click on the explorer does not cover them
 void open_new_map();
 void open_coords();
 void open_restore_points();
@@ -36,8 +40,23 @@ void set_route_import_folder(const std::string& folder); // (the name already ty
 void open_hof_window();
 void draw_hof_window();
 // What Feditor left on the disk (disk_window.cpp)
+// "Borrar tiles…": several to mark in a grid, that one marked already.
+void open_delete_tiles(std::int32_t gx, std::int32_t gy);
+void draw_delete_tiles();
 void open_disk_window();
 void draw_disk_window();
+// Where new maps are kept: the OMSI folder or another disk (map_place.cpp). of_a_line: one with streets and houses.
+void draw_map_place(bool of_a_line);
+[[nodiscard]] bool map_place_ok();
+// A map that is already there, to another disk or back
+void open_map_move(const std::filesystem::path& live, bool back);
+void draw_map_move();
+[[nodiscard]] bool map_move_open();
+void refresh_browser(); // reads the list of maps again
+// What no map uses in the OMSI folder (cleaner_window.cpp)
+void open_cleaner_window();
+void draw_cleaner_window();
+[[nodiscard]] bool cleaner_window_open();
 // Maps to and from Proton Bus Simulator (proton_window.cpp)
 void open_proton_window(bool import);
 // The same window by what is converted: maps or buses, into OMSI or out of it
@@ -49,6 +68,12 @@ void draw_proton_window();
 // The error logs, ready to be sent (send_log_window.cpp)
 void open_send_log_window();
 void draw_send_log_window();
+// The Workshop: buses to download and lines people share (workshop_window.cpp)
+void open_workshop_window(bool on = true);
+[[nodiscard]] bool workshop_open();
+void draw_workshop_window();
+// A line somebody shared, made here as a map of that name (route_import_window.cpp). False: another one is being made.
+bool start_shared_map(omsi::routegen::Options opt, const std::string& title);
 // The preview for a map of a place, without a line: its streets that many metres round.
 void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around);
 // The full-screen preview of what a line's map will have (route_preview_window.cpp). start: called with the options and

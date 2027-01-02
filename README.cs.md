@@ -47,9 +47,19 @@ Feditor je bezplatný editor map s otevřeným zdrojovým kódem pro OMSI 2. Ote
 
 Žádné reklamy, žádné účty, žádná placená edice. Potřebujete Windows 10 nebo 11 a vlastní kopii OMSI 2. Jediné oficiální stažení je na stránce [s vydáními](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Na této stránce:** [Novinky ve verzi 1.49](#new-in-149) · [Co můžete dělat](#what-you-can-do) · [Instalace](#download-and-install) · [Požadavky](#system-requirements) · [Ovládání](#controls) · [Výkon](#performance-reaching-60-fps) · [Často kladené otázky](#faq) · [Kompilace ze zdrojového kódu](#building-from-source)
+**Na této stránce:** [Novinky ve verzi 1.50](#new-in-150) · [Co můžete dělat](#what-you-can-do) · [Instalace](#download-and-install) · [Požadavky](#system-requirements) · [Ovládání](#controls) · [Výkon](#performance-reaching-60-fps) · [Často kladené otázky](#faq) · [Kompilace ze zdrojového kódu](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Novinky ve verzi 1.50
+
+- **Workshop.** Stahuj autobusy a sdílej vygenerované linky přímo ve Feditoru. První autobus je dárek: King Long XMQ6127G na zemní plyn.
+- **Feditor pro Android.** Otevírej, upravuj, vytvářej mapy a jezdi po nich v telefonu se soubory OMSI 2, které do něj zkopíruješ.
+- **Lepší ulice a křižovatky.** Pruhy na sebe navazují, obrubníky jsou rovnější a zdí napříč pruhy je mnohem méně. Přidej linku do hotové mapy.
+- **Živé ulice.** Ptáci, psi, listí a odpadky a mnohem méně lidí vznášejících se ve vzduchu.
+- **Hongkong ve 3D.** Skutečné budovy z Open3Dhk ve vygenerovaných mapách, příspěvek od KF8311.
 
 <a id="new-in-149"></a>
 

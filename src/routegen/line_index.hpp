@@ -22,6 +22,14 @@ struct LineHit {
     int rank = 9;                     // 0 the very number, 1 a branch of it, 2 its number and the other words, 3 the words
                                       // in its company or its place, 4 in where it goes
     std::string id;                   // the same line in another search
+    // The same number of the same company, from or to one of its ends: a line of more than 50 km is often registered by
+    // sections (the X93 is three, in the files of two regions).
+    struct Kin {
+        IndexLine line;
+        std::shared_ptr<const Feed> feed;
+        std::uint64_t size = 0;
+    };
+    std::vector<Kin> kin;
     [[nodiscard]] const std::string& firm() const { return line.op.empty() ? feed->provider : line.op; }
 };
 
@@ -33,6 +41,7 @@ public:
         std::string cc, text, zone; // what it answers
         bool own = false;           // the lines of a file of the user's own
         std::vector<LineHit> hits;  // company by company, the ones with the very number first
+        bool loose = false;         // nothing has all the words: these ones have the number
         int found = 0;              // with the ones that did not fit in `hits`
         std::map<std::string, int> zones; // of all that were found: how many in each
         int files = 0, left = 0;    // the country's files, the ones still to be read
@@ -76,6 +85,14 @@ private:
 // far it is, its error, and to stop it. Blocking. A line its file names but tells no stops of comes from OpenStreetMap
 // (osm_id: not official).
 [[nodiscard]] std::vector<LineVariant> ways_of(const LineHit& h, const std::string& cc, const std::filesystem::path& cache, const std::shared_ptr<Sweep>& s);
+// The sections `more` that go on from the ways `v`, or come up to them, put after them (LineVariant::part 1). more: of the
+// same number and company, the most used first.
+void join_ways(std::vector<LineVariant>& v, std::vector<LineVariant> more);
+// Of a line's ways, the ones a map takes: the way it goes most and, where it is known, the way back; with the sections that
+// go on from them, where its company runs it by parts.
+[[nodiscard]] std::vector<std::size_t> there_and_back(const std::vector<LineVariant>& v);
+// "Bus Station", "Market Place Stop B": there is one in every town.
+[[nodiscard]] bool no_town_said(const std::string& stop);
 // Where a file's stops are, its middle and its edges (n == s: it has none).
 [[nodiscard]] CityHit where_of(const std::filesystem::path& zip);
 // The country Windows is set to, "AR".

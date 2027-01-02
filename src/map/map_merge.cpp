@@ -1,5 +1,6 @@
 #include "omsi/game_text.hpp"
 #include "omsi/map_merge.hpp"
+#include "omsi/map_elsewhere.hpp"
 
 #include "omsi/fs_cow.hpp"
 #include "omsi/logger.hpp"
@@ -1145,6 +1146,7 @@ void run_merge(const Plan& plan, Progress& pr) {
             std::to_string(cells_b.size()) + " del segundo, " + std::to_string(plan.bridge.size()) + " de unión)");
         if (order.size() > 4000 && !plan.huge) return fail("el mapa unido tendría demasiados tiles");
 
+        if (std::string why; !elsewhere::prepare(plan.omsi_root, out, why)) return fail(why);
         fs::create_directories(out, ec);
         if (ec) return fail("no se pudo crear " + u8(out.wstring()));
 

@@ -1,6 +1,7 @@
 #include "omsi/path_utf8.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 
 #include "omsi/logger.hpp"
 #include "omsi/editor_map_workspace.hpp"
@@ -111,8 +112,18 @@ bool read_text_file(const fs::path& p, std::string& text, bool& utf16) {
     text.assign(static_cast<std::size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w, wn, text.data(), n, nullptr, nullptr);
     return true;
-#else
-    return false;
+#else // (Android: wchar_t has four bytes there)
+    text.clear();
+    for (std::size_t i = 2; i + 1 < raw.size(); i += 2) {
+        const auto unit = [&raw](std::size_t at) { return static_cast<std::uint32_t>(static_cast<unsigned char>(raw[at]) | static_cast<unsigned char>(raw[at + 1]) << 8); };
+        std::uint32_t c = unit(i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < raw.size()) c = 0x10000 + ((c - 0xD800) << 10) + (unit(i + 2) - 0xDC00), i += 2;
+        if (c < 0x80) text += static_cast<char>(c);
+        else if (c < 0x800) text += static_cast<char>(0xC0 | c >> 6), text += static_cast<char>(0x80 | (c & 63));
+        else if (c < 0x10000) text += static_cast<char>(0xE0 | c >> 12), text += static_cast<char>(0x80 | (c >> 6 & 63)), text += static_cast<char>(0x80 | (c & 63));
+        else text += static_cast<char>(0xF0 | c >> 18), text += static_cast<char>(0x80 | (c >> 12 & 63)), text += static_cast<char>(0x80 | (c >> 6 & 63)), text += static_cast<char>(0x80 | (c & 63));
+    }
+    return true;
 #endif
 }
 
@@ -235,9 +246,12 @@ static std::string bad_folder_name(const fs::path& maps, const std::string& fold
 std::string invalid_map_folder_reason(const fs::path& omsi_root, const std::string& folder) { return bad_folder_name(omsi_root / "maps", folder); }
 
 fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions& opt, std::string* error_out) {
+    fs::path linked; // the map, when it is on another disk: nothing half made stays there
     auto fail = [&](const std::string& e) {
         if (error_out) *error_out = e;
         log::warn("new map: " + e);
+        std::error_code e2;
+        if (!linked.empty()) (void)elsewhere::remove_tree(omsi_root, linked, e2);
         return fs::path{};
     };
     const auto tmpl = omsi_new_map_template(omsi_root);
@@ -247,6 +261,8 @@ fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions
     if (const auto why = bad_folder_name(maps, opt.folder); !why.empty()) return fail(why);
     const auto dest = maps / from_u8(trim(opt.folder));
     fs::create_directories(maps, ec);
+    if (std::string why; opt.into.empty() && !opt.here && !elsewhere::prepare(omsi_root, dest, why)) return fail(why);
+    if (elsewhere::is_link(dest)) linked = dest;
     fs::copy(tmpl, dest, fs::copy_options::recursive, ec);
     if (ec) return fail("No se pudo copiar la plantilla: " + ec.message());
 
@@ -325,12 +341,15 @@ fs::path create_map_from_template(const fs::path& omsi_root, const NewMapOptions
     return cfg;
 }
 
-std::vector<MapSummary> list_omsi_maps(const fs::path& omsi_root) {
+std::vector<MapSummary> list_omsi_maps(const fs::path& omsi_root, const bool with_missing) {
     std::vector<MapSummary> out;
     std::error_code ec;
+    elsewhere::recover(omsi_root);
     for (const auto& e : fs::directory_iterator(omsi_root / "maps", ec)) {
         if (ec) break;
-        if (!e.is_directory(ec)) continue;
+        const auto real = elsewhere::target_of(e.path());
+        const bool there = fs::is_directory(fs::status(e.path(), ec));
+        if (!there && !(real && with_missing)) continue;
         const auto u = e.path().filename().u8string();
         const std::string folder(u.begin(), u.end());
         std::string low = folder;
@@ -340,8 +359,10 @@ std::vector<MapSummary> list_omsi_maps(const fs::path& omsi_root) {
         };
         if (low == "aerials" || ends("_actual") || ends("_original") || ends(" cambios")) continue;
         const auto cfg = e.path() / "global.cfg";
-        if (!fs::exists(cfg, ec)) continue;
+        if (there && !fs::exists(cfg, ec)) continue;
         MapSummary m;
+        if (real) m.real = *real;
+        m.missing = !there;
         m.dir = e.path();
         m.folder = folder;
         std::string text;

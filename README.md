@@ -50,11 +50,28 @@ move a road and drive over it a second later.
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.49](#new-in-149) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.50](#new-in-150) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.50
+
+**Workshop, Feditor for Android and better streets.** Download buses and share your lines from inside Feditor, and take your maps to your phone.
+
+- **Workshop:** in the top bar. Download buses with one click and share the lines you generate so that others can make them on their PC. The first bus is a gift from me: the natural gas **King Long XMQ6127G**, with lines 65, 151, 109 and 64 of Buenos Aires. It was made with the help of AI.
+- **Feditor for Android:** open, edit, create and drive maps on your phone. It is a separate file, `Feditor-1.50-android.apk`, for Android 5 and later. It brings no OMSI 2 files: copy yours to `Download/Feditor`.
+- **Streets and junctions:** lanes join much better: in three test maps, breaks between stretches went from 1113 down to 60. Kerbs have fewer zigzags and far fewer walls stand across the street. Terminals and streets are kept clear of buildings.
+- **Add a line to a map you already made,** without touching what it had. It may skip stops where the map has no pole, or leave a street unjoined at the edge. You can also delete several tiles at once and select every line.
+- **Streets with life:** birds, dogs, leaves and litter, and more natural treetops.
+- **Hong Kong in 3D:** the real buildings of the Hong Kong Government (Open3Dhk, https://3d.map.gov.hk/) in generated maps. Contributed by **KF8311**. The data has to be downloaded separately.
+- **Export maps to ETS2 and BeamNG (experimental):** for personal use. ETS2 needs SCS's Conversion Tools.
+- **More lines in the list:** X93 in Scarborough, 24 of Transpora and several in Istanbul, with a notice when the route is not official.
+
+**Fixes:** far fewer people floating, version 3 `.o3d` objects that were not shown (thanks, Sebbie Johal), cliffs where the height of the ground was missing, far hills cut against the sky, and the tram branches in Blackpool.
+
+**Good to know:** the distance is now one tile and 500 metres for everybody; raise it in Settings → Distance and loading. Maps already made have to be generated again to show the new streets. The first start after updating may take some 20 seconds.
 
 ## New in 1.49
 

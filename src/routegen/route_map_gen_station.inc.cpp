@@ -188,6 +188,8 @@ void Gen::plan_platforms(bool late) {
             drawn.push_back({id, std::move(p), ring, low_of(t), &t});
         }
     }
+    for (auto& q : drawn) // (most of a tramway's are mapped without a word of trams, and would be given the next railway station's name)
+        if (!q.low && tag(*q.t, "train") != "yes" && tag(*q.t, "subway") != "yes") q.low = station::by_tram_only(q.p, rail_lines, trains);
     std::sort(drawn.begin(), drawn.end(), [](const Drawn& a, const Drawn& b) { return a.id != b.id ? a.id < b.id : a.p.front().x < b.p.front().x; });
     // The buildings one stands on or is drawn along are a part of it, whatever they are called; the others stay where they are.
     std::map<int, int> touched;

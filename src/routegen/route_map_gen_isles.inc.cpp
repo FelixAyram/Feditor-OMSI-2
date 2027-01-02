@@ -1,6 +1,7 @@
 // Part of route_map_gen.cpp: the islands nobody mapped. Between a street and a road that leaves it and comes back (a station's
 // forecourt) neither has a sidewalk on the inner side, and what lay there was the ground's own grey. Where the photo sees no
-// green it is a plate with a kerb round it, as high as the sidewalks.
+// green it is a plate with a kerb round it, as high as the sidewalks. And those somebody did map for what they are: the
+// platforms of a bus station, straight or a sawtooth, as far as no carriageway goes over them.
 
 void Gen::plan_isles() {
     const auto t0 = std::chrono::steady_clock::now();
@@ -23,6 +24,32 @@ void Gen::plan_isles() {
             const V2d p = fr.to_plane(n.lat, n.lon);
             waits[cell(p, 10)].push_back(p);
         }
+    struct Wait {
+        std::vector<V2d> v;
+        bool shut;
+        V2d lo, hi;
+    };
+    std::vector<Wait> plat_ways;
+    std::vector<std::vector<V2d>> stations; // a bus station's ground: what its roads shut in is where people wait
+    for (const auto& [id, w] : osm.ways) {
+        if (w.nodes.size() > 3 && w.nodes.front() == w.nodes.back() && tag(w.tags, "amenity") == "bus_station" && ground::open_ground(w.tags)) {
+            auto& v = stations.emplace_back();
+            for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i)
+                if (const auto it = osm.nodes.find(w.nodes[i]); it != osm.nodes.end()) v.push_back(fr.to_plane(it->second.lat, it->second.lon));
+            if (v.size() < 3) stations.pop_back();
+            continue;
+        }
+        if (w.nodes.size() < 2 || !ground::bus_platform(w.tags)) continue;
+        Wait q{{}, w.nodes.front() == w.nodes.back() && w.nodes.size() > 3, {1e18, 1e18}, {-1e18, -1e18}};
+        for (std::size_t i = 0; i + (q.shut ? 1 : 0) < w.nodes.size(); ++i)
+            if (const auto it = osm.nodes.find(w.nodes[i]); it != osm.nodes.end()) q.v.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (q.v.size() < (q.shut ? 3u : 2u)) continue;
+        for (const V2d p : q.v) q.lo = {(std::min)(q.lo.x, p.x), (std::min)(q.lo.y, p.y)}, q.hi = {(std::max)(q.hi.x, p.x), (std::max)(q.hi.y, p.y)};
+        if (q.hi.x - q.lo.x > 160 || q.hi.y - q.lo.y > 160) continue;
+        plat_ways.push_back(std::move(q));
+    }
+    std::sort(plat_ways.begin(), plat_ways.end(), [](const Wait& a, const Wait& b) { return a.lo.x != b.lo.x ? a.lo.x < b.lo.x : a.lo.y < b.lo.y; });
+    int n_plat = 0;
     parallel(static_cast<int>(tiles.size()), workers(), job, [&](int ti) {
         const TileKey tk = tiles[static_cast<std::size_t>(ti)];
         const V2d org = fr.tile_origin(tk.first, tk.second), lo = org - V2d{kMore, kMore};
@@ -81,7 +108,7 @@ void Gen::plan_isles() {
             if (pc.at.size() > 420 || pc.deep > 8) continue; // (a block of houses, a square)
             if (pc.at.size() < 5 || pc.deep < 0.5) { no(0); continue; }
             int green_ = 0, seen = 0, street = 0, other = 0;
-            bool taken = false, wait = false;
+            bool taken = false, wait = std::any_of(stations.begin(), stations.end(), [&](const auto& v) { return ground::ring_holds(v, pc.c); });
             V2d a{1e18, 1e18}, b{-1e18, -1e18}, in = pc.c;
             double most = -1;
             for (const auto& [x, y] : pc.at) {
@@ -126,7 +153,43 @@ void Gen::plan_isles() {
             area += pl.area, ++made;
             isles_on[tk].push_back(std::move(pl));
         }
+        // ---- the platforms that are mapped
+        for (const auto& w : plat_ways) {
+            const V2d mid = (w.lo + w.hi) * 0.5;
+            if (mid.x < org.x || mid.y < org.y || mid.x >= org.x + span || mid.y >= org.y + span) continue;
+            {
+                std::lock_guard<std::mutex> lk(mu); // (one of those above is it already)
+                const auto& done = isles_on[tk];
+                if (std::any_of(done.begin(), done.end(), [&](const isles::Plate& o) { return std::any_of(o.top.begin(), o.top.end(), [&](const auto& t) { return ground::platform_in((t[0].p + t[1].p + t[2].p) * (1.0 / 3), w.v, w.shut) > 0.3; }); })) continue;
+            }
+            auto f = grid(w.lo - V2d{2.5, 2.5}, w.hi + V2d{2.5, 2.5}, isles::kFine);
+            for (int y = 0; y < f.h; ++y)
+                for (int x = 0; x < f.w; ++x) {
+                    const V2d p = f.p(x, y);
+                    auto& v = f.f[f.at(x, y)];
+                    v = (std::min)(v, static_cast<float>(ground::platform_in(p, w.v, w.shut)));
+                    if (v > 0 && (in_hall(p) || plat_off(p) < 0.5 || below_deck(p, terrain(p)) || track_off(p) < 1.8)) v = -1.f;
+                    if (v > 0)
+                        if (const auto it = lot_at.find(cell(p)); it != lot_at.end())
+                            for (const Lot* l : it->second)
+                                if (in_ring(l->h.poly, p)) v = -1.f;
+                }
+            for (const auto& pc : isles::shut_in(f)) { // (a road across it makes two of it)
+                if (pc.at.size() * isles::kFine * isles::kFine < 6 || pc.deep < 0.7) continue;
+                V2d in = pc.c;
+                float most = -1;
+                for (const auto& [x, y] : pc.at)
+                    if (f.f[f.at(x, y)] > most) most = f.f[f.at(x, y)], in = f.p(x, y);
+                // (away from any street it is a kerb over the ground there; beside one, that one's height)
+                auto pl = isles::plate_of(f, in, [&](V2d p) { return gap(p) < 1.2 ? edge(p) : terrain(p) + 0.17; });
+                if (pl.top.empty() || pl.steep > 0.25) continue;
+                std::lock_guard<std::mutex> lk(mu);
+                area += pl.area, ++n_plat;
+                isles_on[tk].push_back(std::move(pl));
+            }
+        }
     });
+    if (n_plat) log::info("routegen: platforms of bus stations: " + std::to_string(n_plat) + " of the map's");
     log::info("routegen: islands between carriageways: " + std::to_string(made) + " (" + std::to_string(static_cast<int>(area)) + " m2); left: " + std::to_string(why[0]) + " too small, " + std::to_string(why[1]) +
               " in use, " + std::to_string(why[2]) + " of yards, " + std::to_string(why[3]) + " green, " + std::to_string(why[4]) + " by a railway, " + std::to_string(why[5] + why[6]) + " on a slope; " +
               std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");

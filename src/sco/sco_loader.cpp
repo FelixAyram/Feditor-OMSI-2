@@ -76,6 +76,9 @@ std::unordered_map<std::string, std::unique_ptr<SceneryObject>> g_sco_cache;
 // the same objects by the path just as it is written: the key above (normalised, lower case) took longer to make than
 // everything else around a lookup, and the map's objects are looked up by the ten thousand
 std::unordered_map<std::filesystem::path::string_type, const SceneryObject*> g_sco_by_raw;
+// Those taken out of it. load_sco gives a bare pointer, and another thread (a tile being read, the traffic, a map being
+// generated) may be half way through the object when its file is rewritten: they stay in memory until the program ends.
+std::vector<std::unique_ptr<SceneryObject>> g_sco_retired;
 
 std::string sco_key(const std::filesystem::path& p) {
     auto s = omsi::path_utf8(p.lexically_normal());
@@ -108,10 +111,14 @@ void invalidate_sco_cache(const std::filesystem::path& sco_path) {
     std::lock_guard lock(g_sco_mu);
     g_sco_by_raw.clear();
     if (sco_path.empty()) {
+        for (auto& [key, obj] : g_sco_cache) g_sco_retired.push_back(std::move(obj));
         g_sco_cache.clear();
         return;
     }
-    g_sco_cache.erase(sco_key(sco_path));
+    if (const auto it = g_sco_cache.find(sco_key(sco_path)); it != g_sco_cache.end()) {
+        g_sco_retired.push_back(std::move(it->second));
+        g_sco_cache.erase(it);
+    }
 }
 
 std::uint32_t sco_file_generation(const std::filesystem::path& sco_path) {
@@ -1195,6 +1202,11 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                     }
                 }
                 obj.meshes[static_cast<std::size_t>(mesh_i)].animations.push_back(std::move(layer));
+                continue;
+            }
+            if (ieq(tok, "[mouseevent]") && i + 1 < lines.size()) {
+                if (mesh_i >= 0 && static_cast<std::size_t>(mesh_i) < obj.meshes.size())
+                    obj.meshes[static_cast<std::size_t>(mesh_i)].mouse_event = trim(lines[++i]);
                 continue;
             }
             if (ieq(tok, "[visible]") && i + 2 < lines.size()) {

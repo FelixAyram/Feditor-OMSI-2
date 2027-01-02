@@ -47,9 +47,19 @@ Feditor, OMSI 2 için ücretsiz, açık kaynaklı bir harita düzenleyicisidir. 
 
 Reklam yok, hesap yok, ücretli sürüm yok. Windows 10 veya 11 ve OMSI 2'nin kendi kopyasına ihtiyacınız var. Tek resmi indirme yeri [Sürümler](https://github.com/FelixAyram/Feditor-OMSI-2/releases) sayfasıdır.
 
-**Bu sayfada:** [1.49'deki Yenilikler](#new-in-149) · [Yapabilecekleriniz](#what-you-can-do) · [Kurulum](#download-and-install) · [Gereksinimler](#system-requirements) · [Kontroller](#controls) · [Performans](#performance-reaching-60-fps) · [SSS](#faq) · [Kaynak koddan derleme](#building-from-source)
+**Bu sayfada:** [1.50'deki Yenilikler](#new-in-150) · [Yapabilecekleriniz](#what-you-can-do) · [Kurulum](#download-and-install) · [Gereksinimler](#system-requirements) · [Kontroller](#controls) · [Performans](#performance-reaching-60-fps) · [SSS](#faq) · [Kaynak koddan derleme](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## 1.50 sürümündeki yenilikler
+
+- **Atölye.** Feditor'dan çıkmadan otobüs indir ve ürettiğin hatları paylaş. İlk otobüs bir hediye: doğal gazlı King Long XMQ6127G.
+- **Android için Feditor.** Telefonuna kopyaladığın OMSI 2 dosyalarıyla haritaları aç, düzenle, oluştur ve sür.
+- **Daha iyi sokaklar ve kavşaklar.** Şeritler birleşiyor, bordürler daha düzgün ve şeritleri kesen duvarlar çok daha az. Hazır bir haritaya hat ekle.
+- **Yaşayan sokaklar.** Kuşlar, köpekler, yapraklar ve çöpler; havada duran insanlar da çok daha az.
+- **3B Hong Kong.** Üretilen haritalarda Open3Dhk'nin gerçek binaları, KF8311'in katkısı.
 
 <a id="new-in-149"></a>
 

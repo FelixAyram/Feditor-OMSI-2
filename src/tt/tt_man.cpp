@@ -271,6 +271,49 @@ bool TimeTableMan::load(const std::filesystem::path& map_root) {
     return adopt(read_disk(map_root));
 }
 
+int TimeTableMan::join_files(const std::filesystem::path& live_ttdata, const std::vector<std::string>& names, const std::function<std::int32_t(std::int32_t)>& tile) {
+    if (!loaded) return 0;
+    const auto put = [](auto& list, auto&& one) {
+        const auto it = std::find_if(list.begin(), list.end(), [&](const auto& x) { return ieq(x.name, one.name); });
+        if (it != list.end()) *it = std::move(one);
+        else list.push_back(std::move(one));
+    };
+    int lines = 0;
+    for (const auto& n : names) {
+        const auto from = live_ttdata / omsi::utf8_to_wide(n);
+        const std::string x = omsi::path_text(from.extension());
+        if (ieq(x, ".ttr")) {
+            Track t;
+            if (!load_track_ttr(from, t)) continue;
+            for (auto& e : t.entries) e.tile_index = tile(e.tile_index);
+            t.path = data.root / from.filename();
+            put(data.tracks, std::move(t));
+        } else if (ieq(x, ".ttp")) {
+            Trip t;
+            if (!load_trip_ttp(from, t)) continue;
+            for (auto& s : t.stations) s.tile_index = tile(s.tile_index);
+            t.path = data.root / from.filename();
+            put(data.trips, std::move(t));
+        } else if (ieq(x, ".ttl")) {
+            Line l;
+            if (!load_line_ttl(from, l)) continue;
+            l.path = data.root / from.filename();
+            put(data.lines, std::move(l));
+            ++lines;
+        } else if (ieq(x, ".cfg")) {
+            std::vector<BusstopListEntry> list;
+            if (!load_busstops_cfg(from, list)) continue;
+            for (auto& b : list)
+                if (find_busstop_by_object(b.object_id) < 0) b.tile_index = tile(b.tile_index), data.busstops.push_back(std::move(b));
+        }
+    }
+    for (int t = 0; t < static_cast<int>(data.tracks.size()); ++t) calc_track_length(t);
+    refresh_all_trips();
+    ++generation;
+    dirty = true;
+    return lines;
+}
+
 bool TimeTableMan::save() {
     if (data.root.empty()) return false;
     // Save always rewrites everything (and drops stale files), even if nothing is left in memory.

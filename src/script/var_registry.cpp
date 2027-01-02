@@ -47,7 +47,7 @@ bool VarRegistry::append_varlist_file(const std::filesystem::path& path, bool is
         std::chrono::steady_clock::time_point t;
     };
     static std::mutex cache_mu;
-    static std::unordered_map<std::wstring, Cached> cache;
+    static std::unordered_map<std::filesystem::path::string_type, Cached> cache;
     std::shared_ptr<const std::vector<std::string>> lines;
     const auto now = std::chrono::steady_clock::now();
     {
@@ -101,7 +101,7 @@ bool VarRegistry::append_varlist_file(const std::filesystem::path& path, bool is
 
     // (once for each file: a map's objects read the same few lists hundreds of times)
     static std::mutex told_mu;
-    static std::unordered_set<std::wstring> told;
+    static std::unordered_set<std::filesystem::path::string_type> told;
     bool first = false;
     if (added > 0) {
         std::lock_guard<std::mutex> lk(told_mu);

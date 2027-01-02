@@ -1,4 +1,5 @@
 #include "routegen/osm_data.hpp"
+#include "omsi/map_share.hpp"
 #include "routegen/graph.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
@@ -694,7 +695,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(bb, sizeof(bb), "(%.5f,%.5f,%.5f,%.5f)", b.s, b.w, b.n, b.e);
             key += bb;
             const std::string x = bb;
-            body += "way[highway]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath|beach|sand|shingle|dune|bare_rock)$\"]" + x +
+            body += "way[highway]" + x + ";way[public_transport=platform]" + x + ";way[amenity=bus_station]" + x + ";way[landuse~\"^(construction|brownfield)$\"]" + x + ";way[building]" + x + ";way[natural~\"^(wood|water|tree_row|scrub|coastline|grassland|heath|beach|sand|shingle|dune|bare_rock)$\"]" + x +
                     ";way[landuse~\"^(grass|forest|recreation_ground|village_green|residential|farmland|meadow|cemetery|basin|reservoir)$\"]" + x +
                     ";way[leisure~\"^(park|garden|pitch|playground|schoolyard|common|dog_park|recreation_ground|nature_reserve|golf_course|beach_resort)$\"]" + x + ";node[leisure=beach_resort]" + x + ";node[natural=tree]" + x +
                     ";way[amenity~\"^(parking|school|grave_yard)$\"]" + x + ";way[tourism~\"^(camp_site|caravan_site)$\"]" + x + ";rel[type=multipolygon][tourism~\"^(camp_site|caravan_site)$\"]" + x + ";way[place=square]" + x +
@@ -708,7 +709,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                     ";rel[type=multipolygon][leisure~\"^(park|garden|pitch|playground|common|recreation_ground)$\"]" + x +
                     ";rel[type=multipolygon][landuse~\"^(cemetery|recreation_ground|village_green)$\"]" + x +
                     ";rel[type=multipolygon][place=square]" + x + ";rel[type=multipolygon][amenity~\"^(parking|school|grave_yard)$\"]" + x +
-                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge|monorail|subway)$\"]" + x + ";node[railway~\"^(station|halt|stop|subway_entrance|train_station_entrance)$\"]" + x + ";way[railway~\"^(platform|platform_edge)$\"]" + x + ";node[railway=tram_stop]" + x + ";rel[type=multipolygon][building=train_station]" + x + ";node[crossing=traffic_signals]" + x +
+                    ";way[railway~\"^(rail|light_rail|tram|narrow_gauge|monorail|subway)$\"]" + x + ";node[railway~\"^(station|halt|stop|subway_entrance|train_station_entrance)$\"]" + x + ";way[railway~\"^(platform|platform_edge)$\"]" + x + ";node[railway=tram_stop]" + x + ";rel[type=multipolygon][building=train_station]" + x + ";rel[type=multipolygon][building]" + x + "(if:count_members()<40);node[crossing=traffic_signals]" + x +
                     ";node[highway~\"^(traffic_signals|bus_stop|street_lamp|stop|give_way)$\"]" + x + ";nw[traffic_calming]" + x + ";way[barrier=kerb]" + x +
                     ";way[\"area:highway\"=traffic_island]" + x +
                     ";nwr[tourism=artwork]" + x + ";nw[man_made=tower]" + x + ";nw[amenity=bus_depot]" + x + ";nw[landuse=depot]" + x + ";nw[industrial~\"depot\"]" + x + ";way[depot=bus]" + x + ";way[amenity=fountain]" + x + ";way[historic~\"^(monument|memorial)$\"]" + x + ";way[landuse=flowerbed]" + x +
@@ -719,7 +720,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             std::snprintf(fn, sizeof(fn), "osm_%016zx.json", std::hash<std::string>{}(key + version));
             return cache.empty() ? fs::path{} : cache / fn;
         };
-        const fs::path file = named("v16");
+        const fs::path file = named("v17");
         std::string t;
         const auto read_kept = [&](const fs::path& p) {
             if (p.empty() || !fs::exists(p, ec)) return;
@@ -737,6 +738,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
                 t = overpass_raced(ask, err, &job, spare ? 1 : 3);
                 const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
                     if (stale) return file;
+                    if (const auto near_ = named("v16"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the buildings with a courtyard, every platform, the bus stations' ground)
                     if (const auto near_ = named("v15"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the metro)
                     if (const auto near_ = named("v14"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the refuse containers)
                     if (const auto near_ = named("v12"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the platforms and tram stops)
@@ -758,7 +760,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
             if (!t.empty() && parse_osm_json(t, d)) {
                 if (!file.empty()) std::ofstream(file, std::ios::binary) << t;
-            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v15")) : void(), t.empty() ? read_kept(named("v14")) : void(), t.empty() ? read_kept(named("v12")) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
+            } else if (t.clear(), d = {}, stale ? read_kept(file) : void(), t.empty() ? read_kept(named("v16")) : void(), t.empty() ? read_kept(named("v15")) : void(), t.empty() ? read_kept(named("v14")) : void(), t.empty() ? read_kept(named("v12")) : void(), t.empty() ? read_kept(named("v11")) : void(), t.empty() ? read_kept(named("v10")) : void(), t.empty() ? read_kept(named("v9")) : void(), t.empty() ? read_kept(named("v8")) : void(); !t.empty()) {
                 err.clear(); // (nobody answers: as it was fetched before, without the beaches, or the kerbs and islands)
             } else if (from_region(err)) {
                 err.clear();
@@ -1056,6 +1058,7 @@ double metres(double la, double lo, double la2, double lo2) {
 // one place of a Nominatim reply
 struct Place {
     std::string cls, name, town, state, country, cc;
+    std::string spot; // the town itself where "city" is its whole district (Cleveleys, in Wyre)
     double la = 0, lo = 0, bb[4]{};
 };
 Place read_place(Reader& r) {
@@ -1077,6 +1080,7 @@ Place read_place(Reader& r) {
     });
     for (const char* k : {"city", "town", "village", "municipality", "county", "state_district", "state"})
         if (p.town.empty() && !a[k].empty()) p.town = a[k];
+    p.spot = !a["town"].empty() ? a["town"] : p.town;
     p.state = a["state"].empty() ? a["province"] : a["state"];
     p.country = a["country"];
     p.cc = a["country_code"];
@@ -1101,6 +1105,17 @@ http::HttpResponse nominatim(const std::string& what) {
     last = std::chrono::steady_clock::now();
     if (r.status == 200 && r.body.size() > 2) keep_answer(what, std::string(r.body.begin(), r.body.end()));
     return r;
+}
+
+std::pair<std::string, std::string> town_at(double lat, double lon, int zoom, bool spot = false) { // and its country
+    char u[160];
+    std::snprintf(u, sizeof(u), "reverse?format=json&zoom=%d&addressdetails=1&lat=%.4f&lon=%.4f", zoom, lat, lon);
+    const auto r = nominatim(u);
+    if (r.status != 200) return {};
+    const std::string t(r.body.begin(), r.body.end());
+    Reader rd{t.data(), t.data() + t.size()};
+    const Place p = read_place(rd);
+    return {spot ? p.spot : p.town, p.country};
 }
 
 LineVariant variant_of(const ORelation& r) {
@@ -1207,16 +1222,6 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
         const auto it = e.ways.find(m.ref);
         return it == e.ways.end() ? std::string() : tag(it->second.tags, "name");
     };
-    const auto town_at = [](double lat, double lon, int zoom) -> std::pair<std::string, std::string> { // and its country
-        char u[160];
-        std::snprintf(u, sizeof(u), "reverse?format=json&zoom=%d&addressdetails=1&lat=%.4f&lon=%.4f", zoom, lat, lon);
-        const auto r = nominatim(u);
-        if (r.status != 200) return {};
-        const std::string t(r.body.begin(), r.body.end());
-        Reader rd{t.data(), t.data() + t.size()};
-        const Place p = read_place(rd);
-        return {p.town, p.country};
-    };
     // A line with no stops and no ends told, only its streets, in any order: the two streets the list began and ended with said
     // nothing (the X93 from Middlesbrough to Scarborough was "Bagdale -> Guisborough Road"). Its two farthest places, by town.
     int asked = 0;
@@ -1260,6 +1265,8 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
 }
 
 } // namespace
+
+std::string town_near(double lat, double lon) { return town_at(lat, lon, 14, true).first; }
 
 int line_rank(const LineVariant& v, const std::string& line) { return rank_of(v.ref, v.name, ref_key(line)); }
 std::string plain_text(const std::string& s) { return no_accents(s); }
@@ -2370,7 +2377,7 @@ static void complete_ways(Zip& z, const fs::path& zip, std::vector<LineVariant>&
         v.gtfs_shape = *pick, v.gtfs_zip = zip;
         v.from = q.front()->name, v.to = q.back()->name;
         v.name = v.ref + " -> " + (runs[*pick].head.empty() ? v.to : runs[*pick].head);
-        v.lat = q.front()->lat, v.lon = q.front()->lon;
+        v.lat = q.front()->lat, v.lon = q.front()->lon, v.end_lat = q.back()->lat, v.end_lon = q.back()->lon;
         v.stops = static_cast<int>(q.size()), v.part = 0;
         log::info("gtfs: the way back of " + out[i].name + " is in a route without a number: " + v.name);
         out.push_back(std::move(v));
@@ -2708,7 +2715,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             for (const bool first : {true, false})
                 if (const auto s = stops.find(first ? t->second.first : t->second.last); s != stops.end()) {
                     (first ? v.from : v.to) = s->second.name;
-                    if (first) v.lat = s->second.lat, v.lon = s->second.lon;
+                    (first ? v.lat : v.end_lat) = s->second.lat, (first ? v.lon : v.end_lon) = s->second.lon;
                     row.here = row.here || inside(s->second.lat, s->second.lon);
                 }
         }
@@ -2718,6 +2725,7 @@ std::vector<LineVariant> search_gtfs(const fs::path& zip, const std::string& lin
             for (std::size_t i = 0; i + 1 < q.size(); ++i) m += metres(std::get<1>(q[i]), std::get<2>(q[i]), std::get<1>(q[i + 1]), std::get<2>(q[i + 1]));
             v.km = m / 1000;
             if (v.lat == 0 && v.lon == 0) v.lat = std::get<1>(q.front()), v.lon = std::get<2>(q.front());
+            if (v.end_lat == 0 && v.end_lon == 0) v.end_lat = std::get<1>(q.back()), v.end_lon = std::get<2>(q.back());
             if (v.from.empty()) v.from = nearest(std::get<1>(q.front()), std::get<2>(q.front()));
             if (v.to.empty()) v.to = nearest(std::get<1>(q.back()), std::get<2>(q.back()));
             for (std::size_t i = 0; i < q.size() && !row.here; ++i) row.here = inside(std::get<1>(q[i]), std::get<2>(q[i]));
@@ -3111,5 +3119,26 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
 #include "gtfs_times.inc.cpp"
 #include "line_index.inc.cpp"
 #include "old_lines.inc.cpp"
+
+// (a map somebody shared says only what its files are called here)
+fs::path feed_by_file(const std::string& name, const std::string& cc, double lat, double lon, const fs::path& cache, std::string& err, std::atomic<std::uint64_t>& progress,
+                      const std::atomic<bool>& stop) {
+    std::error_code ec;
+    if (fs::exists(cache / fs::u8path(name), ec)) return cache / fs::u8path(name);
+    const auto in = [&](const std::vector<Feed>& v) -> std::optional<Feed> {
+        for (const auto& f : v)
+            if (path_utf8(feed_file(f, cache).filename()) == name) return f;
+        return {};
+    };
+    std::optional<Feed> f;
+    if (!cc.empty()) f = in(country_files(cache, cc, err));
+    CityHit at;
+    at.lat = lat, at.lon = lon, at.cc = cc;
+    for (const bool gone : {false, true})
+        if (!f && !stop) f = in(find_feeds(at, cache, err, gone));
+    if (!f) return {};
+    err.clear();
+    return download_feed(*f, cache, err, progress, stop);
+}
 
 } // namespace omsi::routegen

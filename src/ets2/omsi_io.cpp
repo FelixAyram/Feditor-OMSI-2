@@ -539,7 +539,18 @@ bool read_sco(const fs::path& p, Sco& o) {
         } else if (t == "[tree]") o.tree = at(0);
         else if (t == "[absheight]") o.absheight = true;
         else if (t == "[surface]") o.surface = true;
-        else if (t == "[onlyeditor]" || t == "[only_editor]" || t == "[busstop]" || t == "[entrypoint]" || t == "[carpark_p]" || t == "[helparrow]") o.editor_only = true;
+        else if (t == "[maplight]") ++o.lamps;
+        else if (t == "[boundingbox]") {
+            std::erase_if(v, [](const std::string& s) { return s.empty(); });
+            if (v.size() >= 6) o.boxed = true, o.box = {num(v[0]), num(v[1]), num(v[2])}, o.box_at = {num(v[3]), num(v[4]), num(v[5])};
+        } else if (t == "[collision_mesh]" || t == "[collisionmesh]") {
+            for (const char* d : {"model/", ""})
+                if (const auto f = find_file(p.parent_path(), d + at(0)); !at(0).empty() && !f.empty() && lower(at(0)).ends_with(".o3d")) {
+                    o.solid.push_back(f);
+                    break;
+                }
+        } else if (t == "[busstop]") o.editor_only = o.stop = true;
+        else if (t == "[onlyeditor]" || t == "[only_editor]" || t == "[entrypoint]" || t == "[carpark_p]" || t == "[helparrow]") o.editor_only = true;
     }
     return true;
 }

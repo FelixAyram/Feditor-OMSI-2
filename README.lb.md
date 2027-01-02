@@ -47,9 +47,19 @@ Feditor ass e gratis Open-Source Kaarteneditor fir OMSI 2. Et mécht Är Kaarten
 
 Keng Reklammen, keng Konten, keng bezuelte Versioun. Dir braucht Windows 10 oder 11 an Är eege Kopie vun OMSI 2. Den eenzegen offiziellen Download ass d' [Versiounssäit](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Op dëser Säit:** [Nei an 1.49](#new-in-149) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
+**Op dëser Säit:** [Nei an 1.50](#new-in-150) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Nei an 1.50
+
+- **Workshop.** Luet Bussen erof an deelt d'Linnen, déi Dir generéiert, direkt am Feditor. Den éischte Bus ass e Kaddo: de King Long XMQ6127G mat Äerdgas.
+- **Feditor fir Android.** Maacht Kaarten op, ännert, erstellt a fuert se um Handy, mat den OMSI-2-Dateien, déi Dir dropkopéiert.
+- **Besser Stroossen a Kräizungen.** D'Spure passe beieneen, d'Bordsteng si méi gläichméisseg an et sti vill manner Mauere quier op de Spueren. Setzt eng Linn an eng fäerdeg Kaart derbäi.
+- **Lieweg Stroossen.** Villercher, Hënn, Blieder an Offall, a vill manner Leit, déi an der Loft schwiewen.
+- **Hongkong an 3D.** Déi richteg Gebaier vun Open3Dhk an de generéierte Kaarten, e Bäitrag vum KF8311.
 
 <a id="new-in-149"></a>
 

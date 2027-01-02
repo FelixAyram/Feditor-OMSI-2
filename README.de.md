@@ -47,9 +47,19 @@ Feditor ist ein kostenloser Open-Source-Karteneditor für OMSI 2. Er öffnet Ihr
 
 Keine Werbung, keine Konten, keine kostenpflichtige Version. Sie benötigen Windows 10 oder 11 und eine eigene Kopie von OMSI 2. Der einzige offizielle Download befindet sich auf der Seite [„Releases“](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Auf dieser Seite:** [Neu in Version 1.49](#new-in-149) · [Funktionen](#what-you-can-do) · [Installation](#download-and-install) · [Systemvoraussetzungen](#system-requirements) · [Steuerung](#controls) · [Leistung](#performance-reaching-60-fps) · [FAQ](#faq) · [Aus Quellcode kompilieren](#building-from-source)
+**Auf dieser Seite:** [Neu in Version 1.50](#new-in-150) · [Funktionen](#what-you-can-do) · [Installation](#download-and-install) · [Systemvoraussetzungen](#system-requirements) · [Steuerung](#controls) · [Leistung](#performance-reaching-60-fps) · [FAQ](#faq) · [Aus Quellcode kompilieren](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Neu in Version 1.50
+
+- **Workshop.** Lade Busse herunter und teile deine erzeugten Linien, direkt in Feditor. Der erste Bus ist ein Geschenk: der King Long XMQ6127G mit Erdgas.
+- **Feditor für Android.** Öffne, bearbeite, erstelle und befahre Karten auf dem Handy, mit den OMSI-2-Dateien, die du daraufkopierst.
+- **Bessere Straßen und Kreuzungen.** Fahrspuren schließen an, Bordsteine verlaufen gleichmäßiger und viel weniger Mauern stehen quer auf der Fahrbahn. Füge einer fertigen Karte eine Linie hinzu.
+- **Lebendige Straßen.** Vögel, Hunde, Laub und Abfall, und viel weniger schwebende Menschen.
+- **Hongkong in 3D.** Die echten Gebäude von Open3Dhk in erzeugten Karten, ein Beitrag von KF8311.
 
 <a id="new-in-149"></a>
 

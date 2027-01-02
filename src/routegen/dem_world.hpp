@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
+#include <utility>
 #include <vector>
 
 namespace omsi::routegen {
@@ -37,6 +39,57 @@ struct HeightGrid { // n x n metres, the first row the north
                 static_cast<float>((from.at(ix, iy) * (1 - u) + from.at(ix + 1, iy) * u) * (1 - v) + (from.at(ix, iy + 1) * (1 - u) + from.at(ix + 1, iy + 1) * u) * v);
         }
     return o;
+}
+
+// A point nobody has measured: -32768 in Terrarium's pictures (half of them empty round Abasar, in Hungary: a cliff through
+// the village). The sea is never that deep near a coast.
+inline constexpr float kNoHeight = -12000.f;
+[[nodiscard]] inline bool no_height(double z) { return !(z > kNoHeight); }
+
+// Those points get the height of the nearest one that has one, also over the edge to the next picture, and a picture that
+// did not come at all (n 0) those round it. How many there were; none is filled when nothing at all is known.
+inline std::size_t fill_nothing(std::map<std::pair<int, int>, HeightGrid>& m) {
+    int n = 0;
+    for (const auto& [k, g] : m) n = (std::max)(n, g.ok() ? g.n : 0);
+    if (!n) return 0;
+    std::vector<std::pair<HeightGrid*, const std::pair<int, int>*>> all;
+    std::map<std::pair<int, int>, int> at;
+    std::size_t holes = 0;
+    for (auto& [k, g] : m) {
+        if (!g.ok() || g.n != n) g.n = n, g.z.assign(static_cast<std::size_t>(n) * static_cast<std::size_t>(n), 2 * kNoHeight);
+        for (const float z : g.z) holes += no_height(z);
+        at[k] = static_cast<int>(all.size()), all.push_back({&g, &k});
+    }
+    if (!holes) return 0;
+    struct Spot {
+        int g, x, y;
+    };
+    const auto step = [&](Spot s, int d) { // (g -1: off the map)
+        constexpr int dx[4]{1, -1, 0, 0}, dy[4]{0, 0, 1, -1};
+        s.x += dx[d], s.y += dy[d];
+        if (s.x >= 0 && s.y >= 0 && s.x < n && s.y < n) return s;
+        const auto& k = *all[static_cast<std::size_t>(s.g)].second;
+        const auto it = at.find({k.first + (s.x < 0 ? -1 : s.x >= n ? 1 : 0), k.second + (s.y < 0 ? -1 : s.y >= n ? 1 : 0)});
+        return Spot{it == at.end() ? -1 : it->second, (s.x + n) % n, (s.y + n) % n};
+    };
+    const auto z_of = [&](const Spot& s) -> float& { return all[static_cast<std::size_t>(s.g)].first->z[static_cast<std::size_t>(s.y) * static_cast<std::size_t>(n) + static_cast<std::size_t>(s.x)]; };
+    std::vector<Spot> now, next;
+    for (int g = 0; g < static_cast<int>(all.size()); ++g)
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x) {
+                const Spot s{g, x, y};
+                if (no_height(z_of(s))) continue;
+                for (int d = 0; d < 4; ++d)
+                    if (const Spot q = step(s, d); q.g >= 0 && no_height(z_of(q))) {
+                        now.push_back(s);
+                        break;
+                    }
+            }
+    for (; !now.empty(); now.swap(next), next.clear())
+        for (const Spot& s : now)
+            for (int d = 0; d < 4; ++d)
+                if (const Spot q = step(s, d); q.g >= 0 && no_height(z_of(q))) z_of(q) = z_of(s), next.push_back(q);
+    return holes;
 }
 
 struct HeightScore {

@@ -14,6 +14,7 @@
 #include "omsi/job_system.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
+#include "omsi/surface_kind.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -255,11 +256,13 @@ struct MapJobs {
         bool night = false; // texture is a night one: its windows are wanted
         fs::path day;       // the wall it belongs to
         bool shape = false; // the shape of `day` is wanted (texture: its night one, or empty)
+        bool detect = true; // what the texture is decides whether it has any and how deep (surface_kind.hpp)
     };
     struct Result {
         std::wstring key;
         std::uint32_t req = 0;
         std::optional<Packed> maps;
+        float deepest = 0.f; // metres its relief may go down; 0 not known, -1 none at all
         bool night = false, shape = false;
         std::optional<texture_detail::RgbaMipChain> windows; // or the shape
     };
@@ -363,7 +366,18 @@ void map_worker(const std::shared_ptr<MapJobs>& sh) {
                     const int nw = dark ? static_cast<int>(night->width) : 0, nh = dark ? static_cast<int>(night->height) : 0;
                     std::vector<omsi::gfx::WindowRect> win;
                     if (dark) win = omsi::gfx::find_windows(night->rgba.data(), nw, nh, day->rgba.data(), w, h);
-                    const auto m = omsi::gfx::find_relief(day->rgba.data(), w, h, dark ? night->rgba.data() : nullptr, nw, nh, win);
+                    omsi::gfx::ReliefHint hint;
+                    bool any = true;
+                    if (j.detect) {
+                        namespace sf = omsi::surface;
+                        const auto look = sf::look_at(day->rgba.data(), w, h);
+                        const auto v = sf::classify(omsi::path_utf8(j.day), &look, {.windows = !win.empty(), .cutout = false});
+                        any = v.relief;
+                        // (unknown: read as before. A wall of plaster with windows in it: its ledges, its windows)
+                        if (v.kind != sf::Kind::Unknown) hint = {true, v.kind == sf::Kind::Cobbles || v.kind == sf::Kind::Stone, v.joints || !win.empty(), v.joint, v.uneven, v.grain, v.step};
+                    }
+                    omsi::gfx::ReliefMap m;
+                    if (any) m = omsi::gfx::find_relief(day->rgba.data(), w, h, dark ? night->rgba.data() : nullptr, nw, nh, win, 0, hint);
                     if (m.width > 0) {
                         std::uint32_t levels = 1;
                         while (((std::max)(m.width, m.height) >> levels) > 0) ++levels;
@@ -418,7 +432,12 @@ void map_worker(const std::shared_ptr<MapJobs>& sh) {
                 if (f.roughness.empty()) f.roughness = saved.roughness;
                 if (f.metal.empty()) f.metal = saved.metal;
             }
-            if (any_file(f)) r.maps = pack_maps(f, j.cap);
+            if (any_file(f)) {
+                r.maps = pack_maps(f, j.cap);
+                const auto v = omsi::surface::classify(omsi::path_utf8(j.texture)); // (by its name: the maps are somebody's own work)
+                // (no depth for what is flat; a name that only leans says nothing)
+                r.deepest = v.sure < 0.6f ? 0.f : v.relief ? v.deepest : -1.f;
+            }
         } catch (...) { // (unreadable or no memory: drawn without maps)
             r.maps.reset();
         }
@@ -442,6 +461,7 @@ struct SurfaceMaps::State {
         float baked = 3.f;
         int depth = 0;
         bool height = false;
+        float deepest = 0.f; // see MapJobs::Result
         std::vector<std::uint32_t> slots; // the materials' first slots that show this texture
     };
     struct Night { // what is read out of a wall and its night texture (there may be none): its windows, its shape
@@ -470,7 +490,7 @@ struct SurfaceMaps::State {
     std::vector<fs::path> folders;
     std::uint32_t next_req = 1;
     std::uint64_t bytes = 0;
-    bool was_on = true, maps_shown = true, rooms_shown = true, shapes_shown = true;
+    bool was_on = true, maps_shown = true, rooms_shown = true, shapes_shown = true, detect_shown = true;
     std::uint64_t shape_bytes = 0;
     // the walk over the texture cache, some keys a frame
     std::string cursor;
@@ -505,7 +525,11 @@ float bind_flags(const Renderer& d, const MapState::Entry& e) {
     const float k = level == made ? 1.f : e.baked > 0.2f ? static_cast<float>(level) / e.baked : 0.f;
     const int strength = (std::clamp)(static_cast<int>(std::lround(k * 12.f)), 0, 31);
     const int depth = (std::clamp)(static_cast<int>(std::lround(static_cast<float>(e.depth) * k)), 0, 15);
-    const int bits = 1 | (e.height && depth > 0 && level > 0 ? 2 : 0) | (strength << 2) | (depth << 7) | (level << 11);
+    const bool told = d.gfx.surface_detect;
+    const bool deep = e.height && depth > 0 && level > 0 && !(told && e.deepest < 0.f);
+    // (how deep this kind of surface is, in 4 mm, at level 3; 0: 3 mm a level, whatever it is)
+    const int most = told && e.deepest > 0.f ? (std::clamp)(static_cast<int>(std::lround(e.deepest * 250.f)), 1, 15) : 0;
+    const int bits = 1 | (deep ? 2 : 0) | (strength << 2) | (depth << 7) | (level << 11) | (most << 15);
     return -static_cast<float>(bits);
 }
 
@@ -530,7 +554,9 @@ void show_bind(Renderer& d, MapState& s, std::uint32_t slot) {
     auto& b = d.surf.bind[slot];
     const bool maps = d.gfx.material_maps && sl.e && sl.e->ready;
     b.rooms = d.gfx.window_rooms && sl.count < 4u && sl.night && sl.night->ready;
-    b.shape = !maps && d.gfx.wall_shapes && sl.night && sl.night->shape_ready;
+    // (relief 0 chosen for this texture in Herramientas > Relieve: the person knows better)
+    const auto own = sl.e ? d.relief_tex.find(sl.e->relief_key) : d.relief_tex.end();
+    b.shape = !maps && d.gfx.wall_shapes && sl.night && sl.night->shape_ready && !(d.gfx.surface_detect && own != d.relief_tex.end() && own->second == 0);
     b.flags = maps ? bind_flags(d, *sl.e) : 0.f;
     b.table = maps || b.rooms || b.shape ? offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, sl.table) : D3D12_GPU_DESCRIPTOR_HANDLE{};
 }
@@ -783,6 +809,7 @@ static bool upload_one(HelloO3dRenderer::Impl& d, std::uint32_t home, ComPtr<ID3
 }
 
 void HelloO3dRenderer::pump_surface_maps() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || gl_ || omsi::gfx::gl::mirror::enabled()) return; // (the OpenGL picture has no material maps)
     auto& d = *impl_;
     if (!d.device || !d.queue || !d.fence || !d.srv_heap || d.srv_stride == 0) return;
@@ -805,6 +832,13 @@ void HelloO3dRenderer::pump_surface_maps() {
         s.rooms_shown = d.gfx.window_rooms;
         d.surf.levels_changed = true;
         scene_dirty(d, "material maps / rooms");
+    }
+    if (s.detect_shown != d.gfx.surface_detect) { // (every shape again, as its wall is next seen near; until then the old one)
+        s.detect_shown = d.gfx.surface_detect;
+        s.shape_bytes = 0;
+        for (auto& [k, n] : s.nights) n.shape_asked = false;
+        d.surf.levels_changed = true;
+        scene_dirty(d, "surface detection");
     }
     ++s.frame;
 
@@ -882,6 +916,7 @@ void HelloO3dRenderer::pump_surface_maps() {
             j.texture = n.night;
             j.day = n.day;
             j.shape = true;
+            j.detect = d.gfx.surface_detect;
             std::lock_guard<std::mutex> lk(s.jobs->mu);
             s.jobs->todo.push_front(std::move(j));
             --left;
@@ -911,20 +946,29 @@ void HelloO3dRenderer::pump_surface_maps() {
     for (auto& r : got) {
         if (r.night || r.shape) {
             const auto in = s.nights.find(r.key);
-            if (in == s.nights.end() || (r.shape ? in->second.shape_req : in->second.req) != r.req || !r.windows) continue;
+            if (in == s.nights.end() || (r.shape ? in->second.shape_req : in->second.req) != r.req) continue;
             auto& n = in->second;
+            if (!r.windows) { // (nothing in it. A shape it had before the detection was switched goes)
+                if (r.shape && n.shape_ready) {
+                    n.shape_ready = false;
+                    if (n.shape) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, std::move(n.shape));
+                    n.shape.Reset();
+                    for (const auto slot : n.slots) { detach_maps(d, slot); attach_maps(d, s, slot); }
+                }
+                continue;
+            }
             auto& home = r.shape ? n.shape_home : n.home;
             if (home == 0) {
                 std::uint32_t first = 0;
                 if (!take_slots(d, 1u, first)) continue;
                 home = first;
             }
-            if (!d.upload_command_list || !d.upload_allocator || !try_reset_upload_allocator() ||
-                FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) {
+            if (!reset_upload_command_list("surface map cmd reset")) {
                 std::lock_guard<std::mutex> lk(s.jobs->mu);
                 s.jobs->done.insert(s.jobs->done.begin(), std::move(r));
                 continue;
             }
+            if (r.shape && n.shape) d.lod_graveyard.emplace_back(d.lod_frame_counter + 8u, n.shape); // (frames under way still read it)
             if (upload_one(d, home, r.shape ? n.shape : n.tex, *r.windows)) {
                 (r.shape ? n.shape_ready : n.ready) = true;
                 if (r.shape)
@@ -951,13 +995,13 @@ void HelloO3dRenderer::pump_surface_maps() {
             }
             e.home = first;
         }
-        if (!d.upload_command_list || !d.upload_allocator || !try_reset_upload_allocator() ||
-            FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) {
+        if (!reset_upload_command_list("surface map cmd reset")) {
             std::lock_guard<std::mutex> lk(s.jobs->mu); // (every upload list in flight: the next frame)
             s.jobs->done.insert(s.jobs->done.begin(), std::move(r));
             continue;
         }
         e.busy = false;
+        e.deepest = r.deepest;
         if (!upload_maps(d, s, e, *r.maps)) {
             for (const auto slot : e.slots) { detach_maps(d, slot); attach_maps(d, s, slot); } // (its windows stay)
             continue;
@@ -1023,6 +1067,7 @@ void HelloO3dRenderer::set_material_map_preview(const std::vector<std::pair<std:
 }
 
 void HelloO3dRenderer::reload_material_maps(const std::vector<std::filesystem::path>& textures) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_) return;
     if (textures.empty()) return surface_maps_reload(*impl_);
     auto& s = map_state(*impl_);
@@ -1038,6 +1083,7 @@ void HelloO3dRenderer::reload_material_maps(const std::vector<std::filesystem::p
 }
 
 void HelloO3dRenderer::set_material_map_folders(std::vector<std::filesystem::path> folders) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_) return;
     auto& s = map_state(*impl_);
     if (s.folders == folders) return;

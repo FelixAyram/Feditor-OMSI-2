@@ -47,9 +47,19 @@ Feditorは、OMSI 2用の無料のオープンソースマップエディタで�
 
 広告なし、アカウント不要、有料版なし。Windows 10または11と、OMSI 2のライセンスが必要です。公式ダウンロードは[リリース](https://github.com/FelixAyram/Feditor-OMSI-2/releases)ぺージのみです。
 
-**このページの内容：** [バージョン1.49の新](#new-in-149)機能·[できること](#what-you-can-do)·[インストール](#download-and-install)·[必要条件](#system-requirements)·[コントロール](#controls)·[パフォーマンス](#performance-reaching-60-fps)·[よくある質問](#faq)·[ソースコードからのコンパイル](#building-from-source)
+**このページの内容：** [バージョン1.50の新](#new-in-150)機能·[できること](#what-you-can-do)·[インストール](#download-and-install)·[必要条件](#system-requirements)·[コントロール](#controls)·[パフォーマンス](#performance-reaching-60-fps)·[よくある質問](#faq)·[ソースコードからのコンパイル](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## バージョン1.50の新機能
+
+- **ワークショップ。** Feditorの中からバスをダウンロードし、生成した路線を共有できます。最初のバスはプレゼント、天然ガスのKing Long XMQ6127Gです。
+- **Android版Feditor。** スマホにコピーしたOMSI 2のファイルで、マップを開き、編集し、作成し、運転できます。
+- **より良い道路と交差点。** 車線がつながり、縁石がなめらかになり、車線をふさぐ壁が大幅に減りました。完成したマップに路線を追加できます。
+- **にぎやかな街。** 鳥、犬、落ち葉、ごみが登場し、宙に浮く人は大幅に減りました。
+- **3Dの香港。** 生成マップにOpen3Dhkの実在の建物を使えます。KF8311さんの提供です。
 
 <a id="new-in-149"></a>
 

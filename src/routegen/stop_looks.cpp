@@ -33,15 +33,23 @@ constexpr Rgb kWhite{240, 240, 236}, kBlack{28, 28, 30}, kYellow{246, 198, 20}, 
 
 // The city of Buenos Aires, as city_look.cpp has it (kCaba): Avellaneda, Lanus and San Martin are not in it, which a box round it would take in
 constexpr double kCity[][2] = {{-34.533, -58.460}, {-34.549, -58.501}, {-34.615, -58.531}, {-34.654, -58.529}, {-34.705, -58.461}, {-34.662, -58.420}, {-34.656, -58.368}, {-34.632, -58.335}, {-34.570, -58.370}};
-bool in_buenos_aires(double la, double lo) {
+template <std::size_t N> bool inside(const double (&ring)[N][2], double la, double lo) {
     bool in = false;
-    const std::size_t n = std::size(kCity);
-    for (std::size_t i = 0, j = n - 1; i < n; j = i++)
-        if ((kCity[i][0] > la) != (kCity[j][0] > la) && lo < (kCity[j][1] - kCity[i][1]) * (la - kCity[i][0]) / (kCity[j][0] - kCity[i][0]) + kCity[i][1]) in = !in;
+    for (std::size_t i = 0, j = N - 1; i < N; j = i++)
+        if ((ring[i][0] > la) != (ring[j][0] > la) && lo < (ring[j][1] - ring[i][1]) * (la - ring[i][0]) / (ring[j][0] - ring[i][0]) + ring[i][1]) in = !in;
     return in;
 }
+bool in_buenos_aires(double la, double lo) { return inside(kCity, la, lo); }
+
+// The Principality, by its rivers and passes: a box round it took in Ribadeo, Villablino and Potes, which have other stops
+constexpr double kAsturias[][2] = {{43.75, -7.036}, {43.51, -7.036}, {43.48, -7.065}, {43.38, -7.15}, {43.32, -7.14}, {43.25, -7.08}, {43.20, -7.00}, {43.12, -6.97}, {43.04, -6.98},
+                                   {42.96, -6.85}, {42.90, -6.72}, {42.89, -6.55}, {42.96, -6.45}, {43.01, -6.42}, {43.04, -6.25}, {43.06, -6.05}, {42.99, -5.87}, {42.975, -5.76},
+                                   {43.01, -5.65}, {43.05, -5.45}, {43.08, -5.35}, {43.09, -5.20}, {43.17, -5.09}, {43.24, -5.00}, {43.20, -4.90}, {43.19, -4.83}, {43.22, -4.72},
+                                   {43.27, -4.69}, {43.29, -4.60}, {43.32, -4.53}, {43.372, -4.523}, {43.42, -4.51}, {43.75, -4.51}};
 
 } // namespace
+
+bool in_asturias(double lat, double lon) { return inside(kAsturias, lat, lon); }
 
 // As far as is known here, and of nobody's emblem: a country without a row has the commonest one, a blue square with a bus in it.
 StopForms stop_forms(const std::string& cc, double lat, double lon) {
@@ -59,12 +67,12 @@ StopForms stop_forms(const std::string& cc, double lat, double lon) {
         f.word = "PARADA", f.post = {30, 31, 33}, f.by_line = true, f.times = 0;
         f.sheds = {{S::bent, C::black, 100, 100}}, f.clear_roof = true;
         // (OpenStreetMap has 6687 stops there: 2078 with a shelter, 4061 without; this is for the ones it says nothing of)
-        f.shed_town = f.shed_village = 0.26f, f.bin = 0.25f, f.tactile = 0.3f, f.blister = 1;
+        f.shed_town = f.shed_village = 0.26f, f.bin = 0.25f, f.tactile = 0, f.blister = 1, f.free = 1.5; // (no strip across the sidewalk but where the map has one)
     } else if (cc == "AR") { // its suburbs and the provinces: green plates, shelters of green sheet
         poles(P::blades, P::square, P::blades);
         f.word = "PARADA", f.post = {196, 199, 198}, f.by_line = true, f.times = 0, f.tile = {0, 128, 92}, f.tile_ink = kWhite; // (tile: the plates, each line has its own colour elsewhere)
         f.sheds = {{S::sheet, C::green, 60, 45}, {S::glass, C::dark, 15, 5}, {S::bent, C::dark, 10, 5}, {S::slab, C::cream, 15, 45}};
-        f.shed_town = 0.33f, f.shed_village = 0.35f, f.bin = 0.25f, f.tactile = 0.12f;
+        f.shed_town = 0.33f, f.shed_village = 0.35f, f.bin = 0.25f, f.tactile = 0, f.free = 1.5;
     } else if (one_of(cc, {"UY", "PY"})) { // a plate for each line, under one with the bus
         poles(cc == "PY" ? P::square : P::plates, P::square, P::panel);
         f.word = "PARADA", f.post = kDark, f.by_line = true, f.times = 0;
@@ -89,8 +97,17 @@ StopForms stop_forms(const std::string& cc, double lat, double lon) {
         f.shed_town = 0.28f, f.shed_village = 0.05f, f.bench = 0.35f, f.bin = 0.3f, f.tactile = 0.08f, f.live = false;
     } else if (one_of(cc, {"GB", "IM", "JE", "GG"})) {
         poles(P::flag, P::flag, P::flag);
-        f.word = "BUS STOP", head(kRed, kWhite), f.picture = Bus::front, f.post = {92, 94, 98}, f.tile = {52, 54, 58}, f.times = 0.9f;
-        f.sheds = {{S::glass, C::red, 45, 10}, {S::arch, C::dark, 45, 20}, {S::brick, C::white, 10, 45}, {S::wood, C::wood, 0, 25}};
+        f.word = "BUS STOP", f.picture = Bus::front, f.post = {92, 94, 98}, f.tile = {52, 54, 58}, f.times = 0.9f;
+        // whose the post is: London's red, black on yellow round Manchester and Liverpool, both tongues in Wales, and elsewhere the
+        // blue plate with a white bus every one of them may have (diagram 970)
+        const auto box = [&](double s, double w, double n, double e) { return lat > s && lat < n && lon > w && lon < e; };
+        head({0, 84, 166}, kWhite);
+        if (cc != "GB") {
+        } else if (box(51.29, -0.52, 51.69, 0.32)) head(kRed, kWhite);
+        else if (box(53.33, -2.74, 53.69, -1.91) || box(53.30, -3.23, 53.70, -2.74)) head(kYellow, kBlack), f.tile = kBlack, f.tile_ink = kYellow;
+        else if (lat > 51.35 && lat < 53.45 && lon > -5.4 && lon < (lat < 51.55 ? -2.93 : lat < 51.9 ? -2.67 : -3.05)) f.word2 = f.word, f.word = "SAFLE BWS", f.post = {96, 104, 100};
+        else if (lat > 55.0 && lon > -7.6 && lon < -1.9) f.post = kDark, head(kNavy, kWhite); // (Scotland)
+        f.sheds = {{S::glass, C::dark, 45, 10}, {S::arch, lat > 51.29 && lat < 51.69 && lon > -0.52 && lon < 0.32 ? C::black : C::steel, 45, 20}, {S::brick, C::white, 10, 45}, {S::wood, C::wood, 0, 25}};
         f.shed_town = 0.5f, f.shed_village = 0.4f, f.bin = 0.3f, f.tactile = 0.05f, f.blister = 2, f.live = true;
     } else if (cc == "IE") {
         poles(P::flag, P::flag, P::totem);
@@ -335,6 +352,7 @@ StopLook stop_look(const StopForms& f, const StopFacts& s, unsigned place) {
     StopLook l;
     l.pole = !s.town ? f.village : s.big || s.lines >= 5 ? f.big : f.town;
     // ---- the shelter ----
+    const double more = f.free - kFreeWay;
     const int says = told(s.tags, "shelter") >= 0 ? told(s.tags, "shelter") : told(s.tags, "covered");
     const double share = (s.town ? f.shed_town : f.shed_village) * (s.big || s.lines >= 4 ? 1.7 : s.lines >= 2 ? 1.2 : 0.85);
     if (says == 1 || (says < 0 && dice(s.seed, 11) < share)) {
@@ -348,9 +366,10 @@ StopLook stop_look(const StopForms& f, const StopFacts& s, unsigned place) {
             if (!one && n > 0 && x < n) one = &k;
             x -= n;
         }
-        if (one) l.shed = one->what, l.coat = one->coat, l.deep = shed_deep(l.shed, s.walk);
+        if (one) l.shed = one->what, l.coat = one->coat, l.deep = shed_deep(l.shed, s.walk - more);
         if (l.shed != Shed::none && l.deep <= 0) // (too narrow for it: the slim one, or none)
-            l.shed = s.verge ? Shed::none : Shed::bent, l.coat = l.coat == Coat::mosaic || l.coat == Coat::cream || l.coat == Coat::wood ? Coat::dark : l.coat, l.deep = shed_deep(l.shed, s.walk);
+            l.shed = s.verge ? Shed::none : Shed::bent, l.coat = l.coat == Coat::mosaic || l.coat == Coat::cream || l.coat == Coat::wood ? Coat::dark : l.coat, l.deep = shed_deep(l.shed, s.walk - more);
+        if (l.coat == Coat::red) l.shed = Shed::none, l.deep = 0; // (no red cabins: the pole alone)
         if (l.deep <= 0) l.shed = Shed::none, l.deep = 0;
     }
     static constexpr double kWide[] = {0, 4.2, 4.4, 4.0, 4.2, 3.8, 3.6, 3.6, 5.2, 6.6, 5.4};
@@ -384,13 +403,14 @@ double pole_off(double reach, double walk) {
     return walk > 0 ? (std::max)(0.35, (std::min)(off, walk - 0.2)) : off;
 }
 
-StopSeat seat_shed(Shed what, double walk, bool verge, bool told_, const std::function<bool(double, double, double, bool)>& free) {
+StopSeat seat_shed(Shed what, double walk, bool verge, bool told_, const std::function<bool(double, double, double, bool)>& free, double way) {
     StopSeat s;
+    const double room = walk - (way - kFreeWay);
     for (const bool strict : {true, false}) {
         if (!strict && !told_) break;
         for (const bool kerb : {true, false}) {
             if (kerb && verge) continue;
-            s.deep = kerb ? kerb_deep(what, walk) : shed_deep(what, walk);
+            s.deep = kerb ? kerb_deep(what, room) : shed_deep(what, room);
             if (s.deep <= 0) continue;
             s.off = kerb ? shed_kerb(what) + s.deep / 2 : walk - 0.05 - s.deep / 2;
             for (const double along : {-7.0, -8.6, 6.4, -10.4, 8.2})

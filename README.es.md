@@ -47,11 +47,28 @@ formatos originales. Con el editor abierto podés poner un bus de tu instalació
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.49](#novedades-de-la-149) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.50](#novedades-de-la-150) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.50
+
+**Workshop, Feditor para Android y mejores calles.** Bajá buses y compartí tus líneas sin salir de Feditor, y llevate tus mapas al celular.
+
+- **Workshop:** en la barra de arriba. Descargá buses con un clic y compartí las líneas que generás para que otros las hagan en su PC. El primer bus es un regalo mío: el **King Long XMQ6127G a gas**, con las líneas 65, 151, 109 y 64 de Buenos Aires. Está hecho con ayuda de IA.
+- **Feditor para Android:** abrí, editá, creá y manejá mapas desde el celular. Es un archivo aparte, `Feditor-1.50-android.apk`, para Android 5 en adelante. No trae archivos de OMSI 2: copiá los tuyos a `Download/Feditor`.
+- **Calles y cruces:** los carriles se unen mucho mejor: en tres mapas de prueba, los cortes entre tramos bajaron de 1113 a 60. Hay menos zigzags en los cordones y muchos menos muros cruzando la calle. Las terminales y las calles quedan libres de edificios.
+- **Sumar una línea a un mapa ya hecho,** sin tocar lo que tenía. Puede saltear paradas donde el mapa no tiene el poste, o dejar alguna calle sin unir en el borde. También podés borrar varios tiles a la vez y seleccionar todas las líneas.
+- **Calles con vida:** pájaros, perros, hojas y basura, y copas de árboles más naturales.
+- **Hong Kong en 3D:** los edificios reales del Gobierno de Hong Kong (Open3Dhk, https://3d.map.gov.hk/) en los mapas generados. Lo aportó **KF8311**. Hay que bajar los datos aparte.
+- **Exportar mapas a ETS2 y BeamNG (experimental):** para uso personal. Para ETS2 hacen falta las Conversion Tools de SCS.
+- **Más líneas en la lista:** X93 de Scarborough, 24 de Transpora y varias de Estambul, con aviso cuando el trazado no es oficial.
+
+**Arreglos:** mucha menos gente flotando, objetos `.o3d` de versión 3 que no se veían (gracias, Sebbie Johal), precipicios donde faltaba la altura del terreno, cerros lejanos cortados contra el cielo y los desvíos del tranvía de Blackpool.
+
+**Para saber:** la distancia ahora viene en un tile y 500 metros para todos; se sube en Ajustes → Distancia y carga. Los mapas ya hechos hay que generarlos de nuevo para ver las calles nuevas. El primer arranque después de actualizar puede tardar unos 20 segundos.
 
 ## Novedades de la 1.49
 

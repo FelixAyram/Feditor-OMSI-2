@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef _WIN32
+#include "omsi/utf8_posix.hpp" // the same functions without windows.h (Android)
+#else
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -157,3 +161,5 @@ namespace omsi {
 }
 
 } // namespace omsi
+
+#endif // _WIN32

@@ -42,7 +42,7 @@ struct BeamngLaunchSelection {
 [[nodiscard]] std::optional<BeamngLaunchSelection> show_beamng_launcher(HWND owner = nullptr);
 
 // Folder picker for OMSI 2 root. Cancel → nullopt.
-[[nodiscard]] std::optional<std::filesystem::path> browse_omsi_root(HWND owner = nullptr);
+[[nodiscard]] std::optional<std::filesystem::path> browse_omsi_root(HWND owner = nullptr, const wchar_t* title = nullptr);
 
 // Resolve OMSI root: saved prefs → hint → forced browse until valid (or empty if user aborts app path).
 [[nodiscard]] std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint = {},

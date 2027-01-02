@@ -32,6 +32,7 @@ constexpr Habits kHabits[] = {
     {"france", 0.08f, 0.35f, 0.55f, 0.35f, 0.f, false},
     {"netherlands", 0.3f, 0.12f, 0.1f, 0.4f, 0.f, false},
     {"poland", 0.14f, 0.4f, 0.35f, 0.3f, 0.f, false},
+    {"hungary", 0.14f, 0.4f, 0.35f, 0.3f, 0.f, false},
     {"germany", 0.3f, 0.4f, 0.15f, 0.45f, 0.f, false},
     {"italy", 0.18f, 0.5f, 0.6f, 0.12f, 0.25f, true},
     {"spain", 0.14f, 0.35f, 0.6f, 0.05f, 0.35f, true},

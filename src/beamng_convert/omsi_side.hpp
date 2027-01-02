@@ -26,7 +26,7 @@ struct ModelPart {
 struct Model {
     std::vector<ModelPart> parts;
     int locked = 0, unread = 0; // meshes that are protected (left alone), and that could not be read
-    V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9}; // of all of it, the protected ones too
+    V3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9}; // of all of it; with something protected, about as big as it is
 };
 Model read_model(const sco::SceneryObject& sc, const std::filesystem::path& omsi_root);
 

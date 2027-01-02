@@ -77,6 +77,7 @@ constexpr Taste kTastes[] = {
     {"ireland", tRender, tBrick, tTilesDark, 0.80, 0.30, 0.35, 0.75, 0.00, 0.30},
     {"paris", tMould, tRender, tZinc, 0.50, 1.20, 0.10, 0.10, 0.10, 0.05},
     {"poland", tCement, tBrick, tTiles, 0.35, 1.00, 0.30, 0.75, 0.60, 0.35},
+    {"hungary", tRender, tCement, tTiles, 0.35, 1.00, 0.30, 0.75, 0.60, 0.35},
     {"netherlands", tBrick, tStock, tTiles, 0.40, 0.40, 0.60, 0.50, 0.20, 0.10},
     {"germany", tCement, tRender, tTiles, 0.30, 0.80, 0.50, 0.70, 0.50, 0.30},
     {"usa", tBrick, tRender, tTilesDark, 0.10, 0.90, 0.15, 0.95, 0.80, 0.30},

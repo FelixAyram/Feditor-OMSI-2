@@ -22,6 +22,43 @@ using Seg = std::pair<std::int64_t, std::int64_t>;
 
 [[nodiscard]] inline bool tram_wired(const Tags& t) { return tag(t, "railway") == "tram" && tag(t, "electrified").find("contact_line") != std::string::npos; }
 
+constexpr double kUntold = 400; // m of tramway nobody says anything about, between two with a wire: it goes on over them
+
+// The ways of the tramways with a wire: those that say so, and a short stretch without a word that joins two of them (a tag
+// left out when a way was split). Not one that is expressly without, nor a branch that goes nowhere.
+[[nodiscard]] inline std::set<std::int64_t> wired_trams(const OsmData& d, const Frame& fr) {
+    std::set<std::int64_t> out;
+    std::map<std::int64_t, std::vector<std::int64_t>> untold; // by node: the ways without a word that come there
+    std::set<std::int64_t> fed;
+    for (const auto& [id, w] : d.ways) {
+        if (tram_wired(w.tags)) {
+            out.insert(id), fed.insert(w.nodes.begin(), w.nodes.end());
+        } else if (tag(w.tags, "railway") == "tram" && tag(w.tags, "electrified").empty()) {
+            for (const auto n : w.nodes) untold[n].push_back(id);
+        }
+    }
+    std::set<std::int64_t> seen;
+    for (const auto& [n0, ids] : untold)
+        for (const auto id0 : ids) {
+            if (!seen.insert(id0).second) continue;
+            std::vector<std::int64_t> group{id0};
+            std::set<std::int64_t> ends; // where it meets a wire
+            double l = 0;
+            for (std::size_t i = 0; i < group.size(); ++i) {
+                const auto& w = d.ways.at(group[i]);
+                for (std::size_t k = 0; k < w.nodes.size(); ++k) {
+                    if (fed.count(w.nodes[k])) ends.insert(w.nodes[k]);
+                    else for (const auto o : untold.at(w.nodes[k])) // (past a wired one it is another stretch)
+                        if (seen.insert(o).second) group.push_back(o);
+                    if (k == 0) continue;
+                    if (const auto a = d.nodes.find(w.nodes[k - 1]), b = d.nodes.find(w.nodes[k]); a != d.nodes.end() && b != d.nodes.end()) l += len(fr.to_plane(b->second.lat, b->second.lon) - fr.to_plane(a->second.lat, a->second.lon));
+                }
+            }
+            if (ends.size() > 1 && l <= kUntold) out.insert(group.begin(), group.end());
+        }
+    return out;
+}
+
 // What trolley_wire says of each step of a street, in the direction it is driven: true wired, false expressly not.
 [[nodiscard]] inline std::map<Seg, bool> told_wires(const OsmData& d) {
     std::map<Seg, bool> out;
@@ -94,6 +131,31 @@ struct Streets {
             if (says < 0) s.on.erase(w);
             else if (says > 0 && !line && lanes(w)) s.on.insert(w);
         }
+    }
+    const auto ends_at = [&](Way w) { return w.second ? n.edges[static_cast<std::size_t>(w.first)].b : n.edges[static_cast<std::size_t>(w.first)].a; };
+    { // one short street nobody speaks of, straight on between two with wires where they would stop: over it too
+        std::vector<Way> add;
+        for (std::size_t i = 0; i < n.edges.size(); ++i)
+            for (const bool along : {true, false}) {
+                const Way w{static_cast<int>(i), along};
+                const auto& e = n.edges[i];
+                if (e.pts.size() < 2 || e.length > 120 || s.on.count(w) || !lanes(w) || word(w) != 0) continue;
+                const int from = ends_at({w.first, !along}), to = ends_at(w);
+                if (from < 0 || to < 0 || from == to) continue;
+                const V2d in = along ? norm(e.pts[1] - e.pts[0]) : norm(e.pts[e.pts.size() - 2] - e.pts.back()), out = along ? norm(e.pts.back() - e.pts[e.pts.size() - 2]) : norm(e.pts[0] - e.pts[1]);
+                int comes = 0, leaves = 0, arrives = 0, goes = 0; // at its start: into it, past it; at its end: others that come, out of it
+                for (const Way o : s.on) {
+                    if (o.first == w.first) continue;
+                    const auto& p = n.edges[static_cast<std::size_t>(o.first)].pts;
+                    const V2d first = o.second ? norm(p[1] - p[0]) : norm(p[p.size() - 2] - p.back()), last = o.second ? norm(p.back() - p[p.size() - 2]) : norm(p[0] - p[1]);
+                    if (ends_at(o) == from) comes += dot(last, in) > 0.7;
+                    if (ends_at({o.first, !o.second}) == from) leaves += dot(first, in) > -0.7; // (not the way back)
+                    if (ends_at(o) == to) arrives += dot(last, out) > -0.7;
+                    if (ends_at({o.first, !o.second}) == to) goes += dot(first, out) > 0.7;
+                }
+                if (comes == 1 && goes == 1 && !leaves && !arrives) add.push_back(w);
+            }
+        s.on.insert(add.begin(), add.end());
     }
     const auto end_of = [&](Way w) { return w.second ? n.edges[static_cast<std::size_t>(w.first)].b : n.edges[static_cast<std::size_t>(w.first)].a; };
     const auto start_of = [&](Way w) { return end_of({w.first, !w.second}); };

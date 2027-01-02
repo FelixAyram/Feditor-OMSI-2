@@ -31,11 +31,20 @@ struct BaySpot { // a place where buses stop: one for all the lines that do
     std::string name;
     float score = std::numeric_limits<float>::quiet_NaN(); // the photo's; NaN: not looked at, or no photo
     std::filesystem::path photo; // what was looked at, for people to see
-    bool mapped = false; // OpenStreetMap has one in the street there
+    bool mapped = false; // OpenStreetMap has one there, in the street or on the stop
+    bool denied = false; // it says that there is none (bus_bay=no on the stop)
 };
 
 // The stops of a line's way, each on its side of the street; those already in `to` (another line's) are not put there again.
 void add_bay_spots(std::vector<BaySpot>& to, const Frame& fr, const std::vector<V2d>& way, const std::vector<V2d>& stops, const std::vector<std::string>& names, bool left_hand);
+
+// The stops OpenStreetMap itself says it of (bus_bay on the stop and not on the street), beside one of these ways and on its side
+// for buses: 3 it has one, 4 it has none. For one in the middle of a street left / right is as its way is drawn; yes counts where all the lines past it go the same way.
+[[nodiscard]] std::vector<StopBay> mapped_stop_bays(const OsmData& d, const Frame& fr, const std::vector<std::vector<V2d>>& ways, bool left_hand);
+// Those with one, for the map; where the user said something (or they are in already) that stays. How many were added.
+int add_stop_bays(RouteEdits& e, const std::vector<StopBay>& v);
+// Puts what they say into the spot they are at.
+void tell_mapped(BaySpot& s, const std::vector<StopBay>& v);
 
 // What was said of it (RouteEdits::stop_bays); null: nothing.
 [[nodiscard]] const StopBay* bay_mark(const RouteEdits& e, double lat, double lon, int dir);

@@ -969,13 +969,14 @@ void hover_tip(const Hit& h) {
 }
 
 // ---- the stops' bays ----
-bool bay_doubt(const rg::BaySpot& b) { return b.score >= rg::kBayMaybe && b.score < rg::kBaySure && !b.mapped && !rg::bay_mark(ps().edits, b.lat, b.lon, b.dir); }
+bool bay_doubt(const rg::BaySpot& b) { return b.score >= rg::kBayMaybe && b.score < rg::kBaySure && !b.mapped && !b.denied && !rg::bay_mark(ps().edits, b.lat, b.lon, b.dir); }
 bool bay_idea(const rg::BaySpot& b) { return rg::bay_idea(b, ps().edits); }
 
 const char* bay_says(const rg::BaySpot& b) {
     const auto* m = rg::bay_mark(ps().edits, b.lat, b.lon, b.dir);
-    if (m) return m->is == 1 ? tr_lit("Con dársena: la marcaste vos") : tr_lit("Sin dársena: la sacaste vos");
-    if (b.mapped) return tr_lit("Con dársena, según OpenStreetMap");
+    if (m && m->is != 3) return m->is == 1 ? tr_lit("Con dársena: la marcaste vos") : tr_lit("Sin dársena: la sacaste vos");
+    if (b.mapped || m) return tr_lit("Con dársena, según OpenStreetMap");
+    if (b.denied) return tr_lit("Sin dársena, según OpenStreetMap");
     if (std::isnan(b.score)) return ps().bay_job.busy() ? tr_lit("Mirando la foto...") : tr_lit("Sin foto de esta parada");
     if (b.score >= rg::kBaySure) return tr_lit("Sugerida: parece tener dársena");
     return b.score >= rg::kBayMaybe ? tr_lit("Dudosa: mirá la foto") : tr_lit("Sin dársena, según la foto");
@@ -996,6 +997,7 @@ void mapped_bays(std::vector<rg::BaySpot>& v, const rg::Preview& pv) {
                 b.mapped = ((along > 0) != pv.left_hand ? st.cls.park_r_dm : st.cls.park_l_dm) == 30;
             }
         }
+        rg::tell_mapped(b, pv.stop_bays);
     }
 }
 

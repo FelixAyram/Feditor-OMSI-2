@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef _WIN32
+#include "gfx/common/texture_files.hpp" // (only what needs no graphics card)
+#else
+
 
 
 #include <d3d12.h>
@@ -167,3 +171,4 @@ void prefetch_texture_cpu_full_res(const std::filesystem::path& path);
 
 } // namespace omsi::gfx::dx12
 
+#endif // _WIN32

@@ -555,6 +555,46 @@ mod tests {
         (sim, net, folk)
     }
 
+    /// What sixty people on a pavement cost, by the clock: `cargo test --release --lib -- bench_ --ignored --nocapture
+    /// --test-threads 1`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn bench_pavement() {
+        use omsi_sim::people::pednet::{Leg, PedWalk};
+        let (mut sim, net, mut folk) = street();
+        let _ = &net;
+        let (world, mut took, mut n) = (Flat::default(), Vec::new(), 0);
+        for step in 0..3000usize {
+            sim.time += 0.05;
+            let t = std::time::Instant::now();
+            folk.step(&mut sim, &world, None, None, 0.05, Me::default(), 0, &[], &[]);
+            if step > 200 {
+                took.push(t.elapsed().as_secs_f64() * 1e6);
+                n += sim.people.len();
+            }
+        }
+        let mean = took.iter().sum::<f64>() / took.len() as f64;
+        took.sort_by(f64::total_cmp);
+        println!("BENCH pavement people={} mean={mean:.1}us p50={:.1} p99={:.1}", n / took.len(), took[took.len() / 2], took[took.len() * 99 / 100]);
+    }
+
+    #[test]
+    fn some_who_stroll_have_a_dog_and_keep_it() {
+        let (sim, _, mut folk) = street();
+        folk.dog_share = 0.4;
+        folk.walks_dogs(&sim);
+        let with = |sim: &PeopleSim, folk: &Folk| -> Vec<u32> { sim.people.iter().filter(|p| folk.fx(p, 0.0).is_some_and(|f| f.lead)).map(|p| p.id).collect() };
+        let first = with(&sim, &folk);
+        assert!((1..=12).contains(&first.len()), "{first:?}");
+        // (more would have one now, but not those who came without)
+        folk.dog_share = 0.9;
+        folk.walks_dogs(&sim);
+        assert_eq!(with(&sim, &folk), first);
+        folk.dog_share = 0.0;
+        folk.walks_dogs(&sim);
+        assert!(with(&sim, &folk).is_empty());
+    }
+
     fn goes_on(sim: &mut PeopleSim, net: &Network, folk: &mut Folk, secs: f64, mut each: impl FnMut(&PeopleSim, &Folk)) {
         use omsi_sim::people::pednet::{Leg, PedWalk};
         for _ in 0..(secs * 4.0) as usize {

@@ -382,6 +382,8 @@ std::string HostTunnel::status() {
     return d_->status;
 }
 
+bool HostTunnel::running() { return d_->proc && WaitForSingleObject(d_->proc, 0) == WAIT_TIMEOUT; }
+
 bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     auto set_status = [&](const std::string& s) {
         std::lock_guard<std::mutex> lk(d_->mu);
@@ -389,32 +391,34 @@ bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     };
     WSADATA wd;
     WSAStartup(MAKEWORD(2, 2), &wd);
-    // 1) WebSocket bridge on localhost
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(ws_port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 16) != 0) {
-        closesocket(s);
-        set_status(omsi::ui::i18n::tr_lit("Tunel: el puerto ") + std::to_string(ws_port) + omsi::ui::i18n::tr_lit(" esta ocupado"));
-        return false;
-    }
-    d_->listen_s = s;
     d_->stop = false;
     Impl* d = d_.get();
-    d_->accept_thread = std::thread([d, room_port] {
-        while (!d->stop) {
-            fd_set rd;
-            FD_ZERO(&rd);
-            FD_SET(d->listen_s, &rd);
-            timeval tv{0, 200000};
-            if (select(0, &rd, nullptr, nullptr, &tv) <= 0) continue;
-            SOCKET c = accept(d->listen_s, nullptr, nullptr);
-            if (c == INVALID_SOCKET) continue;
-            std::thread(serve_ws_client, c, room_port, &d->stop).detach();
+    // 1) WebSocket bridge on localhost
+    if (room_port != 0) {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(ws_port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 16) != 0) {
+            closesocket(s);
+            set_status(omsi::ui::i18n::tr_lit("Tunel: el puerto ") + std::to_string(ws_port) + omsi::ui::i18n::tr_lit(" esta ocupado"));
+            return false;
         }
-    });
+        d_->listen_s = s;
+        d_->accept_thread = std::thread([d, room_port] {
+            while (!d->stop) {
+                fd_set rd;
+                FD_ZERO(&rd);
+                FD_SET(d->listen_s, &rd);
+                timeval tv{0, 200000};
+                if (select(0, &rd, nullptr, nullptr, &tv) <= 0) continue;
+                SOCKET c = accept(d->listen_s, nullptr, nullptr);
+                if (c == INVALID_SOCKET) continue;
+                std::thread(serve_ws_client, c, room_port, &d->stop).detach();
+            }
+        });
+    }
     // 2) cloudflared in front of it
     std::string st;
     const fs::path exe = ensure_cloudflared(st);

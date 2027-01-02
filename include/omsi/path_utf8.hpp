@@ -20,6 +20,13 @@ namespace omsi {
 // is then another file in the West and throws in a Chinese, Japanese or Korean Windows ("No mapping for the Unicode
 // character exists in the target multi-byte code page").
 [[nodiscard]] inline std::filesystem::path text_path(std::string_view s) {
+#ifndef _WIN32
+    // The game's files write "folder\\file"; only '/' separates folders here. Their texts come as UTF-8 from the readers.
+    std::string p(s);
+    for (char& c : p)
+        if (c == '\\') c = '/';
+    return std::filesystem::path(std::move(p));
+#else
     bool ascii = true;
     for (const char c : s) ascii = ascii && static_cast<unsigned char>(c) < 0x80;
     if (ascii) return std::filesystem::path(s);
@@ -34,6 +41,7 @@ namespace omsi {
     std::wstring w;
     for (const char c : s) w += static_cast<wchar_t>(static_cast<unsigned char>(c));
     return std::filesystem::path(w);
+#endif
 }
 
 } // namespace omsi

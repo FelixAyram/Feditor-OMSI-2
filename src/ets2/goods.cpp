@@ -1,6 +1,7 @@
 #include "ets2/goods.hpp"
 
 #include "ets2/picture.hpp"
+#include "omsi/locked_size.hpp"
 #include "omsi/path_utf8.hpp"
 
 #include <algorithm>
@@ -58,6 +59,28 @@ Mesh tree_mesh(double h, double wide, bool needles) {
     return m;
 }
 
+// A model that is locked is not opened. How big it is: what its .sco says, its collision where that is open, or by its name.
+void size_of_locked(const om::Sco& s, const std::string& path, V3& lo, V3& hi) {
+    if (s.boxed && s.box.x > 0.01 && s.box.y > 0.01 && s.box.z > 0.01 && s.box.x < 500 && s.box.y < 500 && s.box.z < 300) {
+        const V3 c{s.box_at.x, s.box_at.z, -s.box_at.y}, r{s.box.x / 2, s.box.z / 2, s.box.y / 2};
+        lo = c - r, hi = c + r;
+        return;
+    }
+    Mesh m;
+    bool locked = false;
+    for (const auto& f : s.solid) {
+        Mesh q;
+        if (read_o3d(f, q, locked)) m.points.insert(m.points.end(), q.points.begin(), q.points.end());
+    }
+    if (!m.points.empty()) {
+        m.measure();
+        lo = m.lo, hi = m.hi;
+        return;
+    }
+    const auto q = size_by_name(lower(path));
+    lo = {-q[0] / 2, 0, -q[1] / 2}, hi = {q[0] / 2, q[2], q[1] / 2};
+}
+
 } // namespace
 
 Goods::Goods(Job& j, const fs::path& root, const fs::path& dir, const std::string& map, bool others) : job_(j), root_(root), dir_(dir), map_(map), others_(others) {}
@@ -91,7 +114,8 @@ std::string Goods::texture(const fs::path& o3d, const std::string& name, bool& a
         }
         img = fit_image(img);
     } else {
-        const int c[3] = {name == "#hojas" ? 58 : name == "#tronco" ? 92 : name == "#asfalto" ? 72 : 164, name == "#hojas" ? 92 : name == "#tronco" ? 74 : name == "#asfalto" ? 72 : 162, name == "#hojas" ? 44 : name == "#tronco" ? 56 : name == "#asfalto" ? 74 : 152};
+        int c[3] = {name == "#hojas" ? 58 : name == "#tronco" ? 92 : name == "#asfalto" ? 72 : 164, name == "#hojas" ? 92 : name == "#tronco" ? 74 : name == "#asfalto" ? 72 : 162, name == "#hojas" ? 44 : name == "#tronco" ? 56 : name == "#asfalto" ? 74 : 152};
+        if (name == "#parada") c[0] = 24, c[1] = 88, c[2] = 176;
         img.w = img.h = 32;
         u32 r = 99;
         for (int i = 0; i < 32 * 32; ++i) {
@@ -126,11 +150,11 @@ Good& Goods::object(const std::string& path) {
         g.missing = true;
         return g;
     }
-    if (g.sco.editor_only) return g;
-    if (!g.sco.tree.empty()) {
+    if (!g.sco.tree.empty()) { // (before the rest: what its .sco shows is a helper for the editor only)
         g.kind = Good::Tree;
         return g;
     }
+    if (g.sco.stop || g.sco.editor_only) return g;
     bool locked = false;
     for (const auto& f : g.sco.meshes) {
         Mesh m;
@@ -145,9 +169,15 @@ Good& Goods::object(const std::string& path) {
         g.mesh.mats.insert(g.mesh.mats.end(), m.mats.begin(), m.mats.end());
         for (const auto& t : m.faces) g.mesh.faces.push_back({base + t.a, base + t.b, base + t.c, mats + t.mat});
     }
-    if (locked) job_.skip("Modelos cifrados", "Están protegidos por su autor: no se abren.");
-    g.mesh.measure();
-    g.lo = g.mesh.lo, g.hi = g.mesh.hi;
+    if (locked) { // nothing of it goes along
+        job_.skip("Modelos cifrados", "Están protegidos por su autor: no se abren.");
+        g.locked = true;
+        g.mesh = {};
+        size_of_locked(g.sco, path, g.lo, g.hi);
+    } else {
+        g.mesh.measure();
+        g.lo = g.mesh.lo, g.hi = g.mesh.hi;
+    }
     const bool cars = std::any_of(g.sco.paths.begin(), g.sco.paths.end(), [](const auto& p) { return p.type == 0; });
     g.floor = g.sco.surface || cars;
     g.copied = !g.mesh.faces.empty() && (others_ || ours(path));
@@ -155,14 +185,30 @@ Good& Goods::object(const std::string& path) {
         g.kind = Good::Crossing;
         return g;
     }
-    if (g.mesh.faces.empty()) return g;
+    if (g.mesh.faces.empty() && !g.locked) return g;
     const std::string name = next_name('m');
     g.kind = Good::Model;
     g.token = ets2::token(name);
-    save(name, g.copied ? g.mesh : box_mesh(g.mesh.lo, g.mesh.hi), g.floor ? Solid::Floor : Solid::Box);
+    save(name, g.copied ? g.mesh : box_mesh(g.lo, g.hi), g.floor ? Solid::Floor : Solid::Box);
+    if (g.floor && g.locked) g.mesh = box_mesh(g.lo, g.hi);
     if (!g.floor) g.mesh = {};
     models_.push_back(name);
     return g;
+}
+
+u64 Goods::stop() {
+    if (stop_) return stop_;
+    Mesh m = box_mesh({-0.04, 0, -0.04}, {0.04, 2.7, 0.04});
+    const Mesh plate = box_mesh({-0.25, 2.1, -0.06}, {0.25, 2.7, 0.06});
+    const u32 base = static_cast<u32>(m.points.size());
+    m.points.insert(m.points.end(), plate.points.begin(), plate.points.end());
+    for (const auto& f : plate.faces) m.faces.push_back({base + f.a, base + f.b, base + f.c, 1});
+    m.mats.push_back({"#parada", false, {1, 1, 1}});
+    m.measure();
+    const std::string name = next_name('p');
+    save(name, std::move(m), Solid::No);
+    models_.push_back(name);
+    return stop_ = ets2::token(name);
 }
 
 u64 Goods::tree(double height, double aspect, bool needles) {

@@ -62,6 +62,8 @@ struct Map {
 [[nodiscard]] fs::path find_file(const fs::path& root, const std::string& rel); // any case, '\' or '/'; empty if it is not there
 
 [[nodiscard]] bool read_map(const fs::path& map_dir, Map& m, std::string& why);
+// What hangs on its streets and on other things, each where it stands: z is of the map. (attached.cpp: Feditor's loaders)
+[[nodiscard]] std::vector<Object> read_attached(const fs::path& omsi_root, const fs::path& map_dir, const Map& m);
 
 // The new map's folder from the game's template, with its tiles and entry points. Throws std::runtime_error (Spanish).
 void write_map(const fs::path& omsi_root, const fs::path& dir, const Map& m, const std::string& description);
@@ -97,7 +99,11 @@ struct Sco { // an object's .sco, as far as its shape and its ways go
     std::vector<Light> lights;
     double cycle = 0;
     std::string tree; // its picture: a tree OMSI draws by itself
-    bool absheight = false, surface = false, editor_only = false;
+    bool absheight = false, surface = false, editor_only = false, stop = false;
+    int lamps = 0;
+    bool boxed = false;      // it says how big it is
+    V3 box, box_at;          // to the right, ahead and up; round where
+    std::vector<fs::path> solid; // the .o3d files of its collision
 };
 [[nodiscard]] bool read_sco(const fs::path& p, Sco& out);
 

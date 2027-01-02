@@ -16,9 +16,11 @@ use omsi_sim::VehicleInstance;
 use super::traffic_audio::{Layer, Noise, RATE, WIDE, ease, loop_high, loop_low, once, thumps, to_clip};
 use crate::{OoBus, with_bus};
 
-/// The surfaces, numbered as OMSI's `[surface]`; 8 and 9 are the editor's own.
+/// The surfaces, numbered as OMSI's `[surface]`; from 8 on they are the editor's own.
 const CONCRETE: usize = 1;
-const SURFACES: usize = 10;
+const PAVING: usize = 10;
+const GRATE: usize = 11;
+const SURFACES: usize = 12;
 
 /// What a surface makes a tyre sound of: hum of the tread, low roar, stones, gravel, soft ground, metal.
 const SOUND_OF: [[f32; 6]; SURFACES] = [
@@ -32,6 +34,8 @@ const SOUND_OF: [[f32; 6]; SURFACES] = [
     [0.00, 0.35, 0.0, 0.15, 1.00, 0.0], // deep snow
     [0.45, 0.45, 0.0, 0.0, 0.0, 1.0],  // metal
     [0.30, 0.75, 0.45, 0.0, 0.0, 0.0], // wood
+    [0.85, 0.50, 0.32, 0.0, 0.0, 0.0], // paving slabs: their joints run into a patter
+    [0.35, 0.45, 0.0, 0.0, 0.0, 1.0],  // a grate, a manhole's lid
 ];
 
 struct Clips {
@@ -46,6 +50,8 @@ struct Clips {
     pits: Arc<Clip>,
     squeal: Arc<Clip>,
     thump: Arc<Clip>,
+    /// The lid of a manhole as the wheel comes onto it.
+    clang: Arc<Clip>,
     /// Water pushed aside by a wheel that stands in it, and the splash as it goes in.
     slosh: Arc<Clip>,
     plunge: Arc<Clip>,
@@ -100,6 +106,9 @@ fn make_clips() -> Clips {
     let mut thump = thumps(RATE / 3, 1, &[(52.0, 0.035, 1.0), (118.0, 0.016, 0.7)], (0.005, 0.6), 0.0, 0.0, 0x3956_C25B);
     thump.rotate_left(RATE / 6);
     loop_low(&mut thump, 1500.0);
+    // (iron in its frame: partials in no whole ratio, and the dull knock of the seat under it)
+    let mut clang = thumps(RATE / 2, 1, &[(92.0, 0.020, 1.0), (415.0, 0.045, 0.5), (968.0, 0.030, 0.35), (1730.0, 0.016, 0.2)], (0.002, 0.4), 0.0, 0.0, 0x1283_5B01);
+    clang.rotate_left(RATE / 4);
     let mut slosh = band(4, 950.0, 130.0, 0x59F1_11F1);
     let n = slosh.len() as f32;
     for (i, x) in slosh.iter_mut().enumerate() {
@@ -126,6 +135,7 @@ fn make_clips() -> Clips {
         pits: to_clip(pits, 0.9),
         squeal: to_clip(squeal, 0.6),
         thump: to_clip(thump, 0.95),
+        clang: to_clip(clang, 0.85),
         slosh: to_clip(slosh, 0.85),
         plunge: to_clip(plunge, 0.9),
     }
@@ -197,7 +207,7 @@ fn mix(share: &[f32; SURFACES], r: &Rolling) -> Mix {
         ((0.75 * r.holes * go(0.9, 1.5) * load * hard).max(0.9 * flap * load), turn.clamp(0.2, 2.2)),
         // (loose, soft or wet ground does not squeal; a hot tyre sooner than a cold one)
         (
-            0.5 * r.slide * r.slide * (share[0] + share[1] + 0.4 * share[2]) * (1.0 - r.wet).max(0.0) * (0.7 + 0.006 * r.temp).min(1.3),
+            0.5 * r.slide * r.slide * (share[0] + share[1] + 0.4 * share[2] + 0.8 * share[PAVING]) * (1.0 - r.wet).max(0.0) * (0.7 + 0.006 * r.temp).min(1.3),
             (1.05 - 0.15 * (load - 1.0)).clamp(0.8, 1.15) * tone,
         ),
     ]
@@ -232,6 +242,9 @@ struct Wheel {
     travel: Option<f32>,
     rest: f32,
     slab: f32,
+    /// Since the last joint of the paving (m); already told that it came onto a lid.
+    joint: f32,
+    on_lid: bool,
     layers: [Layer; 9],
     heard: f32,
     water: Layer,
@@ -254,6 +267,8 @@ impl Default for Wheel {
             travel: None,
             rest: 0.0,
             slab: 0.0,
+            joint: 0.0,
+            on_lid: false,
             layers: Default::default(),
             heard: 0.0,
             water: Default::default(),
@@ -381,6 +396,23 @@ impl TyreSound {
                 let gain = ((knock - 0.3) / 1.5).clamp(0.1, 1.0) * (0.65 + 0.35 * pressure.min(1.5));
                 once(audio, c.thump.clone(), say(gain, 0.8 + 0.25 * pressure.clamp(0.2, 1.5)), &h);
             }
+            // a lid or a grate: it knocks in its frame as the wheel comes onto it (told once, however long it stays)
+            let lid = w.kind == GRATE;
+            if lid && !w.on_lid && kmh > 3.0 && snow < 0.5 {
+                let gain = 0.55 * moving * (kmh / 40.0).clamp(0.25, 1.1) * load.clamp(0.3, 2.0).sqrt();
+                once(audio, c.clang.clone(), say(gain, 0.92 + 0.16 * (i as f32 * 0.37).fract()), &h);
+            }
+            w.on_lid = lid;
+            // the joints of a pavement, one each half metre: heard one by one at a walking pace, a patter of the
+            // `stones` layer once they run together
+            w.joint += kmh / 3.6 * dt;
+            if w.joint > 0.5 {
+                w.joint %= 0.5;
+                let gain = 0.16 * w.share[PAVING] * moving * (1.0 - kmh / 16.0).max(0.0) * load.clamp(0.0, 2.0).sqrt();
+                if gain > 0.02 {
+                    once(audio, c.thump.clone(), say(gain, 1.6), &h);
+                }
+            }
             // the joints between slabs of concrete, one each 5 m
             w.slab += kmh / 3.6 * dt;
             if w.slab > 5.0 {
@@ -412,7 +444,7 @@ pub extern "C" fn oo_tyre_sound(bus: *mut OoBus, on: i32, volume: f32, cabin: f3
     })
 }
 
-/// What wheel `i` rolls on: OMSI's `[surface]` numbers (8 metal, 9 wood), how coarse and how pitted (0..1).
+/// What wheel `i` rolls on: OMSI's `[surface]` numbers (8 metal, 9 wood, 10 paving slabs, 11 a grate or a lid), how coarse and how pitted (0..1).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_tyre_surface(bus: *mut OoBus, i: i32, kind: i32, coarse: f32, holes: f32) {
     with_bus(bus, (), |b| {
@@ -423,7 +455,8 @@ pub extern "C" fn oo_tyre_surface(bus: *mut OoBus, i: i32, kind: i32, coarse: f3
         // (a car's grip goes by it too: metal and planks are as slippery as a smooth floor)
         if let (Some(w), Ok(k)) = (b.v.rigid.as_mut().filter(|r| r.car.is_some()).and_then(|r| r.wheels.get_mut(i.max(0) as usize)), u8::try_from(kind)) {
             w.surface = match k {
-                8 | 9 => 2,
+                8 | 9 | 11 => 2,
+                10 => 1,
                 k => k.min(7),
             };
         }
@@ -467,7 +500,9 @@ mod tests {
             let m = on(k, USUAL);
             (0..9).max_by(|a, b| m[*a].0.total_cmp(&m[*b].0)).unwrap()
         };
-        assert_eq!([main(0), main(1), main(2), main(4), main(5), main(8)], [0, 0, 2, 4, 3, 5]);
+        assert_eq!([main(0), main(1), main(2), main(4), main(5), main(8), main(PAVING), main(GRATE)], [0, 0, 2, 4, 3, 5, 0, 5]);
+        // (paving patters, asphalt does not, cobbles far more)
+        assert!(on(0, USUAL)[2].0 == 0.0 && on(PAVING, USUAL)[2].0 > 0.1 && on(2, USUAL)[2].0 > 2.0 * on(PAVING, USUAL)[2].0);
         for k in 0..SURFACES {
             let l = loud(&on(k, USUAL));
             assert!((0.2..1.3).contains(&l), "surface {k}: {l}");

@@ -47,9 +47,19 @@ Feditor 是一款免费的开源地图编辑器，适用于 OMSI 2。它可以�
 
 无广告，无需注册账号，无需付费版本。您需要 Windows 10 或 11 系统以及您自己的 OMSI 2 游戏光盘。唯一的官方下载地址是[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases)页面。
 
-**本页内容：** [1.49 版本新增](#new-in-149)功能·[功能介绍](#what-you-can-do)·[安装](#download-and-install)·系统[要求](#system-requirements)·[控制](#controls)选项·[性能优化](#performance-reaching-60-fps)·[常见问题](#faq)·[从源代码编译](#building-from-source)
+**本页内容：** [1.50 版本新增](#new-in-150)功能·[功能介绍](#what-you-can-do)·[安装](#download-and-install)·系统[要求](#system-requirements)·[控制](#controls)选项·[性能优化](#performance-reaching-60-fps)·[常见问题](#faq)·[从源代码编译](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## 1.50 版本新增
+
+- **创意工坊。** 在 Feditor 里直接下载公交车，并分享你生成的线路。第一辆车是礼物：天然气版金龙 XMQ6127G。
+- **安卓版 Feditor。** 把 OMSI 2 文件复制到手机，就能打开、编辑、创建地图并驾驶。
+- **更好的街道和路口。** 车道相互连接，路缘更平顺，横挡车道的墙少了很多。还能给已做好的地图添加线路。
+- **有生气的街道。** 有鸟、狗、落叶和垃圾，悬在空中的人也少了很多。
+- **3D 香港。** 生成的地图可使用 Open3Dhk 的真实建筑，由 KF8311 贡献。
 
 <a id="new-in-149"></a>
 

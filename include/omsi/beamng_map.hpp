@@ -62,6 +62,7 @@ struct ExportOptions {
     bool traffic = true, trees = true, objects = true;
     bool others = false;              // also objects, splines and pictures Feditor did not make (their authors have to
                                       // agree); without it something plain of the same size stands in their place
+    std::filesystem::path papers_dir; // where the LEEME, the list of what was replaced and the bus stops go; "" not written
 };
 void run_export(const ExportOptions& opt, Progress& pr);
 

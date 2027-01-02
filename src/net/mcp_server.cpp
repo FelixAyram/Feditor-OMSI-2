@@ -151,9 +151,9 @@ std::shared_ptr<State>& g_state = *new std::shared_ptr<State>; // (never destroy
 
 long long now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
 
-Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool, const Json& args, const Flow& flow, int turn, const std::string& ticket, bool stop) {
+Answer wait_for_editor(const std::shared_ptr<State>& st, const std::string& tool, const Json& args, const Flow& flow, int turn, const std::string& ticket, bool stop, bool linked = false) {
     auto j = std::make_shared<Job>();
-    j->tool = tool, j->args = args, j->turn = turn, j->ticket = ticket, j->stop = stop;
+    j->tool = tool, j->args = args, j->turn = turn, j->ticket = ticket, j->stop = stop, j->linked = linked;
     st->used = now_ms();
     while (!st->off && !stop && now_ms() < g_expected && !(flow.stopped && flow.stopped())) Sleep(100); // (the map is changing)
     {
@@ -488,6 +488,22 @@ void attend(bool on) {
 }
 
 bool running() { return g_state != nullptr; }
+
+LongCall linked_line() {
+    if (!g_state) return {};
+    return [st = g_state](const std::string& tool, const Json& args, const Flow& flow) -> Answer {
+        const auto till = Clock::now() + std::chrono::seconds(45);
+        std::string ticket;
+        for (int turn = 0;; ++turn) {
+            Answer a = wait_for_editor(st, tool, args, flow, turn, ticket, false, true);
+            if (!a.again) return a;
+            ticket = a.ticket;
+            if (flow.stopped && flow.stopped()) return {false, "Cancelled.", {}};
+            if (Clock::now() > till) return {true, "Not finished yet" + (a.said.empty() ? std::string{} : " (" + a.said + ")") + ". Ask again in a while.", {}};
+            Sleep(400);
+        }
+    };
+}
 
 std::shared_ptr<Job> next_job() {
     if (!g_state) return nullptr;

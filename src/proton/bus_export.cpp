@@ -1284,9 +1284,52 @@ struct Out {
 
 } // namespace
 
+// Of these .bus files, those that only go behind another one: the rear half of an articulated bus, a trailer. The one in
+// front brings them along ([couple_back]), so they are nothing to pick on their own.
+static std::vector<bool> only_behind(const fs::path& omsi_root, const std::vector<fs::path>& files) {
+    const auto key = [](const fs::path& p) { return lower(path_utf8(p.lexically_normal())); };
+    std::map<std::string, std::size_t> index;
+    for (std::size_t i = 0; i < files.size(); ++i) index.emplace(key(files[i]), i);
+    const auto none = files.size();
+    std::vector<std::size_t> lead(none, none); // the one it goes behind
+    std::vector<bool> out(none, false);
+    for (std::size_t i = 0; i < none; ++i) {
+        try {
+            bool hooked = false, called = false;
+            for (const auto& b : blocks(files[i])) {
+                if (b.key == "coupling_front") hooked = true;
+                else if (b.key == "friendlyname") called = true;
+                else if (b.key == "couple_back" && !b.l.empty() && !b.l[0].empty()) {
+                    std::string rel = b.l[0];
+                    std::replace(rel.begin(), rel.end(), '\\', '/');
+                    for (const auto& p : {files[i].parent_path() / named(rel), omsi_root / "Vehicles" / named(rel), omsi_root / named(rel)})
+                        if (const auto it = index.find(key(p)); it != index.end()) {
+                            if (it->second != i && lead[it->second] == none) lead[it->second] = i;
+                            break;
+                        }
+                }
+            }
+            out[i] = hooked && !called; // (a rear half whose front is not installed: OMSI does not offer it either)
+        } catch (const std::exception&) { // (a name that is no path)
+        }
+    }
+    for (std::size_t i = 0; i < none; ++i) {
+        std::size_t k = i;
+        for (int up = 0; up < 8 && lead[k] != none; ++up) k = lead[k];
+        if (lead[i] != none && lead[k] == none) out[i] = true; // (a ring, a train that closes on itself, stays)
+    }
+    return out;
+}
+
 std::vector<BusFile> list_omsi_buses(const fs::path& omsi_root) {
     std::vector<BusFile> v;
-    for (const auto& b : bus_catalog::scan_vehicles(omsi_root)) {
+    const auto all = bus_catalog::scan_vehicles(omsi_root);
+    std::vector<fs::path> files;
+    for (const auto& b : all) files.push_back(b.bus_path);
+    const auto rear = only_behind(omsi_root, files);
+    std::size_t at = 0;
+    for (const auto& b : all) {
+        if (rear[at++]) continue;
         std::string n = b.folder_name;
         if (!b.friendly.model.empty()) n += " - " + trimmed(b.friendly.category + " " + b.friendly.model + " " + b.friendly.variant);
         v.push_back({b.bus_path, n});

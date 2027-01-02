@@ -4,6 +4,7 @@
 
 #include "gfx/dx12/dx12_texture.hpp"
 #include "o3d/o3d_loader.hpp"
+#include "omsi/locked_size.hpp"
 #include "omsi/map_tile_layout.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/spline_types.hpp"
@@ -112,6 +113,31 @@ void put_part(Model& m, ModelPart p, const Raw& r) {
 }
 } // namespace
 
+// How big a thing is whose model is locked: what its .sco says, its collision where that is open, or by its name.
+static void size_of_locked(Model& m, const sco::SceneryObject& sc) {
+    if (sc.has_boundingbox && sc.bbox_w > 0.01f && sc.bbox_l > 0.01f && sc.bbox_h > 0.01f && sc.bbox_w < 500 && sc.bbox_l < 500 && sc.bbox_h < 300) {
+        const V3 c{sc.bbox_off_x, sc.bbox_off_y, sc.bbox_off_z}, r{sc.bbox_w / 2.0, sc.bbox_l / 2.0, sc.bbox_h / 2.0};
+        m.lo = c - r, m.hi = c + r;
+        return;
+    }
+    if (!sc.collision_mesh.empty() && lower(sc.collision_mesh).ends_with(".o3d")) {
+        const auto o = o3d::load_mapped_shared(sco::resolve_sco_o3d(sc.sco_path.parent_path(), sc.collision_mesh));
+        if (o && o->valid() && !o->mesh().encrypted && !o->mesh().vertex_span().empty()) {
+            const auto turn = o3d::o3d_mesh_draw_matrix(o->mesh());
+            m.lo = {1e9, 1e9, 1e9}, m.hi = {-1e9, -1e9, -1e9};
+            for (const auto& raw : o->mesh().vertex_span()) {
+                const auto v = o3d::transform_vertex_with_ma4(raw, turn);
+                const V3 p{v.position[0], v.position[1], v.position[2]};
+                m.lo = {(std::min)(m.lo.x, p.x), (std::min)(m.lo.y, p.y), (std::min)(m.lo.z, p.z)};
+                m.hi = {(std::max)(m.hi.x, p.x), (std::max)(m.hi.y, p.y), (std::max)(m.hi.z, p.z)};
+            }
+            return;
+        }
+    }
+    const auto q = size_by_name(lower(path_utf8(sc.sco_path)));
+    m.lo = {-q[0] / 2, -q[1] / 2, 0}, m.hi = {q[0] / 2, q[1] / 2, q[2]};
+}
+
 Model read_model(const sco::SceneryObject& sc, const fs::path& omsi_root) {
     Model m;
     const auto grow = [&](const o3d::Vertex& v) {
@@ -156,12 +182,11 @@ Model read_model(const sco::SceneryObject& sc, const fs::path& omsi_root) {
             continue;
         }
         const auto& n = o->mesh();
-        const auto turn = o3d::o3d_mesh_draw_matrix(n);
-        if (n.encrypted) { // its size only: the model itself is not taken along
+        if (n.encrypted) { // (left alone, its size too)
             ++m.locked;
-            for (const auto& v : o3d::decrypt_o3d_vertices(n)) grow(o3d::transform_vertex_with_ma4(v, turn));
             continue;
         }
+        const auto turn = o3d::o3d_mesh_draw_matrix(n);
         Raw all;
         all.mirrored = o3d::o3d_draw_matrix_flips_winding(n);
         for (const auto& v : n.vertex_span()) all.v.push_back(o3d::transform_vertex_with_ma4(v, turn)), grow(all.v.back());
@@ -176,6 +201,7 @@ Model read_model(const sco::SceneryObject& sc, const fs::path& omsi_root) {
             put_part(m, paint(k >= 0 && static_cast<std::size_t>(k) < mats.size() ? mats[static_cast<std::size_t>(k)].texture : std::string(), file), all);
         }
     }
+    if (m.locked) size_of_locked(m, sc);
     return m;
 }
 

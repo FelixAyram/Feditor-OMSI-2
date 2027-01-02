@@ -296,6 +296,89 @@ void add_bay_spots(std::vector<BaySpot>& to, const Frame& fr, const std::vector<
     }
 }
 
+namespace {
+const StopBay* nearest_bay(const std::vector<StopBay>& v, double lat, double lon, int dir, double within) {
+    const StopBay* best = nullptr;
+    for (const auto& m : v)
+        if (const double d = metres_apart(lat, lon, m.lat, m.lon); d < within && turn_between(m.dir, dir) < 60) within = d, best = &m;
+    return best;
+}
+constexpr double kSameStop = 20; // (a timetable's stop and the map's are some metres apart)
+} // namespace
+
+std::vector<StopBay> mapped_stop_bays(const OsmData& d, const Frame& fr, const std::vector<std::vector<V2d>>& ways, bool left_hand) {
+    std::vector<std::int64_t> ids;
+    for (const auto& [id, n] : d.nodes) {
+        if (n.tags.empty() || tag(n.tags, "bus_bay").empty()) continue;
+        const auto& pt = tag(n.tags, "public_transport");
+        if (tag(n.tags, "highway") == "bus_stop" || pt == "platform" || pt == "stop_position") ids.push_back(id);
+    }
+    std::sort(ids.begin(), ids.end());
+    const double kerb = left_hand ? -1.0 : 1.0;
+    std::vector<StopBay> out;
+    // how the streets through these places are drawn, degrees (two that meet there may be drawn against each other)
+    std::unordered_map<std::int64_t, std::vector<int>> drawn;
+    for (const auto id : ids) drawn[id];
+    if (!ids.empty())
+        for (const auto& [wid, w] : d.ways) {
+            if (!drivable(w.tags) || tag(w.tags, "highway") == "service") continue;
+            for (std::size_t i = 0; i < w.nodes.size(); ++i) {
+                const auto at = drawn.find(w.nodes[i]);
+                if (at == drawn.end()) continue;
+                const auto a = d.nodes.find(w.nodes[i > 0 ? i - 1 : i]), b = d.nodes.find(w.nodes[i + 1 < w.nodes.size() ? i + 1 : i]);
+                if (a == d.nodes.end() || b == d.nodes.end()) continue;
+                const V2d s = fr.to_plane(b->second.lat, b->second.lon) - fr.to_plane(a->second.lat, a->second.lon);
+                if (len(s) > 0.05) at->second.push_back((static_cast<int>(std::lround(heading_of(s))) + 360) % 360);
+            }
+        }
+    for (const auto id : ids) {
+        const auto& n = d.nodes.at(id);
+        const V2d p = fr.to_plane(n.lat, n.lon);
+        const auto& says = tag(n.tags, "bus_bay");
+        int want = -1; // the way its buses go, where its side says it
+        if (const auto& v = drawn[id]; !v.empty() && (says == "left" || says == "right") && std::all_of(v.begin(), v.end(), [&](int h) { return turn_between(h, v[0]) < 60; }))
+            want = (says == "right") == !left_hand ? v[0] : (v[0] + 180) % 360;
+        double best = 15, mid = 1.2;
+        int dir = -1, on = -1;
+        bool both = false; // (in the middle of a street with buses both ways: whose it is nobody says)
+        for (const auto& w : ways)
+            for (std::size_t i = 1; i < w.size(); ++i) {
+                const V2d s = w[i] - w[i - 1];
+                if (len(s) < 0.05) continue;
+                const double q = seg_dist(p, w[i - 1], w[i]), side = dot(p - w[i - 1], right_of(norm(s))) * kerb;
+                const int h = (static_cast<int>(std::lround(heading_of(s))) + 360) % 360;
+                if (q < 1.2) {
+                    if (want >= 0 && turn_between(want, h) >= 60) continue;
+                    both = both || (on >= 0 && turn_between(on, h) >= 60);
+                    if (q < mid || on < 0) mid = q, on = h;
+                } else if (side > 0 && q < best) best = q, dir = h;
+            }
+        if (on >= 0) dir = both ? -1 : on;
+        if (dir < 0) continue;
+        StopBay b;
+        b.lat = n.lat, b.lon = n.lon, b.dir = dir, b.is = says == "no" ? 4 : 3;
+        if (const auto* o = nearest_bay(out, b.lat, b.lon, dir, kSameStop)) { // (its post and its place on the street)
+            if (b.is == 3) out[static_cast<std::size_t>(o - out.data())].is = 3;
+            continue;
+        }
+        out.push_back(b);
+    }
+    return out;
+}
+
+int add_stop_bays(RouteEdits& e, const std::vector<StopBay>& v) {
+    int n = 0;
+    for (const auto& b : v)
+        if (b.is == 3 && !nearest_bay(e.stop_bays, b.lat, b.lon, b.dir, kSameStop)) e.stop_bays.push_back(b), ++n;
+    return n;
+}
+
+void tell_mapped(BaySpot& s, const std::vector<StopBay>& v) {
+    const auto* b = nearest_bay(v, s.lat, s.lon, s.dir, kSameStop);
+    s.mapped = s.mapped || (b && b->is == 3);
+    s.denied = b && b->is == 4 && !s.mapped;
+}
+
 const StopBay* bay_mark(const RouteEdits& e, double lat, double lon, int dir) {
     const StopBay* best = nullptr;
     double near_ = 12;
@@ -305,17 +388,19 @@ const StopBay* bay_mark(const RouteEdits& e, double lat, double lon, int dir) {
 }
 
 bool has_bay(const BaySpot& s, const RouteEdits& e) {
-    if (const auto* m = bay_mark(e, s.lat, s.lon, s.dir)) return m->is == 1;
+    if (const auto* m = bay_mark(e, s.lat, s.lon, s.dir)) return m->is == 1 || m->is == 3;
     return s.mapped;
 }
 
 bool bay_idea(const BaySpot& s, const RouteEdits& e) {
-    return s.score >= kBaySure && !s.mapped && !bay_mark(e, s.lat, s.lon, s.dir); // (NaN: no)
+    return s.score >= kBaySure && !s.mapped && !s.denied && !bay_mark(e, s.lat, s.lon, s.dir); // (NaN: no)
 }
 
 void mark_bay(RouteEdits& e, const BaySpot& s, bool on) {
+    const auto* was = bay_mark(e, s.lat, s.lon, s.dir);
+    const bool told = s.mapped || (was && was->is == 3);
     std::erase_if(e.stop_bays, [&](const StopBay& m) { return metres_apart(s.lat, s.lon, m.lat, m.lon) < 12 && turn_between(m.dir, s.dir) < 60; });
-    if (s.mapped != on || (!on && s.score >= kBayMaybe)) e.stop_bays.push_back({s.lat, s.lon, s.dir, on ? 1 : 0});
+    if (told != on || (!on && s.score >= kBayMaybe)) e.stop_bays.push_back({s.lat, s.lon, s.dir, on ? 1 : 0});
 }
 
 bool look_at_bay(BaySpot& s, const fs::path& cache, bool left_hand) {
@@ -586,7 +671,7 @@ int cut_bays(OsmData& d, const Frame& fr, std::vector<std::vector<std::int64_t>>
         // on which side of its way as it is drawn
         const bool on_right = Cutter::along(*w, r[f.i - 1], r[f.i]) == (kerb > 0);
         const int bit = on_right ? 2 : 1, mapped = bay_of(w->tags, left_hand);
-        if (m.is != 0 && m.is != 1) continue;
+        if (m.is != 0 && m.is != 1 && m.is != 3) continue;
         if (m.is == 0) {
             if (!(mapped & bit)) continue;
             auto& t = d.ways.at(w->id).tags;

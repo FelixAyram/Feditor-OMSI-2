@@ -14,7 +14,7 @@ struct Good {
     om::Sco sco;
     V3 lo, hi;
     Mesh mesh;                    // kept where the ground has to keep under it
-    bool floor = false, copied = false, missing = false;
+    bool floor = false, copied = false, missing = false, locked = false;
 };
 
 class Goods {
@@ -22,6 +22,7 @@ public:
     // others: also what Feditor did not make (its authors have to agree); else a box or plain asphalt as big
     Goods(Job& j, const std::filesystem::path& root, const std::filesystem::path& dir, const std::string& map, bool others);
     Good& object(const std::string& sco);
+    u64 stop(); // a post that says where a bus stops
     u64 tree(double height, double aspect, bool needles);
     u64 floor(Good& g); // a crossing no street reaches: its shape to drive on; 0 without one
     u64 crossing(const ets2::Crossing& x, const Mesh* own); // a prefab of its own for each
@@ -42,6 +43,7 @@ private:
     std::map<std::string, u64> trees_;
     std::vector<std::string> models_, prefabs_;
     int n_ = 0;
+    u64 stop_ = 0;
 };
 
 } // namespace omsi::ets2

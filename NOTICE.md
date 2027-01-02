@@ -57,6 +57,32 @@ The furniture of the story's houses (`assets/houses`) comes from third-party mod
 editor by the scripts in `tools/house`. Each piece, its author, its licence and its original is listed in
 `assets/houses/creditos.txt`.
 
+The birds, dogs, rats, leaves and litter of the streets (`ffi/omsi_vehicle_ffi/src/wild`) are this project's own work, made by
+its code. Their picture, `assets/wild/wild.png`, is made by `tools/wild_atlas.py` out of photographs that are all CC0-1.0
+(public domain): LeafSet028, LeafSet030, Cardboard004 and Paper005 of **ambientCG** (https://ambientcg.com) for the leaves, the
+cardboard and the paper, and "Fur of Tiger, Giraffe and Zebra"
+(https://opengameart.org/content/fur-of-tiger-giraffe-and-zebra) for the hair. Feathers, labels and print are drawn by the script.
+Their sizes and how they move follow published measurements (rock dove, brown rat, breed standards, Dial and Biewener 1993 for
+the wingbeat); no model, drawing or picture of those sources is in here. The names of the cab's switches
+(`ffi/omsi_vehicle_ffi/src/control_names.tsv`) come from openOMSI's translations (`omsi-app/locales/app.yml`, AGPL-3.0).
+
+The rooms behind the windows (`assets/rooms/rooms.dds`) are panoramas of real ones from **Poly Haven** (https://polyhaven.com),
+CC0-1.0 (https://polyhaven.com/license: no credit asked for, given all the same), turned into what the shader reads by
+`tools/room_panoramas.py`. Each is at https://polyhaven.com/a/<name>.
+**Greg Zaal**: `anniversary_lounge`, `fireplace`, `reading_room`, `lebombo`, `small_empty_house`, `wooden_lounge`, `blinds`,
+`kiara_interior`, `hotel_room`, `cabin`, `lythwood_room`, `poly_haven_studio`, `bush_restaurant`; **Sergej Majboroda**:
+`photo_studio_loft_hall`, `photo_studio_london_hall`, `brown_photostudio_05`, `brown_photostudio_06`, `combination_room`,
+`christmas_photo_studio_07`, `studio_country_hall`, `brown_photostudio_07`, `small_empty_room_1`, `small_empty_room_2`,
+`small_empty_room_3`, `decor_shop`, `comfy_cafe`, `entrance_hall`, `vestibule`; **Dario Barresi and Jenelle van Heerden**:
+`relax_inn_seaview_suite`; **Oliksiy Yakovlyev**: `art_studio`, `artist_workshop`, `hospital_room`, `childrens_hospital`;
+**Savva Zakharov**: `newman_cafeteria`; **Jenelle van Heerden**: `witsand_woolshop`; **Greg Zaal and Jarod Guest**:
+`warm_restaurant`, `warm_bar`; **Dario Barresi**: `church_stairway`.
+The sounds of the tyres on cobbles, paving, gravel, grates and the rest are made by the program itself (`tyre_sound.rs`): no recordings.
+
+The animations that come with the mode "Animaciones de archivo" (`assets/animaciones`) are clips of the free packs **Universal
+Animation Library** 1 and 2 of **Quaternius** (https://quaternius.com), CC0-1.0, taken out by `tools/clips_pack.py`. Files that
+people add themselves stay on their computer, under the licence they have.
+
 The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts
 and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or
 recording is in them.
@@ -111,6 +137,9 @@ Where a country or a city publishes better measurements, a new map uses them (`s
 
 - Ground heights: **Mapterhorn** (https://mapterhorn.com; each country's own survey, listed at https://mapterhorn.com/attribution)
   and the **Lands Department of the Hong Kong SAR** (CSDI Portal, https://portal.csdi.gov.hk), which also gives Hong Kong's buildings.
+- Hong Kong's textured 3D buildings (only when asked for, and only those already on the PC or fetched with the user's own key):
+  Government of the Hong Kong Special Administrative Region, Lands Department, **Open3Dhk** (https://3d.map.gov.hk/). The credit
+  goes into the map that uses them. Their import was written by **KF8311**.
 - Land cover (what the ground is where OpenStreetMap says nothing): **ESA WorldCover 2021**, © ESA WorldCover project, contains modified Copernicus Sentinel data, by way of Overture Maps Foundation (CC BY 4.0)
 - Trees and woods: canopy heights of the **Version 2 High Resolution Canopy Height Maps** (CHMv2), Meta and World Resources
   Institute, 2026, CC BY 4.0; source imagery (c) 2016 Vantor.
@@ -136,6 +165,10 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 
 The layout of BeamNG's `.cdae` files (`src/beamng_convert/cdae.cpp`) was learnt from **Blender_BeamNG_CDAE** by Paul Hirch —
 https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included.
+
+The bay painted at British bus stops (`src/routegen/stop_marks.hpp`) follows diagram 1025.1 as figure 13-71 of the
+Traffic Signs Manual, chapter 3, shows it: Crown copyright, Department for Transport, Open Government Licence v3.0. Only
+its layout is used; it is drawn here.
 
 ## Third-party components
 
@@ -167,6 +200,23 @@ https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included
 | moderngl, glcontext | MIT |
 | Pillow | MIT-CMU (HPND) |
 | Tcl/Tk | Tcl/Tk license (BSD-style) |
+
+## Feditor for Android
+
+The app in `android/` is a modified version of Feditor: its screens, touch controls and drawing (`android/app`,
+`android/native`) were written for it; the reading and writing of maps are this repository's own sources. It is inspired by
+openOMSI, without any code of openOMSI's own app, screens or touch controls. Driving runs the same vehicle library as on the PC
+(`ffi/omsi_vehicle_ffi`, openOMSI's simulation with `patches/openOMSI-feditor.patch`, GNU AGPL-3.0). It also contains:
+
+| Component | Licence |
+|---|---|
+| stb_image, stb_image_write (`third_party/stb`), stb_truetype (`android/native/third_party`) | MIT or public domain |
+| Zstandard decoder (`third_party/zstd`) | BSD-3-Clause |
+| bcdec (`third_party/bcdec`) | MIT or public domain |
+| miniz (`third_party/miniz`) | MIT |
+| The Rust crates of openOMSI's simulation | MIT, Apache-2.0 and other permissive licences |
+| Oboe (Google; sound of the simulation) | Apache-2.0 |
+| libc++ of the Android NDK | Apache-2.0 with the LLVM exception |
 
 ## Not part of this program
 

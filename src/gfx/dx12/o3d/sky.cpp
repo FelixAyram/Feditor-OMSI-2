@@ -63,8 +63,7 @@ float4 cloudTex(int ti, float2 uv) {
     if (ti == 6) return gTex[6].SampleLevel(gSamp, uv, 0);
     return gTex[3].SampleLevel(gSamp, uv, 0);
 }
-float4 ps_sky(SkyPSIn pin) : SV_TARGET {
-    float3 d = normalize(pin.dir);
+float3 SkyOf(float3 d, float discs) { // discs 0: without the sun and the moon themselves
     float2 uv = skyUV(d);
     float3 day   = gTex[0].SampleLevel(gSamp, uv, 0).rgb;
     float3 dusk  = gTex[1].SampleLevel(gSamp, uv, 0).rgb;
@@ -81,10 +80,10 @@ float4 ps_sky(SkyPSIn pin) : SV_TARGET {
     float sd = saturate(dot(d, gSunDir.xyz));
     float disk = smoothstep(0.99985, 0.99995, sd);
     float glow = pow(sd, 400.0) * 0.8 + pow(sd, 24.0) * 0.12;
-    col += gSunColor.rgb * gSunDir.w * (disk * 6.0 + glow);
+    col += gSunColor.rgb * gSunDir.w * (disk * 6.0 * discs + glow);
     // Moon (approximate position, no phase).
     float md = saturate(dot(d, gMoonDir.xyz));
-    float moon = smoothstep(0.9993, 0.9997, md) * gStarCfg.z;
+    float moon = smoothstep(0.9993, 0.9997, md) * gStarCfg.z * discs;
     col += float3(0.85, 0.9, 1.0) * moon * 1.1 + float3(0.12, 0.14, 0.18) * pow(md, 60.0) * gStarCfg.z;
     // Cloud layer: intersect the view ray with the base plane, sample the cloud texture, light it.
     float cover = gCloud0.x;
@@ -105,7 +104,14 @@ float4 ps_sky(SkyPSIn pin) : SV_TARGET {
             col = lerp(col, cc, a);
         }
     }
-    return float4(col, 1.0);
+    return col;
+}
+float4 ps_sky(SkyPSIn pin) : SV_TARGET { return float4(SkyOf(normalize(pin.dir), 1.0), 1.0); }
+// The horizon as a picture, 512 x 64: round, and up to 0.45 in d.z (HazeSky of window_hlsl.inc reads it)
+float4 vs_haze(uint id : SV_VertexID) : SV_POSITION { return float4(id == 1 ? 3.0 : -1.0, id == 2 ? -3.0 : 1.0, 0.0, 1.0); }
+float4 ps_haze(float4 pos : SV_POSITION) : SV_TARGET {
+    const float a = (pos.x / 512.0 - 0.5) * 6.2831853, z = (pos.y - 0.5) / 63.0 * 0.45, r = sqrt(1.0 - z * z);
+    return float4(saturate(SkyOf(float3(cos(a) * r, sin(a) * r, z), 0.0)), 1.0);
 }
 
 struct StarIn { float4 sd : STAR; uint vid : SV_VertexID; };
@@ -272,6 +278,15 @@ bool create_sky_and_star_pipelines(HelloO3dRenderer::Impl& d) {
     // (at the far plane, tested against the depth: drawn after the depth prepass it is shaded only where it is seen)
     d.sw.sky_pso = sw_make_pso(d, kSkyBody, "vs_sky", "ps_sky", pso);
     if (!d.sw.sky_pso) return false;
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC h{};
+        sw_default_pso_desc(d, h);
+        h.RasterizerState.MultisampleEnable = FALSE;
+        h.DepthStencilState.DepthEnable = FALSE;
+        h.DSVFormat = DXGI_FORMAT_UNKNOWN;
+        h.SampleDesc = {1, 0};
+        d.sw.haze_pso = sw_make_pso(d, kSkyBody, "vs_haze", "ps_haze", h); // (without it: the one colour of the horizon)
+    }
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC spso{};
     sw_default_pso_desc(d, spso);
@@ -613,6 +628,79 @@ void draw_sky_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, st
 
     // Restore the scene root signature for the geometry that follows.
     if (d.root_signature) cmd->SetGraphicsRootSignature(d.root_signature.Get());
+}
+
+namespace {
+constexpr UINT kHazeW = 512, kHazeH = 64;
+bool sky_pictures_there(const HelloO3dRenderer::Impl& d) {
+    const auto& en = d.sw.env;
+    const auto blank = [&](std::uint32_t i, float w) { return w > 0.01f && !(d.sw.tex_ok & (1u << i)); };
+    return !blank(kSwTexDay, en.day_w) && !blank(kSwTexDusk, en.dusk_w) && !blank(kSwTexNight, en.night_w);
+}
+} // namespace
+
+void bind_haze_picture(HelloO3dRenderer::Impl& d) {
+    if (!d.device || !d.srv_heap) return;
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    static_assert(kMirrorSrvSlot + 13u < kSrvDescriptorCount - 32u);
+    d.device->CreateShaderResourceView(d.sw.haze_tex.Get(), &sv,
+                                       offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + kMirrorSrvSlot + 13u));
+}
+
+void draw_haze_picture(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame) {
+    if (!cmd || !d.device) return;
+    auto& sw = d.sw;
+    if (!sw.haze_tex) { // (made with the first frame: none under way reads the view yet)
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        hd.NumDescriptors = 1;
+        if (!sw.haze_rtv && FAILED(d.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(sw.haze_rtv.GetAddressOf())))) return;
+        const CD3DX12_HEAP_PROPERTIES own(D3D12_HEAP_TYPE_DEFAULT);
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Width = kHazeW;
+        rd.Height = kHazeH;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rd.SampleDesc.Count = 1;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE none{};
+        none.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (FAILED(d.device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &none,
+                                                     IID_PPV_ARGS(sw.haze_tex.GetAddressOf()))))
+            return;
+        d.device->CreateRenderTargetView(sw.haze_tex.Get(), nullptr, sw.haze_rtv->GetCPUDescriptorHandleForHeapStart());
+        bind_haze_picture(d);
+    }
+    const bool on = d.gfx.edge_fog || d.fog_scale > 0.f;
+    const bool draw = on && d.sky_enabled && d.has_view_proj_ && ensure_sky_resources(d) && sw.haze_pso && sky_pictures_there(d);
+    const auto rtv = sw.haze_rtv->GetCPUDescriptorHandleForHeapStart();
+    const auto to = dx12_transition_barrier(sw.haze_tex.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    cmd->ResourceBarrier(1, &to);
+    if (draw) {
+        const D3D12_VIEWPORT vp{0.f, 0.f, static_cast<float>(kHazeW), static_cast<float>(kHazeH), 0.f, 1.f};
+        const D3D12_RECT all{0, 0, static_cast<LONG>(kHazeW), static_cast<LONG>(kHazeH)};
+        const D3D12_GPU_VIRTUAL_ADDRESS cb = sw_bind_common(d, frame, kSwPassHaze, vp.Width, vp.Height);
+        cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &all);
+        cmd->SetGraphicsRootSignature(sw.root.Get());
+        cmd->SetPipelineState(sw.haze_pso.Get());
+        cmd->SetGraphicsRootConstantBufferView(0, cb);
+        cmd->SetGraphicsRootDescriptorTable(1, sw.tex_table);
+        cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        cmd->DrawInstanced(3, 1, 0, 0);
+    } else {
+        const float none[4]{};
+        cmd->ClearRenderTargetView(rtv, none, 0, nullptr);
+    }
+    const auto back = dx12_transition_barrier(sw.haze_tex.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    cmd->ResourceBarrier(1, &back);
 }
 
 // Called by the app once per frame (cheap: constants only) and once with the OMSI root to load assets.

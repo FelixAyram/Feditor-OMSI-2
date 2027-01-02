@@ -22,6 +22,8 @@
         std::size_t n_obj = 0, n_spl = 0;
         double t = -10.0;
         bool more = false;
+        bool same_net = false, held = false; // the net is this map's and of this kind; a new one was not whole yet
+        double whole_t = -100.0;
         bool rails = false; // the net is of tracks: a train is driven
         // the way
         std::uint64_t trip_gen = ~std::uint64_t{0};
@@ -78,20 +80,27 @@
         AiNet keep = std::move(ai_net);
         ai_net = AiNet{};
         ai_build_quiet = true;
+        if (minimap.rails != rails) minimap.same_net = false;
         ai_build_rails = minimap.rails = rails;
         ai_build_most = 600;
         ai_build(x, y);
         ai_build_most = 0;
         ai_build_quiet = ai_build_rails = false;
-        minimap.net = std::move(ai_net);
+        // (while tiles come in the net has holes for a moment: what was there stays until the new one is whole)
+        const bool whole = !ai_build_more && !ai_net.paths.empty();
+        if (whole || minimap.net.paths.empty() || now - minimap.whole_t > 15.0 || !minimap.same_net) minimap.net = std::move(ai_net), minimap.same_net = true;
+        else minimap.held = true;
+        if (whole) minimap.held = false, minimap.whole_t = now;
+        const bool held = std::exchange(minimap.held, false);
         ai_net = std::move(keep);
-        minimap.more = ai_build_more;
+        minimap.more = ai_build_more || held;
         minimap.cx = x;
         minimap.cy = y;
         minimap.ox = tile_ox;
         minimap.oy = tile_oy;
         minimap.n_obj = edit_objects.size();
         minimap.n_spl = edit_splines.size();
+        if (held) return false;
         minimap.roads.clear();
         minimap.roads.reserve(minimap.net.paths.size());
         for (const auto& p : minimap.net.paths) {
@@ -344,6 +353,18 @@
             minimap.limit_t = -10.0;
             fresh = true;
         }
+        // (the map's middle has moved to another tile: all there is moves along, not only what is read next)
+        if (!minimap.roads.empty() && (minimap.ox != tile_ox || minimap.oy != tile_oy) && minimap.cx < 1e8f) {
+            const float dx = minimap.ox - tile_ox, dy = minimap.oy - tile_oy;
+            for (auto& r : minimap.roads) {
+                for (ImVec2& q : r.pts) q.x += dx, q.y += dy;
+                r.x0 += dx, r.x1 += dx, r.y0 += dy, r.y1 += dy;
+            }
+            for (auto& q : minimap.way) q.x += dx, q.y += dy;
+            for (auto& p : minimap.net.paths)
+                for (auto& q : p.pts) q[0] += dx, q[1] += dy;
+            minimap.cx += dx, minimap.cy += dy, minimap.ox = tile_ox, minimap.oy = tile_oy;
+        }
         if (minimap_read_roads(x, y, now)) fresh = true;
         if (!duty.active) {
             minimap.way.clear();
@@ -505,8 +526,10 @@
                 draw_way(minimap.at, until, px, minimap.lost ? IM_COL32(120, 140, 170, 255) : kBlue);
             }
             // the stops about, each a little sign with a bus (the trip's own are drawn over them)
-            if (foot || play_shared.on)
+            // (on a trip only its own: the ones across the street bear the same names. Without one, those of one's own side)
+            if (foot || (play_shared.on && !trip))
                 for (const auto& st : people.stops) {
+                    if (!foot && std::fabs(std::remainder(static_cast<float>(st.s.heading) - head, 360.f)) > 120.f && std::hypot(st.s.x - x, st.s.y - y) < 150.0) continue;
                     const float wx = static_cast<float>(st.s.x), wy = static_cast<float>(st.s.y);
                     if (std::fabs(wx - x) > far_m || std::fabs(wy - y) > far_m) continue;
                     const ImVec2 q = to(wx, wy);

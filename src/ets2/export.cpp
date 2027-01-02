@@ -5,6 +5,7 @@
 #include "ets2/job.hpp"
 #include "ets2/omsi_io.hpp"
 #include "ets2/sector.hpp"
+#include "omsi/export_papers.hpp"
 #include "omsi/path_utf8.hpp"
 
 #include "../../third_party/miniz/miniz.h"
@@ -40,6 +41,7 @@ struct Out {
     std::optional<Goods> goods;
     fs::path models_dir;
     bool made_models = false;
+    export_papers::Papers papers;
 
     Out(const ExportOptions& o, Progress& p) : opt(o), job(p) {}
 
@@ -565,20 +567,35 @@ struct Out {
     // ---- the other objects
 
     void objects() {
+        const auto hung = om::read_attached(opt.omsi_root, opt.map_dir, m);
+        std::vector<std::pair<const om::Object*, bool>> all; // whether its height is of the map
         for (const auto& [key, t] : m.tiles)
-            for (const om::Object& o : t.objects) {
+            for (const om::Object& o : t.objects) all.emplace_back(&o, false);
+        for (const om::Object& o : hung) all.emplace_back(&o, true);
+        for (const auto& [each, set] : all) {
+                const om::Object& o = *each;
                 job.check();
-                if (as_joint.count(&o)) continue;
+                if (as_joint.count(&o)) {
+                    if (const Good& g = goods->object(o.sco); g.locked) job.replace(o.sco, "Está protegido: va algo simple del mismo tamaño o parecido.");
+                    continue;
+                }
                 Good& g = goods->object(o.sco);
+                job.skip("Faroles", "En Euro Truck no se puede poner su luz: quedan apagados.", g.sco.lamps > 0 ? 1 : 0);
                 u64 name = g.token;
                 // (a tree says its picture, its height and how wide it is: enough even where its .sco is not there)
                 const bool tree = g.kind == Good::Tree || (g.missing && o.labels.size() >= 3 && std::atof(o.labels[1].c_str()) > 0.5 && std::atof(o.labels[2].c_str()) > 0);
-                if (g.kind == Good::None && !tree) {
+                if (g.sco.stop) {
+                    const V3 q = to_game({o.x, o.y, set ? o.z : height_of(o, g.sco)});
+                    papers.stops.push_back({o.labels.empty() ? std::string() : o.labels[0], q.x, q.y, q.z});
+                }
+                if (g.kind == Good::None && !tree && !g.sco.stop) {
+                    if (g.missing) job.replace(o.sco, "No está el .sco en tu OMSI.");
                     if (g.missing) job.skip("Objetos sin su archivo", "No está el .sco en tu OMSI.");
                     else if (!g.sco.editor_only) job.skip("Objetos sin modelo", "Sonidos, luces y otros que el juego no tiene, o que no se pudieron leer.");
                     continue;
                 }
-                if (tree) {
+                if (g.sco.stop) name = goods->stop();
+                else if (tree) {
                     const auto num = [&](std::size_t i, double other) {
                         const double v = i < o.labels.size() ? std::atof(o.labels[i].c_str()) : 0;
                         return v > 0 ? v : other;
@@ -592,9 +609,10 @@ struct Out {
                     name = g.token = g.token ? g.token : goods->floor(g);
                     if (!name) continue;
                 }
-                if (!tree && !g.copied)
+                if (g.locked) job.replace(o.sco, "Está protegido: va algo simple del mismo tamaño o parecido.");
+                else if (!tree && !g.copied && !g.sco.stop)
                     job.skip("Objetos de otros autores", "No se copian sin su permiso: queda una caja o un piso liso del mismo tamaño.");
-                const V3 at = to_game({o.x, o.y, height_of(o, g.sco)});
+                const V3 at = to_game({o.x, o.y, set ? o.z : height_of(o, g.sco)});
                 Item it;
                 it.type = kModel;
                 it.uid = uid();
@@ -607,8 +625,8 @@ struct Out {
                 nodes[n].flags |= 1;
                 it.nodes = {n};
                 std::vector<V3> pts{at};
-                const double r = tree ? 15 : 0;
-                if (!tree)
+                const double r = tree ? 15 : g.sco.stop ? 3 : 0;
+                if (!tree && !g.sco.stop)
                     for (int i = 0; i < 8; ++i) pts.push_back(at + nodes[n].rot.rotate({i & 1 ? g.lo.x : g.hi.x, i & 2 ? g.lo.y : g.hi.y, i & 4 ? g.lo.z : g.hi.z}));
                 bound(it, pts, 1 + r);
                 if (g.floor) sink_under(g.mesh, at, nodes[n].rot);
@@ -779,6 +797,7 @@ struct Out {
             h.start = nodes.at(items[0].nodes[0]).pos + V3{0, 3, 0};
         }
         put(dir / "map" / (name + ".mbd"), write_mbd(h));
+        put(dir / "LEEME.txt", "\xEF\xBB\xBF" + export_papers::readme(title));
         if (!opt.scs) return;
         job.stage("Armando el .scs", 0.95f);
         mz_zip_archive z{};
@@ -866,8 +885,17 @@ struct Out {
             if (goods->wrote()) job.note(tr_lit("Los modelos están aparte: pasalos por las Conversion Tools de SCS antes de abrir el mapa, o el juego no los encuentra."));
         }
         job.note(tr_lit("Abrilo una vez en el editor del juego y usá Map > Recompute map y guardalo: así rehace sus cuentas antes de jugar."));
+        if (!papers.stops.empty()) {
+            std::snprintf(b, sizeof b, tr_lit("%d paradas, marcadas con un poste."), static_cast<int>(papers.stops.size()));
+            job.note(b);
+        }
         job.finish();
         std::lock_guard<std::mutex> lk(job.pr.mu);
+        if (!opt.papers_dir.empty()) {
+            for (const auto& s : job.pr.skipped) papers.lost[{s.what, {}, s.why}] += s.count;
+            for (const auto& [k, n] : job.replaced) papers.lost[{tr_lit("Objetos"), k.first, tr_lit(k.second.c_str())}] += n;
+            if (!export_papers::write(opt.papers_dir, opt.title.empty() ? m.name : opt.title, papers)) throw std::runtime_error("No se pudo escribir en esa carpeta. Fijate si hay espacio en el disco.");
+        }
         job.pr.out = dir;
         job.pr.zip = made_zip;
         if (goods && goods->wrote()) job.pr.models = models_dir;

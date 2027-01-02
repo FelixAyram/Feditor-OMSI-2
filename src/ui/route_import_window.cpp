@@ -17,6 +17,7 @@
 #include "routegen/line_index.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/osm_data.hpp"
+#include "routegen/place_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/news_window.hpp"
@@ -107,6 +108,7 @@ struct ImportState {
         std::future<std::pair<std::vector<rg::LineVariant>, std::string>> take;
     } old;
     char folder[128]{};
+    char hk_api_key[512]{};
     bool far_away = false; // the last one ticked is in another city than those chosen before
     std::vector<rg::LineVariant> chosen; // the ways the map gets, of one line or several
     [[nodiscard]] int chosen_at(const rg::LineVariant& v) const {
@@ -136,6 +138,7 @@ struct ImportState {
     char bus_filter[64]{};
     bool strip_closed = false;
     ~ImportState() {
+        SecureZeroMemory(hk_api_key, sizeof(hk_api_key));
         finder.stop(); // (first: what follows may wait for a thread)
         for (auto& t : takes) t->sweep->stop = true;
         if (old.sweep) old.sweep->stop = true;
@@ -166,22 +169,6 @@ std::string sign_of(const rg::LineVariant& l) {
     const std::string sign = l.name.substr(k + 4);
     if (l.from.empty() || l.to.empty()) return sign;
     return rg::plain_text(l.to).find(rg::plain_text(sign)) != std::string::npos ? ends_of(l) : sign + "  ·  " + ends_of(l);
-}
-
-// The way it goes most and, where it is known, the way back; with the stretches that go on from them, where its company
-// runs it by parts.
-std::vector<std::size_t> there_and_back(const std::vector<rg::LineVariant>& v) {
-    std::vector<std::size_t> usual;
-    for (std::size_t i = 0; i < v.size(); ++i)
-        if (v[i].part == 0) usual.push_back(i);
-    if (usual.size() > 2) {
-        const auto& a = v[usual[0]];
-        const auto back = std::find_if(usual.begin() + 1, usual.end(), [&](std::size_t k) { return !a.from.empty() && lower(a.from) == lower(v[k].to) && lower(a.to) == lower(v[k].from); });
-        return back == usual.end() ? std::vector<std::size_t>{usual[0]} : std::vector<std::size_t>{usual[0], *back};
-    }
-    for (std::size_t i = 0; i < v.size(); ++i)
-        if (v[i].part == 1) usual.push_back(i);
-    return usual;
 }
 
 template <class T> bool ready(std::future<T>& f) {
@@ -269,6 +256,12 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
         else if (left > 0) ImGui::TextUnformatted(tr_lit("Falta alrededor de un minuto"));
         else if (const double said = omsi::gen_speed::left(); said > 0) ImGui::TextDisabled(tr_lit("Faltan unos %s"), omsi::gen_speed::span(said).c_str()); // (what was said before it began)
         else if (p.tiles_total > 0 && p.tiles_done < p.tiles_total) ImGui::TextDisabled("%s", tr_lit("El tiempo que falta se sabe cuando hay algunos tiles hechos"));
+    }
+    if (p.hk_import_total > 0) {
+        char b[192];
+        std::snprintf(b, sizeof(b), tr_lit("Edificios 3D de Hong Kong: %d%% - %s"),
+                      static_cast<int>(p.hk_import_progress * 100.f), p.hk_import_stage.c_str());
+        ImGui::ProgressBar(p.hk_import_progress, ImVec2(small_box ? 330.f : -1.f, 0.f), b);
     }
     ImGui::PushTextWrapPos(small_box ? 350.f : 0.f);
     if (p.failed) ImGui::TextColored(theme::rgb(theme::danger), "%s", p.error.c_str());
@@ -462,18 +455,21 @@ bool is_update(const rg::Options& o) {
 }
 // An old line somebody dug out for the editor: once its map is made, how to support it is said again.
 bool s_thanks = false;
-void start_job(const rg::Options& go) {
+void start_job(rg::Options go) {
+    auto& state = is();
+    if (go.buildings && go.hk_3d_buildings && go.hk_3d_auto_prepare) go.hk_3d_api_key = state.hk_api_key;
+    SecureZeroMemory(state.hk_api_key, sizeof(state.hk_api_key));
     is().strip_closed = false;
     s_thanks = std::any_of(go.lines.begin(), go.lines.end(), [](const auto& l) { const auto f = l.gtfs_zip.filename(); return f == L"viareggio_2005.zip" || f == L"lucca_2005.zip"; });
     if (!is_update(go)) {
         rg::global_job().start(go);
+        if (!go.hk_3d_api_key.empty()) SecureZeroMemory(go.hk_3d_api_key.data(), go.hk_3d_api_key.size());
         return;
     }
     omsi::gen_speed::ended(false); // (an update keeps most of the map: what was said is of a whole one)
-    auto o = go;
-    if (rg::Options was; o.edits.empty()) (void)rg::made_with(o.omsi_root / "maps" / fs::u8path(o.folder), was), o.edits = was.edits; // (what its preview changed holds)
-    o.friendly.clear(); // (the name it has)
-    (void)rg::start_update(rg::global_job(), std::move(o));
+    if (rg::Options was; go.edits.empty()) (void)rg::made_with(go.omsi_root / "maps" / fs::u8path(go.folder), was), go.edits = was.edits; // (what its preview changed holds)
+    go.friendly.clear(); // (the name it has)
+    (void)rg::start_update(rg::global_job(), std::move(go));
 }
 
 // The open map made again with the generator as it is now.
@@ -642,7 +638,7 @@ bool in_map(const ImportState::Take& t) {
     return std::any_of(t.got.begin(), t.got.end(), [](const auto& v) { return is().chosen_at(v) >= 0; });
 }
 void put_in(const ImportState::Take& t) {
-    for (const std::size_t i : there_and_back(t.got)) is().choose(t.got[i], true);
+    for (const std::size_t i : rg::there_and_back(t.got)) is().choose(t.got[i], true);
 }
 
 void tick(const rg::LineHit& h, bool on) {
@@ -1101,6 +1097,35 @@ void draw_state(const rg::LineFinder::View& v) {
     }
 }
 
+// No agency has it: whether OpenStreetMap knows of it, to take it from there.
+void draw_osm(const rg::LineFinder::View& v) {
+    auto& s = is();
+    if (v.osm_state == 0 && !v.text.empty() && ImGui::SmallButton((std::string(tr_lit("Buscar")) + ": OpenStreetMap##ask").c_str())) s.finder.try_osm(); // (what one types goes there only with this)
+    if (v.osm_state == 1) say_dim(tr_lit("Miro si al menos figura en OpenStreetMap..."));
+    else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
+    else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
+    else if (v.osm_state == 2) {
+        // (an agency that did not answer may have the official one: that one goes first)
+        const bool may = v.silent.empty();
+        say(may ? tr_lit("En OpenStreetMap sí figura. No es el recorrido oficial: lo dibujan voluntarios, y puede estar viejo o incompleto. Si te sirve igual, marcalo:")
+                : tr_lit("En OpenStreetMap sí figura, pero no es el recorrido oficial. Primero tocá Reintentar: quizás lo tenga una de las empresas que no respondieron."),
+            theme::rgb(theme::warning));
+        for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
+            const auto& l = v.osm[i];
+            std::string t = l.ref + "   " + ends_of(l);
+            for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
+                if (!w->empty()) t += "  ·  " + *w;
+            bool on = s.chosen_at(l) >= 0;
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::BeginDisabled(!may && !on);
+            if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###osm").c_str(), &on)) s.choose(l, on);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+            tip(t.c_str());
+        }
+    }
+}
+
 // Nothing found: why, and what to try.
 void draw_none(const rg::LineFinder::View& v) {
     auto& s = is();
@@ -1130,30 +1155,7 @@ void draw_none(const rg::LineFinder::View& v) {
         say(b, theme::rgb(theme::warning));
     }
     if (!v.silent.empty()) say_dim(tr_lit("Puede estar en una de las que no respondieron: tocá Reintentar."));
-    if (v.osm_state == 0 && !v.text.empty() && ImGui::SmallButton((std::string(tr_lit("Buscar")) + ": OpenStreetMap##ask").c_str())) s.finder.try_osm(); // (what one types goes there only with this)
-    if (v.osm_state == 1) say_dim(tr_lit("Miro si al menos figura en OpenStreetMap..."));
-    else if (v.osm_state == 3) say_dim(tr_lit("OpenStreetMap no respondió, así que no sé si figura ahí."));
-    else if (v.osm_state == 2 && v.osm.empty()) say_dim(tr_lit("Tampoco figura en OpenStreetMap: revisá cómo está escrita."));
-    else if (v.osm_state == 2) {
-        // (an agency that did not answer may have the official one: that one goes first)
-        const bool may = v.silent.empty();
-        say(may ? tr_lit("En OpenStreetMap sí figura. No es el recorrido oficial: lo dibujan voluntarios, y puede estar viejo o incompleto. Si te sirve igual, marcalo:")
-                : tr_lit("En OpenStreetMap sí figura, pero no es el recorrido oficial. Primero tocá Reintentar: quizás lo tenga una de las empresas que no respondieron."),
-            theme::rgb(theme::warning));
-        for (std::size_t i = 0; i < v.osm.size() && i < 8; ++i) {
-            const auto& l = v.osm[i];
-            std::string t = l.ref + "   " + ends_of(l);
-            for (const auto* w : {l.op.empty() ? &l.network : &l.op, &l.place})
-                if (!w->empty()) t += "  ·  " + *w;
-            bool on = s.chosen_at(l) >= 0;
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::BeginDisabled(!may && !on);
-            if (ImGui::Checkbox((fit(t, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 8.f) + "###osm").c_str(), &on)) s.choose(l, on);
-            ImGui::EndDisabled();
-            ImGui::PopID();
-            tip(t.c_str());
-        }
-    }
+    draw_osm(v);
     ImGui::Spacing();
     if (!v.own) {
         draw_by_hand(v.text);
@@ -1277,7 +1279,7 @@ void draw_all(const rg::LineFinder::View& v) {
         return t && (t->state < 2 || (t->state == 2 && in_map(*t)));
     };
     ImGui::BeginDisabled(!few);
-    if (ImGui::Button(tr_lit("Todas")))
+    if (ImGui::Button(tr_lit("Seleccionar todo")))
         for (const auto& h : v.hits)
             if (!marked(h)) tick(h, true);
     ImGui::EndDisabled();
@@ -1378,6 +1380,12 @@ void step_line() {
         const int shown = static_cast<int>(v.hits.size());
         if (shown < v.found) std::snprintf(b, sizeof(b), tr_lit("Hay %d y muestro las primeras %d: escribí el número, la empresa o el barrio para achicar la lista."), v.found, shown);
         else std::snprintf(b, sizeof(b), tr_lit("Encontré %d. Marcá la tuya:"), v.found);
+        if (v.loose) {
+            char c[700];
+            std::snprintf(c, sizeof(c), tr_lit("Ninguna dice «%s»: los datos oficiales no siempre nombran la ciudad. Estas son todas las que llevan ese número. Si la tuya no está, puede ser de temporada: esos datos sólo traen las que circulan ahora."), v.text.c_str());
+            say(c, theme::rgb(theme::warning));
+            if (!v.reading) draw_osm(v);
+        }
         say(b, ImGui::GetStyleColorVec4(ImGuiCol_Text));
         draw_all(v);
         draw_hits(v, (std::max)(170.f, ImGui::GetContentRegionAvail().y - s_below - ImGui::GetStyle().ItemSpacing.y));
@@ -1437,6 +1445,30 @@ void step_what() {
         ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
         tip(tr_lit("Qué tan lejos del recorrido llegan las calles y casas. Más ancho se ve más completo, pero tarda más, pesa más y baja los fps."));
     }
+    const bool hk = s.cc == "HK" || s.cc == "hk" ||
+                    std::any_of(s.chosen.begin(), s.chosen.end(), [](const rg::LineVariant& line) {
+                        return line.cc == "HK" || line.cc == "hk" || rg::in_hong_kong(line.lat, line.lon);
+                    });
+    if (hk) {
+        ImGui::Checkbox(tr_lit("Edificios 3D de Hong Kong (los ya guardados en esta PC)"), &o.hk_3d_buildings);
+        tip(tr_lit("Usa los modelos 3D de Lands Department ya preparados en esta computadora; las hojas sin modelos usan edificios procedurales."));
+        if (o.hk_3d_buildings) {
+            // (their credit as the Government asks for it, in its own words)
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", "Source: Government of the Hong Kong Special Administrative Region, Lands Department, Open3Dhk (https://3d.map.gov.hk/).");
+            ImGui::PopStyleColor();
+            ImGui::Checkbox(tr_lit("Bajar y preparar las hojas 3D que falten"), &o.hk_3d_auto_prepare);
+            tip(tr_lit("Ejecuta el preparador Python durante la generación. Descarga el FBX texturado (puede ser grande) y requiere Python, pyproj, Assimp y el índice local. Podés ingresar una clave sólo para esta generación o usar HK_MAP_API_KEY; las hojas preparadas se reutilizan."));
+            if (o.hk_3d_auto_prepare) {
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::InputTextWithHint("##hk_api_key", tr_lit("Clave de la API (no hace falta si ya está puesta HK_MAP_API_KEY)"), s.hk_api_key,
+                                         sizeof(s.hk_api_key), ImGuiInputTextFlags_Password);
+                tip(tr_lit("Se usa sólo para esta generación y no se guarda en el mapa ni se muestra en el comando de Python."));
+            }
+        }
+    }
+    if (!hk || !o.buildings || !o.hk_3d_buildings || !o.hk_3d_auto_prepare)
+        SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     ImGui::SeparatorText(tr_lit("Qué lleva"));
     if (ImGui::BeginTable("##what", 2, ImGuiTableFlags_SizingStretchSame)) {
         const auto box = [](const char* t, bool* v, const char* what) {
@@ -1482,6 +1514,7 @@ void step_map() {
     tip(tr_lit("Con este nombre aparece en OMSI y en el editor. Es una carpeta nueva dentro de maps: nunca pisa otro mapa."));
     if (std::error_code ec; s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", ec))
         say(tr_lit("Ese mapa ya existe y lo hizo Feditor: se actualiza en su lugar. Quedan tus cambios, y la versión de ahora se guarda para poder volver."), theme::rgb(theme::warning));
+    else draw_map_place(true);
     ImGui::SeparatorText(tr_lit("Fondo y alturas"));
     double la = 0, lo = 0;
     (void)spot_of_map(la, lo);
@@ -1610,6 +1643,13 @@ void draw_window() {
     const bool updating = s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", there);
     const std::string takes = s.step == 3 && lacks.empty() && !s.chosen.empty() && !updating ? rough_time() : std::string();
     if (!takes.empty()) foot += ImGui::CalcTextSize(takes.c_str(), nullptr, false, wide).y + gap;
+    // (looked at now and then: it reads the map's recipe)
+    static fs::path s_join;
+    static double s_join_at = -10;
+    static bool s_join_ok = false;
+    if (const auto live = live_map_dir(); live != s_join || ImGui::GetTime() - s_join_at > 2.0) s_join = live, s_join_at = ImGui::GetTime(), s_join_ok = !live.empty() && rg::extend_problem(live).empty();
+    const bool can_join = s.step == 3 && s_join_ok && !p.running && std::any_of(s.chosen.begin(), s.chosen.end(), [](const auto& l) { return !l.rail && !rg::is_place(l); });
+    if (can_join) foot += 30.f + gap;
     const char* const kBody[4] = {"##body1", "##body2", "##body3", "##body4"}; // (each step keeps its own scroll)
     ImGui::BeginChild(kBody[s.step], ImVec2(0.f, -foot));
     if (s.step == 0) step_country(next);
@@ -1646,6 +1686,28 @@ void draw_window() {
             if (go.last_hour <= go.first_hour) go.last_hour = go.first_hour + 1;
             return go;
         };
+        if (can_join) { // the lines on the map that is open, in place of one of their own
+            if (ImGui::Button(tr_lit("Sumar al mapa abierto, sin tocar lo que ya tiene"), ImVec2(-1.f, 30.f))) ImGui::OpenPopup("##join_line");
+            if (ImGui::BeginPopupModal("##join_line", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("%s: %s", tr_lit("Mapa abierto"), omsi::path_utf8(live_map_dir().filename()).c_str());
+                ImGui::PushTextWrapPos(460.f);
+                ImGui::TextUnformatted(tr_lit("Se agregan los tiles que le falten a la línea, con sus calles y paradas, y sus viajes y horarios. Los tiles que ya tenés quedan como están: ahí usa las calles y paradas que haya."));
+                ImGui::TextDisabled("%s", tr_lit("Antes se guarda un punto de restauración. Guardá el mapa antes de empezar: la línea se une a lo que está guardado."));
+                ImGui::PopTextWrapPos();
+                if (ImGui::Button(tr_lit("Sí, sumar"))) {
+                    rg::ExtendRequest q;
+                    q.omsi_root = omsi_root_for_merge(), q.map_dir = live_map_dir();
+                    q.lines = s.chosen, q.gtfs_zip = s.opt.gtfs_zip;
+                    q.most = s.whole ? 0 : s.tiles;
+                    s.strip_closed = false;
+                    (void)rg::start_extension(rg::global_job(), std::move(q));
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(tr_lit("Cancelar"))) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
         const char* label = updating ? tr_lit("Actualizar este mapa") : tr_lit("Generar sin ver");
         const float quick = wide_of(label);
         if (ImGui::Button(label, ImVec2(quick, 34.f)) && !s.chosen.empty()) start_job(options());
@@ -1738,8 +1800,32 @@ void open_route_import_line(const std::string& line) {
     s.zone.clear(), s.link_said.clear();
 }
 
+bool start_shared_map(rg::Options o, const std::string& title) {
+    if (rg::global_job().running()) return false;
+    const auto& own = is().opt; // (what runs on its rails and where the cars of the kerbs come from: as the user has it)
+    o.train = own.train, o.tram = own.tram, o.metro_train = own.metro_train, o.vehicle_pack = own.vehicle_pack;
+    std::string name;
+    for (const char c : title) name += static_cast<unsigned char>(c) < 32 || std::strchr("<>:\"/\\|?*", c) ? ' ' : c;
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+    if (const auto b = name.find_first_not_of(' '); b) name.erase(0, b);
+    if (name.size() > 60) { // (long paths: the game opens no file past 259 characters)
+        std::size_t n = 60;
+        while (n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;
+        name.resize(n);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+    }
+    if (name.empty()) name = "Workshop";
+    const std::string base = "Workshop - " + name; // (never the folder of a map of one's own)
+    o.folder = base;
+    for (int k = 2; fs::exists(omsi_root_for_merge() / "maps" / omsi::utf8_to_wide(o.folder)); ++k) o.folder = base + " (" + std::to_string(k) + ")";
+    o.friendly = title;
+    start_job(o);
+    return rg::global_job().running();
+}
+
 void draw_route_import() {
     auto& s = is();
+    if (!s.open) SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     // a map was made, updated or extended (not a zone of the terrain tab): the thank-you of news_window.inc.cpp
     static bool s_ran = false;
     if (const auto q = rg::global_job().snapshot(); q.running) s_ran = true;
