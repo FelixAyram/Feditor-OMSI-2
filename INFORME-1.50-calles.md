@@ -30,7 +30,17 @@ route_map_gen_test lanes <carpeta de OMSI> <mapa>
 
 - Las 27 partes se corrieron salvo `faroles`, que bajo Wine se cuelga al borrar su carpeta (en `main` también).
 - Pasan todas menos 6 comprobaciones de `carteles`, que dependen de las fuentes instaladas (en `main` también fallan).
+- La prueba completa, sin elegir parte, da 8 fallas, las mismas que `main` en este entorno: esas 6 y 2 que necesitan datos
+  que acá no hay (`bay: the network is there` y `hong kong: its lines`). Después se cuelga en `faroles`.
 - Falta correrlas en Windows, con Visual Studio.
+
+## Al unir con `claude/nice-lamport-iwtodq`
+
+Contra `main` no hay conflictos. Contra esa rama hay dos, chicos:
+
+- `CMakeLists.txt`: dejar los archivos de las dos.
+- `src/routegen/stop_looks.cpp`: dejar la línea de ésta (`s.walk - more`) y, debajo, la que agrega la otra
+  (`if (l.coat == Coat::red) ...`). Probado así: las partes de paradas pasan.
 
 ## 1. Calles y cruces
 
