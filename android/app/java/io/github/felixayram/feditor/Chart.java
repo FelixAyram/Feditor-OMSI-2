@@ -90,7 +90,9 @@ final class Chart extends View {
     private final float dp;
     Streets streets;
     Pressed pressed;
-    private float[] way = {}, stops = {}, cars = {};
+    private float[] way = {}, along = {}, stops = {}, cars = {};
+    private float done = -1;
+    private boolean off, pins;
     private final List<String> names = new ArrayList<>();
     private int next = -1;
     // the bus: where it was said to be, and where it is shown (the app says it a few times a second)
@@ -134,10 +136,50 @@ final class Chart extends View {
         for (int i = 0; i < cars.length; ++i) cars[i] = (float) r.optDouble(i);
     }
     void next(int i) { next = i; }
+    /** How far along the trip the bus is, in metres; off: it is not on it. */
+    void done(float metres, boolean off) {
+        done = metres;
+        this.off = off;
+    }
+    /** Pins to choose from (entry points). */
+    void pins(float[] at, List<String> called) {
+        way(null);
+        stops = at;
+        names.addAll(called);
+        pins = true;
+        invalidate();
+    }
+    void mark(float x, float y) {
+        markX = x;
+        markY = y;
+        invalidate();
+    }
+    private void measure() {
+        along = new float[way.length / 2];
+        for (int i = 1; i < along.length; ++i) along[i] = along[i - 1] + (float) Math.hypot(way[i * 2] - way[i * 2 - 2], way[i * 2 + 1] - way[i * 2 - 1]);
+    }
+    /** The next bend worth saying: metres to it and degrees (right > 0); null: straight on for a while. */
+    private float[] bend() {
+        for (int i = 1; i + 1 < along.length; ++i) {
+            if (along[i] < done + 8) continue;
+            if (along[i] > done + 260) return null;
+            int j = i, k = i; // the heading some 12 m before and after
+            while (j > 0 && along[i] - along[j] < 12) --j;
+            while (k + 1 < along.length && along[k] - along[i] < 22) ++k;
+            double b = Math.atan2(way[i * 2] - way[j * 2], way[i * 2 + 1] - way[j * 2 + 1]), e = Math.atan2(way[k * 2] - way[i * 2], way[k * 2 + 1] - way[i * 2 + 1]);
+            double d = Math.toDegrees(e - b);
+            while (d > 180) d -= 360;
+            while (d < -180) d += 360;
+            if (Math.abs(d) > 38) return new float[] {along[i] - done, (float) d};
+        }
+        return null;
+    }
     void way(JSONObject r) { // the answer to "way"; null: none
         JSONArray w = r == null ? null : r.optJSONArray("way"), s = r == null ? null : r.optJSONArray("stops");
         way = new float[w == null ? 0 : w.length()];
         for (int i = 0; i < way.length; ++i) way[i] = (float) w.optDouble(i);
+        measure();
+        pins = false;
         stops = new float[s == null ? 0 : s.length() * 2];
         names.clear();
         for (int i = 0; i < stops.length / 2; ++i) {
@@ -151,6 +193,9 @@ final class Chart extends View {
     void same(Chart c) {
         streets = c.streets;
         way = c.way;
+        along = c.along;
+        done = c.done;
+        off = c.off;
         stops = c.stops;
         names.clear();
         names.addAll(c.names);
@@ -172,7 +217,13 @@ final class Chart extends View {
             c = Math.max(c, way[i]);
             d = Math.max(d, way[i + 1]);
         }
-        if (way.length == 0 && streets != null) {
+        for (int i = 0; pins && i + 1 < stops.length; i += 2) {
+            a = Math.min(a, stops[i] - 100);
+            b = Math.min(b, stops[i + 1] - 100);
+            c = Math.max(c, stops[i] + 100);
+            d = Math.max(d, stops[i + 1] + 100);
+        }
+        if (c < a && streets != null) {
             a = streets.x0;
             b = streets.y0;
             c = streets.x1;
@@ -259,6 +310,8 @@ final class Chart extends View {
             sx += (bx - sx) * k;
             sy += (by - sy) * k;
             sh += d * k;
+            // (the faster, the further one has to see)
+            if (!big) metres += (1.5f + Math.min(1, v / 20) * 1.6f - metres) * Math.min(1, dt * 0.8f);
         }
         float q = dp / metres, cx = big ? x : sx, cy = big ? y : sy, mx = w / 2, my = big ? h / 2 : h * 0.62f, turn = big ? 0 : -sh;
         c.save();
@@ -288,17 +341,52 @@ final class Chart extends View {
             }
         }
         if (way.length > 3) {
-            Path p = new Path();
-            boolean pen = false;
-            for (int i = 0; i + 1 < way.length; i += 2) {
-                if (!pen) p.moveTo(way[i] - cx, way[i + 1] - cy);
-                else p.lineTo(way[i] - cx, way[i + 1] - cy);
+            // what is behind, grey; what is ahead, on a dark edge so that it stands out on any street
+            Path was = new Path(), p = new Path();
+            boolean pen = false, old = false;
+            for (int i = 0; i < along.length; ++i) {
+                float u = way[i * 2] - cx, t = way[i * 2 + 1] - cy;
+                if (along[i] < done) {
+                    if (!old) was.moveTo(u, t);
+                    else was.lineTo(u, t);
+                    old = true;
+                    continue;
+                }
+                if (!pen && i > 0 && along[i] > along[i - 1]) {
+                    float k = Math.max(0, Math.min(1, (done - along[i - 1]) / (along[i] - along[i - 1])));
+                    float ux = way[i * 2 - 2] + (way[i * 2] - way[i * 2 - 2]) * k - cx, uy = way[i * 2 - 1] + (way[i * 2 + 1] - way[i * 2 - 1]) * k - cy;
+                    if (old) was.lineTo(ux, uy);
+                    p.moveTo(ux, uy);
+                    p.lineTo(u, t);
+                } else if (!pen) p.moveTo(u, t);
+                else p.lineTo(u, t);
                 pen = true;
             }
             ink.setStyle(Paint.Style.STROKE);
-            ink.setColor(Ui.ACCENT);
-            ink.setStrokeWidth(Math.max(4, 3.5f / q * dp));
+            float thick = Math.max(5, 5.5f / q * dp);
+            ink.setStrokeWidth(thick * 0.75f);
+            ink.setColor(0xFF9AA5AF);
+            c.drawPath(was, ink);
+            ink.setStrokeWidth(thick * 1.55f);
+            ink.setColor(0xFF10151A);
             c.drawPath(p, ink);
+            ink.setStrokeWidth(thick);
+            ink.setColor(off ? 0xFFE0A33A : Ui.ACCENT);
+            c.drawPath(p, ink);
+            // which way it goes
+            ink.setColor(0xFF10151A);
+            ink.setStrokeWidth(thick * 0.28f);
+            float every = 46 * metres, from = (float) Math.ceil((Math.max(0, done) + every * 0.3f) / every) * every, l = thick * 0.34f;
+            for (int i = 1, n = 0; i < along.length && n < 120; ++i)
+                while (from <= along[i] && along[i] > along[i - 1] && n < 120) {
+                    float k = (from - along[i - 1]) / (along[i] - along[i - 1]), dx = (way[i * 2] - way[i * 2 - 2]) / (along[i] - along[i - 1]), dy = (way[i * 2 + 1] - way[i * 2 - 1]) / (along[i] - along[i - 1]);
+                    float ux = way[i * 2 - 2] + (way[i * 2] - way[i * 2 - 2]) * k - cx, uy = way[i * 2 - 1] + (way[i * 2 + 1] - way[i * 2 - 1]) * k - cy;
+                    from += every;
+                    if (Math.abs(ux) > reach || Math.abs(uy) > reach) continue;
+                    ++n;
+                    c.drawLine(ux - dx * l - dy * l, uy - dy * l + dx * l, ux + dx * l, uy + dy * l, ink);
+                    c.drawLine(ux - dx * l + dy * l, uy - dy * l - dx * l, ux + dx * l, uy + dy * l, ink);
+                }
         }
         c.restore();
         // what keeps its size whatever the scale
@@ -311,13 +399,19 @@ final class Chart extends View {
             ink.setColor(0xFF7FC4FF);
             dots(c, streets.stops, -1, cx, cy, q, s, o, mx, my, 2.6f);
         }
-        ink.setColor(0xFFFFFFFF);
-        dots(c, stops, -1, cx, cy, q, s, o, mx, my, 3.2f);
-        ink.setColor(0xFF58D68D);
-        if (next >= 0) dots(c, stops, next, cx, cy, q, s, o, mx, my, 6);
+        ink.setColor(0xFF10151A);
+        dots(c, stops, -1, cx, cy, q, s, o, mx, my, pins ? 8 : 5);
+        ink.setColor(pins ? Ui.ACCENT : 0xFFFFFFFF);
+        dots(c, stops, -1, cx, cy, q, s, o, mx, my, pins ? 6 : 3.4f);
+        if (next >= 0) {
+            ink.setColor(0xFF10151A);
+            dots(c, stops, next, cx, cy, q, s, o, mx, my, 9);
+            ink.setColor(0xFF58D68D);
+            dots(c, stops, next, cx, cy, q, s, o, mx, my, 7);
+        }
         ink.setColor(0xFFE58B7B);
         dots(c, cars, -1, cx, cy, q, s, o, mx, my, 2.8f);
-        if (big && metres < 5) {
+        if (big && (metres < 5 || (stops.length < 50 && metres < 12))) {
             ink.setColor(Ui.TEXT);
             ink.setTextSize(11 * dp);
             ink.setTextAlign(Paint.Align.LEFT);
@@ -343,7 +437,44 @@ final class Chart extends View {
             c.drawPath(p, ink);
         }
         c.restore();
+        if (!big && way.length > 3) said(c, w, h);
         if (!big && known && v > 0.2f) postInvalidateDelayed(50);
+    }
+    /** On the small one: the next bend above, the next stop below. */
+    private void said(Canvas c, float w, float h) {
+        float[] b = off ? null : bend();
+        if (b != null) {
+            ink.setStyle(Paint.Style.FILL);
+            ink.setColor(0xE010151A);
+            c.drawRoundRect(5 * dp, 5 * dp, 77 * dp, 31 * dp, 8 * dp, 8 * dp, ink);
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeWidth(3 * dp);
+            ink.setColor(Ui.ACCENT);
+            float way = Math.signum(b[1]), x = 18 * dp, y = 27 * dp;
+            Path p = new Path();
+            p.moveTo(x - way * 5 * dp, y);
+            p.lineTo(x - way * 5 * dp, y - 11 * dp);
+            p.lineTo(x + way * 6 * dp, y - 11 * dp);
+            p.moveTo(x + way * 2 * dp, y - 16 * dp);
+            p.lineTo(x + way * 7 * dp, y - 11 * dp);
+            p.lineTo(x + way * 2 * dp, y - 6 * dp);
+            c.drawPath(p, ink);
+            ink.setStyle(Paint.Style.FILL);
+            ink.setColor(Ui.TEXT);
+            ink.setTextSize(13 * dp);
+            ink.setTextAlign(Paint.Align.LEFT);
+            c.drawText(Math.round(b[0] / 10) * 10 + " m", 32 * dp, 23 * dp, ink);
+        }
+        if (next < 0 || next >= names.size()) return;
+        ink.setStyle(Paint.Style.FILL);
+        ink.setColor(0xE010151A);
+        c.drawRoundRect(5 * dp, h - 27 * dp, w - 5 * dp, h - 5 * dp, 8 * dp, 8 * dp, ink);
+        ink.setColor(0xFF58D68D);
+        ink.setTextSize(12 * dp);
+        ink.setTextAlign(Paint.Align.CENTER);
+        String n = names.get(next);
+        int k = ink.breakText(n, true, w - 20 * dp, null);
+        c.drawText(k < n.length() ? n.substring(0, Math.max(1, k - 1)) + "…" : n, w / 2, h - 12 * dp, ink);
     }
     private void dots(Canvas c, float[] v, int only, float cx, float cy, float q, float s, float o, float mx, float my, float r) {
         for (int i = only < 0 ? 0 : only * 2; i + 1 < v.length; i += 2) {

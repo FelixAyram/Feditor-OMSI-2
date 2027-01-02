@@ -15,6 +15,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.HashMap;
 import java.util.Locale;
 import org.json.JSONObject;
 
@@ -152,7 +153,8 @@ final class MapScreen implements MainActivity.Screen {
         boolean land = tool.equals("raise") || tool.equals("lower") || tool.equals("smooth") || tool.equals("level");
         add(bar, R.drawable.ic_look, R.string.look, tool.equals("look"), () -> pick("look"));
         add(bar, R.drawable.ic_object, R.string.objects, tool.equals("place"), () -> { pick("place"); if (object.isEmpty()) choose(false); });
-        add(bar, R.drawable.ic_street, R.string.streets, tool.equals("street"), () -> { pick("street"); if (street.isEmpty()) choose(true); });
+        add(bar, R.drawable.ic_street, R.string.streets, tool.equals("street") || tool.equals("join"), () -> { pick("street"); if (street.isEmpty()) choose(true); });
+        add(bar, R.drawable.ic_cross, R.string.crossings, tool.equals("cross"), () -> pick("cross"));
         add(bar, R.drawable.ic_ground, R.string.ground, land, () -> pick("raise"));
         add(bar, R.drawable.ic_drive, R.string.drive, false, () -> DriveScreen.choose(a, name));
         add(bar, R.drawable.ic_more, R.string.more, false, this::more);
@@ -173,14 +175,21 @@ final class MapScreen implements MainActivity.Screen {
     private void add(LinearLayout bar, int icon, int text, boolean on, Runnable r) {
         LinearLayout t = Ui.tool(a, icon, a.getString(text), r);
         Ui.on(t, on);
-        bar.addView(t, Ui.wide(a) ? Ui.lp(Ui.dp(a, 76), Ui.WRAP) : Ui.share());
+        boolean wide = Ui.wide(a);
+        t.setMinimumWidth(0);
+        Ui.pad(t, 1, wide ? 3 : 6); // (seven of them: as high and as wide as there is room)
+        if (wide) t.setMinimumHeight(Math.min(Ui.dp(a, 56), (a.getResources().getDisplayMetrics().heightPixels - Ui.dp(a, 30)) / 7));
+        TextView w = (TextView) t.getChildAt(1);
+        w.setLayoutParams(Ui.lp(Ui.FILL, Ui.dp(a, 17)));
+        Ui.shrink(w, 7, 12);
+        bar.addView(t, wide ? Ui.lp(Ui.dp(a, 76), Ui.WRAP) : Ui.share());
     }
     private void pick(String t) {
         tool = t;
         turning = false;
         cmd("turning", "0");
         if (!t.equals("look")) cmd("clear", "");
-        cmd("file", t.equals("street") ? street : object);
+        cmd("file", t.equals("street") || t.equals("join") ? street : object);
         cmd("tool", t);
         if (panel != null) lay();
     }
@@ -193,16 +202,93 @@ final class MapScreen implements MainActivity.Screen {
         Ui.enable(save, st.optInt("changed") > 0);
         status.setText(String.format(Locale.ROOT, "%d, %d%s", st.optInt("tx"), st.optInt("ty"), st.optBoolean("ready", true) ? "" : " …"));
         JSONObject sel = st.optJSONObject("sel");
-        String now = tool + "|" + turning + "|" + (sel == null ? "" : sel.optInt("id") + sel.optString("file") + sel.optBoolean("street"));
+        JSONObject x = tool.equals("cross") ? st.optJSONObject("cross") : null;
+        JSONObject join = tool.equals("join") ? st.optJSONObject("join") : null;
+        String now = tool + "|" + turning + "|" + join + "|" + (x == null ? "" : x.optInt("n") + "|" + x.optBoolean("there") + "|") + (sel == null ? "" : sel.optInt("id") + sel.optString("file") + sel.optBoolean("street"));
         if (now.equals(panelIs)) return;
         panelIs = now;
         panel.removeAllViews();
         panel.setVisibility(View.VISIBLE);
-        if (sel != null) selected(sel);
+        if (tool.equals("cross")) crossing(x);
+        else if (tool.equals("join")) joining(st.optJSONObject("join"));
+        else if (sel != null) selected(sel);
         else if (tool.equals("place")) chosen(object, R.string.place_hint, false);
-        else if (tool.equals("street")) chosen(street, R.string.street_hint, true);
+        else if (tool.equals("street")) {
+            drawOrJoin(0);
+            chosen(street, R.string.street_hint, true);
+        }
         else if (!tool.equals("look")) ground();
         else panel.setVisibility(View.GONE);
+    }
+    // ---- AA: two ends, and the street between them ----
+    private void drawOrJoin(int now) {
+        panel.addView(Ui.choice(a, null, new String[] {a.getString(R.string.draw_street), a.getString(R.string.join_aa)}, now, k -> pick(k == 0 ? "street" : "join")), Ui.lp(Ui.FILL, Ui.WRAP));
+    }
+    private void joining(JSONObject j) {
+        drawOrJoin(1);
+        String why = j == null ? "" : j.optString("why");
+        int s = why.equals("type") ? R.string.join_type : why.equals("street") ? R.string.join_street : why.equals("tight") ? R.string.join_tight
+            : j != null && j.optBoolean("from") ? R.string.join_second : R.string.join_first;
+        TextView t = Ui.text(a, a.getString(s), 15, why.isEmpty() ? Ui.TEXT : 0xFFFFB0A0);
+        panel.addView(Ui.gap(t, 0, 8));
+    }
+    // ---- crossings: where streets meet, one tap; then how it is to be ----
+    private String wish; // the options last asked for
+    private void crossing(JSONObject x) {
+        boolean there = x != null && x.optBoolean("there");
+        if (!there) {
+            hint(a.getString(R.string.cross_hint));
+            if (x != null && !x.optString("why").isEmpty()) {
+                String why = x.optString("why");
+                TextView t = Ui.text(a, why.equals("streets") ? a.getString(R.string.cross_no_streets) : a.getString(R.string.failed, why), 15, 0xFFFFB0A0);
+                panel.addView(Ui.gap(t, 0, 6));
+            }
+            return;
+        }
+        HashMap<String, Float> o = new HashMap<>();
+        for (String q : x.optString("options").split(";")) {
+            int k = q.indexOf('=');
+            if (k > 0) try { o.put(q.substring(0, k), Float.parseFloat(q.substring(k + 1))); } catch (NumberFormatException e) { o.remove(q); }
+        }
+        boolean round = o.containsKey("kind") && o.get("kind") == 1;
+        if (!x.optBoolean("ok")) hint(a.getString(R.string.failed, x.optString("why")));
+        else hint(a.getString(R.string.cross_made, x.optInt("arms"), x.optInt("lanes")) + (x.optBoolean("posts", true) ? "" : "  ·  " + a.getString(R.string.cross_no_posts)));
+        panel.addView(Ui.choice(a, null, new String[] {a.getString(R.string.cross_plain), a.getString(R.string.cross_round)}, round ? 1 : 0, k -> option(o, "kind", k)), Ui.lp(Ui.FILL, Ui.WRAP));
+        String[] names = {"zebra", "lights", "islands", "arrows", "box", "raised", "slip", "grass", "walks"};
+        int[] words = {R.string.cross_zebra, R.string.cross_lights, R.string.cross_islands, R.string.cross_arrows, R.string.cross_box, R.string.cross_raised, R.string.cross_slip, R.string.cross_grass, R.string.cross_walks};
+        LinearLayout r = tools();
+        for (int i = 0; i < names.length; ++i) {
+            String n = names[i];
+            if (round && (n.equals("lights") || n.equals("box") || n.equals("slip") || n.equals("arrows"))) continue;
+            boolean on = o.containsKey(n) && o.get(n) != 0;
+            TextView b = Ui.button(a, a.getString(words[i]), on, () -> option(o, n, on ? 0 : 1));
+            b.setTextSize(14);
+            b.setMinHeight(Ui.dp(a, 44));
+            Ui.pad(b, 12, 4);
+            r.addView(b);
+            if (r.getChildCount() > 1) Ui.gap(b, 6, 0);
+        }
+        if (round) {
+            slider(R.string.radius, Math.round(o.containsKey("ring") ? o.get("ring") : 16), 8, 45, " m", v -> option(o, "ring", v));
+            slider(R.string.cross_lanes, Math.round(o.containsKey("lanes") ? o.get("lanes") : 1), 1, 3, "", v -> option(o, "lanes", v));
+        } else slider(R.string.cross_corner, Math.round(o.containsKey("corner") ? o.get("corner") : 8), 1, 25, " m", v -> option(o, "corner", v));
+    }
+    private void option(HashMap<String, Float> o, String n, float v) {
+        o.put(n, v);
+        StringBuilder b = new StringBuilder();
+        for (java.util.Map.Entry<String, Float> e : o.entrySet()) b.append(e.getKey()).append('=').append(e.getValue()).append(';');
+        wish = b.toString();
+        a.ui.removeCallbacks(make);
+        a.ui.postDelayed(make, 250);
+    }
+    private final Runnable make = this::make;
+    private void make() {
+        if (gone || wish == null) return;
+        panel.setAlpha(0.5f); // (it takes a moment)
+        a.ask("cross", wish, r -> {
+            panel.setAlpha(1);
+            refresh();
+        });
     }
     private void hint(CharSequence s) { panel.addView(Ui.text(a, s, 14, Ui.DIM)); }
     private LinearLayout tools() {
@@ -231,6 +317,16 @@ final class MapScreen implements MainActivity.Screen {
             repeat(tool(r, R.drawable.ic_up, R.string.up, null), "move", "0|0|0.1");
             repeat(tool(r, R.drawable.ic_down, R.string.down, null), "move", "0|0|-0.1");
             if (str) tool(r, R.drawable.ic_edit, R.string.shape, () -> shape(s));
+            if (str) tool(r, R.drawable.ic_join, R.string.fill, () -> a.ask("fill", "", q -> {
+                if (!q.optBoolean("ok")) a.say(a.getString(R.string.fill_none));
+                refresh();
+            }));
+            if (str) tool(r, R.drawable.ic_cross, R.string.join_aa, () -> { // from the one picked
+                tool = "join";
+                cmd("file", s.optString("file"));
+                cmd("join", "");
+                lay();
+            });
             tool(r, R.drawable.ic_copy, R.string.copy, () -> cmd("duplicate", ""));
         }
         tool(r, R.drawable.ic_trash, R.string.erase, () -> cmd("erase", ""));

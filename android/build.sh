@@ -5,7 +5,7 @@
 # targets of rustup (aarch64-linux-android...) and the submodule third_party/openOMSI.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(dirname "$here"); out=$here/out
-abis="arm64-v8a"; sim=1
+abis="arm64-v8a armeabi-v7a"; sim=1
 while [ $# -gt 0 ]; do
   case $1 in
     --abis) abis=$2; shift 2;;

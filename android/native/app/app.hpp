@@ -57,6 +57,7 @@ private:
     std::string check(const std::string& map) const;
     std::string open(const std::string& map);
     std::string drive(const std::vector<std::string>& v);
+    static std::string way(const Route* r);
     std::string buses() const;
     fs::path draft() const;
     struct Job {

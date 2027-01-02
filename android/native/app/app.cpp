@@ -255,6 +255,10 @@ std::string App::run(const std::string& name, const std::string& arg) {
     }
     if (name == "drive") return drive(split(arg));
     if (name == "plan") return plan().picture(); // (not JSON: see Plan)
+    if (name == "trip_way") { // of one of `places`, before it is chosen
+        const auto r = plan().route(std::atoi(arg.c_str()));
+        return way(r ? &*r : nullptr);
+    }
     if (name == "departures") { // of that trip of `places`: minutes of the day, line, tour, days (bits)
         Json j;
         j.obj().arr("list");
@@ -279,7 +283,12 @@ std::string App::run(const std::string& name, const std::string& arg) {
         ed_.clear();
         plan_ = nullptr;
         e_.close();
-        ed_.~Editor(), new (&ed_) Editor(e_); // (nothing of this map stays: undo, ids)
+        {
+            const auto make = ed_.make_crossing;
+            const auto note = ed_.crossing_note;
+            ed_.~Editor(), new (&ed_) Editor(e_);
+            ed_.make_crossing = make, ed_.crossing_note = note;
+        } // (nothing of this map stays: undo, ids)
         e_.fingers = &ed_;
         map_.clear();
         return good();
@@ -310,9 +319,10 @@ std::string App::run(const std::string& name, const std::string& arg) {
         return Json().obj().put("ok", ok).put("error", error).put("backup", vfs::real_location(backup)).end().str();
     }
     if (name == "tool") {
-        static constexpr const char* const k[] = {"look", "place", "street", "raise", "lower", "smooth", "level"};
-        for (int i = 0; i < 7; ++i)
+        static constexpr const char* const k[] = {"look", "place", "street", "join", "cross", "raise", "lower", "smooth", "level"};
+        for (int i = 0; i < 8; ++i)
             if (arg == k[i]) ed_.tool = static_cast<Tool>(i);
+        ed_.crossing.there = false;
         return good();
     }
     if (name == "file") return ed_.place_file = arg, good();
@@ -324,6 +334,9 @@ std::string App::run(const std::string& name, const std::string& arg) {
     if (name == "redo") return good(ed_.redo());
     if (name == "erase") return good(ed_.erase());
     if (name == "duplicate") return good(ed_.duplicate());
+    if (name == "fill") return good(ed_.fill());
+    if (name == "join") return ed_.tool = Tool::join, ed_.join_from_selected(), good(ed_.join.from);
+    if (name == "cross") return ed_.cross_options(arg), good(ed_.crossing.ok);
     if (name == "clear") return ed_.clear(), good();
     const auto v = split(arg);
     if (name == "move") { // as seen from the camera: right, ahead, up
@@ -395,6 +408,19 @@ Plan& App::plan() {
     if (!plan_) plan_ = std::make_unique<Plan>(e_.scene(), e_.orbit.at), plan_edits_ = ed_.edits();
     return *plan_;
 }
+// A trip's way on the map, and its stops
+std::string App::way(const Route* r) {
+    Json j;
+    j.obj().put("ok", r != nullptr);
+    if (r) {
+        j.put("line", r->line).put("terminus", r->terminus).put("length", r->length).arr("way");
+        for (const auto& p : r->way) j.put(nullptr, static_cast<double>(std::round(p.x * 10)) / 10).put(nullptr, static_cast<double>(std::round(p.y * 10)) / 10);
+        j.end(']').arr("stops");
+        for (const auto& s : r->stops) j.obj().put("name", s.name).put("x", s.x).put("y", s.y).put("along", s.along).put("due", s.due).end();
+        j.end(']');
+    }
+    return j.end().str();
+}
 std::string App::drive(const std::vector<std::string>& v) {
 #ifdef FEDITOR_SIM
     const std::string what = v.empty() ? "state" : v[0];
@@ -412,6 +438,7 @@ std::string App::drive(const std::vector<std::string>& v) {
         e_.fingers = &ed_;
     } else if (what == "camera") drive_.camera(static_cast<int>(num(v, 1)));
     else if (what == "ahead") drive_.look_ahead();
+    else if (what == "look") drive_.look_side(static_cast<int>(num(v, 1)));
     else if (what == "sight") drive_.sight({std::clamp(num(v, 1, 100), 60.f, 150.f) / 100.f, std::clamp(num(v, 2, 100), 20.f, 300.f) / 100.f, num(v, 3, 1) != 0});
     else if (what == "bump") drive_.bump(num(v, 1, 1) != 0);
     else if (what == "repair") drive_.repair();
@@ -432,19 +459,8 @@ std::string App::drive(const std::vector<std::string>& v) {
         j.obj().put("ok", true).put("now", now).arr("list");
         for (const auto& s : list) j.put(nullptr, s);
         return j.end(']').end().str();
-    } else if (what == "way") { // the trip's way on the map, and its stops
-        Json j;
-        const auto* r = drive_.route();
-        j.obj().put("ok", r != nullptr);
-        if (r) {
-            j.put("line", r->line).put("terminus", r->terminus).put("length", r->length).arr("way");
-            for (const auto& p : r->way) j.put(nullptr, static_cast<double>(std::round(p.x * 10)) / 10).put(nullptr, static_cast<double>(std::round(p.y * 10)) / 10);
-            j.end(']').arr("stops");
-            for (const auto& s : r->stops) j.obj().put("name", s.name).put("x", s.x).put("y", s.y).put("along", s.along).put("due", s.due).end();
-            j.end(']');
-        }
-        return j.end().str();
-    } else if (what == "go") {
+    } else if (what == "way") return way(drive_.route());
+    else if (what == "go") {
         const int i = static_cast<int>(num(v, 2, -1));
         if (v.size() > 3 && v[1] == "at") drive_.go_at(num(v, 2), num(v, 3)); // the street nearest to there
         else if (v.size() < 3 || !(v[1] == "entry" ? drive_.go_entry(i) : drive_.go_trip(plan(), i, true, static_cast<int>(num(v, 3, -1))))) return fail("place");
@@ -562,22 +578,46 @@ std::string App::search(const std::string& kind, const std::string& words) const
     for (std::string w; in >> w;) want.push_back(w);
     const auto walk = [&](const auto& self, const std::string& rel, int deep) -> void {
         std::vector<vfs::Entry> v;
-        if (out.size() >= 200 || !vfs::list(std::string(k_root) + "/" + rel, v)) return;
+        if (out.size() >= 2000 || !vfs::list(std::string(k_root) + "/" + rel, v)) return;
         for (const auto& e : v) {
             const std::string p = rel + "/" + e.name;
             if (e.dir) {
                 if (deep > 0) self(self, p, deep - 1);
-            } else if (ends(e.name, street ? ".sli" : ".sco") && out.size() < 200) {
+            } else if (ends(e.name, street ? ".sli" : ".sco") && out.size() < 2000) {
                 const auto f = vfs::fold(p);
                 if (std::all_of(want.begin(), want.end(), [&](const auto& w) { return f.find(w) != std::string::npos; })) out.push_back(p);
             }
         }
     };
     walk(walk, street ? "Splines" : "Sceneryobjects", 5);
+    // what the last word may go on as: the words of what was found, the commonest first
+    std::map<std::string, int> as;
+    if (!want.empty())
+        for (const auto& f : out) {
+            std::set<std::string> once;
+            std::string w;
+            const auto low = vfs::fold(f.substr(f.find('/') + 1, f.size() - 4 - f.find('/') - 1)) + " ";
+            for (const char c : low) {
+                if (std::isalnum(static_cast<unsigned char>(c)) || static_cast<unsigned char>(c) >= 0x80) w += c;
+                else {
+                    if (w.size() > want.back().size() && w.starts_with(want.back())) once.insert(w);
+                    w.clear();
+                }
+            }
+            for (const auto& x : once) ++as[x];
+        }
+    std::vector<std::pair<int, std::string>> best;
+    for (const auto& [w, n] : as) best.push_back({-n, w});
+    std::sort(best.begin(), best.end());
+    // those whose own name begins so come first
+    if (!want.empty())
+        std::stable_partition(out.begin(), out.end(), [&](const auto& f) { return vfs::fold(f.substr(f.rfind('/') + 1)).starts_with(want[0]); });
     Json j;
     j.obj().arr("files");
-    for (const auto& f : out) j.put(nullptr, f);
-    return j.end(']').put("more", out.size() >= 200).end().str();
+    for (std::size_t i = 0; i < out.size() && i < 200; ++i) j.put(nullptr, out[i]);
+    j.end(']').arr("words");
+    for (std::size_t i = 0; i < best.size() && i < 8; ++i) j.put(nullptr, best[i].second);
+    return j.end(']').put("more", out.size() > 200).end().str();
 }
 // What the map asks for and the folder does not have
 std::string App::check(const std::string& map) const {
@@ -637,6 +677,9 @@ std::string App::state() {
         j.put("undo", ed_.can_undo()).put("redo", ed_.can_redo()).put("changed", ed_.changed()).put("yaw", e_.orbit.yaw).put("draft_waits", draft_waits_);
         const auto k = e_.scene().tile_at(e_.orbit.at.x, e_.orbit.at.y);
         j.put("tx", k.x).put("ty", k.y);
+        if (ed_.tool == Tool::join) j.obj("join").put("from", ed_.join.from).put("n", ed_.join.n).put("why", ed_.join.why).end();
+        if (const auto& x = ed_.crossing; x.n)
+            j.obj("cross").put("n", x.n).put("there", x.there).put("ok", x.ok).put("why", x.why).put("options", x.options).put("arms", x.arms).put("lanes", x.lanes).put("walks", x.walks).put("posts", x.posts).end();
         const auto& q = ed_.selected();
         if (q.kind != Kind::none) {
             j.obj("sel").put("id", q.id).put("street", q.kind == Kind::spline).put("movable", q.movable).put("name", q.name).put("file", q.file);

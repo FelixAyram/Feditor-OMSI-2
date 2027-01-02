@@ -803,7 +803,12 @@ void Drive::camera(int step) {
     } else which_ += step;
     look_yaw_ = look_pitch_ = 0, zoom_ = 1, camera_new_ = true;
 }
-void Drive::look_ahead() { look_yaw_ = look_pitch_ = 0, zoom_ = 1, round_yaw_ = 0, round_tilt_ = 14, round_far_ = 17; }
+void Drive::look_side(int way) {
+    if (way) look_way_ = static_cast<float>(way), look_left_ = 0.25f; // (a short tap is a glance)
+    else look_left_ = std::min(look_left_, 0.25f), look_held_ = false;
+    if (way) look_held_ = true;
+}
+void Drive::look_ahead() { look_way_ = 0, look_held_ = false, look_yaw_ = look_pitch_ = 0, zoom_ = 1, round_yaw_ = 0, round_tilt_ = 14, round_far_ = 17; }
 void Drive::place_camera(float dt) {
     e_.free_camera = true;
     const V3 p = origin_of(body_), ahead = turn({0, 1, 0}, body_);
@@ -817,6 +822,12 @@ void Drive::place_camera(float dt) {
     height_ += (p.z - height_) * (1.f - std::exp(-dt / 0.08f));
     if (std::fabs(height_ - p.z) > 1.f) height_ = p.z;
     auto& c = e_.camera;
+    if (look_way_ != 0) {
+        if (view_ == 1) round_yaw_ += look_way_ * dt * 100.f * sight_.speed;
+        else look_yaw_ = std::clamp(look_yaw_ + look_way_ * dt * 110.f * sight_.speed, -170.f, 170.f);
+        look_left_ -= dt, let_go_ = 0;
+        if (!look_held_ && look_left_ <= 0) look_way_ = 0;
+    }
     if (view_ == 1) {
         const float yaw = std::atan2(ahead.x, ahead.y) + round_yaw_ * k_deg, t = round_tilt_ * k_deg;
         c.dir = {std::sin(yaw) * std::cos(t), std::cos(yaw) * std::cos(t), -std::sin(t)};

@@ -2,6 +2,7 @@ package io.github.felixayram.feditor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -16,6 +17,8 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.OutputStream;
@@ -74,13 +77,58 @@ final class Folder {
         int k = id.indexOf(':');
         if (k < 0) return null;
         String volume = id.substring(0, k), rest = id.substring(k + 1);
+        if (Build.VERSION.SDK_INT < 30 && !volume.equals("primary")) return null; // (a card there can be read by its path, but not written)
         File f = new File(volume.equals("primary") ? Environment.getExternalStorageDirectory() : new File("/storage/" + volume), rest);
         return f.canRead() ? f.getPath() : null;
     }
 
     // ---- picking ----
     void pick(Activity a) {
+        if (Build.VERSION.SDK_INT < 29) { // (the system's own hides the phone's memory there, and cannot be told where to begin)
+            if (allFiles(a)) browse(a, null);
+            else askAllFiles(a);
+            return;
+        }
         propose();
+        system(a);
+    }
+    /** The phone's folders, one under another. */
+    private void browse(Activity a, File at) {
+        File top = Environment.getExternalStorageDirectory(), mine = new File(top, "Download/Feditor");
+        if (at == null) {
+            at = mine;
+            if (!mine.isDirectory() && !mine.mkdirs()) at = top;
+        }
+        final File here = at;
+        LinearLayout l = Ui.column(a);
+        Dialog[] d = new Dialog[1];
+        l.addView(Ui.button(a, a.getString(R.string.use_folder), true, () -> {
+            d[0].dismiss();
+            String rest = here.equals(top) ? "" : here.getPath().substring(top.getPath().length() + 1);
+            use(DocumentsContract.buildTreeDocumentUri(STORAGE, "primary:" + rest));
+            if (a instanceof MainActivity) ((MainActivity) a).folderTaken();
+        }), Ui.lp(Ui.FILL, Ui.WRAP));
+        if (!here.equals(top)) row(a, l, "⬆  ..", () -> { d[0].dismiss(); browse(a, here.getParentFile()); });
+        File[] v = here.listFiles(f -> f.isDirectory() && !f.getName().startsWith("."));
+        if (v != null) {
+            java.util.Arrays.sort(v, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+            for (File f : v) row(a, l, f.getName(), () -> { d[0].dismiss(); browse(a, f); });
+        }
+        row(a, l, a.getString(R.string.sd_card), () -> { d[0].dismiss(); system(a); });
+        d[0] = Ui.sheet(a, here.equals(top) ? "/" : here.getPath().substring(top.getPath().length() + 1), l, true);
+        d[0].show();
+    }
+    private static void row(Activity a, LinearLayout l, String s, Runnable r) {
+        TextView t = Ui.pad(Ui.text(a, s, 16, Ui.TEXT), 8, 12);
+        t.setBackground(Ui.press(a, 0, 10));
+        t.setOnClickListener(v -> r.run());
+        l.addView(t, Ui.lp(Ui.FILL, Ui.WRAP));
+    }
+    private void use(Uri u) {
+        Saf.tree = u;
+        prefs.edit().putString("tree", u.toString()).apply();
+    }
+    private void system(Activity a) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(STORAGE, "primary:Download/Feditor"));
@@ -105,8 +153,7 @@ final class Folder {
     void take(Intent data) {
         Uri u = data.getData();
         c.getContentResolver().takePersistableUriPermission(u, data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
-        Saf.tree = u;
-        prefs.edit().putString("tree", u.toString()).apply();
+        use(u);
     }
 
     // ---- listing (not on the screen's thread) ----

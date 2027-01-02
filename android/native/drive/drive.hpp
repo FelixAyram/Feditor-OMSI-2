@@ -26,6 +26,7 @@ public:
     void key(const std::string& action, bool down);
 
     void camera(int step);   // 0: the next kind; else the next / the one before of this kind
+    void look_side(int way);  // -1 left, 1 right, as long as it is not 0
     void look_ahead();       // the camera as it was before it was turned
     struct Sight {           // how the camera behaves
         float wide = 1, speed = 1; // the driver's angle of view over the bus's own; how far it turns with a finger
@@ -195,6 +196,8 @@ private:
     Report r_;
     // the camera: 0 the driver's, 1 round the bus, 2 a passenger's
     int view_ = 1, which_ = 0;
+    float look_way_ = 0, look_left_ = 0; // turning by a button, and for how long at least
+    bool look_held_ = false;
     float look_yaw_ = 0, look_pitch_ = 0, round_yaw_ = 25, round_tilt_ = 14, round_far_ = 17, height_ = 0;
     bool camera_new_ = true;
     V3 ride_up_{0, 0, 1};

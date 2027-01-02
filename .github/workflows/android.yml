@@ -27,17 +27,24 @@ jobs:
           restore-keys: sim-host-
       - run: |
           python3 android/demo/make_demo.py demo
-          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DFEDITOR_SIM="$(android/build.sh --abis host | tail -1)" && ninja -C build-host feditor_tests feditor_shot feditor_drive
+          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DFEDITOR_SIM="$(android/build.sh --abis host | tail -1)" && ninja -C build-host feditor_tests feditor_cross_test feditor_shot feditor_drive
           export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
           build-host/feditor_tests work demo
           build-host/feditor_tests work2 demo drive
           build-host/feditor_tests work3 demo scripts
+          build-host/feditor_cross_test work4 demo . cross
+          MESA_GLES_VERSION_OVERRIDE=2.0 build-host/feditor_tests work5 demo # (an old phone's card)
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossing-pictures
+          path: cross*.png
   apk: # the phones' one, and the emulator's
     runs-on: ubuntu-24.04
     strategy:
       matrix:
         include:
-          - {abi: arm64-v8a, name: Feditor-android}
+          - {abi: arm64-v8a armeabi-v7a, name: Feditor-android}
           - {abi: x86_64, name: for-the-emulator}
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +53,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build python3-pil
       - run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - uses: actions/cache@v4
         with:
           path: |
@@ -64,7 +71,8 @@ jobs:
       - run: |
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" android/build.sh --abis "${{ matrix.abi }}"
           python3 android/demo/make_demo.py demo
-      - if: matrix.abi == 'arm64-v8a'
+          python3 android/tests/old_android.py android/out/java/classes "$ANDROID_HOME/platforms/android-35/data/api-versions.xml" 21
+      - if: matrix.abi != 'x86_64'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -79,6 +87,12 @@ jobs:
   emulator:
     needs: apk
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # (the second as a Samsung J3 of 2016: Android 5.1, 1.5 GB, 720x1280, OpenGL ES 2)
+          - {name: phone, image: "system-images;android-34;google_apis;x86_64", memory: 4096, width: 1080, height: 2340, density: 440, es: "3"}
+          - {name: old-phone, image: "system-images;android-22;default;x86_64", memory: 1536, width: 720, height: 1280, density: 320, es: "2"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -88,13 +102,13 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "${{ matrix.image }}" > /dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
-          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "${{ matrix.image }}" -d pixel_5
+          printf 'hw.ramSize=${{ matrix.memory }}\nhw.gpu.enabled=yes\nhw.lcd.width=${{ matrix.width }}\nhw.lcd.height=${{ matrix.height }}\nhw.lcd.density=${{ matrix.density }}\nskin.name=${{ matrix.width }}x${{ matrix.height }}\nskin.path=_no_skin\nsdcard.size=800M\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
       - run: |
-          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory ${{ matrix.memory }} $([ ${{ matrix.es }} = 2 ] && echo "-feature -GLESDynamicVersion") > emulator.log 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           sleep 15
@@ -102,5 +116,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: emulator-pictures
-          path: pictures
+          name: ${{ matrix.name }}-pictures
+          path: |
+            pictures
+            emulator.log

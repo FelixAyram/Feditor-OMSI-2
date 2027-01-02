@@ -22,6 +22,11 @@ CLEARER = {
     "recover": "Restore", "new_stops": "%1$d bus stops", "trip_text": "%1$s → %2$s, %3$d bus stops", "new_number": "Bus line", "new_name_line": "Bus line %1$s %2$s", "gear_up": "Shift up", "gear_down": "Shift down",
     "other_keys": "Other buttons", "search_key": "Search for a button of this bus", "press_engine": "Press the engine button to start", "set_sign": "Destination display", "set_paint": "Paint scheme", "usual": "Standard paint scheme",
     "gear_r": "Reverse gear", "by_quality": "According to the picture quality", "new_tiles": "Maximum number of tiles (300 m each)", "set_fps": "Maximum frames per second", "new_place_text": "The streets around a place, without a bus line.",
+    "join_type": "Those two ends are of different kinds, for instance a road and a sidewalk.", "join_second": "Now tap the other end: the street between them is made automatically.", "join_aa": "Connect (AA)",
+    "keys": "Buttons", "fold": "Minimize", "unfold": "Expand", "layout_reset": "Restore the original layout", "layout_hide": "Hide", "layout_show": "Show", "all_lines": "All lines", "fill": "Fill the gap", "crossings": "Road junctions",
+    "cross_plain": "Road junction", "cross_round": "Roundabout", "cross_zebra": "Zebra crossings", "cross_islands": "Traffic islands", "cross_arrows": "Arrows painted on the road", "cross_box": "Yellow grid painted on the road", "cross_raised": "Raised zebra crossings", "cross_slip": "Separate turning lanes",
+    "cross_walks": "Sidewalks", "cross_corner": "Corner radius", "cross_lanes": "Traffic lanes", "tab_entries": "Entry points", "snap": "Magnet: join streets and junctions, put objects on the lanes", "keep": "Keep",
+    "cross_hint": "Tap the place where streets meet or cross to make a road junction there. Tap a junction made here to change it.", "cross_no_streets": "No streets meet there. Draw at least two streets that cross, or three that end close together.",
     "set_home": "Inside the bus, the camera looks ahead again by itself", "first_stop": "At the first bus stop", "check": "See which files are missing", "donate_title": "Feditor is free, and we make it together, all of us", "draft_text": "Feditor saved them when the app was closed.",
 }
 

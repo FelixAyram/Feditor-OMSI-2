@@ -9,10 +9,17 @@ repositorio.
 | Etapa | Estado |
 |---|---|
 | 1. Carpeta y mapas | Elegís una carpeta (propone `Download/Feditor`); detecta OMSI 2, add-ons, `.zip` y buses; dice qué le falta a cada mapa y lo dibuja por zonas |
-| 2. Conducir | Volante, flechas o inclinar el celular; puertas, luces y cámaras táctiles; punto de entrada, recorrido, horario, hora y fecha a elección; minimapa; tránsito que ve al bus, gente y paradas |
+| 2. Conducir | Volante, flechas o inclinar el celular; puertas, luces y cámaras táctiles; rutas y puntos de entrada con vista previa en el mapa, horario, hora y fecha; minimapa con el recorrido, el próximo giro y la próxima parada; tránsito que ve al bus; gente que sube y baja |
+| Controles a gusto | Mover, agrandar, ocultar o separar cada botón (se guarda acostado y parado); minimizar los paneles; transparencia; girar la vista a los lados |
 | Mapa vivo | Scripts `.osc` de los objetos, textos sobre los objetos, noche con faros, faroles y luz interior |
-| 3. Editar | Mover, girar, agregar, duplicar y borrar objetos y calles; altura del terreno; deshacer; guarda con copia previa en `Feditor_backup` |
+| 3. Editar | Mover, girar, agregar, duplicar y borrar objetos y calles; altura del terreno; deshacer; miniaturas y favoritos de `.sco` y `.sli`; imán a puntas, cruces y carriles; unir dos puntas (AA); cruces y rotondas; guarda con copia previa en `Feditor_backup` |
 | 4. Crear mapas | De una línea real (ciudad y número, o enlace de OpenStreetMap) o de una zona, con casas y fotos aéreas |
+
+## Celulares
+
+Una sola APK para 64 y 32 bits, desde **Android 5**. El dibujo se adapta: en los viejos (OpenGL ES 2, poca memoria, como un Samsung J3
+de 2016) usa texturas chicas, menos distancia y sin efectos; en los potentes, sombras en cascada, materiales PBR, relieve y
+reflejos. Todo se cambia en «Imagen». Un mapa pesado como Spandau puede no entrar en 1,5 GB de memoria.
 
 ## Qué no hace todavía
 
@@ -46,7 +53,7 @@ Medida en Linux, con dibujo por software; **en un celular todavía no se midió*
 
 ## Qué se probó y dónde
 
-- **Linux:** 132 comprobaciones de mapas, edición, scripts, horarios y luces y 16 de conducción, sin fallos. Mapas creados con datos reales de Mar del Plata (línea 562 y una zona de la costa).
+- **Linux:** 122 comprobaciones de mapas y edición, 23 de scripts, horarios y gente, 16 de conducción y 45 de imán, AA y cruces, sin fallos. Mapas creados con datos reales de Mar del Plata (línea 562 y una zona de la costa).
 - **Emulador (Android 14):** elegir carpeta, detectar, «Ver qué le falta», abrir, mover, editar y guardar un mapa. Conducir arranca, pero todavía no hay un resultado completo de esa prueba ni de la de crear mapas.
 - **Celular real:** la primera versión abrió y dibujó un mapa de OMSI, con las caras al revés (corregido después). También se condujo; aparecieron partes transparentes y tránsito que no veía al bus (corregidos). Lo nuevo (pantalla de manejo, minimapa, recorridos, noche, 60 imágenes por segundo) no se probó todavía en un celular, ni se midieron ahí memoria y velocidad.
 - **PC:** dos archivos compartidos cambiaron (`src/map/map_create.cpp` y `src/routegen/route_map_gen_build.inc.cpp`), solo en la parte que no es de Windows. La versión de Windows no se compiló acá, y falta abrir en la PC un mapa guardado o creado en el celular.

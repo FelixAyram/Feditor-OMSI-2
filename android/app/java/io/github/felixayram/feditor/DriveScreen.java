@@ -51,6 +51,9 @@ final class DriveScreen implements MainActivity.Screen {
     private String trip = "";
     private long planAt;
     private final Tilt tilt;
+    private final Layout layout;
+    private boolean editing;
+    private int seenW, seenH;
 
     /** Which bus, and then off it goes. */
     static void choose(MainActivity a, String map) {
@@ -94,6 +97,13 @@ final class DriveScreen implements MainActivity.Screen {
         root.addView(MapScreen.surface(a), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         over = new FrameLayout(a);
         root.addView(over, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        layout = new Layout(a, p, over);
+        over.addOnLayoutChangeListener((v, l, t, r, b, l0, t0, r0, b0) -> { // (the room there really is)
+            if (r - l == seenW && b - t == seenH) return;
+            seenW = r - l;
+            seenH = b - t;
+            a.ui.post(() -> { if (!gone) lay(); });
+        });
         wheel = new Wheel(a);
         goLeft = new Arrow(a, -1);
         goRight = new Arrow(a, 1);
@@ -136,8 +146,9 @@ final class DriveScreen implements MainActivity.Screen {
             closeMap();
             return true;
         }
-        if (hidden || panelOpen) {
-            hidden = panelOpen = false;
+        if (hidden || panelOpen || editing) {
+            if (editing) pause(false);
+            hidden = panelOpen = editing = false;
             lay();
             return true;
         }
@@ -241,6 +252,54 @@ final class DriveScreen implements MainActivity.Screen {
         q.setMargins(l, t, r, b);
         return q;
     }
+    /** A small tool of the desk or of the camera, all of one size. */
+    private LinearLayout small(int icon, int word, Runnable r) {
+        LinearLayout q = Ui.tool(a, icon, a.getString(word), r);
+        Ui.pad(q, 2, 4);
+        q.setMinimumWidth(0);
+        q.setMinimumHeight(0);
+        q.getChildAt(0).setLayoutParams(Ui.lp(Ui.dp(a, 24), Ui.dp(a, 24)));
+        TextView t = (TextView) q.getChildAt(1);
+        t.setLayoutParams(Ui.lp(Ui.FILL, Ui.dp(a, 16)));
+        Ui.shrink(t, 7, 11);
+        q.setBackground(Ui.press(a, Ui.RAISED, 10));
+        return q;
+    }
+    private LinearLayout turner(int icon, int word, int way) { // held, the view goes on turning
+        LinearLayout q = small(icon, word, null);
+        q.setClickable(true);
+        q.setOnTouchListener((v, e) -> {
+            int k = e.getActionMasked();
+            if (k == MotionEvent.ACTION_DOWN) tell("look|" + way);
+            else if (k == MotionEvent.ACTION_UP || k == MotionEvent.ACTION_CANCEL) tell("look|0");
+            v.setPressed(k == MotionEvent.ACTION_DOWN || k == MotionEvent.ACTION_MOVE);
+            return true;
+        });
+        return q;
+    }
+    /** Buttons together on a panel, or, taken apart, each where the user wants it. */
+    private void group(String id, int word, List<View> v, int cols, float x, float y, float w, float h, int color) {
+        int g = Ui.dp(a, 2), edge = Ui.dp(a, 4);
+        if (p.getBoolean("keys_apart", false)) {
+            for (int i = 0; i < v.size(); ++i) layout.put(id + "_" + i, v.get(i), x + edge + i % cols * w + g, y + edge + i / cols * h + g, w - 2 * g, h - 2 * g);
+            return;
+        }
+        LinearLayout box = Ui.column(a);
+        box.setContentDescription(a.getString(word));
+        box.setBackground(Ui.round(a, color, 14));
+        box.setPadding(edge, edge, edge, edge);
+        int rows = (v.size() + cols - 1) / cols;
+        for (int i = 0; i < rows; ++i) {
+            LinearLayout r = Ui.row(a);
+            for (int k = 0; k < cols; ++k) {
+                LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, Ui.FILL, 1);
+                q.setMargins(g, g, g, g);
+                r.addView(i * cols + k < v.size() ? v.get(i * cols + k) : new View(a), q);
+            }
+            box.addView(r, new LinearLayout.LayoutParams(Ui.FILL, 0, 1));
+        }
+        layout.put(id, box, x, y, cols * w + 2 * edge, rows * h + 2 * edge);
+    }
 
     void lay() {
         over.removeAllViews();
@@ -253,82 +312,89 @@ final class DriveScreen implements MainActivity.Screen {
         over.addView(pad, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
         boolean wide = Ui.wide(a), swap = p.getBoolean("swap", false);
         android.util.DisplayMetrics dm = a.getResources().getDisplayMetrics();
+        float W = (seenW > 0 ? seenW : dm.widthPixels) - over.getPaddingLeft() - over.getPaddingRight(), H = (seenH > 0 ? seenH : dm.heightPixels) - over.getPaddingTop() - over.getPaddingBottom();
+        if (seenW > 0 && seenW > seenH != wide) return; // (between two positions of the phone: again in a moment)
         int m = Ui.dp(a, 8);
+        layout.begin(wide, W, H, editing);
+        float clear = 1 - p.getInt("keys_clear", 0) / 100f;
         if (hidden) {
             LinearLayout show = Ui.tool(a, R.drawable.ic_look, a.getString(R.string.show_keys), () -> { hidden = false; lay(); });
             show.setBackground(Ui.press(a, 0x801D232A, 12));
             over.addView(show, at(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.LEFT, m, m, 0, 0));
         }
-        float size = p.getInt("keys_size", 100) / 100f;
-        int most = wide ? dm.heightPixels - Ui.dp(a, 150) : dm.widthPixels / 2 - Ui.dp(a, 12);
-        int w = Math.min(Ui.dp(a, 176 * size), most), f = Math.min(Ui.dp(a, 80 * size), (most - m) / 2), high = Math.min(Ui.dp(a, 180 * size), most);
-        int here = swap ? Gravity.RIGHT : Gravity.LEFT, there = swap ? Gravity.LEFT : Gravity.RIGHT;
-        for (View v : new View[] {wheel, goLeft, goRight, gas, brake, small}) if (v.getParent() != null) ((FrameLayout) v.getParent()).removeView(v);
+        float size = p.getInt("keys_size", 100) / 100f, most = wide ? H - Ui.dp(a, 136) : W / 2 - Ui.dp(a, 12);
+        float w = Math.min(Ui.dp(a, 176 * size), most), f = Math.min(Ui.dp(a, 80 * size), (most - m) / 2), high = Math.min(Ui.dp(a, 180 * size), most);
         int mode = steering();
         if (mode == 1) {
-            int q = (w - m) / 2;
-            over.addView(goLeft, at(q, high * 3 / 4, Gravity.BOTTOM | here, swap ? 0 : m, 0, swap ? m * 2 + q : 0, m));
-            over.addView(goRight, at(q, high * 3 / 4, Gravity.BOTTOM | here, swap ? 0 : m * 2 + q, 0, swap ? m : 0, m));
+            float q = (w - m) / 2, h = high * 3 / 4, x = swap ? W - m - w : m;
+            layout.put("left", goLeft, x, H - m - h, q, h);
+            layout.put("right", goRight, x + q + m, H - m - h, q, h);
         } else {
-            int q = mode == 2 ? w * 6 / 10 : w; // (tilted: only to see how far)
-            over.addView(wheel, at(q, q, Gravity.BOTTOM | here, m, 0, m, m));
+            float q = mode == 2 ? w * 6 / 10 : w; // (tilted: only to see how far)
+            layout.put("wheel", wheel, swap ? W - m - q : m, H - m - q, q, q);
         }
-        over.addView(gas, at(f, high, Gravity.BOTTOM | there, m, 0, m, m));
-        over.addView(brake, at(f, high, Gravity.BOTTOM | there, m * 2 + f, 0, m * 2 + f, m));
+        layout.put("gas", gas, swap ? m : W - m - f, H - m - high, f, high);
+        layout.put("brake", brake, swap ? 2 * m + f : W - 2 * m - 2 * f, H - m - high, f, high);
         if (mode == 2 && !paused) tilt.on();
         else tilt.off();
         if (hidden) return;
 
+        boolean chart = p.getBoolean("chart", true), noTop = p.getBoolean("mini_top", false), noBox = p.getBoolean("mini_box", false);
+        // ---- above: how fast, where to, and the menu ----
         LinearLayout top = Ui.row(a);
+        top.setContentDescription(a.getString(R.string.layout_top));
         top.setBackground(Ui.round(a, Ui.PANEL, 14));
         LinearLayout back = Ui.tool(a, R.drawable.ic_back, null, this::stopped);
         back.setContentDescription(a.getString(R.string.to_map));
-        back.setMinimumWidth(Ui.dp(a, 48));
-        top.addView(back);
+        back.setMinimumWidth(Ui.dp(a, 44));
         LinearLayout t = new LinearLayout(a) { // (several times a second: what reads the screen aloud, or tests it, would never see it at rest)
             @Override public void notifySubtreeAccessibilityStateChanged(View child, View source, int type) {}
         };
         t.setOrientation(LinearLayout.VERTICAL);
-        speed = Ui.text(a, "", 20, Ui.TEXT);
+        speed = Ui.text(a, "", noTop ? 16 : 19, Ui.TEXT);
         speed.setSingleLine();
         t.addView(speed);
         note = Ui.text(a, "", 12, Ui.DIM);
         note.setMaxLines(wide ? 1 : 2);
         note.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.addView(note);
+        if (!noTop) t.addView(note);
+        LinearLayout fold = Ui.tool(a, noTop ? R.drawable.ic_right : R.drawable.ic_left, null, () -> { p.edit().putBoolean("mini_top", !noTop).apply(); lay(); });
+        fold.setContentDescription(a.getString(noTop ? R.string.unfold : R.string.fold));
+        fold.setMinimumWidth(Ui.dp(a, 36));
+        Ui.pad(fold, 2, 6);
+        LinearLayout set = Ui.tool(a, R.drawable.ic_more, null, this::more);
+        set.setContentDescription(a.getString(R.string.more));
+        set.setMinimumWidth(Ui.dp(a, 44));
+        if (!noTop) top.addView(back);
+        else t.setPadding(m, 0, 0, 0);
         top.addView(t, Ui.share());
-        LinearLayout cam = Ui.tool(a, R.drawable.ic_look, a.getString(R.string.camera), () -> tell("camera|0"));
-        LinearLayout other = Ui.tool(a, R.drawable.ic_view, a.getString(R.string.other_view), () -> tell("camera|1"));
-        LinearLayout mid = Ui.tool(a, R.drawable.ic_target, a.getString(R.string.center), () -> tell("ahead"));
-        LinearLayout set = Ui.tool(a, R.drawable.ic_more, a.getString(R.string.more), this::more);
-        for (LinearLayout q : new LinearLayout[] {cam, other, mid, set}) {
-            q.setMinimumWidth(Ui.dp(a, 60));
-            Ui.pad(q, 2, 5);
-            TextView word = (TextView) q.getChildAt(1);
-            word.setLayoutParams(Ui.lp(Ui.dp(a, 56), Ui.dp(a, 17)));
-            Ui.shrink(word, 7, 12);
-        }
-        LinearLayout views = top;
-        boolean chart = p.getBoolean("chart", true);
-        if (wide) over.addView(top, at(Math.min(Ui.dp(a, 500), dm.widthPixels - Ui.dp(a, 180)), Ui.WRAP, Gravity.TOP | Gravity.LEFT, m, m, 0, 0));
-        else over.addView(top, at(Ui.FILL, Ui.WRAP, Gravity.TOP, m, m, m, 0));
-        if (!wide) { // (upright they stand in a column of their own, and the speed has the width)
-            views = Ui.column(a);
-            views.setBackground(Ui.round(a, 0xB01D232A, 14));
-            over.addView(views, at(Ui.WRAP, Ui.WRAP, Gravity.TOP | Gravity.LEFT, m, Ui.dp(a, 80), 0, 0));
-            top.addView(set);
-        }
-        views.addView(cam);
-        views.addView(other);
-        views.addView(mid);
-        if (wide) views.addView(set);
-        if (chart) {
-            int q = Ui.dp(a, 132);
-            over.addView(small, at(q, q, Gravity.TOP | Gravity.RIGHT, 0, wide ? m : Ui.dp(a, 80), m, 0));
-        }
-
-        int cols = wide && dm.widthPixels < w + 2 * f + Ui.dp(a, 330) ? 4 : 6;
+        top.addView(set);
+        top.addView(fold);
+        float chartW = Ui.dp(a, wide ? 132 : 140), topH = Ui.dp(a, noTop ? 48 : wide ? 56 : 68);
+        float topW = noTop ? Ui.dp(a, 236) : wide ? Math.min(Ui.dp(a, 420), W - (chart ? chartW + 3 * m : 2 * m)) : W - 2 * m;
+        layout.put("top", top, m, m, topW, topH);
+        if (chart) layout.put("chart", small, W - m - chartW, wide ? m : 2 * m + topH, chartW, chartW);
+        // ---- the camera ----
         List<View> v = new ArrayList<>();
+        v.add(turner(R.drawable.ic_left, R.string.look_left, -1));
+        v.add(small(R.drawable.ic_target, R.string.center, () -> tell("ahead")));
+        v.add(turner(R.drawable.ic_right, R.string.look_right, 1));
+        v.add(small(R.drawable.ic_look, R.string.camera, () -> tell("camera|0")));
+        v.add(small(R.drawable.ic_view, R.string.other_view, () -> tell("camera|1")));
+        if (wide || !panelOpen || editing) group("look", R.string.look_keys, v, wide ? 5 : 3, m, 2 * m + topH, Ui.dp(a, wide ? 50 : 54), Ui.dp(a, 48), 0xB01D232A);
+
+        // ---- the bus's buttons ----
+        float l = wide ? (swap ? 2 * f + m * 3 : w + m * 2) : m, right = wide ? (swap ? w + m * 2 : 2 * f + m * 3) : m, room = Math.min(W - l - right, Ui.dp(a, 430));
+        int cols = room < Ui.dp(a, 300) ? 4 : 6;
+        float x = l + (W - l - right - room) / 2, foot = wide ? m : Math.max(w, high) + 2 * m, cell = (room - Ui.dp(a, 8)) / cols, row = Ui.dp(a, wide && cols == 4 ? 46 : 52);
+        if (noBox) {
+            LinearLayout open = small(R.drawable.ic_up, R.string.keys, () -> { p.edit().putBoolean("mini_box", false).apply(); lay(); });
+            open.setBackground(Ui.press(a, Ui.PANEL, 12));
+            layout.put("open", open, W / 2 - Ui.dp(a, 36), H - foot - Ui.dp(a, 48), Ui.dp(a, 72), Ui.dp(a, 48));
+            finish();
+            return;
+        }
+        v = new ArrayList<>();
         v.add(key(R.drawable.ic_left, R.string.blink_left, "blinker_left_toggle", s -> s.optInt("blink") == -1 || s.optInt("blink") == 2).view);
         v.add(key(R.drawable.ic_hazard, R.string.hazards, "blinker_warn_toggle", s -> s.optInt("blink") == 2).view);
         v.add(key(R.drawable.ic_door, R.string.door_1, "door_1", door(0)).view);
@@ -340,24 +406,37 @@ final class DriveScreen implements MainActivity.Screen {
         v.add(gear("R", R.string.gear_r).view);
         v.add(key(R.drawable.ic_brake, R.string.hand_brake, "parking_brake_toggle", s -> s.optBoolean("hand_brake")).view);
         v.add(key(R.drawable.ic_light, R.string.lights, "kw_scheinwerfer_toggle", s -> s.optBoolean("dipped")).view);
-        LinearLayout board = Ui.tool(a, R.drawable.ic_board, a.getString(R.string.board), () -> { panelOpen = !panelOpen; lay(); });
-        ((TextView) board.getChildAt(1)).setTextSize(11);
-        Ui.pad(board, 2, 2);
-        board.setMinimumWidth(0);
-        board.setMinimumHeight(0);
-        Ui.on(board, panelOpen);
-        if (!panelOpen) board.setBackground(Ui.press(a, Ui.RAISED, 10));
+        LinearLayout board = small(R.drawable.ic_board, R.string.board, () -> { panelOpen = !panelOpen; lay(); });
+        if (panelOpen) Ui.on(board, true);
         v.add(board);
-        LinearLayout box = Ui.column(a);
-        box.setBackground(Ui.round(a, Ui.PANEL, 14));
-        Ui.pad(box, 4, 4);
-        if (panelOpen) box.addView(board(cols, wide ? Ui.dp(a, 110) : Ui.dp(a, 170)), Ui.lp(Ui.FILL, Ui.WRAP));
-        for (int i = 0; i < v.size(); i += cols) box.addView(line(v.subList(i, Math.min(v.size(), i + cols)), cols), Ui.lp(Ui.FILL, Ui.WRAP));
-        int room = dm.widthPixels - over.getPaddingLeft() - over.getPaddingRight();
-        if (wide) {
-            int l = (swap ? 2 * f + m * 3 : w + m * 2), r = (swap ? w + m * 2 : 2 * f + m * 3), width = Math.min(room - l - r, Ui.dp(a, 430));
-            over.addView(box, at(width, Ui.WRAP, Gravity.BOTTOM | Gravity.LEFT, l + (room - l - r - width) / 2, 0, 0, m));
-        } else over.addView(box, at(Ui.FILL, Ui.WRAP, Gravity.BOTTOM, m, 0, m, Math.max(w, high) + 2 * m));
+        float boxH = (v.size() + cols - 1) / cols * row + Ui.dp(a, 8);
+        group("keys", R.string.keys, v, cols, x, H - foot - boxH, cell, row, Ui.PANEL);
+        // (a tongue on it, to fold it away)
+        LinearLayout tongue = Ui.tool(a, R.drawable.ic_down, null, () -> { p.edit().putBoolean("mini_box", true).apply(); panelOpen = false; lay(); });
+        tongue.setContentDescription(a.getString(R.string.fold));
+        Ui.pad(tongue, 2, 2);
+        tongue.setMinimumWidth(0);
+        tongue.setMinimumHeight(0);
+        tongue.setBackground(Ui.press(a, Ui.PANEL, 10));
+        float tw = Ui.dp(a, 60), th = Ui.dp(a, 30);
+        layout.put("tongue", tongue, x + room - tw - m, H - foot - boxH - th - Ui.dp(a, 2), tw, th);
+        if (panelOpen && !editing) {
+            LinearLayout box = Ui.column(a);
+            box.setBackground(Ui.round(a, Ui.PANEL, 14));
+            Ui.pad(box, 4, 4);
+            box.addView(board(cols, wide ? Ui.dp(a, 112) : Ui.dp(a, 166)), Ui.lp(Ui.FILL, Ui.WRAP));
+            over.addView(box, at(Math.round(room), Ui.WRAP, Gravity.BOTTOM | Gravity.LEFT, Math.round(x), 0, 0, Math.round(foot + boxH + th + Ui.dp(a, 4))));
+            box.setAlpha(Math.max(clear, 0.6f));
+        }
+        finish();
+    }
+    private void finish() {
+        if (editing) layout.edit(() -> {
+            editing = false;
+            lay();
+            pause(false);
+            a.say(a.getString(R.string.layout_saved));
+        }, this::lay);
         update();
     }
     /** The rest of the desk, above the two rows. */
@@ -488,6 +567,7 @@ final class DriveScreen implements MainActivity.Screen {
         else {
             String t = st.optString("trip");
             if (!t.isEmpty()) b.append(t.replace("|", " ").trim());
+            else if (p.getBoolean("people", true)) b.append(a.getString(R.string.route_for_people)); // (they get on a bus that goes somewhere)
             if (!t.isEmpty() && st.optDouble("off_m") > 60) part(b, a.getString(R.string.off_route));
             else if (st.optDouble("stop_m", -1) >= 0) part(b, a.getString(R.string.next_stop, st.optString("stop"), Math.round(st.optDouble("stop_m"))));
             else if (!t.isEmpty() && st.optInt("next", -1) >= 0) part(b, a.getString(R.string.trip_done));
@@ -526,6 +606,7 @@ final class DriveScreen implements MainActivity.Screen {
             if (c == null) continue;
             c.cars(st.optJSONArray("round"));
             c.next(st.optInt("next", -1));
+            c.done(st.optString("trip").isEmpty() ? -1 : (float) st.optDouble("done_m"), st.optDouble("off_m") > 60);
             c.bus((float) st.optDouble("x"), (float) st.optDouble("y"), (float) st.optDouble("heading"), paused ? 0 : (float) st.optDouble("kmh"));
         }
     }
@@ -664,6 +745,8 @@ final class DriveScreen implements MainActivity.Screen {
             l.addView(Ui.slider(a, a.getString(R.string.set_size), p.getInt("keys_size", 100), 60, 150, 5, v -> v + " %", v -> p.edit().putInt("keys_size", v).apply()));
             l.addView(Ui.check(a, a.getString(R.string.set_swap), p.getBoolean("swap", false), on -> p.edit().putBoolean("swap", on).apply()));
             l.addView(Ui.check(a, a.getString(R.string.set_chart), p.getBoolean("chart", true), on -> p.edit().putBoolean("chart", on).apply()));
+            l.addView(Ui.slider(a, a.getString(R.string.set_clear), p.getInt("keys_clear", 0), 0, 85, 5, v -> v + " %", v -> p.edit().putInt("keys_clear", v).apply()));
+            big(l, R.string.layout_edit, true, () -> away(d, () -> { editing = true; panelOpen = false; p.edit().putBoolean("mini_box", false).apply(); lay(); }));
             big(l, R.string.hide_keys, false, () -> { hidden = true; panelOpen = false; d[0].dismiss(); });
         } else if (tab == 2) {
             l.addView(Ui.check(a, a.getString(R.string.set_home), p.getBoolean("cam_home", true), on -> { p.edit().putBoolean("cam_home", on).apply(); sight(); }));

@@ -82,6 +82,10 @@ void add_object(om::MapTileData& t, om::MapObjectInst o) {
 }
 } // namespace
 
+void Editor::drop_object(om::MapTileData& t, std::int32_t id) { erase_object(t, id); }
+void Editor::drop_street(om::MapTileData& t, std::int32_t id) { erase_spline(t, id); }
+void Editor::put_in(om::MapTileData& t, om::MapObjectInst o) { add_object(t, std::move(o)); }
+
 om::MapTileData& Editor::Change::tile(TileKey k) {
     auto& d = data[k];
     if (!d) {
@@ -244,6 +248,14 @@ bool Editor::set_place(float x, float y, float z, bool has_z, float yaw, float p
         if (to == sel_.tile || parent) { // (with things hanging on it, it stays in its tile's file: the game allows it)
             float ax, ay, as;
             sc.corner(sel_.tile, ax, ay, as);
+            // (what goes with it, as the lights of a crossing: round it, the same way)
+            const float by = wrap(yaw) - it->rotation_deg.x, co = std::cos(by * k_deg), si = std::sin(by * k_deg), up = has_z ? z - it->position.z : 0.f;
+            for (auto& o : t.objects)
+                if (o.varparent_id == sel_.id) {
+                    const float rx = o.position.x - it->position.x, ry = o.position.y - it->position.y;
+                    o.position.x = x - ax + rx * co + ry * si, o.position.y = y - ay - rx * si + ry * co, o.position.z += up;
+                    o.rotation_deg.x = wrap(o.rotation_deg.x + by);
+                }
             it->position.x = x - ax, it->position.y = y - ay;
             if (has_z) it->position.z = z;
             it->rotation_deg.x = wrap(yaw), it->rotation_deg.y = pitch, it->rotation_deg.z = bank;
@@ -300,7 +312,11 @@ bool Editor::erase() {
             if (s.next_id == sel_.id) s.next_id = 0;
             if (s.prev_id == sel_.id) s.prev_id = 0;
         }
-    } else erase_object(t, sel_.id);
+    } else {
+        erase_object(t, sel_.id);
+        for (std::size_t i = t.objects.size(); i-- > 0;) // (the lights of a crossing go with it)
+            if (i < t.objects.size() && t.objects[i].varparent_id == sel_.id) erase_object(t, t.objects[i].id);
+    }
     sel_ = {};
     c.commit();
     refresh();
@@ -579,18 +595,14 @@ bool Editor::load_draft(const fs::path& dir) {
 }
 
 // ---- the fingers ----
-bool Editor::street_end_near(float x, float y, float reach, V3& at, float& heading, std::int32_t& id) const {
-    float best = reach;
-    for (const auto& [k, g] : e_.renderer().tiles()) {
-        if (!g.b->data) continue;
-        for (const auto& s : g.b->data->splines) {
-            if (s.next_id) continue;
-            const auto e = ospl::evaluate_spline(s, s.length);
-            const float d = std::hypot(g.b->ox + e.x - x, g.b->oy + e.y - y);
-            if (d < best) best = d, at = {g.b->ox + e.x, g.b->oy + e.y, e.z}, heading = e.heading_rad / k_deg, id = s.id;
-        }
+void Editor::ring(V3 c, float radius, std::uint32_t colour) {
+    V3 last;
+    for (int i = 0; i <= 24; ++i) {
+        const float a = static_cast<float>(i) * 0.2617994f;
+        const V3 p{c.x + std::cos(a) * radius, c.y + std::sin(a) * radius, c.z + .15f};
+        if (i) e_.renderer().lines.push_back({last, p, colour});
+        last = p;
     }
-    return best < reach;
 }
 void Editor::show_moving() {
     auto& r = e_.renderer();
@@ -627,14 +639,16 @@ void Editor::show_moving() {
                 }
         }
     } else if (drag_ == Drag::end || drag_ == Drag::street) {
-        om::SplineInst s = ghost_spline_;
-        V3 last{s.position.x, s.position.y, s.position.z + .1f};
-        for (int i = 1; i <= 24; ++i) {
-            const auto e = ospl::evaluate_spline(s, s.length * static_cast<float>(i) / 24.f);
-            const V3 p{e.x, e.y, e.z + .1f};
-            r.lines.push_back({last, p, 0xFF20FFFF}), last = p;
+        for (const auto& s : drag_ == Drag::street ? laid_ : std::vector<om::SplineInst>{ghost_spline_}) {
+            V3 last{s.position.x, s.position.y, s.position.z + .1f};
+            for (int i = 1; i <= 24; ++i) {
+                const auto e = ospl::evaluate_spline(s, s.length * static_cast<float>(i) / 24.f);
+                const V3 p{e.x, e.y, e.z + .1f};
+                r.lines.push_back({last, p, 0xFF20FFFF}), last = p;
+            }
         }
     }
+    if (snapped_ && drag_ != Drag::brush) ring(snap_mark_, std::max(0.8f, (snap_mark_ - e_.camera.eye).len() * 0.018f), 0xFF40FF40);
     if (drag_ == Drag::brush) {
         V3 last;
         for (int i = 0; i <= 32; ++i) {
@@ -658,6 +672,15 @@ void Editor::before_draw(float dt) {
         if (built) r.hidden_objects.clear(), refresh();
     }
     if (r.hidden_objects.empty()) e_.actors.clear();
+    if (tool == Tool::join) {
+        for (const auto& j : ends()) {
+            const V3 p = j.at + V3{std::cos(j.out * k_deg), -std::sin(j.out * k_deg), 0} * j.mid;
+            const float far = (p - e_.camera.eye).len();
+            const bool it = join.from && std::hypot(j.at.x - join_a_.at.x, j.at.y - join_a_.at.y) < 0.1f;
+            if (far < 500.f) ring(p, std::max(0.8f, far * (it ? 0.022f : 0.014f)), it ? 0xFFFF40FF : !join.from || j.type == join_a_.type ? 0xFF40FF40 : 0xFF808080);
+        }
+    }
+    if (tool == Tool::cross && crossing.there) ring(crossing.at, 3.f, 0xFF20FFFF);
     if (sel_.kind == Kind::spline && has_handle_) {
         const float s = std::max(0.6f, (handle_ - e_.camera.eye).len() * 0.012f);
         for (const V3& c : {handle_, sel_.at}) {
@@ -692,14 +715,18 @@ bool Editor::touch(const Touch& t) {
         if (tool == Tool::street && !place_file.empty()) {
             V3 p;
             if (!e_.on_ground(t.x, t.y, p)) return false;
-            street_a_ = p, street_prev_ = 0, street_free_ = true;
-            if (snap && street_end_near(p.x, p.y, std::max(5.f, (p - e_.camera.eye).len() * 0.05f), street_a_, street_heading_, street_prev_)) street_free_ = false;
-            ghost_spline_ = {};
-            ghost_spline_.position = {street_a_.x, street_a_.y, street_a_.z, 1.f}, ghost_spline_.length = 0.1f;
+            street_a_ = p + V3{0, 0, .05f}, street_prev_ = 0, street_free_ = true, joined_ = snapped_ = false;
+            laid_.clear();
+            const float reach = std::clamp((p - e_.camera.eye).len() * 0.05f, 5.f, 15.f);
+            Joint j;
+            float h;
+            if (snap && joint_near(p.x, p.y, reach, j))
+                street_a_ = street_from(j, e_.scene().omsi() / omsi::text_path(place_file), false), street_heading_ = j.out, street_prev_ = j.start ? 0 : j.id, street_free_ = false;
+            else if (snap) (void)street_near(p.x, p.y, reach * 0.7f, street_a_, h); // (from the middle of a street: a crossing will join them)
             finger_ = t.id, drag_ = Drag::street;
             return true;
         }
-        if (!sel_.movable) return false;
+        if (!sel_.movable || tool == Tool::cross || tool == Tool::join) return false;
         const float reach = static_cast<float>(std::min(r.width(), r.height())) * 0.06f;
         float x, y;
         if (has_handle_ && r.project(e_.camera, handle_, x, y) && std::hypot(x - t.x, y - t.y) < reach) {
@@ -739,25 +766,34 @@ bool Editor::touch(const Touch& t) {
         } else if (drag_ == Drag::move) {
             if (at_height(sel_.at.z, p)) {
                 now_at_.x = p.x + off_.x, now_at_.y = p.y + off_.y;
-                if (sel_.kind == Kind::object) now_at_.z = sel_.at.z + e_.scene().ground_z(now_at_.x, now_at_.y) - e_.scene().ground_z(sel_.at.x, sel_.at.y);
-                else if (snap) {
-                    V3 end;
-                    float h;
-                    std::int32_t id;
-                    if (street_end_near(now_at_.x, now_at_.y, 3.f, end, h, id) && id != sel_.id) now_at_ = end, now_yaw_ = h;
-                    else now_yaw_ = from_yaw_, now_at_.z = sel_.at.z;
+                snapped_ = false;
+                if (sel_.kind == Kind::object) {
+                    now_at_.z = sel_.at.z + e_.scene().ground_z(now_at_.x, now_at_.y) - e_.scene().ground_z(sel_.at.x, sel_.at.y), now_yaw_ = from_yaw_;
+                    if (snap) snapped_ = snap_object(e_.scene().omsi() / omsi::text_path(sel_.file), sel_.id, now_at_, now_yaw_, false);
+                } else if (snap) {
+                    Joint j;
+                    now_yaw_ = from_yaw_, now_at_.z = sel_.at.z;
+                    if (joint_near(now_at_.x, now_at_.y, 4.f, j, sel_.id)) now_at_ = street_from(j, e_.scene().omsi() / omsi::text_path(sel_.file), false), now_yaw_ = j.out, snapped_ = true;
                 }
+                snap_mark_ = now_at_;
             }
         } else if (drag_ == Drag::end || drag_ == Drag::street) {
             if (e_.on_ground(t.x, t.y, p)) {
-                auto& s = ghost_spline_;
-                if (drag_ == Drag::street) {
-                    if (street_free_) street_heading_ = std::atan2(p.x - street_a_.x, p.y - street_a_.y) / k_deg;
-                    s.heading_deg = street_heading_;
+                const float reach = std::clamp((p - e_.camera.eye).len() * 0.05f, 4.f, 12.f);
+                const bool line = drag_ == Drag::street;
+                const V3 a = line ? street_a_ : V3{ghost_spline_.position.x, ghost_spline_.position.y, ghost_spline_.position.z};
+                float h;
+                joined_ = snapped_ = snap && std::hypot(p.x - a.x, p.y - a.y) > reach && joint_near(p.x, p.y, reach, joint_, line ? 0 : sel_.id);
+                p.z += .05f;
+                if (joined_) p = street_from(joint_, e_.scene().omsi() / omsi::text_path(line ? place_file : sel_.file), true);
+                else if (snap && line && std::hypot(p.x - a.x, p.y - a.y) > reach * 2.f) snapped_ = street_near(p.x, p.y, reach * 0.7f, p, h);
+                now_at_ = snap_mark_ = p;
+                if (line) laid_ = lay(a, street_heading_, street_free_, p, joined_ ? &joint_ : nullptr);
+                else {
+                    auto& s = ghost_spline_;
+                    ospl::fit_spline_to_xy(s.position.x, s.position.y, s.heading_deg, p.x, p.y, s.length, s.radius);
+                    if (std::fabs(s.radius) > 3000.f) s.radius = 0;
                 }
-                ospl::fit_spline_to_xy(s.position.x, s.position.y, s.heading_deg, p.x, p.y, s.length, s.radius);
-                if (std::fabs(s.radius) > 3000.f) s.radius = 0;
-                now_at_ = p;
             }
         }
         return true;
@@ -779,27 +815,82 @@ bool Editor::touch(const Touch& t) {
         if (!set_place(sel_.at.x, sel_.at.y, 0, false, now_yaw_, sel_.pitch, sel_.bank)) r.hidden_objects.clear();
     } else if (was == Drag::move) {
         const bool obj = sel_.kind == Kind::object;
-        if (!set_place(now_at_.x, now_at_.y, now_at_.z, !obj, now_yaw_, sel_.pitch, sel_.bank)) r.hidden_objects.clear();
+        const auto* o = obj && snapped_ ? osco::load_sco(e_.scene().omsi() / omsi::text_path(sel_.file)) : nullptr;
+        const bool z = !obj || (o && !o->paths.empty() && osco::skip_terrain_add(*o)); // (an object's height: as it was over the ground; a crossing's: its street's)
+        if (!set_place(now_at_.x, now_at_.y, now_at_.z, z, now_yaw_, sel_.pitch, sel_.bank)) r.hidden_objects.clear();
     } else if (was == Drag::end) {
         set_street(ghost_spline_.length, ghost_spline_.radius, sel_.pitch, sel_.bank);
     } else if (was == Drag::street) {
-        if (ghost_spline_.length > 1.f) {
+        float all = 0;
+        for (const auto& q : laid_) all += q.length;
+        if (all > 1.f) {
             sel_ = {};
-            const V3 a = street_free_ ? V3{street_a_.x, street_a_.y, street_a_.z + .05f} : street_a_;
-            V3 b = now_at_;
-            b.z += .05f;
-            put_street(place_file, a, street_heading_, b, street_prev_);
+            (void)put_streets(place_file, laid_, now_at_.z, street_prev_, joined_ && joint_.start ? joint_.id : 0);
         }
+        laid_.clear();
     }
     return true;
 }
 void Editor::tap(float x, float y) {
     if (tool == Tool::place && !place_file.empty()) {
         V3 p;
-        if (e_.on_ground(x, y, p)) put_object(place_file, p.x, p.y, e_.orbit.yaw);
+        if (!e_.on_ground(x, y, p)) return;
+        float yaw = e_.orbit.yaw;
+        V3 q = p;
+        const bool on = snap && snap_object(e_.scene().omsi() / omsi::text_path(place_file), 0, q, yaw, true);
+        if (on) p = q;
+        if (put_object(place_file, p.x, p.y, yaw) && on && sel_.movable) {
+            // (a crossing takes the height of its street, as part of the same step)
+            const auto d = e_.scene().data(sel_.tile);
+            const auto* s = osco::load_sco(e_.scene().omsi() / omsi::text_path(place_file));
+            if (const auto it = by_id(d->objects, sel_.id); s && osco::skip_terrain_add(*s) && !s->paths.empty() && it != d->objects.end() && std::fabs(it->position.z - q.z) > 0.01f) {
+                auto was = std::move(undo_.back());
+                undo_.pop_back();
+                if (set_place(p.x, p.y, q.z, true, yaw, 0, 0)) undo_.back().before = was.before, undo_.back().sel_before = was.sel_before;
+                else undo_.push_back(std::move(was));
+            }
+        }
+        return;
+    }
+    if (tool == Tool::join) return join_at(x, y);
+    if (tool == Tool::cross) {
+        V3 p;
+        if (e_.on_ground(x, y, p)) cross_at(p, e_.pick(x, y));
         return;
     }
     select(e_.pick(x, y));
+}
+void Editor::cross_at(V3 p, const Hit& h) {
+    cross_old_ = 0;
+    const int n = crossing.n;
+    const auto options = crossing.options;
+    crossing = {}, crossing.n = n, crossing.options = options, crossing.at = p;
+    if (h.kind != Kind::none && h.kind != Kind::terrain && h.kind != Kind::spline && crossing_note) {
+        const auto d = e_.scene().data(h.tile);
+        if (const auto it = by_id(d->objects, h.id); d && it != d->objects.end())
+            if (const auto o = crossing_note(it->sco_path); !o.empty()) { // one made before: it is taken up again as it is
+                float ox, oy, size;
+                e_.scene().corner(h.tile, ox, oy, size);
+                cross_old_ = cross_made_ = h.id, cross_old_tile_ = cross_made_tile_ = h.tile, crossing.options = o, crossing.at = {ox + it->position.x, oy + it->position.y, it->position.z};
+                crossing.there = crossing.ok = true, cross_edit_ = ~0ull, ++crossing.n;
+                return;
+            }
+    }
+    cross_edit_ = ~0ull;
+    if (make_crossing) make_crossing(*this);
+    ++crossing.n;
+}
+void Editor::cross_options(const std::string& o) {
+    crossing.options = o;
+    if (!crossing.there || !make_crossing) return;
+    if (cross_edit_ == edits_ && can_undo()) undo(), redo_.clear(); // (the one just made)
+    else { // something else was done since: it takes the place of the one that stands there, if it still does
+        const auto d = e_.scene().data(cross_made_tile_);
+        const bool there = d && by_id(d->objects, cross_made_) != d->objects.end();
+        cross_old_ = there ? cross_made_ : 0, cross_old_tile_ = cross_made_tile_;
+    }
+    make_crossing(*this);
+    ++crossing.n;
 }
 void Editor::hold(float x, float y) { select(e_.pick(x, y)); }
 

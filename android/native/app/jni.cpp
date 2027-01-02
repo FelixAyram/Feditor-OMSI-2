@@ -2,6 +2,7 @@
 #include "app/net.hpp"
 #include "app/saf.hpp"
 #include "app/surface.hpp"
+#include "gen/cross.hpp"
 #include "gen/gen.hpp"
 #include "omsi/logger.hpp"
 
@@ -52,6 +53,7 @@ FN(void, start)(JNIEnv* e, jclass, jobject app, jbyteArray files, jbyteArray cac
     const fs::path f = bytes(e, files);
     omsi::log::init(f / "feditor.log");
     g_app = std::make_unique<App>(f, bytes(e, cache), threads);
+    use_crossings(g_app->editor());
     g_screen = std::make_unique<Screen>(*g_app);
 }
 FN(jbyteArray, cmd)(JNIEnv* e, jclass, jbyteArray name, jbyteArray arg) {

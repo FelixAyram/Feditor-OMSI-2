@@ -111,9 +111,15 @@ public final class MainActivity extends Activity {
         if (request == Folder.PICK && result == RESULT_OK && data != null && data.getData() != null) folder.take(data);
         else if (request != Folder.ALLOW) return;
         if (screen instanceof NewMap) return; // (it goes on with its own)
+        folderTaken();
+    }
+    void folderTaken() {
         if (folder.picked()) show(new HomeScreen(this, true));
     }
-    @Override public void onRequestPermissionsResult(int request, String[] p, int[] r) { onActivityResult(Folder.ALLOW, RESULT_OK, null); }
+    @Override public void onRequestPermissionsResult(int request, String[] p, int[] r) {
+        if (!folder.picked() && Folder.allFiles(this)) folder.pick(this); // (that was for the choosing of it)
+        else onActivityResult(Folder.ALLOW, RESULT_OK, null);
+    }
 
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);

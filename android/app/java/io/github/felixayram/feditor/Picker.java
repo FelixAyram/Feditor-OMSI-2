@@ -27,6 +27,8 @@ final class Picker {
     private final BaseAdapter list;
     private final Dialog d;
     private final TextView where;
+    private final EditText find;
+    private final LinearLayout words; // what the word being typed may be
     private String at;
     private int asked;
 
@@ -38,13 +40,18 @@ final class Picker {
         at = top = street ? "Splines" : "Sceneryobjects";
         for (String f : a.getSharedPreferences("feditor", 0).getString(loved(), "").split("\n")) if (!f.isEmpty()) liked.add(f);
         LinearLayout l = Ui.column(a);
-        EditText find = new EditText(a);
+        find = new EditText(a);
         find.setHint(R.string.search);
         find.setSingleLine();
         find.setTextColor(Ui.TEXT);
         find.setHintTextColor(Ui.DIM);
         find.setMinHeight(Ui.dp(a, 52));
         l.addView(find, Ui.lp(Ui.FILL, Ui.WRAP));
+        words = Ui.row(a);
+        android.widget.HorizontalScrollView strip = new android.widget.HorizontalScrollView(a);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(words);
+        l.addView(strip, Ui.lp(Ui.FILL, Ui.WRAP));
         where = Ui.text(a, "", 13, Ui.DIM);
         l.addView(Ui.gap(where, 4, 6));
         ListView v = new ListView(a);
@@ -104,7 +111,10 @@ final class Picker {
             @Override public void afterTextChanged(Editable s) {
                 String t = s.toString().trim();
                 int mine = ++asked;
-                if (t.length() < 2) go(at);
+                if (t.length() < 2) {
+                    words.removeAllViews();
+                    go(at);
+                }
                 else a.ui.postDelayed(() -> { if (mine == asked) search(t, mine); }, 250);
             }
         });
@@ -149,6 +159,21 @@ final class Picker {
             rows.clear();
             where.setText("");
             fill(r.optJSONArray("files"), "file", "");
+            words.removeAllViews();
+            JSONArray w = r.optJSONArray("words");
+            for (int i = 0; w != null && i < w.length(); ++i) {
+                String s = w.optString(i);
+                TextView b = Ui.button(a, s, false, () -> {
+                    String had = find.getText().toString().trim();
+                    find.setText(had.substring(0, had.lastIndexOf(' ') + 1) + s + " ");
+                    find.setSelection(find.length());
+                });
+                b.setTextSize(14);
+                b.setMinHeight(Ui.dp(a, 44));
+                Ui.pad(b, 12, 4);
+                words.addView(b);
+                if (i > 0) Ui.gap(b, 6, 0);
+            }
             if (rows.isEmpty()) rows.add(new String[] {"note", a.getString(R.string.no_results), ""});
             else if (r.optBoolean("more")) rows.add(new String[] {"note", a.getString(R.string.more_results), ""});
             list.notifyDataSetChanged();
