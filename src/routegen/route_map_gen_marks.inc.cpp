@@ -286,7 +286,7 @@ void Gen::add_marks(map::MapTileData& t) {
                 }
         }
     }
-    // Britain's bus stops: a box of broken yellow lines, BUS STOP written along the outer one
+    // Britain's bus stops (stop_marks.hpp)
     for (const auto& s : stops) {
         if (!british || hong_kong || s.edge < 0 || s.bare || s.depot || s.plat || s.start_only) continue;
         const auto& e = net.edges[static_cast<std::size_t>(s.edge)];
@@ -306,25 +306,8 @@ void Gen::add_marks(map::MapTileData& t) {
         }
         if (hl <= 0) continue;
         const double kerb = (left_hand ? -1.0 : 1.0), wide = 2.7; // (its kerb's side as its bus sees it)
-        lay(e, q, (s.fwd ? 1.0 : -1.0) * kerb * (rh - 0.15 - wide / 2), !s.fwd, "parada_gb_" + std::to_string(static_cast<int>(hl * 2)) + (left_hand ? "" : "d"), [&](o3d::WritableMesh& m) {
-            const double out = -kerb * wide / 2;
-            const auto rect = [&](double x0, double y0, double x1, double y1) { flat_poly(m, {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, kPaintYellow); };
-            for (double y = -hl; y + 0.5 < hl; y += 1.0) {
-                if (std::fabs(y + 0.3) < 4.2) continue; // (where it is written)
-                rect(out - 0.05, y, out + 0.05, y + 0.6);
-            }
-            for (const double y : {-hl, hl})
-                for (double x = -wide / 2; x < wide / 2; x += 0.9) rect(x, y - 0.05, (std::min)(x + 0.6, wide / 2), y + 0.05);
-            // read from the carriageway: along the street, its feet towards the middle of it
-            const auto write = [&](const char* text, double from, double tall, double len_) {
-                for (const auto& q : letter_strokes(text, len_, tall, 0.12)) { // (left_hand: the reader looks to -x, his right is +y)
-                    std::vector<V2d> p;
-                    for (const V2d v : q) p.push_back({out + kerb * (tall / 2 + 0.05 + v.y), kerb < 0 ? from + len_ / 2 + v.x : -(from + len_ / 2 + v.x)});
-                    flat_poly(m, std::move(p), kPaintYellow);
-                }
-            };
-            write("BUS", -3.9, 0.8, 3.2);
-            write("STOP", -0.1, 0.8, 4.0);
+        lay(e, q, (s.fwd ? 1.0 : -1.0) * kerb * (rh - 0.15 - wide / 2), !s.fwd, "parada_gb2_" + std::to_string(static_cast<int>(hl * 2)) + (left_hand ? "" : "d"), [&](o3d::WritableMesh& m) {
+            for (auto& p : british_bay(hl, wide, kerb)) flat_poly(m, std::move(p), kPaintYellow);
         });
     }
     // Italy's: a yellow line between the bay and the lane, BUS across it at both ends

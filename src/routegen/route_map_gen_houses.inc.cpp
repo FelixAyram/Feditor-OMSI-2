@@ -504,8 +504,50 @@ void Gen::plan_houses() {
         }
         return found;
     };
+    // How far its walls come into a carriageway: a lane with a wall on a third of it is no lane (the check above only
+    // tells those that reach the middle).
+    const auto into_road = [&](const std::vector<V2d>& o) {
+        double deep = 0;
+        for (std::size_t i = 0; i < o.size(); ++i) {
+            const V2d q0 = o[i], d = o[(i + 1) % o.size()] - q0;
+            const int n = (std::max)(1, static_cast<int>(std::ceil(len(d) / 10)));
+            for (int k = 0; k < n; ++k) {
+                const V2d a = q0 + d * (static_cast<double>(k) / n), b = q0 + d * (static_cast<double>(k + 1) / n);
+                const auto at = cell((a + b) * 0.5);
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y)
+                        if (const auto it = rs_grid.find({at.first + x, at.second + y}); it != rs_grid.end())
+                            for (const int j : it->second)
+                                if (const auto& r = rs[static_cast<std::size_t>(j)]; static_cast<std::size_t>(j) < rs_streets && r.lv == 0 && r.road > 1.5 && r.edge >= 0)
+                                    deep = (std::max)(deep, ground::into(a, b, r.p, r.d, r.road, 2.0));
+            }
+        }
+        return deep;
+    };
+    const auto bite = [&](const std::vector<V2d>& o) { // (what nothing else gets out of the street)
+        V2d lo = o[0], hi = o[0];
+        for (const V2d q : o) lo = {(std::min)(lo.x, q.x), (std::min)(lo.y, q.y)}, hi = {(std::max)(hi.x, q.x), (std::max)(hi.y, q.y)};
+        std::vector<ground::Strip> on;
+        const auto c0 = cell(lo), c1 = cell(hi);
+        for (int x = c0.first - 1; x <= c1.first + 1; ++x)
+            for (int y = c0.second - 1; y <= c1.second + 1; ++y)
+                if (const auto it = rs_grid.find({x, y}); it != rs_grid.end())
+                    for (const int j : it->second)
+                        if (const auto& r = rs[static_cast<std::size_t>(j)]; static_cast<std::size_t>(j) < rs_streets && r.lv == 0 && r.road > 1.5 && r.edge >= 0) on.push_back({r.p, r.d, r.road, 3.0});
+        return LineUp::clean(ground::bitten(o, on), 0.1, 3);
+    };
+    constexpr double kInRoad = 0.35; // (the map's outlines are not better than that)
+    std::vector<std::vector<V2d>> yards; // of bus stations, building sites...
+    for (const auto& [id, w] : osm.ways) {
+        if (w.nodes.size() < 4 || w.nodes.front() != w.nodes.back() || !ground::open_ground(w.tags)) continue;
+        std::vector<V2d> v;
+        for (const auto n : w.nodes)
+            if (const auto it = osm.nodes.find(n); it != osm.nodes.end()) v.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (v.size() > 3) yards.push_back(std::move(v));
+    }
+    const auto in_yard = [&](V2d p) { return std::any_of(yards.begin(), yards.end(), [&](const auto& y) { return in_ring(y, p); }); };
     std::map<std::pair<int, int>, int> drawn_near; // by 100 m: the houses OpenStreetMap itself has
-    int n_across = 0, n_back = 0;
+    int n_across = 0, n_back = 0, n_road = 0, n_road_back = 0, n_yard = 0;
     std::unique_ptr<LineUp> up;
     const auto in_street = [&](const std::vector<V2d>& p, V2d c) {
         int on = 0;
@@ -533,14 +575,24 @@ void Gen::plan_houses() {
             continue;
         }
         int crossed = area >= 15 ? across(a.p) : 0;
+        // (a roof over its bays, a parked bus: the photo's readers take them for houses)
+        if (!tag(*a.tags, "overture").empty() && area < 600 && in_yard(c)) {
+            area_out[ai] = 1, ++n_yard;
+            tell("yard", a.p);
+            continue;
+        }
+        const bool in_lane = !crossed && area >= 15 && into_road(a.p) > kInRoad;
         // (a wall on the sidewalk, or a little in the street: that wall goes back, the building is not lost for it. The
         // middle of any town was full of holes where its largest buildings stand.)
-        if (area >= 40 && ai < told.size() && !told[ai].placed && (crossed == 2 || (crossed == 1 && area < 150) || (!crossed && in_street(a.p, c)))) {
+        if (area >= 40 && ai < told.size() && !told[ai].placed && (crossed == 2 || (crossed == 1 && area < 150) || in_lane || (!crossed && in_street(a.p, c)))) {
             if (!up) up = std::make_unique<LineUp>(*this);
             std::vector<V2d> p = up->drawn_back(a.p);
             if (p.size() >= 3 && (across(p) || in_street(p, LineUp::middle_of(p)))) p = up->fit(std::move(p), 0.4);
-            if (p.size() >= 3 && std::fabs(LineUp::area(p)) >= 0.4 * area && !across(p) && !in_street(p, LineUp::middle_of(p))) {
-                ++n_back;
+            const auto fits = [&] { return p.size() >= 3 && std::fabs(LineUp::area(p)) >= 0.4 * area && !across(p) && !in_street(p, LineUp::middle_of(p)) && into_road(p) <= kInRoad; };
+            if (!fits() && in_lane && !in_street(a.p, c))
+                if (p = bite(a.p); p.size() < 3 || !LineUp::simple(p)) p.clear();
+            if (fits()) {
+                ++n_back, n_road_back += in_lane;
                 auto& b = areas[ai];
                 b.p = std::move(p), told[ai].skins.clear();
                 c = LineUp::middle_of(b.p), area = std::fabs(LineUp::area(b.p)), crossed = 0;
@@ -555,6 +607,11 @@ void Gen::plan_houses() {
             if (dump) tell("across", a.p);
             continue;
         }
+        if (in_lane && into_road(a.p) > kInRoad) {
+            area_out[ai] = 1, ++n_road;
+            tell("road", a.p);
+            continue;
+        }
         // on the street: the street wins (the map's outlines are a few metres off here and there)
         int on = 0;
         for (const auto& p : a.p) on += road_gap(p) < -1.2;
@@ -563,7 +620,7 @@ void Gen::plan_houses() {
         const Told said = ai < told.size() ? told[ai] : Told{};
         static const std::set<std::string> kLandmarks{"obelisk", "lighthouse", "chimney", "water_tower", "silo", "storage_tank", "gasometer"};
         // (what the decoration draws as what it is: no house there)
-        const bool canopy = kind == "roof" || kind == "carport" || (opt.decor > 0 && !far_lacking && !adding && kLandmarks.count(tag(*a.tags, "man_made"))); // (a petrol station's: no house, nor room for one)
+        const bool canopy = kind == "roof" || kind == "carport" || (opt.decor > 0 && !far_lacking && !adding && (kLandmarks.count(tag(*a.tags, "man_made")) || (decor::cooling_tower(*a.tags) && area > decor::kCoolingLeast))); // (a petrol station's: no house, nor room for one)
         if (area < 15 || canopy || (said.placed ? on_path(c) || std::any_of(a.p.begin(), a.p.end(), on_path) : !driven_in && (road_gap(c) < 0 || on * 3 > static_cast<int>(a.p.size()))) || !may_build(a.p)) {
             area_out[ai] = canopy ? 2 : 1;
             tell(area < 15 ? "small" : canopy ? "canopy" : !may_build(a.p) ? "edits" : said.placed ? "path" : "street", a.p);
@@ -664,7 +721,7 @@ void Gen::plan_houses() {
         if (h.tint.r < 0) h.tint = usual_wall(city, h.seed);
         // (a row under one outline, a slab of an estate: the same bay over and over)
         if (kind == "terrace" && !city.row) h.uniform = true;
-        else if (h.floors >= 4 && kind == "apartments" && (city.id == "poland" || city.flats_hi > 10))
+        else if (h.floors >= 4 && kind == "apartments" && (city.id == "poland" || city.id == "hungary" || city.flats_hi > 10))
             if (const Twin t = twin_of(h.poly); t.wide > 24 && t.deep < 18 && t.area > 0.8 * t.wide * t.deep) h.uniform = true;
         const bool may_sell = h.kind == Built::house && untold;
         Lot l;
@@ -675,6 +732,8 @@ void Gen::plan_houses() {
         keep(std::move(l));
     }
     if (n_back) log::info("routegen: houses: " + std::to_string(n_back) + " with a wall drawn back from the street");
+    if (n_road || n_road_back || n_yard)
+        log::info("routegen: houses: " + std::to_string(n_road + n_road_back) + " stood on a carriageway (" + std::to_string(n_road_back) + " drawn back, " + std::to_string(n_road) + " left out); " + std::to_string(n_yard) + " in the yard of a bus station left out");
     make_small_stations();
     if (!opt.fill_houses) return;
     const bool own_stock = !mine[static_cast<std::size_t>(ObjectKind::house)].empty();
@@ -715,6 +774,7 @@ void Gen::plan_houses() {
                 if (const auto it = track_at.find({near_.first + x, near_.second + y}); it != track_at.end())
                     for (const V2d q : it->second)
                         if (len(q - p) < 2.5) return true;
+        if (in_yard(p)) return true;
         const auto it = area_grid.find(cell(p, 100));
         if (it == area_grid.end()) return false;
         for (const int i : it->second) {

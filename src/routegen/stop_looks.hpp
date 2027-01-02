@@ -45,6 +45,8 @@ struct ShedKind {
     int town = 0, village = 0; // how many of 100 are of this kind
 };
 
+constexpr double kFreeWay = 1.2; // what is left to walk by, m
+
 struct StopForms { // a country's
     std::string cc;
     Pole town = Pole::square, village = Pole::square, big = Pole::square; // big: where many lines stop
@@ -59,9 +61,11 @@ struct StopForms { // a country's
     signed char blister = 0;  // 0 yellow, 1 light grey, 2 buff
     bool live = false;        // its cities show when the next one comes
     bool caps = false;        // the name in capitals
+    double free = kFreeWay;   // where more than that is left to walk by
     bool clear_roof = false;  // Shed::bent of the city of Buenos Aires: a roof of tinted glass, a poster at its end
 };
 [[nodiscard]] StopForms stop_forms(const std::string& cc, double lat, double lon);
+[[nodiscard]] bool in_asturias(double lat, double lon); // where the stops are the red poles of its bus consortium
 [[nodiscard]] StopForms tram_forms(StopForms f); // the same where trams halt
 
 struct StopFacts { // what is known of one
@@ -92,7 +96,6 @@ struct StopLook {
 // its roof to stay 0.6 m off it.
 [[nodiscard]] double shed_kerb(Shed s);
 [[nodiscard]] double kerb_deep(Shed s, double walk);
-constexpr double kFreeWay = 1.2; // what is left to walk by, m
 
 // Where they stand on it: metres along the way from the head of the stop, and from the kerb.
 [[nodiscard]] double pole_off(double reach, double walk); // the post, whose plates reach so far out to the street (pole_reach)
@@ -103,7 +106,8 @@ struct StopSeat {
 // The shelter: by the kerb where people can walk behind it, else by the back of the sidewalk (on a `verge` always there); behind the front
 // door's place, else ahead of the bus. free(along, off, deep, strict): may its middle be there; strict: against nobody's house or door
 // either. told: the map says there is one, so a door is no reason for leaving it out.
-[[nodiscard]] StopSeat seat_shed(Shed s, double walk, bool verge, bool told, const std::function<bool(double along, double off, double deep, bool strict)>& free);
+[[nodiscard]] StopSeat seat_shed(Shed s, double walk, bool verge, bool told, const std::function<bool(double along, double off, double deep, bool strict)>& free,
+                                 double way = kFreeWay); // way: what is left to walk by
 
 struct StopLine { // a line that stops there
     std::string ref, to;

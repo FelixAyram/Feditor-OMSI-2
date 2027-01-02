@@ -37,6 +37,7 @@ double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::d
 std::string street_kind(const Tags& t) {
     const std::string& h = tag(t, "highway");
     const auto bus = [&](const char* k) { return tag(t, k) == "designated" || tag(t, k) == "yes"; };
+    if (h == "bus_guideway") return h;
     if (h == "service") {
         const bool shut = tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no";
         if (tag(t, "bus") == "designated" || tag(t, "psv") == "designated" || (shut && (bus("bus") || bus("psv")))) return "busway";

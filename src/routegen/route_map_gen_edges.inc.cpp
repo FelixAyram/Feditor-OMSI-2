@@ -162,7 +162,7 @@ void Gen::plan_edges() {
         const Edge& e = net.edges[i];
         if (e.pieces.empty() || e.length < 4) continue;
         edges::Strip& s = strips[i];
-        s.oneway = e.oneway, s.bus = e.cls.bus_lane || e.highway == "busway", s.round = e.roundabout, s.rank = e.cls.rank;
+        s.oneway = e.oneway, s.bus = e.cls.bus_lane || e.highway == "busway" || e.highway == "bus_guideway", s.round = e.roundabout, s.rank = e.cls.rank;
         s.seed = hash_of(e.name.empty() ? e.way : name_hash(e.name));
         const int n = (std::max)(1, static_cast<int>(std::lround(e.length / 4.0)));
         for (int k = 0; k <= n; ++k) {

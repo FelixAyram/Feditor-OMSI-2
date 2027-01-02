@@ -47,6 +47,7 @@ struct LineVariant {
     // turned: the same track the other way
     bool rail = false, turned = false;
     std::string cut_from, cut_to;
+    double end_lat = 0, end_lon = 0; // where its last stop is (0 not known)
 };
 [[nodiscard]] inline bool same_way(const LineVariant& a, const LineVariant& b) {
     return a.osm_id == b.osm_id && a.gtfs_shape == b.gtfs_shape && a.gtfs_zip == b.gtfs_zip && a.turned == b.turned && a.cut_from == b.cut_from && a.cut_to == b.cut_to;

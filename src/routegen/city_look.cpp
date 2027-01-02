@@ -136,7 +136,7 @@ const char* look_for(const std::string& cc) {
         {"AR", "ba"}, {"UY", "ba"}, {"PY", "ba_solano"}, {"CL", "ba"}, {"BO", "ba_solano"}, {"PE", "ba"}, {"EC", "ba"}, {"CO", "ba"}, {"VE", "ba"}, {"BR", "brazil"},
         {"MX", "mexico"}, {"GT", "mexico"}, {"HN", "mexico"}, {"SV", "mexico"}, {"NI", "mexico"}, {"CR", "mexico"}, {"PA", "mexico"}, {"CU", "mexico"}, {"DO", "mexico"}, {"PR", "mexico"},
         {"US", "usa"}, {"CA", "usa"}, {"GB", "england"}, {"AU", "london"}, {"NZ", "london"}, {"ZA", "london"}, {"IE", "ireland"}, {"FR", "france"}, {"LU", "france"}, {"BE", "netherlands"}, {"NL", "netherlands"},
-        {"DE", "germany"}, {"DK", "germany"}, {"SE", "germany"}, {"NO", "germany"}, {"FI", "germany"}, {"PL", "poland"}, {"CZ", "poland"}, {"SK", "poland"}, {"HU", "poland"}, {"SI", "germany"},
+        {"DE", "germany"}, {"DK", "germany"}, {"SE", "germany"}, {"NO", "germany"}, {"FI", "germany"}, {"PL", "poland"}, {"CZ", "poland"}, {"SK", "poland"}, {"SI", "germany"},
         {"HR", "italy"}, {"RS", "poland"}, {"BA", "poland"}, {"ME", "italy"}, {"MK", "poland"}, {"AL", "italy"}, {"RO", "poland"}, {"BG", "poland"}, {"MD", "poland"}, {"UA", "poland"}, {"BY", "poland"}, {"LT", "poland"}, {"LV", "poland"}, {"EE", "poland"}, {"RU", "poland"},
         {"IT", "italy"}, {"SM", "italy"}, {"MT", "italy"}, {"GR", "italy"}, {"CY", "italy"}, {"TR", "italy"}, {"IL", "spain"}, {"ES", "spain"}, {"AD", "spain"}, {"PT", "portugal"}};
     const auto it = kBy.find(cc);

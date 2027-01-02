@@ -7,7 +7,6 @@ struct Famous { // measures OpenStreetMap has not got
 };
 constexpr Famous kFamous[] = {{"Q841167", 47.50035, 19.08390, 43}}; // Budapest-Keleti, its front (hu.wikipedia.org)
 
-bool in_asturias(double la, double lo) { return la > 42.88 && la < 43.70 && lo > -7.20 && lo < -4.50; }
 } // namespace
 
 // <sco_dir>\<stem>.sco, made the first time it is asked for

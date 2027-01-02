@@ -33,6 +33,7 @@
 #include "miniz.h"
 #include "omsi/tt_hof.hpp"
 #include "routegen/gtfs_times.hpp"
+#include "routegen/lane_check.hpp"
 #include "routegen/local_region.hpp"
 #include "routegen/line_index.hpp"
 #include "routegen/art.hpp"
@@ -399,9 +400,24 @@ static void write_gtfs(const std::filesystem::path& f, const std::vector<std::pa
 
 #include "gen10.inc.cpp"
 
-static int self_test() {
+static int self_test(const char* only = "") {
     int bad = 0;
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // (into a file too, what it was at when it stopped is there)
     const auto check = [&](const char* what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what), bad += !ok; };
+    // one part on its own ("selftest carriles"): several can run side by side
+    static const std::pair<const char*, void (*)(const std::function<void(const char*, bool)>&)> kParts[] = {
+        {"torres", checks_torres}, {"volumenes", checks_volumenes}, {"paises", checks_paises}, {"carteles", checks_carteles},
+        {"arboles", checks_arboles}, {"azoteas", checks_azoteas}, {"paradas_mapa", checks_paradas_mapa}, {"pared", checks_pared},
+        {"estacion", checks_estacion}, {"pasos", checks_pasos}, {"semaforos", checks_semaforos}, {"paradas", checks_paradas},
+        {"faroles", checks_faroles}, {"comercios", checks_comercios}, {"esquinas", checks_esquinas}, {"vias", checks_vias},
+        {"bordes", checks_bordes}, {"suelo", checks_suelo}, {"nafta", checks_nafta}, {"anchos", checks_anchos},
+        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas}, {"paradas_pais", checks_paradas_pais}, {"herramientas", checks_herramientas}, {"tranvias", checks_tranvias},
+    };
+    for (const auto& [name, part] : kParts)
+        if (!std::strcmp(only, name)) {
+            part(check);
+            return bad ? 1 : 0;
+        }
 
     { // what was cut by closing the program: the maps stay whole, and it is offered again
         namespace fs = std::filesystem;
@@ -1463,12 +1479,12 @@ static int self_test() {
         check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
     }
     std::printf("%d failed\n", bad);
-    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check);
+    for (const auto& [name, part] : kParts) part(check);
     return bad ? 1 : 0;
 }
 
 int main(int argc, char** argv) {
-    if (argc >= 2 && !std::strcmp(argv[1], "selftest")) return self_test();
+    if (argc >= 2 && !std::strcmp(argv[1], "selftest")) return self_test(argc > 2 ? argv[2] : "");
     if (argc >= 4 && !std::strcmp(argv[1], "times")) { // <zip> <line>: the departures of each of its ways
         std::string err;
         const auto v = search_gtfs(argv[2], argv[3], err);
@@ -1567,12 +1583,17 @@ int main(int argc, char** argv) {
         };
         for (int k = 4; k < argc; ++k) {
             wait(argv[k]);
-            std::printf("\"%s\": %d lines read, %d found\n", argv[k], v ? v->lines : 0, v ? v->found : 0);
+            std::printf("\"%s\": %d lines read, %d found%s\n", argv[k], v ? v->lines : 0, v ? v->found : 0, v && v->loose ? ", by the number alone" : "");
             const auto s = std::make_shared<Sweep>();
             for (std::size_t i = 0; v && i < v->hits.size() && i < 6; ++i) {
                 std::printf("  %s | %s | %s\n", v->hits[i].line.ref.c_str(), v->hits[i].line.name.c_str(), v->hits[i].firm().c_str());
                 if (i < 1)
-                    for (const auto& l : ways_of(v->hits[i], argv[3], argv[2], s)) std::printf("    %s -> %s (%d)\n", l.from.c_str(), l.to.c_str(), l.stops);
+                {
+                    const auto w = ways_of(v->hits[i], argv[3], argv[2], s);
+                    const auto in = there_and_back(w);
+                    for (std::size_t k = 0; k < w.size(); ++k)
+                        std::printf("  %c %s -> %s (%d)%s\n", std::find(in.begin(), in.end(), k) != in.end() ? '*' : ' ', w[k].from.c_str(), w[k].to.c_str(), w[k].stops, w[k].osm_id ? " OpenStreetMap" : "");
+                }
             }
             std::fflush(stdout);
         }
@@ -1803,6 +1824,23 @@ int main(int argc, char** argv) {
         if (const auto e = resume_cut(global_job(), argv[2], v[0]); !e.empty()) return std::printf("%s\n", e.c_str()), 1;
         return wait_and_report(global_job());
     }
+    if (argc >= 6 && !std::strcmp(argv[1], "addline")) { // <omsi root> <map folder> <at most so many tiles> <as for "gen">...: a line more on a map
+        ExtendRequest q;
+        q.omsi_root = argv[2];
+        q.map_dir = q.omsi_root / "maps" / argv[3];
+        q.most = std::atoi(argv[4]);
+        Options o;
+        o.omsi_root = q.omsi_root;
+        if (const char* z = std::getenv("GEN_GTFS")) o.gtfs_zip = z;
+        o.lines = chosen_lines(argc, argv, 5, o.gtfs_zip);
+        q.lines = o.lines, q.gtfs_zip = o.gtfs_zip;
+        Job& j = global_job();
+        if (!start_extension(j, q)) return 1;
+        const int r = wait_and_report(j);
+        for (const auto& n : j.snapshot().notes) std::printf("note: %s\n", n.c_str());
+        for (const auto& n : last_line_files()) std::printf("wrote: %s\n", n.c_str());
+        return r;
+    }
     if (argc >= 6 && !std::strcmp(argv[1], "extend")) {
         ExtendRequest q;
         q.omsi_root = argv[2];
@@ -1837,6 +1875,21 @@ int main(int argc, char** argv) {
         const auto p = previous_map(live);
         std::printf("back: %s; before: %s %.1f MB\n", e.c_str(), p ? p->when.c_str() : "-", p ? static_cast<double>(p->bytes) / 1048576 : 0.0);
         return e.empty() ? 0 : 1;
+    }
+    if (argc >= 4 && !std::strcmp(argv[1], "lanes")) { // <omsi root> <map folder> [<how many>]: do its lanes join, does a wall cross one
+        const auto c = check_map(argv[2], std::filesystem::path(argv[2]) / "maps" / argv[3]);
+        std::printf("%s\n", told(c, argc > 4 ? static_cast<std::size_t>(std::atoi(argv[4])) : 12).c_str());
+        if (const char* f = std::getenv("GEN_LANES_OUT")) { // every lane one drives on, to draw it
+            std::ofstream o(f);
+            o.precision(10);
+            for (const auto& l : c.lanes)
+                if (l.typ == 0) {
+                    o << l.id << ' ' << l.path << ' ' << l.crossing << ' ' << l.length << ' ' << l.from.z << ' ' << l.to.z << ' ' << l.from.d.x << ' ' << l.from.d.y << ' ' << l.to.d.x << ' ' << l.to.d.y;
+                    for (const auto& q : l.way) o << ' ' << q.x << ' ' << q.y;
+                    o << '\n';
+                }
+        }
+        return 0;
     }
     if (argc >= 3 && !std::strcmp(argv[1], "junk")) { // only looks
         std::atomic<float> at{0};

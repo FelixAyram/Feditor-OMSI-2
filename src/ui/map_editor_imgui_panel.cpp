@@ -2343,7 +2343,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 ev.request_open_tile_map = true;
                 fire(panel, ev);
             });
-            grid_button(i18n::tr_lit("Borrar tile"), can_edit && info.tile_in_map, omsi::ui::i18n::tr_lit("Elimina el tile activo del mapa."),
+            grid_button(i18n::tr_lit("Borrar tiles…"), can_edit, omsi::ui::i18n::tr_lit("Borra del mapa el tile activo, u otros que marques."),
                         [&]() {
                             EditorSidePanelState ev{};
                             ev.delete_tile = true;
@@ -6821,6 +6821,9 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 omsi::duty::story_open() = !omsi::duty::story_open();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Trabajar llevando gente, comida o paquetes, cobrar por los viajes de línea y comprar vehículos."));
+            if (ImGui::MenuItem("Workshop", nullptr, map_hub::workshop_open())) map_hub::open_workshop_window(!map_hub::workshop_open());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Bajar buses, generar líneas que compartieron otros y compartir la tuya."));
             if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;

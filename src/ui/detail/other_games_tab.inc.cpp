@@ -279,8 +279,17 @@ void draw_ets_in(bool busy) {
         if (ImGui::Selectable(m.name.c_str(), o.map == i)) pick_ets(i);
         ImGui::PopID();
     }
-    for (const auto& n : o.maps.notes) ImGui::TextWrapped("%s", n.c_str());
+    const auto shut = [&](const std::string& n) { return n.find(tr_lit("El mapa está protegido por su autor: no se abre.")) != std::string::npos || n.find(tr_lit("El archivo está dañado, cifrado o protegido: no se abre.")) != std::string::npos; };
+    for (const auto& n : o.maps.notes)
+        if (!shut(n)) ImGui::TextWrapped("%s", n.c_str());
     ImGui::EndChild();
+    if (std::any_of(o.maps.notes.begin(), o.maps.notes.end(), shut)) { // (out of the list: in there it went by unseen)
+        ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::warning));
+        for (const auto& n : o.maps.notes)
+            if (shut(n)) ImGui::TextWrapped("%s", n.c_str());
+        ImGui::PopStyleColor();
+        ImGui::TextWrapped("%s", tr_lit("Feditor no abre ni descifra mapas protegidos. Pedile a su autor una versión sin proteger, o elegí otro de la lista."));
+    }
     ImGui::SetNextItemWidth(220.f);
     ImGui::SliderFloat(tr_lit("Radio"), &o.radius, 0.5f, 10.f, "%.1f km", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(220.f);

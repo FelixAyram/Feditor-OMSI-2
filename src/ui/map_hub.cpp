@@ -770,9 +770,11 @@ void draw() {
     if (s.geo_win) draw_geo_ref();
     if (s.restore) draw_restore();
     draw_hof_window();
+    draw_delete_tiles();
     draw_disk_window();
     draw_proton_window();
     draw_send_log_window();
+    draw_workshop_window();
 }
 
 Request take_request() {

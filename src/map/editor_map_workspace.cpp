@@ -1492,48 +1492,6 @@ CatalogScanResult scan_catalog_files(const std::filesystem::path& root, const ch
     return result;
 }
 
-bool delete_map_tile(GlobalMap& global, const std::int32_t grid_x, const std::int32_t grid_y) {
-    auto it = std::find_if(global.tiles.begin(), global.tiles.end(), [&](const MapTileRef& t) {
-        return t.grid_x == grid_x && t.grid_y == grid_y;
-    });
-    if (it == global.tiles.end()) return false;
-    const auto tile_path = it->tile_path;
-    const auto stem = omsi::path_text(tile_path.filename());
-    // Rewrite global.cfg without this [map] block.
-    {
-        auto lines = cfg::read_cfg_lines(global.global_cfg_path);
-        std::vector<std::string> out;
-        out.reserve(lines.size());
-        std::string section;
-        for (std::size_t i = 0; i < lines.size(); ++i) {
-            const auto& line = lines[i];
-            if (!line.empty() && line.front() == '[' && line.back() == ']') {
-                section = line;
-                out.push_back(line);
-                continue;
-            }
-            if (section == "[map]" && i + 2 < lines.size() && line == std::to_string(grid_x) &&
-                lines[i + 1] == std::to_string(grid_y)) {
-                // Skip gx, gy, filename (+ blank)
-                i += 2;
-                if (i + 1 < lines.size() && lines[i + 1].empty()) ++i;
-                continue;
-            }
-            out.push_back(line);
-        }
-        const bool cfg_utf16 = map_file_is_utf16_le(global.global_cfg_path) ||
-                               global_cfg_prefers_utf16(global.global_cfg_path.parent_path());
-        out = ensure_map_file_version_14(std::move(out));
-        if (!write_text_lines(global.global_cfg_path, out, cfg_utf16)) return false;
-    }
-    global.tiles.erase(it);
-    std::error_code ec;
-    std::filesystem::remove(tile_path, ec);
-    std::filesystem::remove(std::filesystem::path(tile_path).concat(L".terrain"), ec);
-    log::info("deleted tile " + stem);
-    return true;
-}
-
 namespace {
 
 std::string strip_edit_suffix(std::string s) {

@@ -192,6 +192,21 @@
                         if (snap.done && omsi::routegen::last_was_extension()) {
                             // (its timetable and entry points are the map's own: they may have unsaved changes here)
                             if (added) panel.set_status(omsi::ui::i18n::tr_lit("Mapa ampliado: los tiles nuevos ya están"));
+                            // (but for a line added to it: that goes in with what is here)
+                            static const void* s_line_of = nullptr;
+                            static std::vector<std::string> s_line;
+                            auto& tt_here = omsi::tt::global_tt_man();
+                            if (const auto files = omsi::routegen::last_line_files(); !files.empty() && (s_line_of != &cfg || s_line != files) && !tt_here.loading()) {
+                                s_line_of = &cfg, s_line = files;
+                                (void)tt_here.ensure_loaded_now(cfg.global.root);
+                                const auto there = map::load_global_map(live_now / "global.cfg");
+                                const int lines = tt_here.join_files(live_now / "TTData", files, [&](std::int32_t i) {
+                                    if (!there || i < 0 || i >= static_cast<std::int32_t>(there->tiles.size())) return i;
+                                    const auto& k = there->tiles[static_cast<std::size_t>(i)];
+                                    return map::get_kachel_index_with_coord(cfg.global, k.grid_x, k.grid_y);
+                                });
+                                if (lines > 0) panel.set_status(omsi::ui::i18n::tr_lit("Línea sumada: ya está en los horarios del mapa. Guardá para que quede."));
+                            }
                         } else if (snap.done && s_done_for != snap.global_cfg) {
                             s_done_for = snap.global_cfg;
                             std::filesystem::create_directories(dir / "TTData", ec);

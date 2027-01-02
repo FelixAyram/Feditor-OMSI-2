@@ -58,7 +58,7 @@ Region region_of(const std::string& id) {
         {"japan", Region::japan},         {"korea", Region::korea},        {"gulf", Region::gulf},           {"middle_east", Region::gulf},
         {"egypt", Region::gulf},          {"turkey", Region::south},       {"iran", Region::gulf},           {"maghreb", Region::gulf},
         {"tropics", Region::plate},       {"alpine", Region::centre},      {"austria", Region::centre},      {"africa", Region::africa},
-        {"poland", Region::east},         {"russia", Region::east},        {"germany", Region::centre},      {"netherlands", Region::low},
+        {"poland", Region::east}, {"hungary", Region::east},         {"russia", Region::east},        {"germany", Region::centre},      {"netherlands", Region::low},
         {"london", Region::britain},      {"england", Region::britain},    {"ireland", Region::britain},     {"usa", Region::states}};
     if (const auto it = kBy.find(id); it != kBy.end()) return it->second;
     return id.rfind("ba", 0) == 0 ? Region::plate : Region::south;

@@ -37,6 +37,7 @@ add_library(omsi_core
     src/map/dem_geotiff.cpp
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
+    src/map/map_tiles_delete.cpp
     src/map/map_create.cpp
     src/map/map_merge.cpp
     src/ets2/archive.cpp
@@ -73,6 +74,10 @@ add_library(omsi_core
     src/routegen/own_line.cpp
     src/routegen/smooth.cpp
     src/routegen/levels.cpp
+    src/routegen/lane_check.cpp
+    src/routegen/line_follow.cpp
+    src/routegen/open_sides.cpp
+    src/routegen/even_lanes.cpp
     src/routegen/turns.cpp
     src/routegen/aerial_cross.cpp
     src/routegen/crossing_fit.cpp
@@ -221,6 +226,7 @@ add_library(omsi_core
     src/net/mcp_server.cpp
     src/net/assistant_model.cpp
     src/net/coop_tunnel.cpp
+    src/net/workshop.cpp
     src/editor/editor_tree_billboard.cpp
     src/gfx/gfx_factory.cpp
     src/gfx/gfx_backend.cpp
@@ -307,7 +313,9 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/tiles_delete_window.cpp
     src/ui/send_log_window.cpp
+    src/ui/workshop_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp
@@ -677,3 +685,7 @@ target_include_directories(trip_planner_test PRIVATE include)
 
 add_executable(house_gen_test EXCLUDE_FROM_ALL src/test/house_gen_test.cpp src/editor/house_gen.cpp src/editor/house_save.cpp src/o3d/o3d_writer.cpp)
 target_include_directories(house_gen_test PRIVATE include)
+
+# What is shared of a map in the Workshop, what is not believed of what comes back (and the round over the net, with a server on this PC)
+add_executable(workshop_test EXCLUDE_FROM_ALL src/test/workshop_test.cpp)
+target_link_libraries(workshop_test PRIVATE omsi_core)

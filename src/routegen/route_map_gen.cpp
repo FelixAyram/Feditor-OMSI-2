@@ -20,10 +20,12 @@
 #include "omsi/tt_loader.hpp"
 #include "routegen/ai_source.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "omsi/map_share.hpp"
 #include "omsi/map_update.hpp"
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/house_ground.hpp"
 #include "routegen/signs.hpp"
 #include "routegen/metro_art.hpp"
 #include "routegen/shop_fronts.hpp"
@@ -33,9 +35,12 @@
 #include "routegen/place_data.hpp"
 #include "routegen/webp_lossless.hpp"
 #include "routegen/spline_pack.hpp"
+#include "routegen/lane_check.hpp"
+#include "routegen/line_follow.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
 #include "routegen/bus_bays.hpp"
+#include "routegen/stop_marks.hpp"
 #include "routegen/stop_models.hpp"
 #include "routegen/bents.hpp"
 #include "routegen/rail_decks.hpp"
@@ -70,6 +75,7 @@
 #include "routegen/rail_level.hpp"
 #include "routegen/yard_stops.hpp"
 #include "routegen/route_map_gen_wires.hpp"
+#include "routegen/seafront.hpp"
 #include "routegen/crossing_gear.hpp"
 #include "routegen/footways.hpp"
 #include "routegen/light_posts.hpp"
@@ -1435,7 +1441,7 @@ struct Gen {
     map::SplineInst inst(const Edge& e, std::size_t i, V2d at, double k) const {
         const Piece& pc = e.pieces[i];
         map::SplineInst s{};
-        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli");
+        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.form()) + ".sli");
         s.id = pc.id;
         s.prev_id = i > 0 ? e.pieces[i - 1].id : 0;
         s.next_id = i + 1 < e.pieces.size() ? e.pieces[i + 1].id : 0;
@@ -1728,7 +1734,10 @@ struct Gen {
     void plan_rail_things();
     void add_rail_things(map::MapTileData& t);
     // (route_map_gen_wires.inc.cpp) the wires of the trams and the trolleybuses, and what they hang from
-    std::once_flag wires_once;
+    std::once_flag wires_once, seafront_once;
+    std::map<TileKey, std::pair<std::string, double>> seafront_things; // (route_map_gen_seafront.inc.cpp) each tile's: its stem, its height
+    void plan_seafront();
+    void add_seafront(map::MapTileData& t);
     std::map<TileKey, std::vector<RailThing>> wire_things;
     void plan_wires();
     void add_wires(map::MapTileData& t); // (after add_houses: they are tied to the fronts)
@@ -1825,6 +1834,7 @@ struct Gen {
     void add_corner_things(map::MapTileData& t);
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
+    void look_at_lanes(const fs::path& map_dir) const; // does every lane laid run on into the next (lane_check.hpp): told in the log
     std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
     void number_all();
     void list_needs();
@@ -2419,6 +2429,16 @@ struct Gen {
     void fit_to_old();
     void meet_ground();
     bool extend(const ExtendRequest& req, const Recipe& rec);
+    // a line more on it (route_map_gen_addline.inc.cpp)
+    bool placed = false;  // the map's origin is its own: no line moves it
+    bool joining = false; // the enlargement is for a line: with its stops, and not the end of the job
+    std::vector<std::vector<V2d>> line_ways; // as they are drawn, one for each of `routes`
+    [[nodiscard]] std::vector<V2d> drawn_way(std::size_t r) const;
+    [[nodiscard]] std::vector<TileKey> line_lacks(const map::GlobalMap& have, int most) const;
+    void line_streets(std::vector<std::vector<std::int64_t>>& lines, const std::function<bool(V2d)>& here);
+    void line_stops();
+    std::string tie_line(const Recipe& rec, std::vector<std::string>& wrote);
+    bool add_line(const ExtendRequest& req, const Recipe& rec);
 };
 
 namespace {
@@ -2472,6 +2492,7 @@ bool under_ground(const Tags& t); // (route_map_gen_metro.inc.cpp)
 #include "routegen/route_map_gen_steps.inc.cpp"
 #include "routegen/route_map_gen_decks.inc.cpp"
 #include "routegen/route_map_gen_wires.inc.cpp"
+#include "routegen/route_map_gen_seafront.inc.cpp"
 #include "routegen/route_map_gen_press.inc.cpp"
 #include "routegen/route_map_gen_isles.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"

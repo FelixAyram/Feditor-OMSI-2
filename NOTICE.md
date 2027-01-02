@@ -137,6 +137,10 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 The layout of BeamNG's `.cdae` files (`src/beamng_convert/cdae.cpp`) was learnt from **Blender_BeamNG_CDAE** by Paul Hirch —
 https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included.
 
+The bay painted at British bus stops (`src/routegen/stop_marks.hpp`) follows diagram 1025.1 as figure 13-71 of the
+Traffic Signs Manual, chapter 3, shows it: Crown copyright, Department for Transport, Open Government Licence v3.0. Only
+its layout is used; it is drawn here.
+
 ## Third-party components
 
 | Component | Licence |

@@ -480,7 +480,8 @@ void Gen::add_rail_stops(map::MapTileData& t) {
     }
 }
 
-// Where the trams of the city halt: the sign with its name, beside the track. (The platforms are plan_stations'.)
+// Where the trams halt, the chosen lines' and the rest: the sign with its name beside the track, one on each side's platform.
+// (The platforms are plan_stations'.)
 void Gen::add_tram_stops(map::MapTileData& t) {
     double turn = 0;
     const auto own = listed(ObjectKind::stop_sign, 0, turn);
@@ -490,6 +491,13 @@ void Gen::add_tram_stops(map::MapTileData& t) {
     if (kit) kit->forms = tram_forms(std::move(kit->forms));
     if (surface().empty() || (!kit && !fs::exists(sign, ec))) return;
     const double first = left_hand ? -1.0 : 1.0;
+    struct Halt {
+        V2d p;
+        std::string name;
+        const Tags* tags;
+    };
+    static const Tags kNone;
+    std::vector<Halt> halts;
     std::vector<V2d> put_at;
     std::vector<std::int64_t> ids;
     for (const auto& [id, n] : osm.nodes)
@@ -497,11 +505,20 @@ void Gen::add_tram_stops(map::MapTileData& t) {
     std::sort(ids.begin(), ids.end());
     for (const auto id : ids) {
         const auto& n = osm.nodes.at(id);
-        const V2d at = fr.to_plane(n.lat, n.lon);
+        halts.push_back({fr.to_plane(n.lat, n.lon), tag(n.tags, "name"), &n.tags});
+    }
+    for (const std::size_t mapped = halts.size(); const auto& s : rail_stops) // (a line's own, where nobody put its point)
+        if (!s.deep && std::none_of(halts.begin(), halts.begin() + static_cast<std::ptrdiff_t>(mapped), [&](const Halt& h) { return len(h.p - s.at.p) < 60; })) halts.push_back({s.at.p, s.name, &kNone});
+    const auto post = [&](const Halt& h, V2d p, double z, double way) {
+        if (kit) lone_post(*kit, h.name, *h.tags, p, z, way);
+        else put(t, sign, p, z, way + turn, {game_name(h.name)}, 0, true);
+        put_at.push_back(p);
+    };
+    for (const auto& h : halts) {
+        const V2d at = h.p;
         TileKey k;
         fr.tile_of(at, k.first, k.second);
         if (k != TileKey{t.grid_x, t.grid_y}) continue;
-        if (std::any_of(rail_stops.begin(), rail_stops.end(), [&](const RailStop& s) { return len(s.wait.p - at) < 60; })) continue; // (a line's own)
         const Rail* on = nullptr;
         double best = 8, s0 = 0;
         for (const auto& r : surface()) {
@@ -528,11 +545,31 @@ void Gen::add_tram_stops(map::MapTileData& t) {
                 const bool on_plat = off < 3.6 && plat_gap(p) < -0.35; // the one beside it (which counts as somebody's ground, and is where it belongs)
                 if ((!on_plat && ((by.gap < 0.3 && !by.walk) || by.side < 0.3)) || track_near(p)) continue;
                 done = true;
-                if (std::any_of(put_at.begin(), put_at.end(), [&](V2d o) { return len(o - p) < 12; })) break; // (one sign for both ways' nodes)
-                if (const double z = on_plat ? stand_z(p) : by.walk && by.gap < 0.3 ? by.z + 0.25 : terrain(p), way = heading_of(q.d) + (side == first ? 0.0 : 180.0); kit) lone_post(*kit, tag(n.tags, "name"), n.tags, p, z, way);
-                else put(t, sign, p, z, way + turn, {game_name(tag(n.tags, "name"))}, 0, true);
-                put_at.push_back(p);
+                if (std::any_of(put_at.begin(), put_at.end(), [&](V2d o) { return station::one_sign(rail_lines, o, p); })) break; // (one sign for a stop mapped twice)
+                post(h, p, on_plat ? stand_z(p) : by.walk && by.gap < 0.3 ? by.z + 0.25 : terrain(p), heading_of(q.d) + (side == first ? 0.0 : 180.0));
             }
+    }
+    // the platforms still without: one point stood for both, or it lies between the two tracks
+    for (const auto& q : plats) {
+        if (!q.low || !q.set || q.tile != TileKey{t.grid_x, t.grid_y}) continue;
+        if (std::any_of(put_at.begin(), put_at.end(), [&](V2d o) { return o.x > q.lo.x - 3 && o.y > q.lo.y - 3 && o.x < q.hi.x + 3 && o.y < q.hi.y + 3 && plat_gap(o) < 0.5 && !station::crossed(rail_lines, o, q.mid); })) continue;
+        const Halt* of = nullptr;
+        double near_ = 70;
+        for (const auto& h : halts)
+            if (const double d = len(h.p - q.mid); d < near_) near_ = d, of = &h;
+        if (!of || of->name.empty()) continue;
+        const double l = station::long_of(q.cuts);
+        for (const double s : {l * 0.75, l * 0.25, l * 0.5}) {
+            const auto w = station::where(q.cuts, s);
+            if (w.hi - w.lo < 1.2) continue;
+            const V2d p = w.at(w.rail_hi && !w.rail_lo ? w.lo + 0.5 : w.rail_lo && !w.rail_hi ? w.hi - 0.5 : (w.lo + w.hi) / 2); // (behind those who wait)
+            TileKey pk;
+            fr.tile_of(p, pk.first, pk.second);
+            if (pk != q.tile) continue;
+            const V2d track = w.rail_hi ? w.r : w.r * -1.0;
+            post(*of, p, w.z, heading_of(right_of(track) * first)); // (as its trams pass)
+            break;
+        }
     }
     if (kit) finish_stops(t, *kit, "t_");
 }

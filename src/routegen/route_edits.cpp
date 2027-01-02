@@ -292,6 +292,9 @@ static void tell_lanes(OsmData& d, bool left_hand) {
 
 void apply_edits(OsmData& d, const RouteEdits& e, bool left_hand) {
     tell_lanes(d, left_hand);
+    (void)even_lanes(d); // (after it: what a street runs on from says more than what its kind usually has)
+    (void)bare_country_roads(d);
+    (void)ring_widths(d, left_hand);
     for (const auto& [id, l] : e.lanes) {
         const auto it = d.ways.find(id);
         if (it == d.ways.end() || !drivable(it->second.tags) || (l.fwd < 0 && l.back < 0)) continue;

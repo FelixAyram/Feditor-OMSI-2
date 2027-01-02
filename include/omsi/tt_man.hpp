@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <optional>
 #include <string>
@@ -109,6 +110,10 @@ public:
     bool del_line(int line_idx);
     bool add_profile(int trip_idx, const std::string& name);
     bool load(const std::filesystem::path& map_root);
+    // Files another hand wrote in the live map's TTData (a line added to it: routegen/extend.hpp) put in with what is
+    // here, unsaved edits and all; of its list of stops only those that are missing. tile: the place in the map's list
+    // here of one there, or -1. How many lines came.
+    int join_files(const std::filesystem::path& live_ttdata, const std::vector<std::string>& names, const std::function<std::int32_t(std::int32_t)>& tile);
     bool save(); // writes all dirty structures under data.root
 
     // ── Tracks ─────────────────────────────────────────────────────────────

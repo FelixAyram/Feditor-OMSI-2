@@ -289,7 +289,7 @@ std::string resume_cut(Job& job, const fs::path& root, const CutJob& c) {
     }
     f.opt.omsi_root = root;
     bool on = false;
-    if (c.kind == CutJob::extend) on = start_extension(job, {root, live, c.tiles});
+    if (c.kind == CutJob::extend) on = start_extension(job, {root, live, c.tiles, f.opt.lines, f.opt.gtfs_zip, static_cast<int>(f.opt.lines.empty() ? 0 : c.tiles.size())});
     else if (c.kind == CutJob::update) on = start_update(job, f.opt);
     else {
         g_cut_make = true;
