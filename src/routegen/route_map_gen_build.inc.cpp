@@ -3748,6 +3748,7 @@ bool Gen::run() {
 #include "routegen/route_map_gen_zone.inc.cpp"
 #include "routegen/route_map_gen_update.inc.cpp"
 #include "routegen/route_map_gen_resume.inc.cpp"
+#include "routegen/route_map_gen_share_text.inc.cpp"
 
 bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
     std::ifstream in(cfg, std::ios::binary);

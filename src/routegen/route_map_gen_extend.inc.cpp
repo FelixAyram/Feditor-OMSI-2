@@ -66,10 +66,7 @@ std::string one_line(std::string t) {
     return t;
 }
 
-bool read_recipe(const fs::path& f, Recipe& r) {
-    std::ifstream in(f, std::ios::binary);
-    if (!in) return false;
-    r.text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+bool parse_recipe(Recipe& r) { // (r.text)
     std::istringstream all(r.text);
     std::string line;
     if (!std::getline(all, line) || line.rfind("feditor_recorrido 1", 0) != 0) return false;
@@ -209,6 +206,12 @@ bool read_recipe(const fs::path& f, Recipe& r) {
         r.whole.metro = r.metro && w.metro, r.whole.metro_train = w.metro_train; // (maps made before had none)
     }
     return origin && !r.lib.empty() && !r.edges.empty();
+}
+bool read_recipe(const fs::path& f, Recipe& r) {
+    std::ifstream in(f, std::ios::binary);
+    if (!in) return false;
+    r.text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return parse_recipe(r);
 }
 
 std::string read_bytes(const fs::path& p) {
