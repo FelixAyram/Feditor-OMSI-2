@@ -24,7 +24,14 @@ set(CORE
 list(TRANSFORM CORE PREPEND "${R}/src/")
 list(TRANSFORM CORE APPEND ".cpp")
 
+# The vehicle library (Rust, built by cargo before: build.sh), linked in so that its files go through the same calls
+set(FEDITOR_SIM "" CACHE FILEPATH "libomsi_vehicle_ffi.a")
+
 file(GLOB OWN CONFIGURE_DEPENDS ${N}/core/*.cpp ${N}/vfs/*.cpp ${N}/engine/*.cpp ${N}/app/app.cpp)
+if(FEDITOR_SIM)
+  file(GLOB DRIVE CONFIGURE_DEPENDS ${N}/drive/*.cpp)
+  list(APPEND OWN ${DRIVE} ${R}/src/vehicle/collision.cpp)
+endif()
 add_library(feditor_core STATIC ${CORE} ${OWN} ${R}/third_party/miniz/miniz.c)
 target_include_directories(feditor_core PUBLIC ${N} ${N}/compat ${R}/include ${R}/src ${R}/third_party)
 target_compile_options(feditor_core PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-include ${N}/compat/posix_compat.hpp>)
@@ -40,9 +47,6 @@ endif()
 foreach(f ${WRAPPED})
   list(APPEND WRAP "-Wl,--wrap=${f}")
 endforeach()
-
-# The vehicle library (Rust, built by cargo before: build.sh), linked in so that its files go through the same calls
-set(FEDITOR_SIM "" CACHE FILEPATH "libomsi_vehicle_ffi.a")
 
 if(ANDROID)
   add_library(feditor SHARED ${N}/app/jni.cpp ${N}/app/saf.cpp ${N}/app/surface.cpp)
@@ -61,8 +65,10 @@ else()
   target_link_libraries(feditor_shot PRIVATE feditor_core ${WRAP} -static-libstdc++ ${EGL_LIB} ${GLES_LIB})
   if(FEDITOR_SIM)
     target_compile_definitions(feditor_core PUBLIC FEDITOR_SIM=1)
-    target_link_libraries(feditor_tests PRIVATE ${FEDITOR_SIM} asound dl m)
-    target_link_libraries(feditor_shot PRIVATE ${FEDITOR_SIM} asound dl m)
+    target_link_libraries(feditor_tests PRIVATE ${FEDITOR_SIM} asound udev dl m)
+    target_link_libraries(feditor_shot PRIVATE ${FEDITOR_SIM} asound udev dl m)
+    add_executable(feditor_drive ${N}/tests/drive_shot.cpp)
+    target_link_libraries(feditor_drive PRIVATE feditor_core ${WRAP} -static-libstdc++ ${FEDITOR_SIM} asound udev dl m ${EGL_LIB} ${GLES_LIB})
   endif()
   add_test(NAME feditor_tests COMMAND feditor_tests ${CMAKE_BINARY_DIR}/sample)
 endif()

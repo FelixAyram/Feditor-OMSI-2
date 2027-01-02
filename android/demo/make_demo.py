@@ -22,7 +22,7 @@ def copy(src, dst):
 
 
 def o3d(path, faces, textures):
-    """faces: (texture number, four corners (x, y, z), four uv); z up, seen from outside clockwise"""
+    """faces: (texture number, four corners (x, y, z), four uv); z up, the corners clockwise as seen from outside"""
     v, t = [], []
     for tex, p, uv in faces:
         a = [p[1][i] - p[0][i] for i in range(3)]
@@ -32,7 +32,7 @@ def o3d(path, faces, textures):
         i = len(v)
         for q, w in zip(p, uv):
             v.append((*q, *(c / l for c in n), *w))
-        t += [(i, i + 1, i + 2, tex), (i, i + 2, i + 3, tex)]
+        t += [(i, i + 2, i + 1, tex), (i, i + 3, i + 2, tex)]  # (OMSI's own run the other way round)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         f.write(struct.pack("<HBBI", 0x1984, 4, 0, 0xFFFFFFFF) + b"\x17" + struct.pack("<I", len(v)))
@@ -100,7 +100,7 @@ def main():
     houses = []
     for i, (w, d, h) in enumerate(((10, 9, 6), (14, 11, 9), (18, 12, 15), (22, 14, 27))):
         o3d(so / f"model/casa{i}.o3d", box(w, d, h, 0, 1), ["ladrillo_calle.jpg" if i % 2 else "ladrillo_vereda.jpg", "hormigon_calle.jpg"])
-        sco(f"casa{i}.sco", f"[fixed]\n\n[mesh]\ncasa{i}.o3d\n\n")
+        sco(f"casa{i}.sco", f"[fixed]\n\n[mesh]\ncasa{i}.o3d\n\n" + (f"[collision_mesh]\ncasa{i}.o3d\n\n" if i % 2 else f"[boundingbox]\n{w}\n{d}\n{h}\n0\n0\n{h / 2}\n\n"))
         houses.append((w, d))
     # a crossing: a flat square that the streets end at
     c = 6.0
@@ -112,7 +112,13 @@ def main():
             f += block(2.55, 2.55, -1, .15, 1, 1, sx * 4.775, sy * 4.775)
     o3d(so / "model/cruce.o3d", f, ["asfalto.jpg", "hormigon_calle.jpg"])
     copy(looks / "asfalto.jpg", so / "texture/asfalto.jpg")
-    sco("cruce.sco", "[fixed]\n\n[surface]\n\n[absheight]\n\n[mesh]\ncruce.o3d\n\n")
+    ways = ""
+    for h in range(4):  # from each side: on, to the right, to the left (x y z heading radius length slopes kind width direction indicator)
+        a = math.radians(h * 90)
+        x, y = 1.75 * math.cos(a) - c * math.sin(a), -1.75 * math.sin(a) - c * math.cos(a)
+        for r, l, blink in ((0, 2 * c, 0), (4.25, 4.25 * math.pi / 2, 3), (-7.75, 7.75 * math.pi / 2, 2)):
+            ways += "[path]\n" + "\n".join(str(v) for v in (round(x, 4), round(y, 4), .03, h * 90, r, round(l, 4), 0, 0, 0, 3, 0, blink)) + "\n\n"
+    sco("cruce.sco", "[fixed]\n\n[surface]\n\n[absheight]\n\n[mesh]\ncruce.o3d\n\n" + ways)
 
     def leaves(d, im):
         r = random.Random(3)
@@ -139,6 +145,20 @@ def main():
     for p in (ROOT / "assets/camion").rglob("*"):
         if p.is_file():
             copy(p, OUT / "Sceneryobjects/Feditor_Camiones" / p.relative_to(ROOT / "assets/camion"))
+    # ---- a bus to drive and a few cars ----
+    own = ROOT / "assets/own_transit"
+    for p in own.rglob("*"):
+        r = p.relative_to(own)
+        if p.is_file() and (r.parts[0] in ("script", "sound", "texture") or p.name == "trolebus.bus" or (p.name.startswith("trolebus") and "_izq" not in p.name)):
+            copy(p, OUT / "Vehicles/Feditor_Transporte" / r)
+    for p in (own / "fonts").iterdir():
+        copy(p, OUT / "Fonts" / p.name)
+    own, cars = ROOT / "assets/own_cars", ("sedan_a", "hatch_a", "furgo_a")
+    for p in own.rglob("*"):
+        r = p.relative_to(own)
+        if p.is_file() and (r.parts[0] in ("script", "sound", "texture") or p.name.startswith(cars)):
+            copy(p, OUT / "Vehicles/Feditor_Coches" / r)
+    text(OUT / "maps/Feditor_Demo/ailists.cfg", "[aigroup_2]\nCoches\n\n" + "".join(f"Vehicles\\Feditor_Coches\\{n}.ovh\t1\n" for n in cars) + "[end]\n\n")
     # ---- the map: 3 x 3 tiles, a street every 150 m ----
     md = OUT / "maps/Feditor_Demo"
     for n, t in (("pasto.png", (88, 122, 62)), ("tierra.png", (134, 112, 82))):

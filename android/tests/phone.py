@@ -166,7 +166,46 @@ def run():
 
 
 def extra():
-    pass
+    """Driving, lying down."""
+    adb("shell", "input", "keyevent", "4")
+    tap("Drive", "Conducir", whole=True)
+    wait("Choose a bus", "Elegí un bus")
+    shot("buses")
+    tap("trolebus.bus")
+    wait("km/h", secs=90)
+    shot("driving")
+    time.sleep(8)
+    w, h = [int(i) for i in re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]]
+    w, h = max(w, h), min(w, h)
+    x, y = wait("Gas", "Acelerar", whole=True)
+    was = [t for t, d, b in nodes() if "km/h" in t]
+    adb("shell", "input", "swipe", str(x), str(y), str(x), str(y - 60), "7000")
+    now = [t for t, d, b in nodes() if "km/h" in t]
+    shot("moving")
+    print("driving:", was, "->", now)
+    alive("driving")
+    if not now or now[0].startswith("0 "):
+        raise RuntimeError("the bus does not move")
+    for n in ("driver", "passenger"):
+        tap("Camera", "Cámara", whole=True)
+        time.sleep(2)
+        shot(n)
+    tap("Door 1", "Puerta 1", whole=True)
+    tap("Camera", "Cámara", whole=True)
+    time.sleep(3)
+    shot("door")
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    time.sleep(4)
+    shot("driving-upright")
+    print(f"memory driving: {memory():.0f} MB")
+    adb("shell", "input", "keyevent", "3")
+    time.sleep(3)
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+    wait("Driving is paused", "La conducción está en pausa")
+    shot("paused")
+    tap("Back to the map", "Volver al mapa", whole=True)
+    wait("Look", "Mirar", whole=True)
+    alive("leaving the bus")
 
 
 try:

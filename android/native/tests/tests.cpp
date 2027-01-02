@@ -6,6 +6,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "tests/egl.hpp"
 #include <algorithm>
+#include <cmath>
 #include <unistd.h>
 #include "vfs/vfs.hpp"
 
@@ -345,17 +346,77 @@ static void test_app(const fs::path& work, const fs::path& demo) {
         app.gl_stop();
     }
 }
+#ifdef FEDITOR_SIM
+static void test_drive(const fs::path& work, const fs::path& demo) {
+    fs::remove_all(work);
+    fs::create_directories(work / "files"), fs::create_directories(work / "cache");
+    auto b = vfs::begin(vfs::posix_provider(), demo.string());
+    vfs::scan_posix(*b);
+    App app(work / "files", work / "cache", 3);
+    app.published(vfs::publish(b), 0.1);
+    std::string error;
+    CHECK(app.gl_start(error));
+    app.size(200, 120);
+    app.cmd("profile", "0");
+    app.cmd("open", "Feditor_Demo");
+    CHECK(app.cmd("buses", "").find("trolebus.bus") != std::string::npos);
+    CHECK(app.cmd("drive", "start|Vehicles/no/no.bus").find("\"ok\":true") == std::string::npos);
+    app.cmd("drive", "traffic|8|1");
+    CHECK(app.cmd("drive", "start|Vehicles/Feditor_Transporte/trolebus.bus").find("\"ok\":true") != std::string::npos);
+    auto& d = app.drive();
+    for (int i = 0; i < 3000 && d.state() != Drive::State::driving && d.state() != Drive::State::failed; ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK(d.state() == Drive::State::driving);
+    if (d.state() != Drive::State::driving) return;
+    const auto run = [&](double s) {
+        for (int i = 0; i < s * 30; ++i) app.frame(1.f / 30, 0);
+        return d.report();
+    };
+    auto r = run(4);
+    CHECK(r.engine && std::fabs(r.kmh) < 1);
+    const auto went = [](const Drive::Report& a, const Drive::Report& b) { return std::hypot(a.x - b.x, a.y - b.y); };
+    const auto turned = [](const Drive::Report& a, const Drive::Report& b) { return std::remainder(b.heading - a.heading, 360.f); };
+    auto was = r;
+    app.axes(0, 0.6f, 0), r = run(6);
+    std::printf("  drove %.1f m, %.0f km/h, turned %.1f\n", went(was, r), r.kmh, turned(was, r));
+    CHECK(went(was, r) > 8 && r.kmh > 8 && std::fabs(turned(was, r)) < 4 && r.lanes > 100 && r.cars > 0);
+    app.axes(0, 0, 1), r = run(5);
+    CHECK(std::fabs(r.kmh) < 1);
+    for (const float s : {1.f, -1.f}) { // to the right the heading grows
+        d.put(375, 300, 0), app.axes(0, 0, 1), run(1);
+        was = d.report(), app.axes(s, 0.4f, 0), r = run(6);
+        std::printf("  steering %+.0f: turned %.1f in %.1f m\n", s, turned(was, r), went(was, r));
+        CHECK(turned(was, r) * s > 15);
+    }
+    for (const float x : {405.f, 432.f, 459.f, 486.f}) { // a house in front, 20 m on (some with a box, others with a mesh)
+        d.put(x, 362, 0), app.axes(0, 0, 1), run(1);
+        was = d.report(), app.axes(0, 0.7f, 0), r = run(9);
+        std::printf("  against a house: y %.1f -> %.1f, %.1f km/h\n", was.y, r.y, r.kmh);
+        CHECK(r.y > was.y + 5 && r.y < 380);
+    }
+    app.axes(0, 0, 1), run(1);
+    app.cmd("drive", "pause|1"), was = run(0.2), r = run(1);
+    CHECK(went(was, r) < 0.01f);
+    app.cmd("drive", "pause|0"), app.cmd("drive", "road"), r = run(1);
+    CHECK(app.cmd("drive", "stop").find("\"off\"") != std::string::npos && app.cmd("close", "").find("true") != std::string::npos);
+    app.gl_stop();
+}
+#endif
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path work = argc > 1 ? argv[1] : "sample";
-    test_vfs(work / "vfs");
+    const bool driving = argc > 3 && std::string(argv[3]) == "drive"; // (only that, or all but that: they can run side by side)
+    if (!driving) test_vfs(work / "vfs");
     if (egl(480, 800)) {
-        test_etc2();
-        if (argc > 2) {
+#ifdef FEDITOR_SIM
+        if (driving) test_drive(work / "drive", argv[2]);
+#endif
+        if (!driving) test_etc2();
+        if (!driving && argc > 2) {
             test_editor(work / "editor", argv[2]);
             test_app(work / "app", argv[2]);
         }
     } else std::puts("no OpenGL here: the drawing and the editor are not tested"), ++g_bad;
     std::printf("%d checks, %d failed\n", g_all, g_bad);
-    return g_bad != 0;
+    std::fflush(stdout);
+    _exit(g_bad != 0); // (the PC's font reader has a thread that waits for ever)
 }

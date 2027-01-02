@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         if (!started) {
             int cores = Runtime.getRuntime().availableProcessors();
-            Native.start(Native.b(getFilesDir().getPath()), Native.b(getCacheDir().getPath()), Math.max(2, Math.min(4, cores - 2)));
+            Native.start(getApplicationContext(), Native.b(getFilesDir().getPath()), Native.b(getCacheDir().getPath()), Math.max(2, Math.min(4, cores - 2)));
             started = true;
             int q = getSharedPreferences("feditor", 0).getInt("quality", -1);
             if (q < 0) q = quality();
@@ -48,7 +48,8 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(Ui.BACK);
         setContentView(root);
         ask("state", "", s -> {
-            if (s.optBoolean("open")) show(new MapScreen(this, s.optString("map")));
+            if (s.optBoolean("driving")) show(new DriveScreen(this, s.optString("map"), null));
+            else if (s.optBoolean("open")) show(new MapScreen(this, s.optString("map")));
             else show(new HomeScreen(this));
         });
         root.setOnApplyWindowInsetsListener((v, i) -> {
@@ -77,7 +78,9 @@ public final class MainActivity extends Activity {
         root.removeAllViews();
         root.setPadding(0, 0, 0, 0);
         root.addView(s.view(), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        full(s instanceof MapScreen);
+        full(!(s instanceof HomeScreen));
+        if (s instanceof DriveScreen) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         fit();
     }
     @SuppressWarnings("deprecation") void full(boolean on) {
@@ -85,7 +88,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean has) {
         super.onWindowFocusChanged(has);
-        if (has) full(screen instanceof MapScreen);
+        if (has) full(screen instanceof MapScreen || screen instanceof DriveScreen);
     }
 
     /** A command; the answer comes back on the screen's thread. */
@@ -108,7 +111,12 @@ public final class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         if (screen instanceof MapScreen) ((MapScreen) screen).lay();
+        else if (screen instanceof DriveScreen) ((DriveScreen) screen).lay();
         else if (screen instanceof HomeScreen) ((HomeScreen) screen).lay();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        if (screen instanceof DriveScreen) ((DriveScreen) screen).back(); // (it was paused: it goes on when asked to)
     }
     @Override protected void onPause() {
         super.onPause();

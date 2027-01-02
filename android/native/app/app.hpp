@@ -3,6 +3,9 @@
 // tests can use it as the screens do. cmd() may take long (opening a map): the screens call it from a thread of theirs.
 #include "engine/editor.hpp"
 #include "vfs/vfs.hpp"
+#ifdef FEDITOR_SIM
+#include "drive/drive.hpp"
+#endif
 
 #include <atomic>
 #include <condition_variable>
@@ -31,6 +34,12 @@ public:
     float pixels() const { return pixels_; } // share of the screen's pixels to draw
     Engine& engine() { return e_; }
     Editor& editor() { return ed_; }
+#ifdef FEDITOR_SIM
+    Drive& drive() { return drive_; }
+#endif
+    // driving, from any thread and without waiting: wheel -1 left .. 1 right, pedals 0..1; a button by its action
+    void axes(float steer, float throttle, float brake);
+    void key(const std::string& action, bool down);
 
     void published(vfs::Found f, double seconds); // the chosen folder has been read
 
@@ -44,6 +53,8 @@ private:
     std::string search(const std::string& kind, const std::string& words) const;
     std::string check(const std::string& map) const;
     std::string open(const std::string& map);
+    std::string drive(const std::vector<std::string>& v);
+    std::string buses() const;
     fs::path draft() const;
     struct Job {
         const std::string *name, *arg;
@@ -60,6 +71,9 @@ private:
     fs::path files_;
     Engine e_;
     Editor ed_;
+#ifdef FEDITOR_SIM
+    Drive drive_{e_};
+#endif
     std::string map_; // its folder's name
     vfs::Found found_;
     double scan_s_ = 0;

@@ -58,6 +58,7 @@ struct Model {
     Layer layer = Layer::normal;
     bool helper = false; // a mark of the editor (entry points, parking places): not drawn while driving
     std::size_t bytes = 0;
+    std::vector<float> walk; // a street's or crossing's faces to drive on, 9 floats each
     // the card's side (drawing thread only)
     std::uint32_t vao = 0, vbo = 0, ibo = 0;
     bool wide = false; // 32-bit indices
@@ -169,6 +170,9 @@ struct ModelMaker {
     Textures& tex;
     Model& m;
     std::unordered_map<std::string, Texture*> found;
+    bool vehicle = false; // its meshes are placed by the simulation, and one without a material is only a place
+    std::map<std::string, fs::path> paint = {}; // picture (lower case) -> the one of its colour scheme
+    int text_base = 0;
     Texture* picture(const fs::path& mesh, const fs::path& owner, const std::string& name, bool alpha);
     bool add(const fs::path& mesh_file, const fs::path& owner, const std::vector<omsi::model_cfg::ModelCfgMaterial>& mats, int lod, int mesh_no, const V3& offset,
              const std::vector<omsi::o3d::Vertex>* other_vertices = nullptr, const std::vector<std::string>* defaults = nullptr);

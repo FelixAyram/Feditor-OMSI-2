@@ -1,0 +1,736 @@
+#include "drive/drive.hpp"
+
+#include "omsi/bus.hpp"
+#include "omsi/logger.hpp"
+#include "omsi/model_cfg.hpp"
+#include "omsi/path_utf8.hpp"
+
+#include <algorithm>
+#include <chrono>
+
+namespace feditor {
+namespace osco = omsi::sco;
+namespace {
+std::string folded(std::string s) {
+    for (char& c : s) c = c == '\\' ? '/' : (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+    return s;
+}
+template <class F> std::string text_of(F&& f) { // (the C functions write into a buffer and say how long it is)
+    std::string s(1024, '\0');
+    std::size_t n = f(s.data(), s.size());
+    if (n == SIZE_MAX) return {};
+    if (n >= s.size()) s.resize(n + 1), n = f(s.data(), s.size());
+    s.resize(std::min(n, s.size()));
+    while (!s.empty() && !s.back()) s.pop_back();
+    return s;
+}
+Mat mat_of(const float* f) {
+    Mat m;
+    std::memcpy(&m, f, sizeof(float) * 16);
+    return m;
+}
+void log_line(std::int32_t level, const char* s) {
+    if (level >= 2) omsi::log::error(s);
+    else if (level == 1) omsi::log::warn(s);
+    else omsi::log::info(s);
+}
+} // namespace
+
+// ---- the thread of the steps ----
+void Drive::run(std::function<void()> f) {
+    {
+        std::lock_guard lk(job_mu_);
+        job_ = std::move(f), busy_ = true;
+    }
+    job_cv_.notify_all();
+}
+void Drive::settle() {
+    std::unique_lock lk(job_mu_);
+    job_cv_.wait(lk, [&] { return !busy_; });
+}
+
+bool Drive::start(const std::string& file, const fs::path& map_dir, std::string& error) {
+    stop();
+    if (!e_.opened()) return error = "no map", false;
+    if (!oo_init(omsi::path_utf8(e_.scene().omsi()).c_str(), log_line)) return error = "simulation", false;
+    file_ = file, map_ = omsi::path_utf8(map_dir);
+    const auto doc = omsi::bus::load_bus(omsi::text_path(file));
+    if (!doc) return error = "bus", false;
+    doc_ = *doc;
+    quit_ = busy_ = false;
+    worker_ = std::thread([this] {
+        for (;;) {
+            std::function<void()> f;
+            {
+                std::unique_lock lk(job_mu_);
+                job_cv_.wait(lk, [&] { return quit_ || job_; });
+                if (!job_) return;
+                f = std::move(job_), job_ = nullptr;
+            }
+            try {
+                f();
+            } catch (const std::exception& e) {
+                omsi::log::error(std::string("driving: ") + e.what());
+            }
+            {
+                std::lock_guard lk(job_mu_);
+                busy_ = false;
+            }
+            job_cv_.notify_all();
+        }
+    });
+    start_ = e_.orbit.at, start_heading_ = e_.orbit.yaw;
+    state_ = State::roads, waited_ = 0, bus_ready_ = false, camera_new_ = true, paused_ = hushed_ = false;
+    steer_ = 0, throttle_ = 0, brake_ = 0;
+    r_ = {}, n_ = 0, view_ = 1, which_ = 0;
+    e_.renderer().helpers = false;
+    e_.focus = start_;
+    e_.actors.clear();
+    return true;
+}
+void Drive::stop() {
+    if (state_ == State::off) return;
+    settle();
+    {
+        std::lock_guard lk(job_mu_);
+        quit_ = true;
+    }
+    job_cv_.notify_all();
+    if (worker_.joinable()) worker_.join();
+    e_.jobs().wait(); // (looks and tiles being made speak to this)
+    if (people_making_.joinable()) people_making_.join();
+    if (auto* p = people_made_.exchange(nullptr)) people_ = p;
+    if (bus_) oo_meet_traffic(bus_, nullptr, 0);
+    if (traffic_) oo_people_leave_traffic(traffic_), oo_traffic_set_bus(traffic_, nullptr);
+    if (people_) oo_people_destroy(people_);
+    if (traffic_) oo_traffic_destroy(traffic_);
+    if (bus_) oo_despawn(bus_);
+    bus_ = nullptr, traffic_ = nullptr, people_ = nullptr, people_asked_ = false;
+    gl_lost();
+    world_ = step_world_ = std::make_shared<Tiles>();
+    made_.clear(), asked_.clear(), fed_.clear(), half_fed_.clear(), persons_.clear(), keys_.clear(), f_.clear();
+    e_.renderer().helpers = true;
+    if (e_.free_camera) {
+        const V3 p = origin_of(body_);
+        e_.free_camera = false;
+        if (state_ == State::driving) e_.look_at(p, 80);
+    }
+    state_ = State::off;
+}
+void Drive::gl_lost() {
+    settle();
+    e_.jobs().wait();
+    e_.actors.clear();
+    const auto off = [&](std::shared_ptr<Model>& m) {
+        if (m) e_.renderer().delete_model(*m);
+        m = nullptr;
+    };
+    if (mine_) off(mine_->model);
+    for (auto& [k, l] : looks_) off(l->model);
+    for (auto& [k, f] : figures_) off(f.model);
+    for (auto& m : old_) off(m);
+    mine_ = nullptr, looks_.clear(), cars_.clear(), figures_.clear(), old_.clear();
+}
+void Drive::key(const std::string& action, bool down) {
+    std::lock_guard lk(key_mu_);
+    if (keys_.size() < 64) keys_.emplace_back(action, down);
+}
+void Drive::set_paused(bool p) { paused_ = p, hushed_ = false; }
+
+// ---- the ground ----
+int32_t Drive::ground_bus(void* self, double x, double y, double* z) {
+    // (under a bridge the street below counts: what is at the height of the bus's floor, on the plane it stands on)
+    const auto& d = *static_cast<Drive*>(self);
+    const auto& m = d.body_.m;
+    double plane = m[3][2];
+    if (std::fabs(m[2][2]) > 0.5f) plane = std::clamp(m[3][2] - (m[2][0] * (x - m[3][0]) + m[2][1] * (y - m[3][1])) / m[2][2], m[3][2] - 3.0, m[3][2] + 3.0);
+    *z = 0;
+    return ground(*d.step_world_, x, y, plane + 0.9, *z) ? 1 : 0;
+}
+int32_t Drive::ground_street(void* self, double x, double y, double* z) {
+    const auto& t = *static_cast<Drive*>(self)->step_world_;
+    *z = 0;
+    return ground(t, x, y, street_top(t, x, y), *z) ? 1 : 0;
+}
+
+// The tiles on the screen, as the simulation wants them
+void Drive::gather_world() {
+    std::vector<std::pair<TileKey, std::shared_ptr<const TileWorld>>> fresh;
+    {
+        std::lock_guard lk(made_mu_);
+        fresh.swap(made_);
+    }
+    const auto& shown = e_.renderer().tiles();
+    bool gone = false;
+    for (const auto& [k, w] : *world_) gone |= !shown.count(k);
+    if (!fresh.empty() || gone) {
+        auto n = std::make_shared<Tiles>();
+        for (const auto& [k, w] : *world_)
+            if (shown.count(k)) (*n)[k] = w;
+        for (auto& [k, w] : fresh) (*n)[k] = w;
+        world_ = std::move(n);
+        people_map_due_ = true;
+        for (auto it = asked_.begin(); it != asked_.end();) it = shown.count(it->first) ? std::next(it) : asked_.erase(it);
+    }
+    int most = 1;
+    for (const auto& [k, g] : shown) {
+        const auto it = asked_.find(k);
+        if (it != asked_.end() && it->second == g.b->version) continue;
+        asked_[k] = g.b->version;
+        e_.jobs().add(0.1f, [this, k = k, b = g.b] {
+            auto w = make_world(e_.scene(), *b);
+            std::lock_guard lk(made_mu_);
+            made_.emplace_back(k, std::move(w));
+        });
+        if (--most == 0) break;
+    }
+}
+void Drive::feed(const TileWorld& w, bool& all) {
+    std::map<std::int64_t, std::int32_t> program;
+    for (const auto& l : w.lights) {
+        const auto r = oo_traffic_light_program(traffic_, l.object, l.sco.c_str());
+        if (r == -2) return void(all = false); // (its file is still being read)
+        program[l.object] = r;
+    }
+    auto lanes = w.lanes;
+    for (auto& l : lanes) {
+        const auto it = program.find(l.light_object);
+        if (l.light_object >= 0 && (it == program.end() || it->second < 0)) l.light_object = l.light_index = -1;
+    }
+    if (!lanes.empty()) oo_traffic_add_lanes(traffic_, lanes.data(), lanes.size(), w.points.data(), w.groups.data());
+}
+void Drive::feed_people() {
+    std::vector<OoPeopleStop> stops;
+    std::vector<OoPeopleObject> things;
+    for (const auto& [k, w] : *world_)
+        for (const auto& s : w->stops) {
+            stops.push_back(s.s), stops.back().name = s.name.c_str();
+            double z = 0;
+            if (ground(*world_, s.s.x, s.s.y, s.s.z + 1.0, z) && s.s.z - z > 0.5 && s.s.z - z < 6.0) stops.back().z = z; // (a sign up on its pole)
+        }
+    for (const auto& [k, w] : *world_)
+        for (const auto& o : w->things)
+            if (std::any_of(stops.begin(), stops.end(), [&](const auto& s) { return std::hypot(s.x - o.o.x, s.y - o.o.y) < 30.0; })) things.push_back(o.o), things.back().sco = o.sco.c_str();
+    oo_people_set_map(people_, stops.data(), stops.size(), things.data(), things.size());
+    people_map_due_ = false;
+}
+void Drive::obstacles() {
+    std::vector<OoBox> near;
+    const V3 p = origin_of(body_);
+    for (const auto& [k, w] : *world_)
+        for (const auto& b : w->boxes)
+            if (std::hypot(b.cx - p.x, b.cy - p.y) < 45.0 + std::max(b.half_x, b.half_y)) near.push_back(b);
+    omsi::vehicle::Obb round;
+    round.center = {p.x, p.y}, round.half = {11, 11}, round.z0 = p.z - 2, round.z1 = p.z + 5;
+    std::vector<omsi::vehicle::Obb> parts;
+    for (const auto& [k, w] : *world_)
+        for (const auto& m : w->walls) m.parts_near(round, parts);
+    for (const auto& b : parts) near.push_back({b.center.x, b.center.y, b.half.x, b.half.y, b.heading, b.z0, b.z1, b.id, 0.f, 0.f});
+    oo_set_obstacles(bus_, near.data(), near.size());
+}
+void Drive::put(float x, float y, float h) {
+    if (!bus_ || state_ != State::driving) return;
+    settle();
+    const V3 p = origin_of(body_);
+    double z = p.z;
+    (void)ground(*world_, x, y, p.z + 30.0, z);
+    body_ = object_rotation(h, 0, 0);
+    set_origin(body_, {x, y, static_cast<float>(z)});
+    step_world_ = world_;
+    oo_teleport(bus_, x, y, z, h);
+    camera_new_ = true;
+}
+void Drive::back_on_road() {
+    if (!bus_ || state_ != State::driving) return;
+    settle();
+    const V3 p = origin_of(body_);
+    V3 at;
+    float h = 0;
+    if (!nearest_lane(*world_, p.x, p.y, 300.f, at, h)) return;
+    body_ = object_rotation(h, 0, 0);
+    set_origin(body_, at);
+    step_world_ = world_;
+    oo_teleport(bus_, at.x, at.y, at.z, h);
+    camera_new_ = true;
+}
+
+// ---- shapes ----
+std::shared_ptr<Drive::Look> Drive::make_look(const std::vector<std::string>& meshes, const std::vector<std::string>& owner, const std::vector<std::string>& paint, bool mine) {
+    namespace cfg = omsi::model_cfg;
+    auto out = std::make_shared<Look>();
+    auto m = std::make_shared<Model>();
+    m->key = owner.empty() ? std::string() : owner[0];
+    const std::size_t n = meshes.size();
+    out->radius.assign(n, 0.f), out->inside.assign(n, 1), out->outside.assign(n, 1);
+    std::string now = "?";
+    std::optional<cfg::ModelCfgDocument> doc;
+    std::vector<bool> taken;
+    const cfg::ModelCfgLod* lod = nullptr;
+    int base = 0;
+    fs::path vehicle;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (owner[i] != now) { // (each coupled section has a model of its own)
+            now = owner[i];
+            if (doc) base += static_cast<int>(doc->text_textures.size());
+            vehicle = omsi::text_path(now);
+            const auto d = omsi::bus::load_bus(vehicle);
+            doc = d ? cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*d)) : std::nullopt;
+            lod = doc ? cfg::primary_lod(*doc) : nullptr;
+            taken.assign(lod ? lod->meshes.size() : 0, false);
+            if (doc && mine)
+                for (const auto& t : doc->text_textures) {
+                    Look::Words w;
+                    w.field = t.field, w.how.font_name = t.font_name, w.how.width = t.width, w.how.height = t.height, w.how.color_mode = t.color_mode;
+                    w.how.r = t.r, w.how.g = t.g, w.how.b = t.b, w.how.align = t.align, w.how.letter_spacing = t.letter_spacing;
+                    out->words.push_back(std::move(w)), out->texts.push_back(nullptr);
+                }
+        }
+        const auto file = omsi::text_path(meshes[i]);
+        const std::string key = folded(omsi::path_utf8(file.lexically_normal()));
+        const cfg::ModelCfgMeshEntry* entry = nullptr;
+        for (std::size_t k = 0; lod && k < lod->meshes.size() && !entry; ++k) {
+            if (taken[k] || lod->meshes[k].mesh_file.empty()) continue;
+            if (folded(omsi::path_utf8((doc->cfg_path.parent_path() / omsi::text_path(lod->meshes[k].mesh_file)).lexically_normal())) == key) taken[k] = true, entry = &lod->meshes[k];
+        }
+        if (entry) {
+            const int v = entry->viewpoint;
+            out->inside[i] = v == 0 || (v & 2), out->outside[i] = v == 0 || (v & 1) || (!mine && (v & 4));
+            if (entry->is_shadow_mesh) out->inside[i] = out->outside[i] = 0;
+            if (mine ? false : !out->outside[i]) continue;
+        }
+        ModelMaker mk{e_.textures(), *m, {}};
+        mk.vehicle = true, mk.text_base = base;
+        std::stringstream in(i < paint.size() ? paint[i] : std::string());
+        for (std::string line; std::getline(in, line);) {
+            const auto tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            auto to = omsi::text_path(line.substr(tab + 1));
+            if (to.is_relative()) to = vehicle.parent_path() / "Texture" / to;
+            auto from = folded(line.substr(0, tab));
+            if (const auto cut = from.find_last_of('/'); cut != std::string::npos) from = from.substr(cut + 1);
+            mk.paint[from] = to;
+        }
+        const auto before = m->mesh.v.size();
+        static const std::vector<cfg::ModelCfgMaterial> none;
+        (void)mk.add(file, vehicle, entry ? entry->materials : none, 0, static_cast<int>(i), {});
+        for (std::size_t k = before; k < m->mesh.v.size(); ++k) {
+            const auto* p = m->mesh.v[k].p;
+            out->radius[i] = std::max(out->radius[i], std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]));
+        }
+    }
+    ModelMaker{e_.textures(), *m, {}}.finish();
+    m->centre = {0, 0, 0}, m->radius = mine ? 30.f : std::max(8.f, m->radius * 1.5f); // (its meshes move about)
+    out->model = std::move(m);
+    return out;
+}
+std::shared_ptr<Model> Drive::make_figure(int look, int pose) {
+    std::vector<float> v(oo_people_pose_mesh(people_, look, pose, nullptr, 0));
+    std::vector<std::uint32_t> idx(oo_people_look_indices(people_, look, nullptr, 0));
+    auto m = std::make_shared<Model>();
+    if (v.empty() || idx.empty() || oo_people_pose_mesh(people_, look, pose, v.data(), v.size()) != v.size()) return m;
+    (void)oo_people_look_indices(people_, look, idx.data(), idx.size());
+    for (std::size_t k = 0; k + 2 < idx.size(); k += 3) std::swap(idx[k + 1], idx[k + 2]);
+    for (std::size_t k = 0; k + 7 < v.size(); k += 8)
+        m->mesh.v.push_back({{v[k], v[k + 1], v[k + 2]}, {v[k + 6], v[k + 7]}, {n8(v[k + 3]), n8(v[k + 4]), n8(v[k + 5]), 0}});
+    for (auto& i : idx)
+        if (i >= m->mesh.v.size()) i = 0;
+    m->mesh.i = std::move(idx);
+    char file[1024];
+    std::uint32_t first = 0, count = 0;
+    std::int32_t alpha = 0;
+    for (int k = 0; oo_people_look_material(people_, look, k, &first, &count, &alpha, file, sizeof file); ++k) {
+        if (first + count > m->mesh.i.size()) continue;
+        Part p;
+        p.first = first, p.count = count, p.alpha = static_cast<std::uint8_t>(std::clamp(alpha, 0, 2));
+        if (file[0] == '#') {
+            const auto rgb = std::strtoul(file + 1, nullptr, 16);
+            for (int c = 0; c < 3; ++c) p.color[c] = static_cast<float>(rgb >> (16 - 8 * c) & 255u) / 255.f;
+        } else p.tex = e_.textures().get(omsi::text_path(file), alpha != 0);
+        m->parts.push_back(p);
+    }
+    ModelMaker{e_.textures(), *m, {}}.finish();
+    return m;
+}
+
+// ---- what is seen ----
+void Drive::show_bus() {
+    float f[16];
+    const int n = oo_mesh_count(bus_);
+    const V3 eye = origin_of(body_);
+    my_meshes_.resize(static_cast<std::size_t>(n)), my_shown_.assign(static_cast<std::size_t>(n), 0);
+    for (int i = 0; i < n; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        if (!mine_ || k >= mine_->radius.size() || mine_->radius[k] <= 0.f) continue;
+        if (!(view_ == 1 ? mine_->outside[k] : mine_->inside[k]) || !oo_mesh_visible(bus_, i) || !oo_mesh_world(bus_, i, f)) continue;
+        my_meshes_[k] = mat_of(f);
+        set_origin(my_meshes_[k], origin_of(my_meshes_[k]) - eye);
+        my_shown_[k] = 1;
+    }
+    if (!mine_ || !mine_->model) return;
+    if (n_ % 15 == 1)
+        for (std::size_t k = 0; k < mine_->words.size(); ++k) {
+            auto& w = mine_->words[k];
+            const auto s = text_of([&](char* b, std::size_t c) { return oo_bus_texttex_string(bus_, w.field.c_str(), b, c); });
+            if (mine_->texts[k] && s == w.now) continue;
+            if (const auto im = osco::rasterize_text_texture(w.how, s, e_.scene().omsi()); im && im->width && im->height) {
+                w.now = s;
+                mine_->texts[k] = e_.textures().get_own("words|" + w.how.font_name + "|" + std::to_string(k) + "|" + s, std::make_shared<std::vector<std::uint8_t>>(im->rgba), static_cast<int>(im->width), static_cast<int>(im->height));
+            }
+        }
+    Mat at = DirectX::XMMatrixIdentity();
+    set_origin(at, eye);
+    Actor a;
+    a.model = mine_->model, a.at = at, a.meshes = &my_meshes_, a.shown = &my_shown_, a.texts = &mine_->texts, a.id = -1;
+    e_.actors.push_back(a);
+}
+void Drive::show_traffic() {
+    const int n = oo_traffic_car_count(traffic_);
+    const V3 eye = e_.camera.eye;
+    float f[16];
+    int asked = 0;
+    for (int i = 0; i < n; ++i) {
+        std::uint64_t id = 0;
+        std::int32_t meshes = 0;
+        if (!oo_traffic_car(traffic_, i, &id, &meshes) || !oo_traffic_car_body(traffic_, i, f)) continue;
+        auto& c = cars_[id];
+        c.seen = n_;
+        const V3 at = origin_of(mat_of(f));
+        const float d = (at - eye).len();
+        if (d > e_.tuning().view) continue;
+        if (!c.look) {
+            if (asked >= 2) continue;
+            std::vector<std::string> files, owner, paint;
+            bool wait = false;
+            for (int k = 0; k < meshes && !wait; ++k) {
+                files.push_back(text_of([&](char* b, std::size_t cap) { return oo_traffic_car_mesh_file(traffic_, i, k, b, cap); }));
+                owner.push_back(text_of([&](char* b, std::size_t cap) { return oo_traffic_car_part_file(traffic_, i, k, b, cap); }));
+                const auto need = oo_traffic_car_paint(traffic_, i, k, nullptr, 0);
+                if (need == SIZE_MAX) wait = true;
+                else paint.push_back(text_of([&](char* b, std::size_t cap) { return oo_traffic_car_paint(traffic_, i, k, b, cap); }));
+            }
+            if (wait || files.empty()) continue;
+            std::string key;
+            for (std::size_t k = 0; k < files.size(); ++k)
+                if (!k || owner[k] != owner[k - 1]) key += owner[k] + "|" + paint[k] + "|";
+            key += std::to_string(files.size());
+            std::lock_guard lk(looks_mu_);
+            auto& l = looks_[key];
+            if (!l) {
+                l = std::make_shared<Look>(), l->asked = true, ++asked;
+                e_.jobs().add(0.05f + d / 2000.f, [this, l, files, owner, paint] {
+                    auto made = make_look(files, owner, paint, false);
+                    std::lock_guard lk(looks_mu_);
+                    l->radius = std::move(made->radius), l->inside = std::move(made->inside), l->outside = std::move(made->outside), l->model = std::move(made->model);
+                });
+            }
+            c.look = l;
+        }
+        {
+            std::lock_guard lk(looks_mu_);
+            if (!c.look->model) continue;
+        }
+        c.look->used = n_;
+        const auto count = std::min(static_cast<std::size_t>(meshes), c.look->radius.size());
+        c.meshes.resize(c.look->radius.size()), c.shown.assign(c.look->radius.size(), 0);
+        bool any = false;
+        for (std::size_t k = 0; k < count; ++k) {
+            const float r = c.look->radius[k];
+            if (r <= 0.f || !c.look->outside[k] || r / std::max(1.f, d) < e_.tuning().small * 0.35f) continue;
+            if (oo_traffic_car_mesh_world(traffic_, i, static_cast<int>(k), f) != 1) continue;
+            c.meshes[k] = mat_of(f), c.shown[k] = 1, any = true;
+            set_origin(c.meshes[k], origin_of(c.meshes[k]) - at);
+        }
+        if (!any) continue;
+        c.at = DirectX::XMMatrixIdentity();
+        set_origin(c.at, at);
+        Actor a;
+        a.model = c.look->model, a.at = c.at, a.meshes = &c.meshes, a.shown = &c.shown, a.id = -2;
+        e_.actors.push_back(a);
+    }
+    for (auto it = cars_.begin(); it != cars_.end();) it = it->second.seen == n_ ? std::next(it) : cars_.erase(it);
+    if (n_ % 120 == 0) {
+        std::lock_guard lk(looks_mu_);
+        for (auto it = looks_.begin(); it != looks_.end();) { // (not come by for a minute: off the card)
+            if (it->second.use_count() > 1 || !it->second->model || n_ - it->second->used < 1800) {
+                ++it;
+                continue;
+            }
+            old_.push_back(it->second->model);
+            it = looks_.erase(it);
+        }
+    }
+    r_.cars = n;
+}
+void Drive::show_people(float dt) {
+    persons_.resize(256);
+    const std::size_t n = std::min(persons_.size(), oo_people_picture(people_, bus_, dt, persons_.data(), persons_.size()));
+    int make = 2;
+    const V3 eye = e_.camera.eye;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& q = persons_[i];
+        Mat at = mat_of(q.m);
+        set_origin(at, origin_of(at) + V3{q.lo[0], q.lo[1], q.lo[2]});
+        if ((origin_of(at) - eye).len() > 160.f) continue;
+        auto it = figures_.find({q.look, q.pose});
+        if (it == figures_.end()) {
+            if (make <= 0) continue;
+            --make;
+            it = figures_.emplace(std::pair{q.look, q.pose}, Figure{make_figure(q.look, q.pose), n_}).first;
+        }
+        it->second.used = n_;
+        if (it->second.model->parts.empty()) continue;
+        Actor a;
+        a.model = it->second.model, a.at = at, a.id = -3;
+        e_.actors.push_back(a);
+    }
+    if (n_ % 30 == 0 && figures_.size() > 160)
+        for (auto it = figures_.begin(); it != figures_.end();) {
+            if (n_ - it->second.used < 90) {
+                ++it;
+                continue;
+            }
+            old_.push_back(it->second.model);
+            it = figures_.erase(it);
+        }
+    if (n_ % 15 == 0) {
+        OoPeopleStats s{};
+        if (oo_people_stats(people_, &s)) r_.people = s.people, r_.riders = s.riding_mine, r_.getting_off = s.alighting_mine;
+    }
+}
+
+// ---- the camera ----
+void Drive::camera(int step) {
+    if (step == 0) {
+        view_ = (view_ + 1) % 3, which_ = 0;
+        if (view_ == 2 && doc_.passenger_cameras.empty()) view_ = 0;
+        if (view_ == 0 && doc_.driver_cameras.empty()) view_ = 1;
+    } else which_ += step;
+    look_yaw_ = look_pitch_ = 0, camera_new_ = true;
+}
+void Drive::place_camera(float dt) {
+    e_.free_camera = true;
+    const V3 p = origin_of(body_), ahead = turn({0, 1, 0}, body_);
+    e_.focus = p + ahead * std::min(120.f, std::max(0.f, r_.kmh) * 1.5f);
+    const bool tall = e_.renderer().height() > e_.renderer().width();
+    if (camera_new_) {
+        height_ = p.z, ride_up_ = {body_.m[2][0], body_.m[2][1], body_.m[2][2]};
+        if (view_ == 0) which_ = std::clamp(doc_.std_driver_camera_index, 0, std::max(0, static_cast<int>(doc_.driver_cameras.size()) - 1));
+        camera_new_ = false;
+    }
+    height_ += (p.z - height_) * (1.f - std::exp(-dt / 0.08f));
+    if (std::fabs(height_ - p.z) > 1.f) height_ = p.z;
+    auto& c = e_.camera;
+    if (view_ == 1) {
+        const float yaw = std::atan2(ahead.x, ahead.y) + round_yaw_ * k_deg, t = round_tilt_ * k_deg;
+        c.dir = {std::sin(yaw) * std::cos(t), std::cos(yaw) * std::cos(t), -std::sin(t)};
+        const V3 mid = V3{p.x, p.y, height_ + 1.6f} + ahead * (doc_.outside_center_y);
+        c.eye = mid - c.dir * round_far_;
+        double z = 0;
+        if (ground(*world_, c.eye.x, c.eye.y, c.eye.z + 2.0, z)) c.eye.z = std::max(c.eye.z, static_cast<float>(z) + 0.6f);
+        c.fov = (tall ? 70.f : 50.f) * k_deg, c.roll = 0;
+        return;
+    }
+    const auto& list = view_ == 0 ? doc_.driver_cameras : doc_.passenger_cameras;
+    if (list.empty()) return void(view_ = 1);
+    const int n = static_cast<int>(list.size());
+    which_ = (which_ % n + n) % n;
+    const auto& q = list[static_cast<std::size_t>(which_)];
+    const float yaw = (q.yaw_deg + look_yaw_) * k_deg, pitch = std::clamp(q.pitch_deg + look_pitch_, -80.f, 80.f) * k_deg;
+    c.dir = turn({std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch)}, body_).unit();
+    c.eye = move({q.pos_x, q.pos_y, q.pos_z}, body_) - c.dir * q.rotation_centre_offset;
+    c.fov = std::clamp(q.fov_deg, 35.f, 75.f) * (tall ? 1.25f : 1.f) * k_deg, c.roll = 0;
+}
+bool Drive::touch(const Touch& t) {
+    const float per = 1.f / static_cast<float>(std::max(1, std::min(e_.renderer().width(), e_.renderer().height())));
+    auto it = std::find_if(f_.begin(), f_.end(), [&](const F& f) { return f.id == t.id; });
+    if (t.action == Touch::down) {
+        if (it == f_.end()) f_.push_back({t.id, t.x, t.y});
+        return true;
+    }
+    if (it == f_.end()) return true;
+    if (t.action != Touch::move) return f_.erase(it), true;
+    const float dx = (t.x - it->x) * per, dy = (t.y - it->y) * per;
+    if (f_.size() == 2) {
+        const auto& o = f_[0].id == t.id ? f_[1] : f_[0];
+        const float a = std::hypot(it->x - o.x, it->y - o.y), b = std::hypot(t.x - o.x, t.y - o.y);
+        if (a > 10 && b > 10) round_far_ = std::clamp(round_far_ * a / b, 6.f, 60.f);
+    } else if (view_ == 1) round_yaw_ += dx * 120.f, round_tilt_ = std::clamp(round_tilt_ + dy * 70.f, -2.f, 80.f);
+    else look_yaw_ = std::clamp(look_yaw_ - dx * 80.f, -170.f, 170.f), look_pitch_ = std::clamp(look_pitch_ + dy * 60.f, -60.f, 60.f);
+    it->x = t.x, it->y = t.y;
+    return true;
+}
+
+// ---- once a picture ----
+void Drive::before_draw(float dt) {
+    if (state_ == State::off || state_ == State::failed) return;
+    ++n_;
+    dt = std::clamp(dt, 0.f, 0.1f);
+    gather_world();
+    if (state_ == State::roads) {
+        // the place to start at, once the streets round it are there
+        waited_ += dt;
+        const bool here = world_->count(e_.scene().tile_at(start_.x, start_.y)) != 0;
+        if (!(here && e_.ready() && made_.empty() && asked_.size() == world_->size()) && waited_ < 40.0) return;
+        V3 at = start_;
+        if (!nearest_lane(*world_, start_.x, start_.y, 400.f, at, start_heading_)) {
+            double z = 0;
+            if (ground(*world_, at.x, at.y, 1e9, z)) at.z = static_cast<float>(z);
+        }
+        start_ = at;
+        body_ = object_rotation(start_heading_, 0, 0), set_origin(body_, at);
+        step_world_ = world_;
+        state_ = State::bus;
+        run([this] {
+            auto* b = oo_spawn(file_.c_str(), start_.x, start_.y, start_.z, start_heading_);
+            if (b) {
+                oo_set_ground(b, &Drive::ground_bus, this);
+                oo_set_time(b, day_s_);
+                oo_bus_set_depot(b, map_.c_str(), "", "");
+                std::vector<std::string> files, owner, paint;
+                for (int i = 0, n = oo_mesh_count(b); i < n; ++i) {
+                    files.push_back(text_of([&](char* t, std::size_t c) { return oo_mesh_file(b, i, t, c); }));
+                    paint.push_back(text_of([&](char* t, std::size_t c) { return oo_bus_paint(b, i, t, c); }));
+                    owner.push_back(file_);
+                }
+                for (int s = 0; s < oo_section_count(b); ++s) {
+                    char name[1024];
+                    std::int32_t first = 0, count = 0;
+                    if (!oo_section_info(b, s, name, sizeof name, &first, &count)) continue;
+                    for (int i = first; i < first + count && i < static_cast<int>(owner.size()); ++i) owner[static_cast<std::size_t>(i)] = name;
+                }
+                mine_ = make_look(files, owner, paint, true);
+                oo_autostart(b);
+            }
+            bus_ = b;
+            bus_ready_ = true;
+        });
+        return;
+    }
+    if (state_ == State::bus) {
+        if (!bus_ready_) return;
+        settle();
+        if (!bus_) {
+            state_ = State::failed;
+            return;
+        }
+        state_ = State::driving;
+        obstacles();
+    }
+    settle();
+    e_.actors.clear();
+    for (auto& m : old_) e_.renderer().delete_model(*m);
+    old_.clear();
+    if (!mine_) { // (the card lost it)
+        run([this] {
+            std::vector<std::string> files, owner, paint;
+            for (int i = 0, n = oo_mesh_count(bus_); i < n; ++i) {
+                files.push_back(text_of([&](char* t, std::size_t c) { return oo_mesh_file(bus_, i, t, c); }));
+                paint.push_back(text_of([&](char* t, std::size_t c) { return oo_bus_paint(bus_, i, t, c); }));
+                owner.push_back(file_);
+            }
+            for (int s = 0; s < oo_section_count(bus_); ++s) {
+                char name[1024];
+                std::int32_t first = 0, count = 0;
+                if (!oo_section_info(bus_, s, name, sizeof name, &first, &count)) continue;
+                for (int i = first; i < first + count && i < static_cast<int>(owner.size()); ++i) owner[static_cast<std::size_t>(i)] = name;
+            }
+            mine_ = make_look(files, owner, paint, true);
+        });
+        settle();
+    }
+    float f[16];
+    if (oo_body_matrix(bus_, f)) body_ = mat_of(f);
+    OoStatus st{};
+    if (oo_status(bus_, &st)) {
+        r_.kmh = st.speed_kmh, r_.rpm = st.engine_rpm, r_.engine = st.engine_running != 0, r_.power = st.power_on != 0, r_.starting = st.autostart_running != 0;
+        r_.sound = st.audio_ok != 0, r_.throttle = st.throttle, r_.brake = st.brake;
+    }
+    double pose[6];
+    if (oo_pose(bus_, pose)) r_.x = static_cast<float>(pose[0]), r_.y = static_cast<float>(pose[1]), r_.z = static_cast<float>(pose[2]), r_.heading = static_cast<float>(pose[3]);
+    r_.step_ms = step_ms_, r_.view = view_, r_.hour = static_cast<float>(day_s_ / 3600.0);
+
+    // the traffic and the people come and go as they are asked for
+    if (want_cars_ > 0 && !traffic_) {
+        traffic_ = oo_traffic_create(map_.c_str(), want_cars_, std::min(300.f, e_.tuning().view * 0.7f), 0);
+        fed_.clear(), half_fed_.clear();
+        if (traffic_) oo_traffic_set_ground(traffic_, &Drive::ground_street, this), oo_traffic_set_bus(traffic_, bus_);
+        else want_cars_ = 0;
+    }
+    if (traffic_) {
+        oo_traffic_set_target(traffic_, want_cars_, std::min(300.f, e_.tuning().view * 0.7f));
+        int most = 1;
+        for (const auto& [k, w] : *world_) {
+            if (fed_.count(k)) continue;
+            bool all = true;
+            feed(*w, all);
+            if (all) fed_.insert(k);
+            if (--most == 0 && all) break;
+        }
+        oo_meet_traffic(bus_, traffic_, 1);
+        r_.lanes = oo_traffic_lane_count(traffic_);
+    }
+    if (want_people_ && !people_asked_) {
+        people_asked_ = true;
+        people_making_ = std::thread([this] { people_made_ = oo_people_create(map_.c_str(), 60, 0, 1.f); });
+    }
+    if (!people_ && (people_ = people_made_.exchange(nullptr))) {
+        people_making_.join();
+        oo_people_set_ground(people_, &Drive::ground_street, this);
+        oo_people_set_crowd(people_, 0.6f, 4.f, 16);
+        people_map_due_ = true;
+    }
+    if (people_ && people_map_due_ && world_->size() > 0) feed_people();
+    if (n_ % 8 == 0) {
+        obstacles();
+        r_.stop.clear(), r_.stop_m = -1;
+        const V3 p = origin_of(body_), ahead = turn({0, 1, 0}, body_), right = turn({1, 0, 0}, body_);
+        for (const auto& [k, w] : *world_)
+            for (const auto& s : w->stops) {
+                const V3 to{static_cast<float>(s.s.x) - p.x, static_cast<float>(s.s.y) - p.y, 0};
+                const float d = to.dot(ahead), side = to.dot(right);
+                if (d > -6.f && d < 400.f && side > -4.f && side < 14.f + d * 0.3f && (r_.stop_m < 0 || d < r_.stop_m)) r_.stop = s.name, r_.stop_m = std::max(0.f, d);
+            }
+    }
+
+    place_camera(dt);
+    show_bus();
+    if (traffic_) show_traffic();
+    if (people_) show_people(paused_ ? 0.f : dt);
+
+    // the next step, while this picture is drawn
+    std::vector<std::pair<std::string, bool>> keys;
+    {
+        std::lock_guard lk(key_mu_);
+        keys.swap(keys_);
+    }
+    for (const auto& [k, down] : keys) {
+        if (k == "start") {
+            if (down) oo_autostart(bus_);
+        } else oo_ctl_action(bus_, k.c_str(), down ? 1 : 0, 0);
+    }
+    if (paused_) {
+        if (!hushed_) { // (heard from far away: nothing)
+            oo_tick(bus_, 0.001f, e_.camera.eye.x + 2e5f, e_.camera.eye.y, e_.camera.eye.z, 0, 1, 0);
+            hushed_ = true;
+        }
+        return;
+    }
+    oo_set_analog(bus_, 1, throttle_, brake_, steer_);
+    step_world_ = world_;
+    const V3 eye = e_.camera.eye, dir = e_.camera.dir;
+    if (people_) oo_people_before(people_, bus_, nullptr, -1, 0, 0.f);
+    const float fov = e_.camera.fov / k_deg, aspect = static_cast<float>(e_.renderer().width()) / static_cast<float>(std::max(1, e_.renderer().height()));
+    run([this, dt, eye, dir, fov, aspect] {
+        const auto t0 = std::chrono::steady_clock::now();
+        oo_tick(bus_, dt, eye.x, eye.y, eye.z, dir.x, dir.y, dir.z);
+        const double day = day_s_ = std::fmod(day_s_ + dt, 86400.0);
+        oo_set_time(bus_, day);
+        const int steps = std::max(1, static_cast<int>(std::ceil(dt / 0.05f)));
+        for (int k = 0; traffic_ && k < steps; ++k) oo_traffic_tick(traffic_, dt / static_cast<float>(steps), eye.x, eye.y, eye.z, dir.x, dir.y, nullptr, static_cast<float>(day / 3600.0));
+        const OoPeopleView v{eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, fov, aspect};
+        if (people_) oo_people_step(people_, traffic_, dt, day, &v);
+        const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        step_ms_ = step_ms_ + (ms - step_ms_) * 0.1f;
+    });
+}
+} // namespace feditor

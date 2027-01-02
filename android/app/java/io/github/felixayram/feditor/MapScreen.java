@@ -40,6 +40,21 @@ final class MapScreen implements MainActivity.Screen {
         this.a = a;
         this.name = name;
         root = new FrameLayout(a);
+        SurfaceView s = surface(a);
+        root.addView(s, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        over = new FrameLayout(a);
+        root.addView(over, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
+        SharedPreferences p = a.getSharedPreferences("feditor", 0);
+        object = first(p.getString("recent_object", ""));
+        street = first(p.getString("recent_street", ""));
+        pick("look");
+        lay();
+        if (draft != 0) Ui.ask(a, a.getString(R.string.draft_title), a.getString(R.string.draft_text) + (draft == 2 ? "\n\n" + a.getString(R.string.draft_old) : ""),
+            a.getString(R.string.recover), () -> cmd("draft", "yes"), a.getString(R.string.discard), () -> cmd("draft", "no")).setCancelable(false);
+        poll();
+    }
+    /** Where the app draws, and whose fingers it gets. */
+    static SurfaceView surface(MainActivity a) {
         SurfaceView s = new SurfaceView(a);
         s.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder h) {}
@@ -66,17 +81,7 @@ final class MapScreen implements MainActivity.Screen {
             else if (act == MotionEvent.ACTION_CANCEL) for (int k = 0; k < e.getPointerCount(); ++k) Native.touch(3, e.getPointerId(k), e.getX(k), e.getY(k), t);
             return true;
         });
-        root.addView(s, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        over = new FrameLayout(a);
-        root.addView(over, new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        SharedPreferences p = a.getSharedPreferences("feditor", 0);
-        object = first(p.getString("recent_object", ""));
-        street = first(p.getString("recent_street", ""));
-        pick("look");
-        lay();
-        if (draft != 0) Ui.ask(a, a.getString(R.string.draft_title), a.getString(R.string.draft_text) + (draft == 2 ? "\n\n" + a.getString(R.string.draft_old) : ""),
-            a.getString(R.string.recover), () -> cmd("draft", "yes"), a.getString(R.string.discard), () -> cmd("draft", "no")).setCancelable(false);
-        poll();
+        return s;
     }
     @Override public View view() { return root; }
     @Override public void gone() { gone = true; }
@@ -143,6 +148,7 @@ final class MapScreen implements MainActivity.Screen {
         add(bar, R.drawable.ic_object, R.string.objects, tool.equals("place"), () -> { pick("place"); if (object.isEmpty()) choose(false); });
         add(bar, R.drawable.ic_street, R.string.streets, tool.equals("street"), () -> { pick("street"); if (street.isEmpty()) choose(true); });
         add(bar, R.drawable.ic_ground, R.string.ground, land, () -> pick("raise"));
+        add(bar, R.drawable.ic_drive, R.string.drive, false, () -> DriveScreen.choose(a, name));
         add(bar, R.drawable.ic_more, R.string.more, false, this::more);
         p = wide ? new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP, Gravity.RIGHT | Gravity.CENTER_VERTICAL) : new FrameLayout.LayoutParams(Ui.FILL, Ui.WRAP, Gravity.BOTTOM);
         p.setMargins(m, m, m, m);

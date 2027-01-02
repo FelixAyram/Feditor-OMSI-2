@@ -9,9 +9,11 @@ final class Native {
     static { System.loadLibrary("feditor"); }
     private Native() {}
 
-    static native void start(byte[] files, byte[] cache, int threads);
+    static native void start(android.content.Context app, byte[] files, byte[] cache, int threads);
     static native byte[] cmd(byte[] name, byte[] arg);
     static native void touch(int action, int id, float x, float y, double t);
+    static native void axes(float steer, float throttle, float brake);
+    static native void key(byte[] action, boolean down);
     static native void surface(Object surface);
     static native long scanBegin(int kind, byte[] root);
     static native int scanRoot(long scan);

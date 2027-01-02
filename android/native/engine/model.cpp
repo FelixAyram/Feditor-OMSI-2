@@ -51,6 +51,7 @@ Texture* ModelMaker::picture(const fs::path& mesh, const fs::path& owner, const 
     if (name.empty()) return nullptr;
     const std::string key = tex_key(name) + (alpha ? "|a" : "|o") + "|" + omsi::path_utf8(mesh.parent_path());
     if (const auto it = found.find(key); it != found.end()) return it->second;
+    if (const auto it = paint.find(tex_key(name)); it != paint.end()) return found[key] = tex.get(it->second, alpha);
     const auto file = omsi::gfx::dx12::resolve_object_texture(mesh, owner, name);
     return found[key] = file ? tex.get(*file, alpha) : nullptr;
 }
@@ -64,7 +65,7 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
         if (mat) {
             p.alpha = static_cast<std::uint8_t>(mat->alpha_mode);
             if (mat->transmap_texture && !p.alpha) p.alpha = 2;
-            if (mat->use_text_texture) p.text = static_cast<std::int16_t>(*mat->use_text_texture), p.alpha = 2;
+            if (mat->use_text_texture) p.text = static_cast<std::int16_t>(text_base + *mat->use_text_texture), p.alpha = 2;
         }
         std::string use = name;
         if (use.empty() && mat) use = mat->diffuse_texture;
@@ -105,10 +106,11 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
     else omsi::o3d::prepare_o3d_mesh_vertices_for_gpu(nm, v);
     const auto tris = omsi::o3d::prepare_o3d_triangles(nm);
     const auto materials = nm.parse_materials();
+    if (vehicle && materials.empty()) return true;
     std::vector<std::string> slots;
     for (const auto& q : materials) slots.push_back(tex_key(q.texture));
     const auto root = omsi::o3d::o3d_unity_root_transform(nm.object_rows());
-    const V3 at = offset + V3{root.m[3][0], root.m[3][1], root.m[3][2]};
+    const V3 at = vehicle ? offset : offset + V3{root.m[3][0], root.m[3][1], root.m[3][2]};
     const auto base = static_cast<std::uint32_t>(m.mesh.v.size());
     m.mesh.v.reserve(m.mesh.v.size() + v.size());
     for (const auto& q : v) push(q, at);
@@ -199,6 +201,12 @@ std::shared_ptr<Model> Scene::make_model(const fs::path& path, const std::string
     }
     if (out->lods.empty()) out->lods.push_back(0.f);
     for (auto& p : out->parts) p.mesh = -1; // (an object is drawn whole)
+    if (sco->surface || (!sco->paths.empty() && out->layer != Layer::normal) || sco->has_path)
+        for (const auto& p : out->parts)
+            for (std::uint32_t i = p.first; p.lod == 0 && i < p.first + p.count; ++i) {
+                const auto& v = out->mesh.v[out->mesh.i[i]];
+                out->walk.insert(out->walk.end(), {v.p[0], v.p[1], v.p[2]});
+            }
     mk.finish();
     return out;
 }

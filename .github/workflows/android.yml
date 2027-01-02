@@ -15,11 +15,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build libegl-dev libgles-dev libgl1-mesa-dri python3-pil
+        with:
+          submodules: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build libegl-dev libgles-dev libgl1-mesa-dri python3-pil libasound2-dev libudev-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            android/out/sim/android/sim/target
+          key: sim-host-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          restore-keys: sim-host-
       - run: |
           python3 android/demo/make_demo.py demo
-          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build-host
-          EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 build-host/feditor_tests work demo
+          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release -DFEDITOR_SIM="$(android/build.sh --abis host | tail -1)" && ninja -C build-host
+          export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+          build-host/feditor_tests work demo
+          build-host/feditor_tests work2 demo drive
   apk:
     runs-on: ubuntu-24.04
     steps:
@@ -70,8 +81,10 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
-          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\n' >> ~/.android/avd/phone.avd/config.ini
+          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
       - run: |
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"

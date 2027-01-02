@@ -36,8 +36,17 @@ extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK || !saf_start(vm, e)) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
-FN(void, start)(JNIEnv* e, jclass, jbyteArray files, jbyteArray cache, jint threads) {
+#ifdef FEDITOR_SIM
+extern "C" void feditor_sim_context(void* vm, void* context);
+#endif
+FN(void, start)(JNIEnv* e, jclass, jobject app, jbyteArray files, jbyteArray cache, jint threads) {
     if (g_app) return;
+#ifdef FEDITOR_SIM
+    JavaVM* vm = nullptr; // (its sound asks Android for the speaker)
+    e->GetJavaVM(&vm), feditor_sim_context(vm, e->NewGlobalRef(app));
+#else
+    (void)app;
+#endif
     const fs::path f = bytes(e, files);
     omsi::log::init(f / "feditor.log");
     g_app = std::make_unique<App>(f, bytes(e, cache), threads);
@@ -45,6 +54,8 @@ FN(void, start)(JNIEnv* e, jclass, jbyteArray files, jbyteArray cache, jint thre
 }
 FN(jbyteArray, cmd)(JNIEnv* e, jclass, jbyteArray name, jbyteArray arg) { return bytes(e, g_app->cmd(bytes(e, name), bytes(e, arg))); }
 FN(void, touch)(JNIEnv*, jclass, jint action, jint id, jfloat x, jfloat y, jdouble t) { g_screen->touch({static_cast<Touch::Action>(action), id, x, y, t}); }
+FN(void, axes)(JNIEnv*, jclass, jfloat steer, jfloat throttle, jfloat brake) { g_app->axes(steer, throttle, brake); }
+FN(void, key)(JNIEnv* e, jclass, jbyteArray action, jboolean down) { g_app->key(bytes(e, action), down); }
 FN(void, surface)(JNIEnv* e, jclass, jobject surface) {
     static ANativeWindow* was = nullptr;
     ANativeWindow* const w = surface ? ANativeWindow_fromSurface(e, surface) : nullptr;

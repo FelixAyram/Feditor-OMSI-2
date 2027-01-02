@@ -9,6 +9,7 @@
 #include "editor/terrain_restamp.hpp"
 
 #include <algorithm>
+#include <set>
 #include <unordered_map>
 
 namespace feditor {
@@ -188,6 +189,13 @@ bool Scene::spline_faces(const om::SplineInst& sp, float x, float y, TileBuild& 
         if (m.indices.empty()) continue;
         const auto pic = m.texture_path.empty() ? std::nullopt : omsi::gfx::dx12::resolve_texture_path(sp.sli_path, omsi::path_utf8(m.texture_path), omsi_);
         Texture* t = pic ? tex_.get(*pic, m.alpha_mode != 0) : nullptr;
+        if (!t) {
+            static std::mutex mu;
+            static std::set<std::string> said;
+            const auto what = omsi::path_utf8(m.texture_path) + " of " + omsi::path_utf8(sp.sli_path);
+            std::lock_guard lk(mu);
+            if (said.insert(what).second) omsi::log::warn("street picture not found: " + what);
+        }
         const auto base = static_cast<std::uint32_t>(out.roads.v.size()), first = static_cast<std::uint32_t>(out.roads.i.size());
         for (const auto& v : m.vertices)
             out.roads.v.push_back({{v.position[0], v.position[1], v.position[2]}, {v.uv[0], v.uv[1]}, {n8(v.normal[0]), n8(v.normal[1]), n8(v.normal[2]), 0}});

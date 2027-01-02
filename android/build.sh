@@ -40,6 +40,11 @@ if [ $sim = 1 ]; then
   ln -sfn "$root/assets" "$s/assets"
 fi
 
+if [ "$abis" = host ]; then # the vehicle library for the checks on this PC
+  cargo build --release --manifest-path "$out/sim/android/sim/Cargo.toml"
+  ls "$out/sim/android/sim/target/release/"lib*.a; exit
+fi
+
 for abi in $abis; do
   case $abi in
     arm64-v8a) triple=aarch64-linux-android;;

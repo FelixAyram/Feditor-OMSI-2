@@ -1,6 +1,8 @@
 #include "app/app.hpp"
 
 #include "app/json.hpp"
+#include "gfx/common/texture_files.hpp"
+#include "omsi/spline_types.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
 #include "omsi/map_types.hpp"
@@ -72,6 +74,7 @@ App::App(fs::path files, fs::path cache, int threads) : files_(std::move(files))
 }
 App::~App() {
     std::lock_guard lk(mu_);
+    (void)drive({"stop"});
     if (e_.opened()) e_.close();
 }
 fs::path App::draft() const { return files_ / "draft" / map_; }
@@ -92,10 +95,16 @@ bool App::gl_start(std::string& error) {
 }
 void App::gl_stop() {
     std::lock_guard lk(mu_);
+#ifdef FEDITOR_SIM
+    drive_.gl_lost();
+#endif
     e_.gl_stop();
 }
 void App::lost() {
     std::lock_guard lk(mu_);
+#ifdef FEDITOR_SIM
+    drive_.gl_lost();
+#endif
     e_.gl_lost();
 }
 void App::size(int w, int h) {
@@ -125,6 +134,7 @@ std::string App::cmd(const std::string& name, const std::string& arg) {
         if (name == "maps") return maps();
         if (name == "folder") return folder(arg);
         if (name == "check") return check(arg);
+        if (name == "buses") return buses();
         if (name == "bytes") { // a picture, as it is
             std::ifstream in(omsi::text_path(arg), std::ios::binary);
             std::string b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -188,6 +198,9 @@ bool App::busy() {
         if (!touches_.empty()) return true;
     }
     std::lock_guard lk(mu_);
+#ifdef FEDITOR_SIM
+    if (drive_.on()) return true;
+#endif
     return e_.opened() && (awake_ > 0 || !e_.ready());
 }
 
@@ -205,7 +218,9 @@ std::string App::run(const std::string& name, const std::string& arg) {
         return good();
     }
     if (!e_.opened()) return fail("no map");
+    if (name == "drive") return drive(split(arg));
     if (name == "close") {
+        (void)drive({"stop"});
         if (!draft_waits_) (void)ed_.keep_draft(draft());
         ed_.clear();
         e_.close();
@@ -215,6 +230,7 @@ std::string App::run(const std::string& name, const std::string& arg) {
         return good();
     }
     if (name == "pause") {
+        (void)drive({"pause", "1"});
         if (draft_waits_ && !ed_.changed()) return good();
         if (kept_ == ed_.edits()) return good();
         if (!ed_.keep_draft(draft())) return fail("draft");
@@ -301,6 +317,78 @@ std::string App::open(const std::string& map) {
     draft_waits_ = d != 0;
     const auto& g = e_.scene().global();
     return Json().obj().put("ok", true).put("name", g.friendly_name.empty() ? map : g.friendly_name).put("tiles", e_.scene().tiles().size()).put("draft", d).end().str();
+}
+
+void App::axes(float steer, float throttle, float brake) {
+#ifdef FEDITOR_SIM
+    drive_.axes(steer, throttle, brake);
+#else
+    (void)steer, (void)throttle, (void)brake;
+#endif
+}
+void App::key(const std::string& action, bool down) {
+#ifdef FEDITOR_SIM
+    drive_.key(action, down);
+#else
+    (void)action, (void)down;
+#endif
+}
+// start|<.bus>, stop, state, camera|0 (the next kind) or 1 / -1, pause|0 / 1, hour|h, traffic|cars|people, road
+std::string App::drive(const std::vector<std::string>& v) {
+#ifdef FEDITOR_SIM
+    const std::string what = v.empty() ? "state" : v[0];
+    if (what == "start") {
+        std::string error;
+        ed_.clear();
+        const auto bus = std::string(k_root) + "/" + (v.size() > 1 ? v[1] : std::string());
+        if (!drive_.start(bus, fs::path(k_root) / "maps" / omsi::text_path(map_), error)) return fail(error);
+        e_.fingers = &drive_;
+    } else if (what == "stop") {
+        drive_.stop();
+        e_.fingers = &ed_;
+    } else if (what == "camera") drive_.camera(static_cast<int>(num(v, 1)));
+    else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
+    else if (what == "hour") drive_.set_hour(std::clamp(num(v, 1, 10), 0.f, 23.99f));
+    else if (what == "traffic") drive_.set_traffic(std::clamp(static_cast<int>(num(v, 1)), 0, 60), num(v, 2, 1) != 0);
+    else if (what == "road") drive_.back_on_road();
+    else if (what == "at") drive_.put(num(v, 1), num(v, 2), num(v, 3));
+    const auto r = drive_.report();
+    static constexpr const char* const k[] = {"off", "roads", "bus", "driving", "failed"};
+    Json j;
+    j.obj().put("ok", true).put("state", k[static_cast<int>(drive_.state())]).put("kmh", r.kmh).put("rpm", r.rpm).put("engine", r.engine).put("power", r.power).put("starting", r.starting);
+    j.put("sound", r.sound).put("cars", r.cars).put("people", r.people).put("riders", r.riders).put("getting_off", r.getting_off).put("lanes", r.lanes).put("view", r.view);
+    j.put("step_ms", r.step_ms).put("fps", fps_).put("ms", ms_).put("x", r.x).put("y", r.y).put("z", r.z).put("heading", r.heading).put("hour", r.hour).put("stop", r.stop).put("stop_m", r.stop_m);
+    return j.end().str();
+#else
+    (void)v;
+    return fail("no simulation");
+#endif
+}
+std::string App::buses() const {
+    Json j;
+    j.obj().arr("buses");
+    std::vector<vfs::Entry> dirs, files;
+    const std::string at = std::string(k_root) + "/Vehicles";
+    vfs::list(at, dirs);
+    for (const auto& d : dirs) {
+        if (!d.dir || !vfs::list(at + "/" + d.name, files)) continue;
+        for (const auto& f : files) {
+            if (f.dir || !ends(f.name, ".bus")) continue;
+            // (its [friendlyname]: maker, type and colours, three lines)
+            std::ifstream in(at + "/" + d.name + "/" + f.name);
+            std::string line, name;
+            for (int n = 0; n < 400 && std::getline(in, line); ++n) {
+                if (line.rfind("[friendlyname]", 0) != 0) continue;
+                for (int k = 0; k < 2 && std::getline(in, line); ++k) {
+                    while (!line.empty() && static_cast<unsigned char>(line.back()) <= ' ') line.pop_back();
+                    if (!line.empty()) name += (name.empty() ? "" : " ") + line;
+                }
+                break;
+            }
+            j.obj().put("file", "Vehicles/" + d.name + "/" + f.name).put("name", name.empty() ? f.name : name).end();
+        }
+    }
+    return j.end(']').end().str();
 }
 
 std::string App::found() const {
@@ -406,7 +494,13 @@ std::string App::check(const std::string& map) const {
         for (const auto& o : d->objects) need(o.sco_path);
         for (const auto& o : d->attachments) need(o.sco_path);
         for (const auto& o : d->spline_attachments) need(o.sco_path);
-        for (const auto& s : d->splines) need(s.sli_path);
+        for (const auto& s : d->splines) {
+            if (!seen.count(omsi::path_utf8(s.sli_path))) // (and its pictures)
+                if (const auto def = omsi::spline::load_sli_shared(s.sli_path))
+                    for (const auto& t : def->textures)
+                        if (!t.empty() && !omsi::gfx::dx12::resolve_texture_path(s.sli_path, t, k_root)) ++missing[omsi::path_utf8(s.sli_path.parent_path()) + "/texture/" + t];
+            need(s.sli_path);
+        }
     }
     std::vector<std::pair<std::string, int>> v(missing.begin(), missing.end());
     std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -422,6 +516,9 @@ std::string App::state() {
     j.obj().put("open", e_.opened()).put("map", map_).put("fps", fps_).put("ms", ms_).put("mb", mb).put("profile", e_.profile());
     j.put("gl_mb", static_cast<double>(e_.memory_used()) / 1048576.0);
     if (e_.opened()) {
+#ifdef FEDITOR_SIM
+        j.put("driving", drive_.state() != Drive::State::off && drive_.state() != Drive::State::failed);
+#endif
         const auto& s = e_.renderer().stats();
         j.put("ready", e_.ready()).put("tiles", s.tiles).put("triangles", s.triangles).put("tool", static_cast<int>(ed_.tool)).put("file", ed_.place_file);
         j.put("undo", ed_.can_undo()).put("redo", ed_.can_redo()).put("changed", ed_.changed()).put("yaw", e_.orbit.yaw).put("draft_waits", draft_waits_);

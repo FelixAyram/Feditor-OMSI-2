@@ -417,7 +417,8 @@ void Renderer::roads(const Prog& p, int alpha, const V3& eye, bool pick) {
         for (const auto& s : g.b->strips) {
             if ((alpha == 2) != (s.alpha == 2)) continue;
             const bool there = tex_.bind(s.tex, 0.5f);
-            if (!there && s.alpha) continue;
+            // (marks and wear with no picture to show are left out: the street under them is seen)
+            if (s.alpha && (!there || !s.tex || s.tex->state == Texture::State::failed)) continue;
             glUniform2f(p.cut, s.alpha == 1 ? 0.45f : 0.f, 0.f);
             if (!there || !s.tex) glUniform4f(p.color, 0.45f, 0.45f, 0.46f, 1);
             else glUniform4f(p.color, 1, 1, 1, 1);
@@ -441,7 +442,7 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
     glClearColor(light.horizon.x, light.horizon.y, light.horizon.z, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST), glDepthFunc(GL_LEQUAL), glDisable(GL_BLEND);
-    glFrontFace(GL_CW), glCullFace(GL_BACK);
+    glFrontFace(GL_CCW), glCullFace(GL_BACK);
     glActiveTexture(GL_TEXTURE0);
 
     const auto items = [&](int from, int to) {
@@ -458,7 +459,7 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
             if (!there && p.alpha) continue;
             if (it.model != bound) glBindVertexArray(it.model->vao), bound = it.model, at = 0xFFFFFFFFu;
             if (it.first != at) bind_instances(it.first), at = it.first;
-            const int cull = p.two_sided || p.alpha ? 0 : 1;
+            const int cull = p.two_sided || p.text >= 0 ? 0 : 1; // (glass too: it is modelled once for each side)
             if (cull != culling) (cull ? glEnable : glDisable)(GL_CULL_FACE), culling = cull;
             glUniform2f(lit_.cut, p.alpha == 1 ? 0.4f : p.alpha == 2 ? 0.02f : 0.f, p.glow ? 1.f : 0.f);
             const float k = there && it.tex ? 1.f : 0.8f;
