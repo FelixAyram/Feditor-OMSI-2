@@ -295,7 +295,7 @@ void Engine::frame(float dt, GLuint target) {
             for (const auto& [k, g] : draw_->tiles()) v.push_back(g.b);
             scripts_->tiles(std::move(v));
         }
-        scripts_->step(camera.eye, hour);
+        scripts_->step(camera.eye, hour, draw_->light.night);
         draw_->live = scripts_->live();
     } else draw_->live = nullptr;
     tex_->upload(1500u << 10);

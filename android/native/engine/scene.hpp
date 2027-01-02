@@ -45,7 +45,7 @@ struct Part {
     std::int16_t text = -1; // texttexture index: the picture is the instance's own
     bool own = true;        // without that picture it is not drawn (else it keeps the model's)
     // what scripts move, as indices into Model::vars, -1 none: the lamp's variable, the picture's place, how much it shows
-    std::int16_t change = -1, slide_x = -1, slide_y = -1, fade = -1;
+    std::int16_t change = -1 /* -2: at night */, slide_x = -1, slide_y = -1, fade = -1;
     Texture* on = nullptr;  // while `change` is on: in place of its picture, or (add) its glow over it
     bool add = false;
     bool hidden = false;    // not seen until a script says so
@@ -130,10 +130,12 @@ public:
     std::vector<TileKey> tiles() const;
     bool has(TileKey k) const;
     void corner(TileKey k, float& x, float& y, float& size) const;
+    V3 entry(std::size_t i) const; // where an entry point of global.cfg is
     TileKey tile_at(float x, float y) const; // (one of the map, or the cell where there is none)
 
     // the contents of a tile's file, on the map's grid; what was edited stays
     std::shared_ptr<const om::MapTileData> data(TileKey k);
+    std::shared_ptr<const om::MapTileData> peek(TileKey k); // the same, without keeping it
     std::shared_ptr<const std::vector<float>> heights(TileKey k); // its .terrain
     void set_data(TileKey k, std::shared_ptr<const om::MapTileData> d);
     void set_heights(TileKey k, std::shared_ptr<const std::vector<float>> h);

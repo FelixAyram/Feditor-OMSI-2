@@ -75,6 +75,7 @@ App::App(fs::path files, fs::path cache, int threads) : files_(std::move(files))
 App::~App() {
     std::lock_guard lk(mu_);
     (void)drive({"stop"});
+    plan_ = nullptr;
     if (e_.opened()) e_.close();
 }
 fs::path App::draft() const { return files_ / "draft" / map_; }
@@ -212,6 +213,15 @@ std::string App::run(const std::string& name, const std::string& arg) {
         pixels_ = e_.tuning().pixels;
         return good();
     }
+    if (name == "fps") return want_fps_ = std::clamp(std::atoi(arg.c_str()), 20, 120), good();
+    if (name == "image") { // view in metres|share of the pixels %|scripts of the map 0 / 1; 0 or nothing: as the quality says
+        const auto v = split(arg);
+        e_.profile(e_.profile());
+        if (const float m = num(v, 0); m > 0) e_.tuning().view = std::clamp(m, 150.f, 2000.f);
+        pixels_ = num(v, 1) > 0 ? std::clamp(num(v, 1) / 100.f, 0.3f, 1.f) : e_.tuning().pixels;
+        e_.scripts_on = num(v, 2, 1) != 0;
+        return good();
+    }
     if (name == "memory") { // the system asks for some
         if (e_.opened() && !draft_waits_) (void)ed_.keep_draft(draft());
         e_.free_memory(arg == "all");
@@ -219,10 +229,21 @@ std::string App::run(const std::string& name, const std::string& arg) {
     }
     if (!e_.opened()) return fail("no map");
     if (name == "drive") return drive(split(arg));
+    if (name == "plan") return plan().picture(); // (not JSON: see Plan)
+    if (name == "places") { // where one can start: entry points, and the trips of the timetable
+        auto& p = plan();
+        Json j;
+        j.obj().put("ok", true).put("ready", p.timetable_read()).put("percent", p.percent()).arr("entries");
+        for (const auto& q : e_.scene().global().entrypoints) j.put(nullptr, q.name);
+        j.end(']').arr("trips");
+        for (const auto& t : p.trips()) j.obj().put("line", t.line).put("terminus", t.terminus).put("first", t.first).put("last", t.last).put("name", t.name).put("stops", t.stops).put("tours", t.tours).end();
+        return j.end(']').end().str();
+    }
     if (name == "close") {
         (void)drive({"stop"});
         if (!draft_waits_) (void)ed_.keep_draft(draft());
         ed_.clear();
+        plan_ = nullptr;
         e_.close();
         ed_.~Editor(), new (&ed_) Editor(e_); // (nothing of this map stays: undo, ids)
         e_.fingers = &ed_;
@@ -335,15 +356,23 @@ void App::key(const std::string& action, bool down) {
 }
 // start|<.bus>, stop, state, camera|0 (the next kind) or 1 / -1, ahead, sight|angle %|speed %|home, pause|0 / 1, hour|h, traffic|cars|people, bump|0 / 1,
 // road, repair, has|action..., keys, signs, sign|i|line, paints, paint|name
+Plan& App::plan() {
+    if (drive_off() && plan_ && plan_edits_ != ed_.edits()) plan_ = nullptr; // (the map was changed since)
+    if (!plan_) plan_ = std::make_unique<Plan>(e_.scene(), e_.orbit.at), plan_edits_ = ed_.edits();
+    return *plan_;
+}
 std::string App::drive(const std::vector<std::string>& v) {
 #ifdef FEDITOR_SIM
     const std::string what = v.empty() ? "state" : v[0];
     if (what == "start") {
         std::string error;
+        (void)plan();
         ed_.clear();
         const auto bus = std::string(k_root) + "/" + (v.size() > 1 ? v[1] : std::string());
         if (!drive_.start(bus, fs::path(k_root) / "maps" / omsi::text_path(map_), error)) return fail(error);
         e_.fingers = &drive_;
+        if (v.size() > 3 && v[2] == "entry") drive_.go_entry(static_cast<int>(num(v, 3)));
+        else if (v.size() > 3 && v[2] == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 3)), true);
     } else if (what == "stop") {
         drive_.stop();
         e_.fingers = &ed_;
@@ -369,7 +398,24 @@ std::string App::drive(const std::vector<std::string>& v) {
         j.obj().put("ok", true).put("now", now).arr("list");
         for (const auto& s : list) j.put(nullptr, s);
         return j.end(']').end().str();
-    } else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
+    } else if (what == "way") { // the trip's way on the map, and its stops
+        Json j;
+        const auto* r = drive_.route();
+        j.obj().put("ok", r != nullptr);
+        if (r) {
+            j.put("line", r->line).put("terminus", r->terminus).put("length", r->length).arr("way");
+            for (const auto& p : r->way) j.put(nullptr, static_cast<double>(std::round(p.x * 10)) / 10).put(nullptr, static_cast<double>(std::round(p.y * 10)) / 10);
+            j.end(']').arr("stops");
+            for (const auto& s : r->stops) j.obj().put("name", s.name).put("x", s.x).put("y", s.y).put("along", s.along).end();
+            j.end(']');
+        }
+        return j.end().str();
+    } else if (what == "go") {
+        const int i = static_cast<int>(num(v, 2, -1));
+        if (v.size() < 3 || !(v[1] == "entry" ? drive_.go_entry(i) : drive_.go_trip(plan(), i, true))) return fail("place");
+    } else if (what == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 1, -1)), false); // (only shown, and followed from here)
+    else if (what == "sky") drive_.set_sky(num(v, 1, 1) != 0);
+    else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
     else if (what == "hour") drive_.set_hour(std::clamp(num(v, 1, 10), 0.f, 23.99f));
     else if (what == "traffic") drive_.set_traffic(std::clamp(static_cast<int>(num(v, 1)), 0, 60), num(v, 2, 1) != 0);
     else if (what == "road") drive_.back_on_road();
@@ -381,6 +427,13 @@ std::string App::drive(const std::vector<std::string>& v) {
     j.put("sound", r.sound).put("cars", r.cars).put("people", r.people).put("riders", r.riders).put("getting_off", r.getting_off).put("lanes", r.lanes).put("view", r.view);
     j.put("step_ms", r.step_ms).put("fps", fps_).put("ms", ms_).put("x", r.x).put("y", r.y).put("z", r.z).put("heading", r.heading).put("hour", r.hour).put("stop", r.stop).put("stop_m", r.stop_m);
     j.put("blink", r.blink).put("gear", r.gear ? std::string(1, r.gear) : std::string()).put("hand_brake", r.hand_brake).put("side", r.side).put("dipped", r.dipped).put("high", r.high);
+    j.put("next", r.next).put("off_m", r.off_m).put("done_m", r.done_m).put("trip", drive_.route() ? drive_.route()->line + "|" + drive_.route()->terminus : std::string());
+    if (plan_) j.put("plan", plan_->version()).put("percent", plan_->percent());
+    if (v.size() > 1 && what == "state") { // state|metres: and the cars round the bus
+        j.arr("round");
+        for (const float q : drive_.round(num(v, 1))) j.put(nullptr, static_cast<double>(std::round(q)));
+        j.end(']');
+    }
     j.put("cabin", r.cabin).put("doors", static_cast<int>(r.doors));
     return j.end().str();
 #else

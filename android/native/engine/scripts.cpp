@@ -34,7 +34,8 @@ void Scripts::tiles(std::vector<std::shared_ptr<TileBuild>> t) {
     std::lock_guard lk(mu_);
     tiles_ = std::move(t), fresh_ = true;
 }
-void Scripts::step(const V3& eye, float hour) {
+void Scripts::step(const V3& eye, float hour, bool night) {
+    night_ = night;
     {
         std::lock_guard lk(mu_);
         eye_ = eye, hour_ = hour, wanted_ = true;
@@ -79,7 +80,16 @@ void Scripts::run() {
                     models_.insert(models_.end(), b->scripted_models.begin(), b->scripted_models.end());
                 }
                 t.clear();
-                host_.sync(all_, omsi_);
+                // what the map's author wrote is handed over once: again it would wipe what the script wrote since
+                auto list = all_;
+                std::unordered_map<std::int32_t, std::vector<std::string>> now;
+                for (auto& o : list) {
+                    const auto it = written_.find(o.id);
+                    now[o.id] = o.strings;
+                    if (it != written_.end() && it->second == o.strings) o.strings.clear();
+                }
+                written_ = std::move(now);
+                host_.sync(list, omsi_);
             }
             turn(std::min(0.5f, std::chrono::duration<float>(now - last).count()), eye);
         } catch (const std::exception& e) {
@@ -121,7 +131,7 @@ void Scripts::turn(float dt, const V3& eye) {
 void Scripts::show(const om::MapObjectInst& o, const Model& m, float dt, Live& l) {
     const auto* sco = osco::load_sco(o.sco_path);
     if (!sco) return;
-    const auto var = [&](const std::string& name) { return host_.float_var(o.id, name); };
+    const auto var = [&](const std::string& name) { return same(name, "NightlightA") ? (night_ ? 1.f : 0.f) : host_.float_var(o.id, name); }; // (that one is the game's own)
     for (const auto& v : m.vars) l.vals.push_back(var(v));
     l.shown.resize(sco->meshes.size());
     bool moving = false;

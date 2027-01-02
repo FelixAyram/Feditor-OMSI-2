@@ -31,6 +31,7 @@ jobs:
           export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
           build-host/feditor_tests work demo
           build-host/feditor_tests work2 demo drive
+          build-host/feditor_tests work3 demo scripts
   apk: # the phones' one, and the emulator's
     runs-on: ubuntu-24.04
     strategy:

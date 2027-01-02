@@ -92,6 +92,25 @@ std::shared_ptr<const om::MapTileData> Scene::data(TileKey k) {
     std::lock_guard lk(mu_);
     return kept_[k].data = d;
 }
+V3 Scene::entry(std::size_t i) const {
+    const auto& p = global_.entrypoints[i].position;
+    return {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)};
+}
+std::shared_ptr<const om::MapTileData> Scene::peek(TileKey k) {
+    const auto file = file_of(k);
+    if (file.empty()) return nullptr;
+    {
+        std::lock_guard lk(mu_);
+        if (const auto it = kept_.find(k); it != kept_.end() && it->second.data) return it->second.data;
+    }
+    std::lock_guard one(parse_mu_);
+    auto t = om::load_map_tile(file, omsi_);
+    om::invalidate_map_tile_cache(file);
+    auto d = std::make_shared<om::MapTileData>(t ? std::move(*t) : om::MapTileData{});
+    d->grid_x = k.x, d->grid_y = k.y;
+    om::fit_tile_to_grid(*d, global_);
+    return d;
+}
 std::shared_ptr<const std::vector<float>> Scene::heights(TileKey k) {
     const auto file = file_of(k);
     if (file.empty()) return nullptr;

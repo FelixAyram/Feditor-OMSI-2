@@ -3,6 +3,7 @@
 // the picture before is drawn, and shown as actors of the engine. Whatever does the simulating is behind this class.
 #include "drive/world.hpp"
 #include "engine/engine.hpp"
+#include "engine/plan.hpp"
 
 #include "omsi/bus_types.hpp"
 
@@ -39,6 +40,11 @@ public:
     bool paint(const std::string& name);
     void repair();
     void set_paused(bool p); // (silent too)
+    // where it starts, or is taken to: an entry point of the map (by its number), or the beginning of a trip of the plan
+    bool go_entry(int i);
+    bool go_trip(const Plan& plan, int i, bool travel); // travel: taken to its first stop; i < 0: no trip any more
+    const Route* route() const { return route_ ? &*route_ : nullptr; }
+    void set_sky(bool on) { sky_ = on; } // whether the light goes with the hour
     void set_hour(float h) { day_s_ = h * 3600.0; }
     void set_traffic(int cars, bool people) { want_cars_ = cars, want_people_ = people; }
     void put(float x, float y, float heading); // the bus, anywhere
@@ -51,6 +57,8 @@ public:
         float step_ms = 0, x = 0, y = 0, z = 0, heading = 0, hour = 0;
         std::string stop; // the nearest one ahead
         float stop_m = -1;
+        int next = -1; // of the trip's stops; the trip is done when it is past the last one
+        float off_m = 0, done_m = 0; // from the trip's way, and how much of it is driven
         // of its switches: indicators -1 left, 1 right, 2 both; 'D', 'N', 'R' or 0 when it does not say
         int blink = 0;
         char gear = 0;
@@ -58,6 +66,7 @@ public:
         std::uint32_t doors = 0; // a bit each
     };
     Report report() const { return r_; }
+    std::vector<float> round(float reach) const; // the cars near the bus: x, y each
     bool touch(const Touch& t) override;
     void before_draw(float dt) override;
 
@@ -107,6 +116,9 @@ private:
     void show_people(float dt);
     void place_camera(float dt);
     void read_switches();
+    std::vector<std::string> signs_now();
+    void travel(V3 to, float heading, bool exact);
+    void follow();
     template <class Str, class Var, class Pic> void write_signs(const Look& l, Signs& s, bool words, Str&& str, Var&& var, Pic&& pic);
     void feed_lights();
     void clear_way(); // the cars standing where the bus was just put
@@ -138,6 +150,12 @@ private:
     std::map<TileKey, std::uint32_t> asked_;
     std::set<TileKey> fed_, half_fed_;
     V3 start_;
+    bool start_known_ = false, start_exact_ = false; // whether it is known which way it faces there; exactly there, or on the lane beside
+    std::optional<Route> route_;
+    const Plan* plan_ = nullptr; // while the trip's way is waited for
+    int trip_ = -1, next_ = 0;
+    bool trip_travel_ = false, been_ = false;
+    float along_ = 0;
     float start_heading_ = 0;
     double waited_ = 0;
 
@@ -161,7 +179,7 @@ private:
     std::vector<std::pair<std::string, bool>> keys_;
     std::atomic<double> day_s_{36000.0};
     Sight sight_;
-    bool bump_ = true, clear_due_ = false;
+    bool sky_ = true, bump_ = true, clear_due_ = false;
     float let_go_ = 0, zoom_ = 1;
     int want_cars_ = 12;
     bool want_people_ = true, paused_ = false, hushed_ = false;

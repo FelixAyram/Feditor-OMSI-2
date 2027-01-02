@@ -347,6 +347,85 @@ static void test_app(const fs::path& work, const fs::path& demo) {
     }
 }
 #ifdef FEDITOR_SIM
+// An object with a script, and a timetable, on a copy of the demonstration map
+static void test_scripts(const fs::path& work, const fs::path& demo) {
+    fs::remove_all(work);
+    fs::create_directories(work / "files"), fs::create_directories(work / "cache");
+    fs::copy(demo, work / "omsi", fs::copy_options::recursive);
+    const auto o = work / "omsi/Sceneryobjects/Feditor_Demo";
+    put(o / "reloj.sco", "\n[varnamelist]\n1\nscript\\reloj_v.txt\n\n[stringvarnamelist]\n1\nscript\\reloj_s.txt\n\n[script]\n1\nscript\\reloj.osc\n\n[texttexture]\nT_Text\nFeditor_Cartel\n256\n64\n0\n255\n200\n0\n\n"
+                        "[texttexture]\n1\nNo_hay_tal_letra\n256\n64\n0\n255\n200\n0\n\n"
+                        "[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n1\n\n[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n0\n\n[mesh]\nparada.o3d\n\n[newanim]\norigin_trans\n0\n0\n0\nanim_rot\nT_Turn\n1\n\n");
+    put(o / "script/reloj_v.txt", "T_On\nT_Turn\nT_Sum\n"), put(o / "script/reloj_s.txt", "T_Text\nT_Author\n");
+    put(o / "script/reloj.osc", "{init}\n\t\"Hola\" (S.$.T_Text)\n{end}\n\n{frame}\n\t(L.L.T_Sum) (L.S.Timegap) + (S.L.T_Sum)\n\t(L.L.T_Sum) 1 > (S.L.T_On)\n\t(L.L.T_Sum) 10 * (S.L.T_Turn)\n{end}\n");
+    const auto map = work / "omsi/maps/Feditor_Demo";
+    put(map / "tile_1_1.map", get(map / "tile_1_1.map") + "\r\n[object]\r\n0\r\nSceneryobjects\\Feditor_Demo\\reloj.sco\r\n990001\r\n100\r\n100\r\n0\r\n0\r\n0\r\n0\r\n2\r\n\r\nPlaza\r\n\r\n");
+    put(map / "TTData/Uno.ttr", "[track_entry]\n162\n0\n0\n0\n138\n0\n\n[track_entry]\n164\n0\n0\n0\n12\n0\n\n[track_entry]\n165\n0\n0\n0\n69\n0\n\n[track_entry]\n217\n0\n0\n0\n69\n0\n\n[track_entry]\n211\n0\n0\n0\n12\n0\n\n[track_entry]\n212\n0\n0\n0\n138\n0\n");
+    put(map / "TTData/Ida.ttp", "[trip]\nUno\nPlaza\n42\n\n[station]\n209\n0\nSur\n0\n0\n0\n0\n0\n\n[station]\n259\n5\nNorte\n0\n300\n0\n0\n0\n\n[profile]\nstandard\n5\n");
+    put(map / "TTData/L42.ttl", "[newtour]\n1\nFeditor\n\n\n[addtrip]\nIda\n0\n480\n\n[addtrip]\nIda\n0\n540\n");
+    auto b = vfs::begin(vfs::posix_provider(), (work / "omsi").string());
+    vfs::scan_posix(*b);
+    App app(work / "files", work / "cache", 3);
+    app.published(vfs::publish(b), 0.1);
+    std::string error;
+    CHECK(app.gl_start(error));
+    app.size(200, 120);
+    app.cmd("open", "Feditor_Demo");
+    auto& e = app.engine();
+    e.look_at({400, 400, 0}, 80);
+    const auto wait = [&](double s, auto&& done) {
+        for (int i = 0; i < s * 50 && !done(); ++i) app.frame(0.02f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return done();
+    };
+    const auto it = [&]() -> const Live* {
+        static std::shared_ptr<const LiveMap> keep;
+        keep = e.scripts()->live();
+        if (!keep) return nullptr;
+        const auto f = keep->find(990001);
+        return f == keep->end() ? nullptr : &f->second;
+    };
+    CHECK(wait(20, [&] { const auto* l = it(); return l && l->texts.size() == 2 && l->texts[0]; }));
+    const auto* l = it();
+    CHECK(l && l->shown.size() == 3 && l->shown[2] && l->shown[0] != l->shown[1]);
+    CHECK(wait(5, [&] { const auto* q = it(); return q && q->shown[0] && !q->shown[1]; })); // (after a second the script turns them round)
+    CHECK(wait(5, [&] { const auto* q = it(); return q && q->texts[1]; }));                  // (what the map's author wrote, in letters of the phone)
+    l = it();
+    CHECK(l && l->meshes.size() == 3 && std::fabs(l->meshes[2].m[1][1] - 1.f) > 1e-3f && std::fabs(l->meshes[0].m[1][1] - 1.f) < 1e-5f);
+    // the timetable: a trip, and its way on the map
+    CHECK(wait(20, [&] { return app.cmd("places", "").find("\"percent\":100") != std::string::npos; }));
+    const auto places = app.cmd("places", "");
+    CHECK(places.find("\"line\":\"42\"") != std::string::npos && places.find("\"first\":\"Sur\"") != std::string::npos && places.find("\"tours\":2") != std::string::npos);
+    Plan plan(e.scene(), {0, 0, 0});
+    for (int i = 0; i < 500 && plan.percent() < 100; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto r = plan.route(0);
+    CHECK(r && r->stops.size() == 2 && !plan.route(1));
+    if (r && r->stops.size() == 2) {
+        std::printf("  trip: %zu points, %.0f m, stops at %.0f and %.0f\n", r->way.size(), r->length, r->stops[0].along, r->stops[1].along);
+        CHECK(std::fabs(r->stops[1].along - r->stops[0].along - 300) < 8 && r->length > 420 && r->length < 460 && r->way.back().y > r->way.front().y);
+    }
+    const auto pic = plan.picture();
+    std::int32_t head[3];
+    std::memcpy(head, pic.data(), sizeof head);
+    CHECK(head[1] == 100 && head[2] > 50);
+#ifdef FEDITOR_SIM
+    CHECK(app.cmd("drive", "start|Vehicles/Feditor_Transporte/trolebus.bus|trip|0").find("\"ok\":true") != std::string::npos);
+    auto& d = app.drive();
+    for (int i = 0; i < 3000 && d.state() != Drive::State::driving && d.state() != Drive::State::failed; ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 0; i < 30; ++i) app.frame(0.033f, 0);
+    auto q = d.report();
+    std::printf("  at the first stop: %.1f %.1f heading %.1f, next %d %s in %.0f m\n", q.x, q.y, q.heading, q.next, q.stop.c_str(), q.stop_m);
+    CHECK(d.state() == Drive::State::driving && std::hypot(q.x - 377, q.y - 120) < 4 && std::fabs(std::remainder(q.heading, 360.f)) < 3 && q.next >= 0);
+    d.put(376.5f, 300, 0);
+    for (int i = 0; i < 30; ++i) app.frame(0.033f, 0);
+    q = d.report();
+    CHECK(q.next == 1 && q.stop == "Norte" && std::fabs(q.stop_m - 120) < 8 && q.off_m < 5);
+    CHECK(app.cmd("drive", "way").find("Norte") != std::string::npos && app.cmd("drive", "state|200").find("\"round\":[") != std::string::npos);
+    for (const char* hour : {"hour|23", "hour|12"}) app.cmd("drive", hour);
+    app.cmd("drive", "stop");
+#endif
+    CHECK(app.cmd("close", "").find("true") != std::string::npos);
+    app.gl_stop();
+}
 static void test_drive(const fs::path& work, const fs::path& demo) {
     fs::remove_all(work);
     fs::create_directories(work / "files"), fs::create_directories(work / "cache");
@@ -404,16 +483,19 @@ static void test_drive(const fs::path& work, const fs::path& demo) {
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path work = argc > 1 ? argv[1] : "sample";
-    const bool driving = argc > 3 && std::string(argv[3]) == "drive"; // (only that, or all but that: they can run side by side)
-    if (!driving) test_vfs(work / "vfs");
+    const bool driving = argc > 3 && std::string(argv[3]) == "drive", only = argc > 3 && std::string(argv[3]) == "scripts", scripts = argc == 3 || only; // (parts that can run side by side)
+    if (!driving && !only) test_vfs(work / "vfs");
     if (egl(480, 800)) {
 #ifdef FEDITOR_SIM
         if (driving) test_drive(work / "drive", argv[2]);
 #endif
-        if (!driving) test_etc2();
-        if (!driving && argc > 2) {
+        if (!driving && !only) test_etc2();
+        if (!driving && !only && argc > 2) {
             test_editor(work / "editor", argv[2]);
             test_app(work / "app", argv[2]);
+        }
+        if (scripts) {
+            test_scripts(work / "scripts", argv[2]);
         }
     } else std::puts("no OpenGL here: the drawing and the editor are not tested"), ++g_bad;
     std::printf("%d checks, %d failed\n", g_all, g_bad);

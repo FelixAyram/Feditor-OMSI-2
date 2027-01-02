@@ -118,7 +118,11 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
     };
     const auto lamp = [&](Part& p, const std::vector<std::string>& slots, std::size_t slot) {
         const auto* c = change_of(mats, slots, slot);
-        if (!c) return;
+        if (!c) {
+            const auto* mat = vehicle ? nullptr : material_of(mats, slots, slot);
+            if (mat && mat->nightmap_texture && !mat->nightmap_texture->empty() && (p.on = picture(file, owner, *mat->nightmap_texture, false))) p.add = true, p.change = -2;
+            return;
+        }
         const auto& glow = c->item_nightmap_texture ? c->item_nightmap_texture : c->item_lightmap_texture;
         p.add = glow && !glow->empty();
         p.on = p.add ? picture(file, owner, *glow, false) : picture(file, owner, c->diffuse_texture, p.alpha != 0);

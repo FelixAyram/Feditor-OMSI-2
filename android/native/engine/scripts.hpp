@@ -6,6 +6,7 @@
 #include "omsi/map_scenery_script.hpp"
 #include "omsi/model/mesh_animator.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -16,7 +17,7 @@ public:
     Scripts(Textures& tex, fs::path omsi);
     ~Scripts();
     void tiles(std::vector<std::shared_ptr<TileBuild>> t);   // those on the screen, when they change
-    void step(const V3& eye, float hour);                    // once a picture: they go on only while somebody looks
+    void step(const V3& eye, float hour, bool night);                    // once a picture: they go on only while somebody looks
     std::shared_ptr<const LiveMap> live() const;
     struct Light {
         std::int64_t object;
@@ -46,6 +47,7 @@ private:
     std::vector<om::MapObjectInst> all_;
     std::vector<std::shared_ptr<Model>> models_;
     std::map<std::int32_t, std::unique_ptr<Moves>> moves_;
+    std::unordered_map<std::int32_t, std::vector<std::string>> written_;
     std::unordered_map<std::string, Texture*> made_;
     std::uint64_t n_ = 0;
     mutable std::mutex mu_;
@@ -54,6 +56,7 @@ private:
     std::vector<std::shared_ptr<TileBuild>> tiles_;
     V3 eye_;
     float hour_ = -1;
+    std::atomic<bool> night_{false};
     std::shared_ptr<const LiveMap> live_;
     std::shared_ptr<const std::vector<Light>> lights_;
     Count count_;

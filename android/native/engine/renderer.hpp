@@ -62,10 +62,13 @@ struct TileGl {
     std::size_t bytes = 0;
 };
 struct Lighting {
+    bool night = false; // the lamps and windows glow
     V3 sun{-0.45f, -0.55f, 0.7f};
     float sun_power = 0.62f, sky_power = 0.55f;
     V3 horizon{0.76f, 0.83f, 0.89f}, zenith{0.33f, 0.55f, 0.82f};
 };
+
+Lighting light_at(float hour); // 0..24
 
 class Renderer {
 public:

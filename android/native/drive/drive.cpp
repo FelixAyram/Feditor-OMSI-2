@@ -92,7 +92,8 @@ bool Drive::start(const std::string& file, const fs::path& map_dir, std::string&
             job_cv_.notify_all();
         }
     });
-    start_ = e_.orbit.at, start_heading_ = e_.orbit.yaw;
+    start_ = e_.orbit.at, start_heading_ = e_.orbit.yaw, start_known_ = start_exact_ = false;
+    route_.reset(), plan_ = nullptr, trip_ = -1;
     state_ = State::roads, waited_ = 0, bus_ready_ = false, camera_new_ = true, paused_ = hushed_ = false;
     steer_ = 0, throttle_ = 0, brake_ = 0;
     r_ = {}, n_ = 0, view_ = 1, which_ = 0;
@@ -123,11 +124,13 @@ void Drive::stop() {
     world_ = step_world_ = std::make_shared<Tiles>();
     made_.clear(), asked_.clear(), fed_.clear(), half_fed_.clear(), persons_.clear(), keys_.clear(), f_.clear();
     e_.renderer().helpers = true;
+    e_.hour = -1, e_.renderer().light = {};
     if (e_.free_camera) {
         const V3 p = origin_of(body_);
         e_.free_camera = false;
         if (state_ == State::driving) e_.look_at(p, 80);
     }
+    route_.reset(), plan_ = nullptr;
     state_ = State::off;
 }
 void Drive::gl_lost() {
@@ -266,6 +269,101 @@ void Drive::back_on_road() {
     oo_teleport(bus_, at.x, at.y, at.z, h);
     camera_new_ = clear_due_ = true;
 }
+void Drive::travel(V3 to, float h, bool exact) {
+    settle();
+    start_ = to, start_heading_ = h, start_known_ = true, start_exact_ = exact;
+    state_ = State::roads, waited_ = 0;
+    if (bus_) oo_tick(bus_, 0.001f, to.x + 2e5f, to.y, to.z, 0, 1, 0); // (heard from far away: nothing)
+    e_.actors.clear();
+    e_.free_camera = false; // (meanwhile the place is seen from above)
+    e_.look_at(to, 90);
+    e_.orbit.yaw = h, e_.orbit.tilt = 40;
+    e_.focus = to;
+}
+bool Drive::go_entry(int i) {
+    const auto& g = e_.scene().global();
+    if (state_ == State::off || state_ == State::bus || i < 0 || static_cast<std::size_t>(i) >= g.entrypoints.size()) return false;
+    const auto& p = g.entrypoints[static_cast<std::size_t>(i)];
+    travel(e_.scene().entry(static_cast<std::size_t>(i)), 2.f * std::atan2(p.rotation_quat.y, p.rotation_quat.w) / k_deg, true);
+    return true;
+}
+bool Drive::go_trip(const Plan& plan, int i, bool go) {
+    if (state_ == State::off) return false;
+    route_.reset(), trip_ = i, trip_travel_ = go, r_.next = -1;
+    plan_ = i < 0 ? nullptr : &plan;
+    if (go && i >= 0 && state_ == State::roads) start_ = e_.orbit.at, waited_ = 0;
+    return true;
+}
+// The trip: its way when the plan has it, and the next stop
+void Drive::follow() {
+    if (plan_ && state_ != State::bus) {
+        if (auto r = plan_->route(trip_)) {
+            plan_ = nullptr;
+            route_ = std::move(*r), next_ = 0, along_ = 0, been_ = false;
+            if (route_->way.size() > 1 && trip_travel_ && !route_->stops.empty()) {
+                const auto& s = route_->stops[0];
+                float at = 0, h = 0;
+                V3 p = route_->way[0];
+                for (std::size_t k = 1; k < route_->way.size(); ++k) { // (where the way passes the stop, and the way it goes)
+                    const V3 d = route_->way[k] - route_->way[k - 1];
+                    const float l = std::hypot(d.x, d.y);
+                    h = std::atan2(d.x, d.y) / k_deg, p = route_->way[k - 1] + d * std::clamp((s.along - at) / std::max(0.1f, l), 0.f, 1.f);
+                    if ((at += l) >= s.along) break;
+                }
+                travel(p, h, false);
+            }
+            if (bus_) {
+                // the trip's name on the signs, if its depot file knows it
+                const auto list = signs_now();
+                const auto want = folded(route_->terminus);
+                int best = -1;
+                for (std::size_t k = 0; k < list.size() && !want.empty(); ++k) {
+                    const auto have = folded(list[k]);
+                    if (have == want) best = static_cast<int>(k);
+                    else if (best < 0 && (have.find(want) != std::string::npos || (have.size() > 3 && want.find(have) != std::string::npos))) best = static_cast<int>(k);
+                }
+                if (best >= 0) (void)oo_bus_set_terminus(bus_, best, route_->line.c_str());
+            }
+        }
+    }
+    if (!route_ || state_ != State::driving || route_->way.size() < 2) return;
+    const V3 b = origin_of(body_);
+    float at = 0, best = 1e9f, where = along_;
+    for (std::size_t k = 1; k < route_->way.size(); ++k) {
+        const V3 &a = route_->way[k - 1], d = route_->way[k] - a;
+        const float l = std::hypot(d.x, d.y), u = std::clamp(((b.x - a.x) * d.x + (b.y - a.y) * d.y) / std::max(0.01f, l * l), 0.f, 1.f), here = at + l * u;
+        // (a way may pass the same street twice: what is far along from here counts as far off)
+        const float off = std::hypot(a.x + d.x * u - b.x, a.y + d.y * u - b.y), g = off + std::max(0.f, std::fabs(here - along_) - 150.f) * 0.2f;
+        if (g < best) best = g, where = here, r_.off_m = off;
+        at += l;
+    }
+    along_ = where, r_.done_m = along_;
+    const int n = static_cast<int>(route_->stops.size());
+    while (next_ < n) {
+        const auto& s = route_->stops[static_cast<std::size_t>(next_)];
+        const float near = std::hypot(s.x - b.x, s.y - b.y);
+        been_ |= near < 30.f && std::fabs(r_.kmh) < 2.f;
+        if (!(along_ > s.along + 25.f || (been_ && along_ > s.along + 8.f && std::fabs(r_.kmh) > 5.f) || (been_ && next_ + 1 == n))) break;
+        ++next_, been_ = false;
+    }
+    r_.next = next_;
+    if (next_ < n) {
+        const auto& s = route_->stops[static_cast<std::size_t>(next_)];
+        r_.stop = s.name, r_.stop_m = std::max(0.f, s.along - along_);
+    } else r_.stop.clear(), r_.stop_m = -1;
+}
+std::vector<std::string> Drive::signs_now() {
+    return lines_of(text_of([&](char* b, std::size_t c) { return oo_bus_termini(bus_, b, c); }));
+}
+std::vector<float> Drive::round(float reach) const {
+    std::vector<float> v;
+    const V3 p = origin_of(body_);
+    for (const auto& [id, c] : cars_) {
+        const V3 q = origin_of(c.at);
+        if (c.look && std::hypot(q.x - p.x, q.y - p.y) < reach) v.push_back(q.x), v.push_back(q.y);
+    }
+    return v;
+}
 void Drive::clear_way() {
     std::vector<std::uint64_t> there;
     float f[16];
@@ -308,7 +406,7 @@ std::vector<std::string> Drive::keys() {
 std::vector<std::string> Drive::signs() {
     if (state_ != State::driving) return {};
     settle();
-    return lines_of(text_of([&](char* b, std::size_t c) { return oo_bus_termini(bus_, b, c); }));
+    return signs_now();
 }
 std::vector<std::string> Drive::paints(std::string& now) {
     if (state_ != State::driving) return {};
@@ -714,20 +812,38 @@ void Drive::before_draw(float dt) {
     ++n_;
     dt = std::clamp(dt, 0.f, 0.1f);
     e_.hour = static_cast<float>(day_s_ / 3600.0);
+    if (n_ % 30 == 1) e_.renderer().light = light_at(sky_ ? e_.hour : 12.f);
     gather_world();
+    if (n_ % 8 == 0 && plan_) follow();
     if (state_ == State::roads) {
+        if (plan_ && trip_travel_ && waited_ < 300.0) return void(waited_ += dt);
         // the place to start at, once the streets round it are there
         waited_ += dt;
         const bool here = world_->count(e_.scene().tile_at(start_.x, start_.y)) != 0;
         if (!(here && e_.ready() && made_.empty() && asked_.size() == world_->size()) && waited_ < 40.0) return;
         V3 at = start_;
-        if (!nearest_lane(*world_, start_.x, start_.y, 400.f, at, start_heading_)) {
+        if (start_known_) {
+            const float want = start_heading_;
+            if (start_exact_)
+                for (const auto& [k, w] : *world_) // (the object that marks it says it best)
+                    for (const auto& s : w->starts)
+                        if (std::hypot(s.x - at.x, s.y - at.y) < 3.f) at = {s.x, s.y, s.z}, start_heading_ = s.heading;
+            double z = 0;
+            if (!start_exact_ && lane_along(*world_, at.x, at.y, 30.f, want, at, start_heading_)) {
+            } else if (ground(*world_, at.x, at.y, start_exact_ && at.z != 0 ? at.z + 1.5 : 1e9, z)) at.z = static_cast<float>(z);
+        } else if (!nearest_lane(*world_, start_.x, start_.y, 400.f, at, start_heading_)) {
             double z = 0;
             if (ground(*world_, at.x, at.y, 1e9, z)) at.z = static_cast<float>(z);
         }
         start_ = at;
         body_ = object_rotation(start_heading_, 0, 0), set_origin(body_, at);
         step_world_ = world_;
+        if (bus_) { // (it was only taken there)
+            settle();
+            oo_teleport(bus_, at.x, at.y, at.z, start_heading_);
+            state_ = State::driving, camera_new_ = clear_due_ = true, hushed_ = false;
+            return;
+        }
         state_ = State::bus;
         run([this] {
             auto* b = oo_spawn(file_.c_str(), start_.x, start_.y, start_.z, start_heading_);
@@ -818,6 +934,7 @@ void Drive::before_draw(float dt) {
         }
         // (where the bus is now, for them to keep clear of: a picture of it, not the bus itself)
         oo_traffic_set_bus(traffic_, bus_);
+        if (n_ % 30 == 0) oo_traffic_set_night(traffic_, e_.renderer().light.night ? 1 : 0);
         feed_lights();
         if (clear_due_) clear_way();
         clear_due_ = false;
@@ -834,13 +951,14 @@ void Drive::before_draw(float dt) {
         oo_people_set_crowd(people_, 0.6f, 4.f, 16);
         people_map_due_ = true;
     }
+    if (n_ % 8 == 4 && route_) follow();
     if (people_ && people_map_due_ && world_->size() > 0) feed_people();
     if (n_ % 4 == 0) read_switches();
     if (n_ % 8 == 0) {
         obstacles();
-        r_.stop.clear(), r_.stop_m = -1;
+        if (!route_) r_.stop.clear(), r_.stop_m = -1;
         const V3 p = origin_of(body_), ahead = turn({0, 1, 0}, body_), right = turn({1, 0, 0}, body_);
-        for (const auto& [k, w] : *world_)
+        for (const auto& [k, w] : route_ ? Tiles{} : *world_)
             for (const auto& s : w->stops) {
                 const V3 to{static_cast<float>(s.s.x) - p.x, static_cast<float>(s.s.y) - p.y, 0};
                 const float d = to.dot(ahead), side = to.dot(right);

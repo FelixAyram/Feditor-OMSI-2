@@ -2,11 +2,17 @@
 
 #include "omsi/logger.hpp"
 
+#include <dlfcn.h>
 #include <chrono>
 
 namespace feditor {
 using Clock = std::chrono::steady_clock;
-constexpr auto k_picture = std::chrono::microseconds(33333); // 30 a second: cool, and the battery lasts
+// Tells the screen how many pictures a second come (from Android 11 on): one of 120 Hz goes down to 60, and lasts longer
+void rate(ANativeWindow* w, int fps) {
+    using F = std::int32_t (*)(ANativeWindow*, float, std::int8_t);
+    static const auto f = reinterpret_cast<F>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
+    if (f && w) (void)f(w, static_cast<float>(fps), 0);
+}
 
 Screen::Screen(App& app) : app_(app) {
     t_ = std::thread([this] { run(); });
@@ -83,6 +89,7 @@ void Screen::run() {
     app_.serve(true, [this] { wake(); });
     ANativeWindow* w = nullptr;
     float k = 0;
+    int fps = 0;
     auto last = Clock::now(), next = last;
     for (;;) {
         {
@@ -94,7 +101,7 @@ void Screen::run() {
                 const bool ok = gl && take(w);
                 lk.lock();
                 if (!ok) w = nullptr;
-                k = app_.pixels();
+                k = app_.pixels(), fps = 0;
                 changed_ = false;
                 cv_.notify_all();
             }
@@ -120,8 +127,10 @@ void Screen::run() {
         if (stop_ || changed_) continue;
         if (!w) cv_.wait(lk, [&] { return stop_ || changed_ || woken_; });
         else if (lk.unlock(); app_.busy()) {
-            next = std::max(next + k_picture, Clock::now() - k_picture);
-            std::this_thread::sleep_until(next);
+            if (fps != app_.fps_wanted()) rate(w, fps = app_.fps_wanted());
+            const auto picture = std::chrono::microseconds(1000000 / fps);
+            next = std::max<Clock::time_point>(next + picture, Clock::now() - picture);
+            std::this_thread::sleep_until(next - std::chrono::milliseconds(2)); // (the screen's own beat does the rest)
         } else { // nothing moves: a few pictures a second are enough
             lk.lock();
             cv_.wait_for(lk, std::chrono::milliseconds(300), [&] { return stop_ || changed_ || woken_; });

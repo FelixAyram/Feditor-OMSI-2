@@ -292,4 +292,23 @@ bool nearest_lane(const Tiles& t, float x, float y, float reach, V3& at, float& 
     }
     return got;
 }
+bool lane_along(const Tiles& t, float x, float y, float reach, float heading, V3& at, float& its) {
+    float best = reach * reach;
+    bool got = false;
+    for (const auto& [k, w] : t) {
+        std::size_t p = 0;
+        for (const auto& l : w->lanes) {
+            if (l.kind == 0)
+                for (int i = 0; i + 1 < l.n_points; ++i) {
+                    const float* q = &w->points[p + static_cast<std::size_t>(i) * 3];
+                    const float dx = q[0] - x, dy = q[1] - y, d2 = dx * dx + dy * dy;
+                    if (d2 >= best) continue;
+                    const float h = std::atan2(q[3] - q[0], q[4] - q[1]) / k_deg;
+                    if (std::fabs(std::remainder(h - heading, 360.f)) < 45.f) best = d2, got = true, at = {q[0], q[1], q[2]}, its = h;
+                }
+            p += static_cast<std::size_t>(l.n_points) * 3;
+        }
+    }
+    return got;
+}
 } // namespace feditor

@@ -2,6 +2,7 @@
 // What the screens ask for, by name: App::cmd("open", "maps/Berlin") -> JSON. Without anything of Android, so that the
 // tests can use it as the screens do. cmd() may take long (opening a map): the screens call it from a thread of theirs.
 #include "engine/editor.hpp"
+#include "engine/plan.hpp"
 #include "vfs/vfs.hpp"
 #ifdef FEDITOR_SIM
 #include "drive/drive.hpp"
@@ -31,6 +32,7 @@ public:
     // pictures, or without any when there is no screen); before that, by whoever asks.
     void serve(bool on, std::function<void()> wake = {});
     void work();
+    int fps_wanted() const { return want_fps_; }
     float pixels() const { return pixels_; } // share of the screen's pixels to draw
     Engine& engine() { return e_; }
     Editor& editor() { return ed_; }
@@ -74,6 +76,17 @@ private:
 #ifdef FEDITOR_SIM
     Drive drive_{e_};
 #endif
+    std::unique_ptr<Plan> plan_;
+    Plan& plan();
+    bool drive_off() const {
+#ifdef FEDITOR_SIM
+        return drive_.state() == Drive::State::off;
+#else
+        return true;
+#endif
+    }
+    std::uint64_t plan_edits_ = 0;
+    std::atomic<int> want_fps_{30};
     std::string map_; // its folder's name
     vfs::Found found_;
     double scan_s_ = 0;

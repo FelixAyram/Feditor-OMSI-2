@@ -130,6 +130,20 @@ void draw_range(bool wide, std::uint32_t first, std::uint32_t count, std::uint32
 constexpr int k_pick = 17; // the square read around the finger, in the finger's own pixels (see pick())
 } // namespace
 
+Lighting light_at(float h) {
+    Lighting l;
+    const auto step = [](float v, float a, float b) { const float k = std::clamp((v - a) / (b - a), 0.f, 1.f); return k * k * (3 - 2 * k); };
+    const float day = step(h, 5.5f, 8.f) * (1 - step(h, 18.f, 20.5f)), low = day * (1 - step(h, 7.f, 10.f) * (1 - step(h, 15.5f, 18.5f)));
+    const auto mix = [](const V3& a, const V3& b, float k) { return a + (b - a) * k; };
+    const float a = (std::clamp(h, 6.f, 20.f) - 13.f) / 7.f * 1.35f; // east in the morning, west in the evening
+    if (h > 5.f && h < 21.f) l.sun = {-std::sin(a), -0.45f, std::max(0.18f, std::cos(a))};
+    l.sun_power = 0.08f + 0.54f * day, l.sky_power = 0.24f + 0.31f * day;
+    l.horizon = mix({0.05f, 0.065f, 0.10f}, mix(l.horizon, {0.93f, 0.70f, 0.52f}, low * 0.75f), day);
+    l.zenith = mix({0.015f, 0.025f, 0.06f}, l.zenith, day);
+    l.night = day < 0.35f;
+    return l;
+}
+
 bool Renderer::start(std::string& error) {
     const auto prog = [&](const char* vs, const char* fs) {
         Prog p;
@@ -289,7 +303,7 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
             if (p.fade >= 0 && (it.fade = std::clamp(val(p.fade), 0.f, 1.f)) < 0.01f) continue;
             if (p.slide_x >= 0) it.slide_x = val(p.slide_x);
             if (p.slide_y >= 0) it.slide_y = val(p.slide_y);
-            const bool on = p.change >= 0 && val(p.change) > 0.5f;
+            const bool on = p.change == -2 ? light.night : p.change >= 0 && val(p.change) > 0.5f;
             if (on && !p.add) it.tex = p.on;
             it.pass = p.alpha == 2 ? (m.layer == Layer::normal ? 4 : 3) : m.layer == Layer::normal ? (p.alpha ? 1 : 0) : 2;
             it.model = &m, it.part = &p, it.first = first, it.count = static_cast<std::uint32_t>(v.size()), it.near = near, it.marked = marked;

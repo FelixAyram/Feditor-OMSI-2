@@ -54,4 +54,6 @@ bool ground(const Tiles& t, double x, double y, double top, double& z);
 double street_top(const Tiles& t, double x, double y); // a little over the highest street there (for the traffic)
 // the street nearest to a place, and the way it goes there
 bool nearest_lane(const Tiles& t, float x, float y, float reach, V3& at, float& heading);
+// the same, of those that go nearly that way, anywhere on them
+bool lane_along(const Tiles& t, float x, float y, float reach, float heading, V3& at, float& its);
 } // namespace feditor
