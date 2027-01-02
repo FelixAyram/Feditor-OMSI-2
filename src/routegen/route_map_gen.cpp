@@ -134,7 +134,11 @@ using omsi::ui::i18n::tr_lit;
 namespace {
 
 void clear_hk_api_key(std::string& key) {
+#ifdef _WIN32
     if (!key.empty()) SecureZeroMemory(key.data(), key.size());
+#else
+    for (volatile char* c = key.data(), *e = c + key.size(); c != e; ++c) *c = 0;
+#endif
     key.clear();
 }
 

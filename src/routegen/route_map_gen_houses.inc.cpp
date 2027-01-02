@@ -1564,6 +1564,10 @@ bool Gen::prepare_hk_buildings(const std::vector<Box>& boxes) {
         std::string& value;
         ~KeyWiper() { clear_hk_api_key(value); }
     } key_wiper{opt.hk_3d_api_key};
+#ifndef _WIN32 // (it runs Python with the program's own script: on Windows only; sheets that are ready are used everywhere)
+    (void)boxes;
+    return false;
+#else
     const fs::path script_name = fs::path("tools") / "hk_3d_buildings" / "hk_3d_import.py";
     // Only the one that came with the program: never one that happens to lie in the folder it was opened from, which would be run.
     std::array<wchar_t, 32768> module_path{};
@@ -1802,6 +1806,7 @@ bool Gen::prepare_hk_buildings(const std::vector<Box>& boxes) {
         return false;
     }
     return true;
+#endif
 }
 
 void Gen::load_hk_buildings(const std::vector<Box>& boxes, bool allow_auto_prepare) {

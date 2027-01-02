@@ -15,7 +15,7 @@ find_package(Threads REQUIRED)
 # What the PC editor reads and writes the maps with, unchanged
 set(CORE
   cfg/cfg_parser core/fs_cow core/vfs_overlay
-  map/editor_map_workspace map/map_attachment map/map_create map/map_restore_points map/map_tile_editor map/map_tile_layout map/omsi_map_loader
+  map/editor_map_workspace map/map_attachment map/map_create map/map_elsewhere map/map_restore_points map/map_tile_editor map/map_tile_layout map/omsi_map_loader
   o3d/o3d_loader o3d/o3d_writer x/x_mesh_loader model/model_cfg_loader model/mesh_animator
   script/constfile_loader script/map_scenery_script script/osc_vm script/var_registry
   sco/crossing_height_deform sco/oft_font sco/sco_loader
