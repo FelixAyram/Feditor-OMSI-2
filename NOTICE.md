@@ -57,8 +57,11 @@ The furniture of the story's houses (`assets/houses`) comes from third-party mod
 editor by the scripts in `tools/house`. Each piece, its author, its licence and its original is listed in
 `assets/houses/creditos.txt`.
 
-The birds, dogs, rats, leaves and litter of the streets (`ffi/omsi_vehicle_ffi/src/wild`) are this project's own work, made by its code: no third-party
-model, texture or sound.
+The birds, dogs, rats, leaves and litter of the streets (`ffi/omsi_vehicle_ffi/src/wild`) are this project's own work, made by
+its code. Their picture, `assets/wild/wild.png`, is made by `tools/wild_atlas.py` out of photographs that are all CC0-1.0
+(public domain): LeafSet028, LeafSet030, Cardboard004 and Paper005 of **ambientCG** (https://ambientcg.com) for the leaves, the
+cardboard and the paper, and "Fur of Tiger, Giraffe and Zebra"
+(https://opengameart.org/content/fur-of-tiger-giraffe-and-zebra) for the hair. Feathers, labels and print are drawn by the script.
 
 The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts
 and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or

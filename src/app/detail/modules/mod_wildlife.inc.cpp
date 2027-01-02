@@ -91,6 +91,23 @@
         std::vector<OoWildPart> parts(n[2]);
         (void)oo_wild_mesh(k, reinterpret_cast<float*>(v.data()), idx.data(), parts.data(), n, nullptr);
         std::vector<omsi::gfx::dx12::ProcMeshSubrange> sub;
+        // one picture for all of them (photographs, see NOTICE.md): a mesh is then drawn in one go. Without the file each part
+        // has a plain colour.
+        static const std::filesystem::path s_picture = []() -> std::filesystem::path {
+            wchar_t exe[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exe, MAX_PATH);
+            std::error_code ec;
+            for (const auto& d : {std::filesystem::path(exe).parent_path(), std::filesystem::path(OMSI_F4_SOURCE_DIR)})
+                if (const auto f = d / "assets" / "wild" / "wild.png"; std::filesystem::exists(f, ec)) return f;
+            return {};
+        }();
+        if (!s_picture.empty() && !parts.empty()) {
+            omsi::gfx::dx12::ProcMeshSubrange s;
+            s.index_count = static_cast<std::uint32_t>(idx.size()), s.texture_path = s_picture;
+            s.alpha_mode = parts.front().holes ? 1 : 0;
+            sub.push_back(std::move(s));
+            parts.clear();
+        }
         for (const auto& p : parts) {
             omsi::gfx::dx12::ProcMeshSubrange s;
             s.index_start = p.first, s.index_count = p.count, s.has_solid = true;

@@ -208,33 +208,39 @@ impl Leaves {
     }
 }
 
+/// Which of the sixteen photographed leaves have which of COLOURS.
+const PHOTOS: [&[usize]; 6] = [&[1, 7, 3], &[2, 8, 4], &[10, 12, 11], &[3, 1, 7], &[0, 6], &[5, 11, 15]];
+
 fn leaf(s: &mut Shape, p: Vec3, a: f32, l: f32, curl: f32) {
     let (sn, cs) = a.sin_cos();
-    let (along, across) = (Vec3::new(sn, cs, 0.0) * l, Vec3::new(cs, -sn, 0.0) * l * 0.42);
-    s.face(&[p - along, p + across + Vec3::Z * curl, p + along + Vec3::Z * curl * 0.5, p - across + Vec3::Z * curl]);
+    let (along, across) = (Vec3::new(sn, cs, 0.0) * l, Vec3::new(cs, -sn, 0.0) * l);
+    s.face(&[p - along - across + Vec3::Z * curl, p - along + across, p + along + across + Vec3::Z * curl, p + along - across]);
 }
 
 /// 0..10 a leaf, by colour.
 pub fn one(k: i32) -> Option<Shape> {
     let hex = *COLOURS.get(k as usize)?;
     let mut s = Shape::default();
-    s.colour(hex);
-    leaf(&mut s, Vec3::ZERO, 0.0, 0.065, 0.014);
+    s.leaf(hex, PHOTOS[k as usize][0]);
+    leaf(&mut s, Vec3::ZERO, 0.0, 0.07, 0.02);
     Some(s)
 }
 
 /// A metre of ground with some forty five leaves: colour * 10 + which.
 pub fn patch(k: i32) -> Option<Shape> {
     let (c, v) = (k / 10, k % 10);
-    let hex = *COLOURS.get(c as usize).filter(|_| v < 3)?;
+    COLOURS.get(c as usize).filter(|_| v < 3)?;
     let mut dice = Dice::new(k as u64 + 5);
     dice.next();
     let mut s = Shape::default();
-    for (hex, n) in [(hex, 33), (COLOURS[(c as usize + 1) % 4 + if c > 3 { 2 } else { 0 }], 12)] {
-        s.colour(hex);
-        for _ in 0..n {
-            let q = dice.disc(0.85);
-            leaf(&mut s, q.extend(dice.range(0.012, 0.03)), dice.f() * 6.28, dice.range(0.045, 0.075), dice.range(0.0, 0.018));
+    let other = (c as usize + 1) % 4 + if c > 3 { 2 } else { 0 };
+    for (c, n) in [(c as usize, 11), (other, 4)] {
+        for _ in 0..3 {
+            s.leaf(COLOURS[c], PHOTOS[c][dice.below(PHOTOS[c].len())]);
+            for _ in 0..n {
+                let q = dice.disc(0.85);
+                leaf(&mut s, q.extend(dice.range(0.012, 0.03)), dice.f() * 6.28, dice.range(0.045, 0.08), dice.range(0.0, 0.02));
+            }
         }
     }
     Some(s)

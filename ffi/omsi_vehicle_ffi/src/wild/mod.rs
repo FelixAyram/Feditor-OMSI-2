@@ -111,6 +111,8 @@ pub struct OoWildPart {
     pub first: u32,
     pub count: u32,
     pub rgba: [f32; 4],
+    /// 1: the picture is seen through in places
+    pub holes: i32,
 }
 
 /// The ground at x, y near height z; not 1: nobody knows yet.
@@ -348,10 +350,27 @@ pub extern "C" fn oo_wild_mesh(k: i32, v: *mut f32, i: *mut u32, parts: *mut OoW
                 std::ptr::copy_nonoverlapping(s.v.as_ptr().cast(), v, has[0] * 8);
                 std::ptr::copy_nonoverlapping(s.i.as_ptr(), i, has[1]);
                 for (n, p) in s.parts.iter().enumerate() {
-                    *parts.add(n) = OoWildPart { first: p.first, count: p.count, rgba: [p.rgb[0], p.rgb[1], p.rgb[2], 1.0] };
+                    *parts.add(n) = OoWildPart { first: p.first, count: p.count, rgba: [p.rgb[0], p.rgb[1], p.rgb[2], 1.0], holes: s.holes as i32 };
                 }
             }
         }
         1
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_colour_has_its_tile() {
+        for k in 0..3300 {
+            let Some(s) = mesh(k) else { continue };
+            for p in &s.parts {
+                let hex = p.rgb.iter().fold(0u32, |h, c| h << 8 | (c * 255.0).round() as u32);
+                assert!(s.holes || shape::TILES.iter().any(|t| t.0 == hex), "{k}: {hex:06X}");
+            }
+            assert!(s.v.iter().all(|v| (0.0..=1.0).contains(&v[6]) && (0.0..=1.0).contains(&v[7])));
+        }
+    }
 }

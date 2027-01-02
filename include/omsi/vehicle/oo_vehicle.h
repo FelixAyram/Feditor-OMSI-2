@@ -646,6 +646,7 @@ typedef struct OoWildThing {
 typedef struct OoWildPart {
     uint32_t first, count;
     float rgba[4];
+    int32_t holes; /* 1: the picture (assets/wild/wild.png) is seen through in places */
 } OoWildPart;
 typedef int32_t (*OoWildGroundFn)(void* user, float x, float y, float z, float* out_z);
 OoWild* oo_wild_create(void);
