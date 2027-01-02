@@ -5,6 +5,7 @@
 #include "omsi/workshop.hpp"
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -74,7 +75,7 @@ int main() {
     CHECK(!ws::read_page("<html>").error.empty());
     CHECK(ws::quoted("a\"\\\n") == "\"a\\\"\\\\\\u000a\"");
 
-    if (!ws::server().empty()) {
+    if (std::getenv("FEDITOR_TEST_WORKSHOP")) { // (never against the real one)
         CHECK(ws::set_name("Prueba 65").empty());
         CHECK(!ws::set_name("x").empty());
         CHECK(ws::publish(m, "L\xC3\xADnea 65 \"Costa\"", "dos\nrenglones").empty());

@@ -17,7 +17,7 @@ struct SharedMap;
 namespace omsi::workshop {
 
 // Where it is ("" it is not open yet). FEDITOR_TEST_WORKSHOP says another one, to try it.
-inline constexpr const char* kServer = "";
+inline constexpr const char* kServer = "https://feditor-workshop.feditor.workers.dev";
 [[nodiscard]] std::string server();
 
 struct Item {

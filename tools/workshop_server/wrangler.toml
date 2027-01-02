@@ -5,4 +5,4 @@ compatibility_date = "2026-09-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "feditor-workshop"
-database_id = "PUT-THE-ID-HERE"
+database_id = "be463622-033f-4c54-8de9-cb5aac147161"

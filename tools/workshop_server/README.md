@@ -2,6 +2,8 @@
 
 Guarda la lista, los perfiles, las estrellas y las recetas de los mapas (unos KB cada una). Los buses son archivos de los releases de GitHub: acá sólo va su enlace y su SHA-256. Corre en Cloudflare Workers con una base D1; entra en el plan gratis.
 
+El de Feditor es https://feditor-workshop.feditor.workers.dev. Lo que sigue es cómo se abrió; para un cambio en `worker.js` alcanza con `npx wrangler deploy`.
+
 ## Ponerlo en marcha (una vez)
 
 Hace falta una cuenta de Cloudflare y Node. En esta carpeta:
