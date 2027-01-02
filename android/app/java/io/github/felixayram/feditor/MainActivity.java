@@ -22,6 +22,8 @@ public final class MainActivity extends Activity {
     interface Screen {
         View view();
         boolean back(); // true: it took it
+        /** What the camera's hole and the round corners take at each side; false: the whole screen keeps clear of it. */
+        default boolean inset(int l, int t, int r, int b) { return false; }
         default void gone() {}
     }
     private static boolean started;
@@ -32,29 +34,32 @@ public final class MainActivity extends Activity {
     Folder folder;
     Screen screen;
 
+    @Override protected void attachBaseContext(android.content.Context c) { super.attachBaseContext(Lang.of(c)); }
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (!started) {
             int cores = Runtime.getRuntime().availableProcessors();
             Native.start(getApplicationContext(), Native.b(getFilesDir().getPath()), Native.b(getCacheDir().getPath()), Math.max(2, Math.min(4, cores - 2)));
             started = true;
-            int q = getSharedPreferences("feditor", 0).getInt("quality", -1);
-            if (q < 0) q = quality();
-            final int quality = q;
+            int quality = quality();
             work.execute(() -> Native.ask("profile", "" + quality));
+            Tune.send(this);
         }
         folder = new Folder(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BACK);
         setContentView(root);
         ask("state", "", s -> {
-            if (s.optBoolean("driving")) show(new DriveScreen(this, s.optString("map"), null));
+            if (s.optBoolean("driving")) show(new DriveScreen(this, s.optString("map"), null, "", -1));
             else if (s.optBoolean("open")) show(new MapScreen(this, s.optString("map")));
-            else show(new HomeScreen(this));
+            else {
+                show(new HomeScreen(this));
+                if (saved == null) Donate.perhaps(this);
+            }
         });
         root.setOnApplyWindowInsetsListener((v, i) -> {
             insets = i;
-            if (screen instanceof HomeScreen || screen instanceof NewMap) fit();
+            fit();
             return v.onApplyWindowInsets(i);
         });
     }
@@ -63,10 +68,12 @@ public final class MainActivity extends Activity {
     void fit() {
         if (insets != null && android.os.Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
             android.view.DisplayCutout k = insets.getDisplayCutout();
-            root.setPadding(k.getSafeInsetLeft(), 0, k.getSafeInsetRight(), 0);
+            if (screen != null && !screen.inset(k.getSafeInsetLeft(), k.getSafeInsetTop(), k.getSafeInsetRight(), k.getSafeInsetBottom())) root.setPadding(k.getSafeInsetLeft(), 0, k.getSafeInsetRight(), 0);
         }
     }
-    private int quality() { // what a phone begins with
+    int quality() { // chosen, or what a phone begins with
+        int q = getSharedPreferences("feditor", 0).getInt("quality", -1);
+        if (q >= 0) return q;
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);
         return m.totalMem < 3L << 30 ? 0 : m.totalMem < 7L << 30 ? 1 : 2;
@@ -118,10 +125,11 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
-        if (screen instanceof DriveScreen) ((DriveScreen) screen).back(); // (it was paused: it goes on when asked to)
+        if (screen instanceof DriveScreen) ((DriveScreen) screen).stopped(); // (it was paused: it goes on when asked to)
     }
     @Override protected void onPause() {
         super.onPause();
+        if (screen instanceof DriveScreen) ((DriveScreen) screen).rest();
         // (the changes are kept before Android may end the app; a little is waited for it)
         CountDownLatch done = new CountDownLatch(1);
         work.execute(() -> {

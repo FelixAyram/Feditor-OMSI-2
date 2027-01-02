@@ -72,19 +72,26 @@ final class MapScreen implements MainActivity.Screen {
             int w, h;
             Object shown;
         });
-        s.setOnTouchListener((v, e) -> {
+        s.setOnTouchListener(MapScreen::touch);
+        return s;
+    }
+    /** Fingers on the picture: v is the picture, or something clear over it. */
+    static boolean touch(View v, MotionEvent e) {
+            float ox = v.getLeft(), oy = v.getTop();
             int act = e.getActionMasked(), i = e.getActionIndex();
             double t = e.getEventTime() / 1000.0;
-            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) Native.touch(0, e.getPointerId(i), e.getX(i), e.getY(i), t);
-            else if (act == MotionEvent.ACTION_MOVE) for (int k = 0; k < e.getPointerCount(); ++k) Native.touch(1, e.getPointerId(k), e.getX(k), e.getY(k), t);
-            else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) Native.touch(2, e.getPointerId(i), e.getX(i), e.getY(i), t);
-            else if (act == MotionEvent.ACTION_CANCEL) for (int k = 0; k < e.getPointerCount(); ++k) Native.touch(3, e.getPointerId(k), e.getX(k), e.getY(k), t);
+            if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_POINTER_DOWN) Native.touch(0, e.getPointerId(i), e.getX(i) + ox, e.getY(i) + oy, t);
+            else if (act == MotionEvent.ACTION_MOVE) for (int k = 0; k < e.getPointerCount(); ++k) Native.touch(1, e.getPointerId(k), e.getX(k) + ox, e.getY(k) + oy, t);
+            else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_POINTER_UP) Native.touch(2, e.getPointerId(i), e.getX(i) + ox, e.getY(i) + oy, t);
+            else if (act == MotionEvent.ACTION_CANCEL) for (int k = 0; k < e.getPointerCount(); ++k) Native.touch(3, e.getPointerId(k), e.getX(k) + ox, e.getY(k) + oy, t);
             return true;
-        });
-        return s;
     }
     @Override public View view() { return root; }
     @Override public void gone() { gone = true; }
+    @Override public boolean inset(int l, int t, int r, int b) {
+        over.setPadding(l, t, r, b);
+        return true;
+    }
     @Override public boolean back() {
         if (st.has("sel")) cmd("clear", "");
         else if (!tool.equals("look")) pick("look");
@@ -344,20 +351,7 @@ final class MapScreen implements MainActivity.Screen {
     private void more() {
         LinearLayout l = Ui.column(a);
         Dialog[] d = new Dialog[1];
-        l.addView(Ui.text(a, a.getString(R.string.quality), 15, Ui.DIM));
-        LinearLayout q = Ui.row(a);
-        int[] words = {R.string.low, R.string.medium, R.string.high};
-        for (int i = 0; i < 3; ++i) {
-            int k = i;
-            q.addView(Ui.button(a, a.getString(words[i]), st.optInt("profile") == i, () -> {
-                d[0].dismiss();
-                a.getSharedPreferences("feditor", 0).edit().putInt("quality", k).apply();
-                cmd("profile", "" + k);
-            }), Ui.share());
-            if (i > 0) Ui.gap(q.getChildAt(i), 8, 0);
-        }
-        l.addView(q, Ui.lp(Ui.FILL, Ui.WRAP));
-        Ui.gap(q, 0, 6);
+        Tune.rows(a, l);
         LinearLayout v = Ui.row(a);
         v.addView(Ui.button(a, a.getString(R.string.north), false, () -> { d[0].dismiss(); cmd("view", "45|0"); }), Ui.share());
         v.addView(Ui.button(a, a.getString(R.string.from_above), false, () -> { d[0].dismiss(); cmd("view", "88|0"); }), Ui.share());
@@ -380,7 +374,7 @@ final class MapScreen implements MainActivity.Screen {
         TextView b = Ui.button(a, a.getString(R.string.about), false, () -> { d[0].dismiss(); About.show(a); });
         l.addView(b, Ui.lp(Ui.FILL, Ui.WRAP));
         Ui.gap(b, 0, 16);
-        d[0] = Ui.sheet(a, a.getString(R.string.more), l, Ui.wide(a));
+        d[0] = Ui.sheet(a, a.getString(R.string.more), l, true);
         d[0].show();
     }
 }

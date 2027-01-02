@@ -81,8 +81,11 @@ final class HomeScreen implements MainActivity.Screen {
         top.addView(logo, Ui.lp(Ui.dp(a, 40), Ui.dp(a, 40)));
         top.addView(Ui.title(a, "Feditor"), Ui.share());
         Ui.gap(top.getChildAt(1), 12, 0);
+        top.addView(Ui.tool(a, R.drawable.ic_heart, null, () -> Donate.show(a)));
+        top.getChildAt(2).setContentDescription(a.getString(R.string.donate));
+        ((ImageView) ((LinearLayout) top.getChildAt(2)).getChildAt(0)).setColorFilter(0xFFFF6B6B);
         top.addView(Ui.tool(a, R.drawable.ic_more, null, this::about));
-        top.getChildAt(2).setContentDescription(a.getString(R.string.about));
+        top.getChildAt(3).setContentDescription(a.getString(R.string.about));
         l.addView(top, Ui.lp(Ui.FILL, Ui.WRAP));
 
         if (!a.folder.picked()) {

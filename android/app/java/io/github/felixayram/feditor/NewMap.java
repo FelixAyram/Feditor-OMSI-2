@@ -322,6 +322,11 @@ final class NewMap implements MainActivity.Screen {
             return;
         }
         awake(false);
+        if (s.optBoolean("done")) {
+            full(l, Ui.text(a, a.getString(R.string.made_1), 16, Ui.TEXT), 20);
+            full(l, Ui.text(a, a.getString(R.string.made_2), 16, Ui.TEXT), 8);
+            full(l, Ui.button(a, "❤  " + a.getString(R.string.donate), false, () -> Donate.show(a)), 10);
+        }
         if (!s.optBoolean("done")) full(l, Ui.text(a, s.optBoolean("cancelled") ? a.getString(R.string.new_stopped) : s.optString("error"), 16, Ui.BAD), 16);
         full(l, Ui.text(a, a.getString(R.string.new_made, s.optInt("streets"), s.optInt("houses"), s.optInt("trees"), s.optInt("stops")), 16, Ui.TEXT), 16);
         if (s.optBoolean("done")) full(l, Ui.button(a, a.getString(R.string.open), true, () -> a.ask("open", s.optString("folder"), r -> {

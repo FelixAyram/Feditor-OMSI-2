@@ -9,7 +9,8 @@ repositorio.
 | Etapa | Estado |
 |---|---|
 | 1. Carpeta y mapas | Elegís una carpeta (propone `Download/Feditor`); detecta OMSI 2, add-ons, `.zip` y buses; dice qué le falta a cada mapa y lo dibuja por zonas |
-| 2. Conducir | Volante, pedales, puertas, luces y cámaras táctiles, tránsito, gente y paradas |
+| 2. Conducir | Volante, flechas o inclinar el celular; puertas, luces y cámaras táctiles; punto de entrada, recorrido, horario, hora y fecha a elección; minimapa; tránsito que ve al bus, gente y paradas |
+| Mapa vivo | Scripts `.osc` de los objetos, textos sobre los objetos, noche con faros, faroles y luz interior |
 | 3. Editar | Mover, girar, agregar, duplicar y borrar objetos y calles; altura del terreno; deshacer; guarda con copia previa en `Feditor_backup` |
 | 4. Crear mapas | De una línea real (ciudad y número, o enlace de OpenStreetMap) o de una zona, con casas y fotos aéreas |
 
@@ -17,10 +18,15 @@ repositorio.
 
 - Mods de Proton Bus: se detectan y se listan, no se abren.
 - Archivos `.rar` y `.7z`: hay que descomprimirlos antes.
-- Mapas de noche, espejos, textos sobre objetos y texturas que se desplazan: no se dibujan.
+- Los espejos no se dibujan y los objetos del mapa no suenan.
+- De noche se calculan hasta 8 luces a la vez en la imagen: las más cercanas.
 - Crear mapas desde un archivo GTFS, ampliar un mapa ya creado o editar horarios: solo en la PC.
 - Para crear un mapa hace falta el «acceso rápido» a los archivos: son miles de archivos y por el selector de Android tardaría horas.
 - Mientras se crea un mapa, Feditor tiene que quedar abierto en pantalla.
+
+## Idiomas
+
+Los 18 de la PC. Español e inglés, escritos a mano; los otros 16 son traducción automática de Google (`android/translate.py`) y nadie los revisó.
 
 ## Diferencias con la PC al crear mapas
 
@@ -40,9 +46,9 @@ Medida en Linux, con dibujo por software; **en un celular todavía no se midió*
 
 ## Qué se probó y dónde
 
-- **Linux:** 88 comprobaciones de mapas y edición y 16 de conducción, sin fallos. Mapas creados con datos reales de Mar del Plata (línea 562 y una zona de la costa).
-- **Emulador (Android 14):** elegir carpeta, detectar, «Ver qué le falta», abrir y mover un mapa. Lo demás (editar, guardar, conducir, crear mapas) tiene su prueba escrita, pero todavía no hay un resultado completo.
-- **Celular real:** la primera versión abrió y dibujó un mapa de OMSI, con las caras al revés (corregido después). Conducir y crear mapas no se probaron todavía en un celular.
+- **Linux:** 132 comprobaciones de mapas, edición, scripts, horarios y luces y 16 de conducción, sin fallos. Mapas creados con datos reales de Mar del Plata (línea 562 y una zona de la costa).
+- **Emulador (Android 14):** elegir carpeta, detectar, «Ver qué le falta», abrir, mover, editar y guardar un mapa. Conducir arranca, pero todavía no hay un resultado completo de esa prueba ni de la de crear mapas.
+- **Celular real:** la primera versión abrió y dibujó un mapa de OMSI, con las caras al revés (corregido después). También se condujo; aparecieron partes transparentes y tránsito que no veía al bus (corregidos). Lo nuevo (pantalla de manejo, minimapa, recorridos, noche, 60 imágenes por segundo) no se probó todavía en un celular, ni se midieron ahí memoria y velocidad.
 - **PC:** dos archivos compartidos cambiaron (`src/map/map_create.cpp` y `src/routegen/route_map_gen_build.inc.cpp`), solo en la parte que no es de Windows. La versión de Windows no se compiló acá, y falta abrir en la PC un mapa guardado o creado en el celular.
 
 ## Probar en el celular

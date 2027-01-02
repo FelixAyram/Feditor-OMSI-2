@@ -13,7 +13,7 @@ import java.nio.charset.StandardCharsets;
 /** Whose work this is, and under which licence. */
 final class About {
     private About() {}
-    static void show(Activity a) {
+    static void show(MainActivity a) {
         LinearLayout l = Ui.column(a);
         String version = "";
         try {
@@ -25,6 +25,8 @@ final class About {
         t.setLinkTextColor(Ui.ACCENT);
         t.setText(a.getString(R.string.about_text));
         l.addView(Ui.gap(t, 0, 10));
+        add(l, a, R.string.donate, () -> Donate.show(a));
+        add(l, a, R.string.language, () -> Lang.show(a));
         add(l, a, R.string.notices, () -> file(a, R.string.notices, "NOTICE.md"));
         add(l, a, R.string.licence, () -> file(a, R.string.licence, "LICENSE"));
         add(l, a, R.string.share_log, () -> log(a));
