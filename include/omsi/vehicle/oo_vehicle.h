@@ -612,6 +612,44 @@ void oo_people_answer(OoPeople* p, uint32_t id, int32_t answer);
 void oo_people_me(OoPeople* p, int32_t on, double x, double y, double z, double heading);
 int32_t oo_people_event(OoPeople* p, OoFolkEvent* out);
 
+/* ---- what else lives in the streets round the view (wild/): one thread, the editor's ---- */
+typedef struct OoWild OoWild;
+typedef struct OoWildView {
+    float x, y, z, dt, hour;
+    float rain;           /* 0..1 */
+    float wind_x, wind_y; /* m/s */
+    int32_t month;
+    int32_t what;         /* the sum of 1 birds */
+    int32_t most_birds;
+} OoWildView;
+typedef struct OoWildMover {
+    uint64_t id;
+    float x, y, z, heading;  /* degrees */
+    float wide, lon, speed;  /* half across, half along (m), m/s */
+    int32_t kind;            /* 0 somebody on foot, 1 a vehicle */
+} OoWildMover;
+/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car */
+typedef struct OoWildPlace {
+    int64_t id;
+    int32_t kind;
+    float x, y, z, heading;
+} OoWildPlace;
+typedef struct OoWildThing {
+    int32_t mesh;
+    float m[16]; /* row-vector, row-major */
+} OoWildThing;
+typedef struct OoWildPart {
+    uint32_t first, count;
+    float rgba[4];
+} OoWildPart;
+typedef int32_t (*OoWildGroundFn)(void* user, float x, float y, float z, float* out_z);
+OoWild* oo_wild_create(void);
+void oo_wild_destroy(OoWild* w);
+void oo_wild_places(OoWild* w, const OoWildPlace* p, size_t n); /* all of them near the view, each time */
+size_t oo_wild_frame(OoWild* w, const OoWildView* view, const OoWildMover* movers, size_t n, OoWildGroundFn ground, void* user, OoWildThing* out, size_t cap);
+/* mesh k, 8 floats a vertex; sizes: vertices, indices, parts, written when `caps` are enough. 0: there is none */
+int32_t oo_wild_mesh(int32_t k, float* v, uint32_t* i, OoWildPart* parts, const size_t* caps, size_t* sizes);
+
 #ifdef __cplusplus
 }
 #endif

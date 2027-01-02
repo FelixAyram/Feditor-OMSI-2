@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Sunt primul și ultimul număr arătate de editorul de hărți al jocului în josul ecranului."},
 {"Crossings and objects", "Intersecții și obiecte"},
 {"Import from Euro Truck Simulator 2", "Importă din Euro Truck Simulator 2"},
+{"Birds", "Păsări"},
+{"Birds at most", "Păsări cel mult"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Porumbei în piețe și pe trotuare, pescăruși lângă apă și păsări răzlețe. Zboară dacă se apropie cineva și se așază pe acoperișuri, stații, cabluri și mașini parcate."},

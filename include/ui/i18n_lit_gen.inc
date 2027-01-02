@@ -7223,3 +7223,6 @@
 {"no es un mapa en el formato del juego (los guardados como texto no se leen).", "no es un mapa en el formato del juego (los guardados como texto no se leen).", "it is not a map in the game's format (those saved as text are not read)."},
 {"El mapa está protegido por su autor: no se abre.", "El mapa está protegido por su autor: no se abre.", "The map is protected by its author: it is not opened."},
 {"No hay ningún mapa en esos archivos, o su autor escondió la lista de lo que traen.", "No hay ningún mapa en esos archivos, o su autor escondió la lista de lo que traen.", "There is no map in those files, or its author hid the list of what they contain."},
+{"Pájaros", "Pájaros", "Birds"},
+{"Pájaros como máximo", "Pájaros como máximo", "Birds at most"},
+{"Palomas en plazas y veredas, gaviotas cerca del agua y pájaros sueltos. Vuelan si alguien se acerca y se posan en techos, paradas, cables y autos estacionados.", "Palomas en plazas y veredas, gaviotas cerca del agua y pájaros sueltos. Vuelan si alguien se acerca y se posan en techos, paradas, cables y autos estacionados.", "Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars."},

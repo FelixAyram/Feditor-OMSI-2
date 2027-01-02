@@ -7074,3 +7074,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "即游戏地图编辑器在屏幕底部显示的第一个和最后一个数字。"},
 {"Crossings and objects", "路口和物体"},
 {"Import from Euro Truck Simulator 2", "从 Euro Truck Simulator 2 导入"},
+{"Birds", "鸟"},
+{"Birds at most", "鸟的最大数量"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "广场和人行道上有鸽子，水边有海鸥，还有零散的小鸟。有人靠近时会飞走，停在屋顶、车站、电线和停放的汽车上。"},

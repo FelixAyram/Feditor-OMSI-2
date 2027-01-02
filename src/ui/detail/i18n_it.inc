@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Sono il primo e l'ultimo numero che l'editor di mappe del gioco mostra in basso."},
 {"Crossings and objects", "Incroci e oggetti"},
 {"Import from Euro Truck Simulator 2", "Importa da Euro Truck Simulator 2"},
+{"Birds", "Uccelli"},
+{"Birds at most", "Uccelli al massimo"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Piccioni nelle piazze e sui marciapiedi, gabbiani vicino all'acqua e uccelli isolati. Volano via se qualcuno si avvicina e si posano su tetti, fermate, cavi e auto parcheggiate."},

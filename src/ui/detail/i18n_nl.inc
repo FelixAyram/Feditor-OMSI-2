@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Dat zijn het eerste en het laatste getal die de kaarteditor van het spel onderaan toont."},
 {"Crossings and objects", "Kruispunten en objecten"},
 {"Import from Euro Truck Simulator 2", "Importeren uit Euro Truck Simulator 2"},
+{"Birds", "Vogels"},
+{"Birds at most", "Vogels maximaal"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Duiven op pleinen en stoepen, meeuwen bij het water en losse vogels. Ze vliegen op als iemand nadert en gaan zitten op daken, haltes, kabels en geparkeerde auto's."},

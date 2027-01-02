@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Ez az első és az utolsó szám, amelyet a játék térképszerkesztője a képernyő alján mutat."},
 {"Crossings and objects", "Kereszteződések és objektumok"},
 {"Import from Euro Truck Simulator 2", "Importálás az Euro Truck Simulator 2-ből"},
+{"Birds", "Madarak"},
+{"Birds at most", "Madarak legfeljebb"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Galambok a tereken és járdákon, sirályok a víz mellett és magányos madarak. Felszállnak, ha valaki közeledik, és tetőkre, megállókra, kábelekre és parkoló autókra ülnek."},

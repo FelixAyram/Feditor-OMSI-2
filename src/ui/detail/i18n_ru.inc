@@ -7073,3 +7073,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Это первое и последнее число, которые редактор карт игры показывает внизу экрана."},
 {"Crossings and objects", "Перекрёстки и объекты"},
 {"Import from Euro Truck Simulator 2", "Импортировать из Euro Truck Simulator 2"},
+{"Birds", "Птицы"},
+{"Birds at most", "Птиц не более"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Голуби на площадях и тротуарах, чайки у воды и одиночные птицы. Взлетают, если кто-то подходит, и садятся на крыши, остановки, провода и припаркованные машины."},

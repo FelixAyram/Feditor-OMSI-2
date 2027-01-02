@@ -1,0 +1,280 @@
+//! What else lives and lies in the streets round the view (`oo_wild_*`): nothing of it is in the map, nothing bumps into the
+//! bus. The editor says where the view is, who and what moves about and what there is to sit on; it gets back which mesh
+//! stands where, and draws equal ones as copies. Everything here has a cap, and with its option off it is not looked at.
+
+mod birds;
+mod shape;
+
+use glam::{Mat4, Vec2, Vec3};
+use shape::Shape;
+use std::ffi::c_void;
+
+/// `OoWildView::what`
+pub const BIRDS: i32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OoWildView {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub dt: f32,
+    pub hour: f32,
+    /// 0..1, and m/s
+    pub rain: f32,
+    pub wind_x: f32,
+    pub wind_y: f32,
+    pub month: i32,
+    /// what there is to be: the sum of 1 birds
+    pub what: i32,
+    pub most_birds: i32,
+}
+
+/// Somebody on foot or a vehicle near the view.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OoWildMover {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// degrees clockwise from north
+    pub heading: f32,
+    /// half across and half along; m/s
+    pub wide: f32,
+    pub long: f32,
+    pub speed: f32,
+    /// 0 somebody, 1 a vehicle
+    pub kind: i32,
+}
+
+/// A place of the map.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OoWildPlace {
+    pub id: i64,
+    /// see `place`
+    pub kind: i32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// degrees
+    pub heading: f32,
+}
+
+pub mod place {
+    pub const PAVEMENT: i32 = 0;
+    /// a square, a park, round a fountain or benches
+    pub const SQUARE: i32 = 1;
+    pub const WATER: i32 = 2;
+    /// something high to sit on: roofs, the stops' shelters, cables, signs
+    pub const ROOF: i32 = 3;
+    /// the roof of a car that is parked
+    pub const CAR: i32 = 4;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct OoWildThing {
+    pub mesh: i32,
+    /// row-vector, row-major
+    pub m: [f32; 16],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OoWildPart {
+    pub first: u32,
+    pub count: u32,
+    pub rgba: [f32; 4],
+}
+
+/// The ground at x, y near height z; not 1: nobody knows yet.
+pub type OoWildGroundFn = extern "C" fn(user: *mut c_void, x: f32, y: f32, z: f32, out_z: *mut f32) -> i32;
+
+pub(crate) struct Dice(u64);
+impl Dice {
+    pub fn new(seed: u64) -> Self {
+        Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    /// 0..1
+    pub fn f(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32
+    }
+    pub fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.f()
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        if n == 0 { 0 } else { (self.next() >> 20) as usize % n }
+    }
+    /// A point of a disc.
+    pub fn disc(&mut self, r: f32) -> Vec2 {
+        let a = self.f() * std::f32::consts::TAU;
+        Vec2::new(a.sin(), a.cos()) * r * self.f().sqrt()
+    }
+}
+
+/// What the animals see of the world in a step.
+pub(crate) struct Around<'a> {
+    pub view: OoWildView,
+    pub eye: Vec3,
+    pub movers: &'a [OoWildMover],
+    pub places: &'a [OoWildPlace],
+    pub ground: &'a dyn Fn(Vec2, f32) -> Option<f32>,
+}
+
+impl Around<'_> {
+    pub fn place(&self, id: i64) -> Option<&OoWildPlace> {
+        self.places.iter().find(|p| p.id == id)
+    }
+
+    /// The nearest thing that would frighten: how far its outline is, less the room its speed asks for.
+    pub fn threat(&self, p: Vec3) -> (f32, Vec2) {
+        let mut best = (f32::MAX, Vec2::ZERO);
+        for m in self.movers {
+            let d = p.truncate() - Vec2::new(m.x, m.y);
+            if d.x.abs() > 25.0 || d.y.abs() > 25.0 || (p.z - m.z).abs() > 6.0 {
+                continue;
+            }
+            let off = if m.kind == 0 {
+                // (who stands still is let be)
+                d.length() - 0.25 - if m.speed > 0.3 { 0.5 } else { 0.0 }
+            } else {
+                let (s, c) = m.heading.to_radians().sin_cos();
+                let (along, across) = (d.x * s + d.y * c, d.x * c - d.y * s);
+                let ahead = if along > 0.0 { m.speed * 0.9 } else { 0.0 };
+                Vec2::new((across.abs() - m.wide).max(0.0), (along.abs() - m.long - ahead).max(0.0)).length() - if m.speed > 0.5 { 0.8 } else { -0.9 }
+            };
+            if off < best.0 {
+                best = (off, d.normalize_or_zero());
+            }
+        }
+        best
+    }
+}
+
+pub(crate) fn at(p: Vec3, heading: f32, pitch: f32, roll: f32) -> Mat4 {
+    Mat4::from_translation(p) * Mat4::from_rotation_z(-heading) * Mat4::from_rotation_x(pitch) * Mat4::from_rotation_y(roll)
+}
+
+#[derive(Default)]
+pub struct OoWild {
+    places: Vec<OoWildPlace>,
+    birds: birds::Birds,
+    out: Vec<OoWildThing>,
+}
+
+impl OoWild {
+    fn frame(&mut self, view: OoWildView, movers: &[OoWildMover], ground: &dyn Fn(Vec2, f32) -> Option<f32>) -> &[OoWildThing] {
+        self.out.clear();
+        let a = Around { view, eye: Vec3::new(view.x, view.y, view.z), movers, places: &self.places, ground };
+        if view.what & BIRDS != 0 {
+            self.birds.step(&a);
+            self.birds.show(&a, &mut self.out);
+        } else {
+            self.birds.clear();
+        }
+        &self.out
+    }
+}
+
+/// The mesh of a number `OoWildThing::mesh`.
+fn mesh(k: i32) -> Option<Shape> {
+    match k {
+        0..1000 => birds::mesh(k),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- C ABI
+
+fn with<T>(w: *mut OoWild, none: T, f: impl FnOnce(&mut OoWild) -> T) -> T {
+    if w.is_null() {
+        return none;
+    }
+    crate::guard(none, || f(unsafe { &mut *w }))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_create() -> *mut OoWild {
+    crate::guard(std::ptr::null_mut(), || Box::into_raw(Box::default()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_destroy(w: *mut OoWild) {
+    if !w.is_null() {
+        crate::guard((), || drop(unsafe { Box::from_raw(w) }));
+    }
+}
+
+/// The places near the view, all of them each time.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_places(w: *mut OoWild, p: *const OoWildPlace, n: usize) {
+    with(w, (), |w| {
+        w.places.clear();
+        if !p.is_null() {
+            w.places.extend_from_slice(unsafe { std::slice::from_raw_parts(p, n) });
+        }
+    })
+}
+
+/// A frame: returns how many things there are and writes as many as fit.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_frame(
+    w: *mut OoWild,
+    view: *const OoWildView,
+    movers: *const OoWildMover,
+    n: usize,
+    ground: Option<OoWildGroundFn>,
+    user: *mut c_void,
+    out: *mut OoWildThing,
+    cap: usize,
+) -> usize {
+    if view.is_null() || out.is_null() {
+        return 0;
+    }
+    with(w, 0, |w| {
+        let movers = if movers.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(movers, n) } };
+        let known = |p: Vec2, z: f32| {
+            let mut h = 0.0;
+            (ground?(user, p.x, p.y, z, &mut h) == 1).then_some(h)
+        };
+        let things = w.frame(unsafe { *view }, movers, &known);
+        let k = things.len().min(cap);
+        unsafe { std::ptr::copy_nonoverlapping(things.as_ptr(), out, k) };
+        k
+    })
+}
+
+/// The mesh `k`: 8 floats a vertex (position, normal, uv). `sizes` gets how many vertices, indices and parts there are; they
+/// are written where all three fit. Returns 0 when there is no such mesh.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_mesh(k: i32, v: *mut f32, i: *mut u32, parts: *mut OoWildPart, caps: *const usize, sizes: *mut usize) -> i32 {
+    crate::guard(0, || {
+        let Some(s) = mesh(k) else { return 0 };
+        let has = [s.v.len(), s.i.len(), s.parts.len()];
+        if !sizes.is_null() {
+            unsafe { std::ptr::copy_nonoverlapping(has.as_ptr(), sizes, 3) };
+        }
+        if v.is_null() || i.is_null() || parts.is_null() || caps.is_null() {
+            return 1;
+        }
+        let caps = unsafe { std::slice::from_raw_parts(caps, 3) };
+        if has.iter().zip(caps).all(|(h, c)| h <= c) {
+            unsafe {
+                std::ptr::copy_nonoverlapping(s.v.as_ptr().cast(), v, has[0] * 8);
+                std::ptr::copy_nonoverlapping(s.i.as_ptr(), i, has[1]);
+                for (n, p) in s.parts.iter().enumerate() {
+                    *parts.add(n) = OoWildPart { first: p.first, count: p.count, rgba: [p.rgb[0], p.rgb[1], p.rgb[2], 1.0] };
+                }
+            }
+        }
+        1
+    })
+}

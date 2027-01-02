@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "ゲームのマップエディターが画面下に表示する最初と最後の数字です。"},
 {"Crossings and objects", "交差点とオブジェクト"},
 {"Import from Euro Truck Simulator 2", "Euro Truck Simulator 2からインポート"},
+{"Birds", "鳥"},
+{"Birds at most", "鳥の最大数"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "広場や歩道にハト、水辺にカモメ、ほかに小鳥がいます。誰かが近づくと飛び立ち、屋根、停留所、電線、駐車中の車にとまります。"},

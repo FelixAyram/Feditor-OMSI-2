@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "게임의 맵 에디터가 화면 아래에 보여 주는 첫 번째와 마지막 숫자입니다."},
 {"Crossings and objects", "교차로와 오브젝트"},
 {"Import from Euro Truck Simulator 2", "Euro Truck Simulator 2에서 가져오기"},
+{"Birds", "새"},
+{"Birds at most", "새 최대 수"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "광장과 보도에는 비둘기, 물가에는 갈매기, 그 밖에 작은 새들이 있습니다. 누가 다가가면 날아가 지붕, 정류장, 전선, 주차된 차에 앉습니다."},

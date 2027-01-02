@@ -7077,3 +7077,6 @@
 {"They are the first and the last number the game's map editor shows at the bottom of the screen.", "Dat sinn déi éischt an déi lescht Zuel, déi de Kaarten-Editor vum Spill ënnen um Ecran weist."},
 {"Crossings and objects", "Kräizungen an Objeten"},
 {"Import from Euro Truck Simulator 2", "Aus Euro Truck Simulator 2 importéieren"},
+{"Birds", "Villercher"},
+{"Birds at most", "Villercher héchstens"},
+{"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Dauwen op Plazen an Trottoiren, Méiwen beim Waasser an eenzel Villercher. Si fléien op, wann een no kënnt, a setze sech op Diecher, Arrêten, Kabelen a geparkten Autoen."},

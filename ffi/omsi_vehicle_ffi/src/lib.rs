@@ -319,6 +319,7 @@ mod wheels;
 mod duty;
 mod controllers;
 mod street_water;
+mod wild;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else

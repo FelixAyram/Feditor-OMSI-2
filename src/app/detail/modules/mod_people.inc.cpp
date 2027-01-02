@@ -201,10 +201,13 @@
               << "\npreguntas=" << (o.questions ? 1 : 0) << "\nsegun_lugar=" << (o.by_town ? 1 : 0) << "\npolicias=" << o.police << "\nversion=2\n";
         }
     };
+    std::function<void()> wild_options_ref = [] {}; // (set where the birds are, mod_wildlife)
     ui::set_options_traffic_section([&]() {
         ai_life_options();
         ImGui::Separator();
         people_options();
+        ImGui::Separator();
+        wild_options_ref();
     });
 
     const auto people_pose_key = [](int look, int pose) { return (static_cast<std::int64_t>(look) << 8) | static_cast<std::int64_t>(pose & 255); };
