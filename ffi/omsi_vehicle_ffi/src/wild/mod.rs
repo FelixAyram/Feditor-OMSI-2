@@ -362,6 +362,69 @@ pub extern "C" fn oo_wild_mesh(k: i32, v: *mut f32, i: *mut u32, parts: *mut OoW
 mod tests {
     use super::*;
 
+    /// What a picture of all this costs in a busy street, by the clock, and how many things and meshes it asks for.
+    #[test]
+    #[ignore = "a measurement"]
+    fn bench_wild() {
+        extern "C" fn flat(_: *mut c_void, _: f32, _: f32, _: f32, z: *mut f32) -> i32 {
+            unsafe { *z = 0.0 };
+            1
+        }
+        let mut places = Vec::new();
+        for k in 0..50 {
+            for (n, x) in [-8.0f32, 8.0].into_iter().enumerate() {
+                let id = (k * 64 + n * 16) as i64;
+                let y = k as f32 * 4.0 - 100.0;
+                places.push(OoWildPlace { id: id + 1, kind: place::PAVEMENT, x, y, ..Default::default() });
+                places.push(OoWildPlace { id: id + 2, kind: place::KERB, x: x * 0.7, y, ..Default::default() });
+                if k % 4 == 0 {
+                    places.push(OoWildPlace { id: id + 3, kind: place::TREE, x: x * 1.1, y, heading: 6.0, size: 9.0, ..Default::default() });
+                    places.push(OoWildPlace { id: id + 4, kind: place::ROOF, x: x * 2.0, y, z: 9.0, ..Default::default() });
+                }
+                if k % 8 == 0 {
+                    places.push(OoWildPlace { id: id + 5, kind: place::BIN, x: x * 1.2, y, ..Default::default() });
+                    places.push(OoWildPlace { id: id + 6, kind: place::SQUARE, x: x * 1.5, y, ..Default::default() });
+                }
+            }
+        }
+        for (name, what) in [("all", 31), ("birds", 1), ("dogs", 2), ("rats", 4), ("litter", 8), ("leaves", 16)] {
+            let w = oo_wild_create();
+            oo_wild_places(w, places.as_ptr(), places.len());
+            let v = OoWildView { z: 1.7, dt: 1.0 / 60.0, hour: if what == RATS { 23.0 } else { 12.0 }, wind_x: 3.0, month: 10, what, most_birds: 60, most_leaves: 60, most_litter: 240, leaves: 1.0, litter: 1.0, ..Default::default() };
+            let mut out = vec![OoWildThing { mesh: 0, m: [0.0; 16] }; 1024];
+            let (mut took, mut things, mut meshes, mut tris) = (Vec::new(), 0, 0, 0);
+            let mut size = std::collections::HashMap::new();
+            for step in 0..6000 {
+                let time = step as f32 / 60.0;
+                // (forty people and twelve cars)
+                let movers: Vec<OoWildMover> = (0..52)
+                    .map(|k| {
+                        let (car, s) = (k >= 40, if k % 2 == 0 { 1.0f32 } else { -1.0 });
+                        let speed = if car { 9.0 } else { 1.2 };
+                        let y = (k as f32 * 13.7 + time * speed).rem_euclid(200.0) - 100.0;
+                        OoWildMover { id: k as u64 + 1, x: if car { 3.0 * s } else { 8.5 * s }, y: y * s, z: 0.0, heading: if s > 0.0 { 0.0 } else { 180.0 }, wide: if car { 0.95 } else { 0.3 }, long: if car { 2.3 } else { 0.3 }, speed, kind: if car { 1 } else if k < 8 { 2 } else { 0 } }
+                    })
+                    .collect();
+                let t = std::time::Instant::now();
+                let n = oo_wild_frame(w, &v, movers.as_ptr(), movers.len(), Some(flat), std::ptr::null_mut(), out.as_mut_ptr(), out.len());
+                if step > 600 {
+                    took.push(t.elapsed().as_secs_f64() * 1e6);
+                    things += n;
+                    let kinds: std::collections::HashSet<i32> = out[..n].iter().map(|o| o.mesh).collect();
+                    meshes += kinds.len();
+                    tris += out[..n].iter().map(|o| *size.entry(o.mesh).or_insert_with(|| mesh(o.mesh).map_or(0, |s| s.i.len() / 3))).sum::<usize>();
+                }
+            }
+            oo_wild_destroy(w);
+            let n = took.len();
+            let mean = took.iter().sum::<f64>() / n as f64;
+            took.sort_by(f64::total_cmp);
+            println!("BENCH wild {name}: mean={mean:.1}us p99={:.1} things={} meshes={} triangles={}", took[n * 99 / 100], things / n, meshes / n, tris / n);
+        }
+        let all: Vec<Shape> = (0..3300).filter_map(mesh).collect();
+        println!("BENCH wild memory: {} meshes, {} vertices, {} indices, {} KB", all.len(), all.iter().map(|s| s.v.len()).sum::<usize>(), all.iter().map(|s| s.i.len()).sum::<usize>(), all.iter().map(|s| s.v.len() * 32 + s.i.len() * 4).sum::<usize>() / 1024);
+    }
+
     #[test]
     fn every_colour_has_its_tile() {
         for k in 0..3300 {

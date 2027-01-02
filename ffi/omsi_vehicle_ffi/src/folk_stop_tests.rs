@@ -217,3 +217,22 @@ fn a_wheelchair_waits_for_the_ramp_or_for_a_hand() {
     assert!(pushed && inside(&sim, chair), "pushed {pushed}");
     assert!(folk.lifts.is_empty() && !inside(&sim, plain));
 }
+
+/// What twelve people cost who wait, board and ride, by the clock.
+#[test]
+#[ignore = "a measurement"]
+fn bench_bus_at_a_stop() {
+    let who: Vec<(u32, bool)> = (1..=12).map(|k| (k * 37, k % 3 != 0)).collect();
+    let (mut sim, view) = at_a_stop("bench", &who);
+    let mut folk = Folk::new(0.3, false);
+    let (world, mut took) = (Flat::default(), Vec::new());
+    for _ in 0..4000 {
+        let t = std::time::Instant::now();
+        sim.tick_inner(0.05, &world, Some(&view), None);
+        folk.step(&mut sim, &world, Some(&view), None, 0.05, Me::default(), 0, &[], &[]);
+        took.push(t.elapsed().as_secs_f64() * 1e6);
+    }
+    let mean = took.iter().sum::<f64>() / took.len() as f64;
+    took.sort_by(f64::total_cmp);
+    println!("BENCH stop people={} mean={mean:.1}us p50={:.1} p99={:.1}", sim.people.len(), took[took.len() / 2], took[took.len() * 99 / 100]);
+}

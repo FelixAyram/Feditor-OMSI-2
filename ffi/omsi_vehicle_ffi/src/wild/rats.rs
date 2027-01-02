@@ -108,34 +108,44 @@ impl Rats {
 
     pub fn show(&self, a: &Around, out: &mut Vec<OoWildThing>) {
         for r in self.all.iter().filter(|r| r.hides <= 0.0 && r.pos.distance(a.eye) < SEEN) {
-            let pose = if r.waits > 0.0 { 0 } else { 1 + (r.run * 9.0) as i32 % 2 };
+            let pose = if r.waits > 0.0 { 0 } else { 1 + (r.run * 28.0) as i32 % 4 };
             out.push(OoWildThing { mesh: 2000 + pose, m: at(r.pos, r.heading, 0.0, 0.0).to_cols_array() });
         }
     }
 }
 
-/// 0 still, its nose up; 1 and 2 running
+/// 0 still, its nose up; 1 to 4 running. Twenty two centimetres from nose to rump, the tail nearly as long again, the hind
+/// foot four.
 pub fn mesh(k: i32) -> Option<Shape> {
-    if !(0..3).contains(&k) {
+    if !(0..5).contains(&k) {
         return None;
     }
     let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
     let r = |x: f32, y: f32| Vec2::new(x, y);
     let mut s = Shape::default();
-    let (up, long) = [(0.02, 0.0), (0.0, 0.015), (0.008, -0.01)][k as usize];
+    // (how far its nose is up, how far it is stretched)
+    let (up, long) = [(0.022, 0.0), (0.0, 0.016), (0.003, 0.004), (0.007, -0.01), (0.003, 0.004)][k as usize];
     s.colour(0x4A423B);
-    s.skin(&[(p(0.0, -0.09 - long, 0.035), r(0.012, 0.012)), (p(0.0, -0.055, 0.045), r(0.036, 0.036)), (p(0.0, 0.01, 0.045), r(0.033, 0.034)), (p(0.0, 0.055 + long, 0.046 + up * 0.6), r(0.022, 0.024)), (p(0.0, 0.085 + long, 0.046 + up), r(0.017, 0.018)), (p(0.0, 0.125 + long, 0.036 + up), r(0.005, 0.005))], 7);
-    s.colour(0x8C6A62);
+    s.flow(&[(p(0.0, -0.098 - long, 0.032), r(0.009, 0.01)), (p(0.0, -0.067 - long * 0.5, 0.043), r(0.032, 0.033)), (p(0.0, -0.018, 0.05 - long * 0.3), r(0.034, 0.037)), (p(0.0, 0.033 + long * 0.5, 0.045 + up * 0.3), r(0.026, 0.028)), (p(0.0, 0.068 + long, 0.045 + up), r(0.0185, 0.0205)), (p(0.0, 0.09 + long, 0.042 + up), r(0.015, 0.0165)), (p(0.0, 0.112 + long, 0.036 + up), r(0.0085, 0.0095)), (p(0.0, 0.124 + long, 0.033 + up), r(0.0035, 0.004))], 1, 9);
     for side in [-1.0, 1.0f32] {
-        let e = p(side * 0.01, 0.075 + long, 0.056 + up);
-        s.face(&[e, e + p(side * 0.014, -0.004, 0.006), e + p(side * 0.012, -0.004, 0.02), e + p(0.0, 0.0, 0.016)]);
-        for (y, d) in [(0.045, 1.0), (-0.06, -1.0)] {
-            let swing = [0.0, 0.022, -0.016][k as usize] * d;
-            s.bar(p(side * 0.018, y * 0.85, 0.032), p(side * 0.024, y + swing, 0.003), 0.006, 0.004, 3);
-        }
+        // the thigh
+        let swing = [0.0, -0.03, -0.004, 0.026, 0.006][k as usize];
+        s.flow(&[(p(side * 0.018, -0.06, 0.05), r(0.014, 0.022)), (p(side * 0.03, -0.045 + swing * 0.4, 0.032), r(0.013, 0.02)), (p(side * 0.03, -0.058 + swing * 0.8, 0.013), r(0.005, 0.007))], 1, 6);
+        s.colour(0x8C6A62);
+        let f = p(side * 0.03, -0.062 + swing, 0.005);
+        s.flow(&[(f, r(0.0045, 0.0045)), (f + p(side * 0.002, 0.026, -0.0015), r(0.0055, 0.0035)), (f + p(side * 0.003, 0.04, -0.002), r(0.004, 0.0025))], 0, 5);
+        let y = 0.045 + long - swing;
+        s.flow(&[(p(side * 0.016, 0.045 + long * 0.5, 0.034), r(0.0075, 0.009)), (p(side * 0.021, 0.04 + long - swing * 0.5, 0.018), r(0.0045, 0.0055)), (p(side * 0.02, y, 0.006), r(0.0035, 0.0035)), (p(side * 0.02, y + 0.014, 0.003), r(0.0045, 0.0025))], 0, 5);
+        // the ear, round and bare
+        let e = p(side * 0.011, 0.073 + long, 0.053 + up);
+        let ring: Vec<Vec3> = (0..7).map(|i| (i as f32 * 0.9 - 2.7f32).sin_cos()).map(|(sn, cs)| e + p(side * (0.0045 + sn * 0.0035), -0.001 + sn * 0.0085, 0.008 + cs * 0.0105)).collect();
+        s.face(&ring);
+        let eye = p(side * 0.0125, 0.093 + long, 0.049 + up);
+        s.colour(0x141212).skin(&[(eye, Vec2::splat(0.0032)), (eye + p(side * 0.0022, 0.0006, 0.0006), Vec2::splat(0.0018))], 5);
+        s.colour(0x4A423B);
     }
-    s.bar(p(0.0, -0.095 - long, 0.032), p(0.012, -0.17, 0.014), 0.005, 0.0035, 4);
-    s.bar(p(0.012, -0.17, 0.014), p(-0.015, -0.25, 0.01), 0.0035, 0.001, 4);
+    let t = -0.094 - long;
+    s.colour(0x8C6A62).flow(&[(p(0.0, t, 0.031), r(0.0058, 0.0058)), (p(0.008, t - 0.055, 0.014), r(0.0045, 0.0045)), (p(0.016, t - 0.115, 0.007), r(0.0032, 0.0032)), (p(-0.008, t - 0.185, 0.005), r(0.0012, 0.0012))], 1, 5);
     Some(s)
 }
 

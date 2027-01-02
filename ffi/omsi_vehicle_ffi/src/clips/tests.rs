@@ -121,3 +121,35 @@ fn clips_drawn() {
     }
     std::fs::write(out, t).unwrap();
 }
+
+/// One figure's bones, the game's way and from a clip, by the clock.
+#[test]
+#[ignore = "a measurement"]
+fn bench_bones() {
+    use omsi_sim::human_omsi::{AnimInput, OmsiAnim};
+    let f = read::file(&ours()).unwrap();
+    let r = rig();
+    let m = f.motions.iter().find(|m| meant(&m.name) == Act::Walk as i32).unwrap();
+    let c = Clip::new(&f.skeleton, m).unwrap();
+    let dir = std::env::temp_dir().join(format!("feditor-bones-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("person.hum"), "[model]\nmodel.cfg\n").unwrap();
+    std::fs::write(dir.join("model.cfg"), "").unwrap();
+    let ty = omsi_sim::human::HumanType::load(&dir.join("person.hum")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    const N: usize = 200_000;
+    let t = std::time::Instant::now();
+    for k in 0..N {
+        let mut a = OmsiAnim::default();
+        a.phase = k as f32 * 0.01 % 2.0;
+        let inp = AnimInput { room_height: 50.0, dt_ms: 16.0, kind: 1, speed: 1.2, ..Default::default() };
+        a.advance(&ty.omsi, &inp);
+        std::hint::black_box(omsi_sim::human::slots_from_omsi(&a.bones(&ty.omsi)));
+    }
+    println!("BENCH bones omsi: {:.3}us", t.elapsed().as_secs_f64() * 1e6 / N as f64);
+    let t = std::time::Instant::now();
+    for k in 0..N {
+        std::hint::black_box(whole(&r, &c.walking(k as f32 * 0.005 % 1.0, stride(&r, Act::Walk, 1.2))));
+    }
+    println!("BENCH bones clip: {:.3}us", t.elapsed().as_secs_f64() * 1e6 / N as f64);
+}

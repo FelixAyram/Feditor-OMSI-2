@@ -4,10 +4,11 @@
 use super::{Around, Dice, OoWildMover, OoWildThing, at, shape::Shape};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-/// Poses: number = lod * 100 + breed * 10 + pose; the walk in four.
-const STAND: i32 = 4;
-const SIT: i32 = 5;
-const SNIFF: i32 = 6;
+/// Poses: number = lod * 100 + breed * 20 + pose; the walk in eight.
+const WALK: i32 = 8;
+const STAND: i32 = 8;
+const SIT: i32 = 9;
+const SNIFF: i32 = 10;
 
 const LEAD: f32 = 1.7;
 const SEEN: f32 = 110.0;
@@ -138,7 +139,7 @@ impl Dogs {
             let pose = if d.sniffs > 0.0 && d.speed < 0.3 {
                 SNIFF
             } else if d.speed > 0.12 {
-                (d.gait * 4.0) as i32 % 4
+                (d.gait * WALK as f32) as i32 % WALK
             } else if d.still > 4.0 {
                 SIT
             } else {
@@ -146,7 +147,7 @@ impl Dogs {
             };
             let lod = if far > 25.0 { 100 } else { 0 };
             let m = at(d.pos, d.heading, 0.0, 0.0);
-            out.push(OoWildThing { mesh: 1000 + lod + d.breed as i32 * 10 + pose, m: (m * Mat4::from_scale(Vec3::splat(d.size))).to_cols_array() });
+            out.push(OoWildThing { mesh: 1000 + lod + d.breed as i32 * 20 + pose, m: (m * Mat4::from_scale(Vec3::splat(d.size))).to_cols_array() });
             if far < 45.0 {
                 // the lead: two straight pieces that hang between the hand and the neck, the less the further the dog is
                 let k = SIZES[d.breed] * d.size;
@@ -197,98 +198,121 @@ const LOOKS: [Look; BREEDS] = [
 ];
 
 pub fn mesh(k: i32) -> Option<Shape> {
-    let (far, breed, pose) = (k >= 100, (k % 100 / 10) as usize, k % 10);
+    let (far, breed, pose) = (k >= 100, (k % 100 / 20) as usize, k % 20);
     let l = LOOKS.get(breed).filter(|_| k < 200 && pose <= SNIFF)?;
-    let n = if far { 4 } else { 8 };
-    let r = |x: f32, y: f32| Vec2::new(x * l.girth, y * l.girth);
+    let (n, cuts) = if far { (6, 0) } else { (9, 1) };
+    let r = |x: f32, y: f32| Vec2::new(x, y) * l.girth;
     let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
     let mut s = Shape::default();
     let sits = pose == SIT;
     let hip = 0.43 * l.legs; // (the height of the joints over the ground)
-    let (rear, front) = if sits { (0.16, hip + 0.04) } else { (hip, hip) };
-    let (ry, fy) = if sits { (-0.14, 0.16) } else { (-0.27, 0.21) };
-    // the trunk
-    s.colour(l.coat);
+    let (rear, front) = if sits { (0.14, hip + 0.05) } else { (hip, hip) };
+    let (ry, fy) = if sits { (-0.13, 0.16) } else { (-0.27, 0.21) };
+    // the trunk: a deep chest, half of the height at the withers, and the belly drawn up to the loins
+    let at = |t: f32| (ry + (fy - ry) * t, rear + (front - rear) * t);
+    let g = l.girth;
     let trunk = |up: f32, k: f32| {
+        let (a, b, c) = (at(0.32), at(0.68), at(1.0));
         [
-            (p(0.0, ry - 0.1, rear + 0.03 + up), r(0.05, 0.055) * k),
-            (p(0.0, ry, rear + 0.015 + up), r(0.105, 0.115) * k),
-            (p(0.0, (ry + fy) * 0.5, (rear + front) * 0.5 + 0.01 + up), r(0.1, 0.112) * k),
-            (p(0.0, fy, front + up), r(0.118, 0.145) * k),
-            (p(0.0, fy + 0.1, front + 0.045 + up), r(0.07, 0.09) * k),
+            (p(0.0, ry - 0.095, rear + 0.05 * g + up), r(0.038, 0.045) * k),
+            (p(0.0, ry - 0.02, rear + 0.042 * g + up), r(0.088, 0.094) * k),
+            (p(0.0, a.0, a.1 + 0.042 * g + up), r(0.082, 0.084) * k),
+            (p(0.0, b.0, b.1 + 0.012 * g + up), r(0.101, 0.122) * k),
+            (p(0.0, c.0, c.1 + 0.008 * g + up), r(0.098, 0.14) * k),
+            (p(0.0, c.0 + 0.085, c.1 + 0.04 * g + up), r(0.066, 0.096) * k),
         ]
     };
-    s.skin(&trunk(0.0, 1.0), n);
-    if !far {
+    s.colour(l.coat).flow(&trunk(0.0, 1.0), cuts, n);
+    if l.back != l.coat {
         // (the same once more, a little higher: the back has its own colour)
-        s.colour(l.back).skin(&trunk(0.012, 0.97), n);
+        s.colour(l.back).flow(&trunk(0.012, 0.975)[..5], cuts, n);
     }
     // the neck and the head
     let head = match pose {
         SNIFF => p(0.0, fy + 0.27, 0.14),
-        SIT => p(0.0, fy + 0.13, front + 0.2),
-        _ => p(0.0, fy + 0.2, front + 0.155),
+        SIT => p(0.0, fy + 0.13, front + 0.22),
+        _ => p(0.0, fy + 0.2, front + 0.175),
     };
-    let way = if pose == SNIFF { p(0.0, 0.75, -0.65) } else { p(0.0, 1.0, -0.12) }.normalize();
+    let way = if pose == SNIFF { p(0.0, 0.75, -0.65) } else { p(0.0, 1.0, -0.14) }.normalize();
     let up = Vec3::X.cross(way).normalize();
-    s.colour(l.coat).bar(p(0.0, fy + 0.03, front + 0.03), head - way * 0.03, 0.1 * l.girth, 0.07, n.min(6));
+    let nape = p(0.0, fy + 0.035, front + 0.045);
+    let under = head - way * 0.045 - up * 0.012;
+    s.colour(l.coat).flow(&[(nape, r(0.079, 0.1)), (nape.lerp(under, 0.55) + Vec3::Z * if pose == SNIFF { 0.03 } else { 0.0 }, r(0.06, 0.068)), (under, r(0.053, 0.058))], cuts, n.min(8));
+    // the skull, the step down before the eyes, the snout as long as the skull
     let long = 0.115 * l.snout;
-    s.skin(&[(head - way * 0.08, r(0.03, 0.035)), (head - way * 0.02, r(0.08, 0.082)), (head + way * 0.045, r(0.064, 0.066)), (head + way * 0.064 - up * 0.02, r(0.042, 0.042)), (head + way * (0.06 + long) - up * 0.018, r(0.027, 0.029))], n);
-    s.colour(0x141212).bar(head + way * (0.052 + long) - up * 0.004, head + way * (0.072 + long) - up * 0.008, 0.016, 0.011, 4);
+    s.flow(&[
+        (head - way * 0.085, r(0.026, 0.03)),
+        (head - way * 0.04, r(0.066, 0.064)),
+        (head + way * 0.012, r(0.07, 0.066)),
+        (head + way * 0.052 - up * 0.008, r(0.051, 0.05)),
+        (head + way * 0.072 - up * 0.021, r(0.036, 0.037)),
+        (head + way * (0.065 + long * 0.65) - up * 0.022, r(0.0315, 0.033)),
+        (head + way * (0.066 + long) - up * 0.018, r(0.023, 0.026)),
+    ], cuts, n);
+    let nose = head + way * (0.06 + long) - up * 0.003;
+    let skip = usize::from(far); // (a ring less from afar)
+    s.colour(0x141212).flow(&[(nose, Vec2::new(0.015, 0.012)), (nose + way * 0.012, Vec2::new(0.0165, 0.0125)), (nose + way * 0.02 - up * 0.003, Vec2::new(0.009, 0.007))][skip..], 0, if far { 4 } else { 6 });
     if !far {
         for side in [-1.0, 1.0f32] {
-            let e = head + way * 0.05 + up * 0.028 + Vec3::X * side * 0.046 * l.girth;
-            s.skin(&[(e, Vec2::splat(0.01)), (e + way * 0.01, Vec2::splat(0.004))], 4);
+            let e = head + way * 0.046 + up * 0.026 + Vec3::X * side * 0.041 * g;
+            s.skin(&[(e, Vec2::splat(0.0105)), (e + (way + Vec3::X * side * 0.8) * 0.006, Vec2::splat(0.0075)), (e + (way + Vec3::X * side * 0.8) * 0.0085, Vec2::splat(0.003))], 6);
         }
     }
     s.colour(l.back);
     for side in [-1.0, 1.0f32] {
-        let e = head - way * 0.03 + Vec3::X * side * 0.055 + up * 0.055;
+        let x = Vec3::X * side;
         if l.ears_up {
-            s.face(&[e - Vec3::X * 0.03, e + Vec3::X * 0.03, e + up * 0.09 + Vec3::X * side * 0.012]);
+            let e = head - way * 0.03 + x * 0.042 * g + up * 0.045;
+            s.flow(&[(e, Vec2::new(0.03, 0.014)), (e + up * 0.05 + x * 0.008, Vec2::new(0.021, 0.009)), (e + up * 0.1 + x * 0.012 + way * 0.006, Vec2::new(0.003, 0.002))], 0, if far { 4 } else { 6 });
         } else {
-            let x = Vec3::X * side;
-            s.face(&[e - way * 0.03, e + way * 0.03, e + x * 0.045 - up * 0.075 + way * 0.02, e + x * 0.04 - up * 0.07 - way * 0.02]);
+            // it hangs from the side of the skull, wider below
+            let e = head - way * 0.018 + x * 0.055 * g + up * 0.046;
+            let row = |down: f32, out: f32, half: f32, on: f32| -> Vec<Vec3> {
+                let c = e - up * down + x * out + way * on;
+                if far { vec![c - way * half, c + way * half] } else { vec![c - way * half, c + x * 0.008, c + way * half] }
+            };
+            s.sheet(&[row(0.0, 0.0, 0.03, 0.0), row(0.028, 0.02, 0.036, 0.006), row(0.072, 0.02, 0.03, 0.014), row(0.098, 0.014, 0.011, 0.02)]);
         }
     }
     // the tail
-    let t = p(0.0, ry - 0.08, rear + 0.05);
-    s.colour(l.back);
-    if sits {
-        s.bar(t, p(0.06, ry - 0.3, 0.025), 0.022, 0.01, 4);
+    let t = p(0.0, ry - 0.07, rear + 0.07 * g);
+    let tail = if sits {
+        [(t, 0.026), (p(0.01, ry - 0.17, 0.07), 0.022), (p(0.03, ry - 0.27, 0.025), 0.016), (p(0.07, ry - 0.35, 0.02), 0.005)]
     } else if l.tail_up {
-        s.bar(t, p(0.0, ry - 0.16, rear + 0.26), 0.02, 0.008, 4);
+        [(t, 0.024), (p(0.0, ry - 0.13, rear + 0.17), 0.019), (p(0.0, ry - 0.14, rear + 0.27), 0.014), (p(0.0, ry - 0.1, rear + 0.34), 0.005)]
     } else {
-        s.bar(t, p(0.0, ry - 0.27, rear - 0.08), 0.024, 0.009, 4);
-    }
+        [(t, 0.029), (p(0.0, ry - 0.16, rear + 0.01), 0.024), (p(0.0, ry - 0.25, rear - 0.07), 0.018), (p(0.0, ry - 0.34, rear - 0.1), 0.005)]
+    };
+    s.flow(&tail.map(|(p, r)| (p, Vec2::splat(r * (0.75 + 0.25 * l.legs)))), 0, if far { 4 } else { 6 });
     // the legs: a diagonal pair swings together
-    let phase = |front: bool, left: bool| {
-        if pose > 3 { 0.0 } else { (pose as f32 * 0.25 * std::f32::consts::TAU + if front == left { 0.0 } else { std::f32::consts::PI }).sin() }
-    };
-    let lifts = |front: bool, left: bool| {
-        if pose > 3 { 0.0 } else { (pose as f32 * 0.25 * std::f32::consts::TAU + if front == left { 0.0 } else { std::f32::consts::PI }).cos().max(0.0) * 0.05 * l.legs }
-    };
-    let sides = if far { 3 } else { 5 };
-    for (is_front, y) in [(true, fy + 0.02), (false, ry)] {
+    let sides = if far { 4 } else { 6 };
+    let leg = |r: [(Vec3, Vec2); 5]| if far { vec![r[0], r[2], r[3], r[4]] } else { r.to_vec() };
+    let h = l.legs;
+    for (is_front, y) in [(true, fy + 0.01), (false, ry)] {
         for side in [-1.0, 1.0f32] {
-            let x = side * 0.066 * l.girth;
-            s.colour(l.coat);
+            let x = side * if is_front { 0.066 } else { 0.06 } * g;
             if sits && !is_front {
-                s.bar(p(x, ry + 0.02, rear), p(x * 1.3, ry + 0.17, 0.09), 0.062, 0.04, sides);
-                s.bar(p(x * 1.3, ry + 0.17, 0.08), p(x * 1.3, ry + 0.02, 0.03), 0.03, 0.022, sides);
-                s.colour(l.paws).bar(p(x * 1.3, ry + 0.03, 0.022), p(x * 1.3, ry + 0.2, 0.02), 0.022, 0.022, sides);
+                // the thigh lies along the flank, the foot flat ahead of it
+                s.colour(l.coat).flow(&[(p(x * 1.1, ry - 0.045, 0.13), r(0.045, 0.07)), (p(x * 1.5, ry + 0.06, 0.13), r(0.052, 0.08)), (p(x * 1.6, ry + 0.16, 0.1), r(0.034, 0.045))], cuts, sides);
+                s.bar(p(x * 1.6, ry + 0.17, 0.095), p(x * 1.55, ry + 0.05, 0.035), 0.032 * g, 0.022 * g, sides);
+                s.colour(l.paws).flow(&[(p(x * 1.55, ry + 0.02, 0.026), r(0.019, 0.02)), (p(x * 1.6, ry + 0.16, 0.022), r(0.022, 0.019)), (p(x * 1.62, ry + 0.215, 0.018), r(0.026, 0.017)), (p(x * 1.62, ry + 0.245, 0.013), r(0.014, 0.01))], 0, sides);
                 continue;
             }
-            let (sw, up) = (phase(is_front, side < 0.0) * 0.13 * l.legs, lifts(is_front, side < 0.0));
+            let turn = pose as f32 / WALK as f32 * std::f32::consts::TAU + if is_front == (side < 0.0) { 0.0 } else { std::f32::consts::PI };
+            let (sw, lift) = if pose >= WALK { (0.0, 0.0) } else { (turn.sin() * 0.13 * h, turn.cos().max(0.0) * 0.055 * h) };
             let top = p(x, y, if is_front { front } else { rear });
-            let foot = p(x, y + sw, 0.03 + up);
-            // the knee ahead on the front leg, the hock behind on the rear one
-            let knee = top.lerp(foot, 0.55) + Vec3::Y * if is_front { 0.02 + up * 0.8 } else { -0.05 - up * 0.3 } * l.legs;
-            s.bar(top, knee, if is_front { 0.05 } else { 0.075 }, 0.032, sides);
-            s.bar(knee, foot, 0.03, 0.024, sides);
-            if !far {
-                s.colour(l.paws).bar(foot + p(0.0, -0.015, -0.008), foot + p(0.0, 0.045, -0.012), 0.03, 0.022, sides);
+            let stand = if is_front { 0.012 } else { -0.045 } * h;
+            let foot = p(x, y + sw + stand, 0.03 + lift);
+            let down = |t: f32, ahead: f32| top.lerp(foot, t) + Vec3::Y * ahead * h;
+            s.colour(l.coat);
+            if is_front {
+                // shoulder, elbow, wrist
+                s.flow(&leg([(top + Vec3::Z * 0.05 * g, r(0.03, 0.062)), (down(0.12, -0.008), r(0.041, 0.056)), (down(0.38, -0.02), r(0.03, 0.036)), (down(0.72, 0.006 + lift * 1.1), r(0.0235, 0.0245)), (foot, r(0.022, 0.022))]), cuts, sides);
+            } else {
+                // thigh, knee, hock
+                s.flow(&leg([(top + Vec3::new(0.0, 0.005, 0.06 * g), r(0.036, 0.075)), (down(0.14, 0.022), r(0.047, 0.078)), (down(0.43, 0.056 + lift * 0.6), r(0.034, 0.048)), (down(0.7, -0.028 - lift * 0.5), r(0.02, 0.026)), (foot - Vec3::Y * 0.006, r(0.021, 0.021))]), cuts, sides);
             }
+            s.colour(l.paws).flow(&[(foot + p(0.0, -0.024, -0.004), r(0.02, 0.02)), (foot + p(0.0, 0.022, -0.008), r(0.028, 0.021)), (foot + p(0.0, 0.055, -0.014), r(0.017, 0.013))][skip..], 0, sides);
         }
     }
     s.scale(SIZES[breed]);
@@ -356,11 +380,11 @@ mod tests {
 
     #[test]
     fn meshes_stand_on_the_ground() {
-        for k in (0..200).filter(|k| k % 10 <= SNIFF && k % 100 < 50) {
+        for k in (0..200).filter(|k| k % 20 <= SNIFF) {
             let s = mesh(k).unwrap();
             let (lo, hi) = s.size();
             assert!(lo.z > -0.03 && lo.z < 0.05 && hi.z < 1.0 && hi.y - lo.y < 1.5, "{k}: {lo} {hi}");
-            assert!(s.i.len() / 6 < if k < 100 { 600 } else { 260 }, "{k}: {}", s.i.len() / 6);
+            assert!(s.i.len() / 3 < if k < 100 { 1460 } else { 590 }, "{k}: {}", s.i.len() / 3);
             assert!(s.v.iter().flatten().all(|f| f.is_finite()));
         }
     }

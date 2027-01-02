@@ -1,6 +1,7 @@
 //! The meshes of what lives and lies in the streets, made here: few triangles, and the
 //! places in one picture for all of them (TILES).
-//! Metres, z up, y ahead, the feet (or the underside) at z = 0. Every face is there from both sides.
+//! Metres, z up, y ahead, the feet (or the underside) at z = 0. What is flat is there from both sides, what is closed from
+//! outside only.
 
 use glam::{Vec2, Vec3};
 
@@ -69,11 +70,17 @@ impl Shape {
         self.v.len() as u32 - 1
     }
 
+    /// Seen from where its corners go round against the clock (what the renderer takes for the front).
     fn tri(&mut self, a: u32, b: u32, c: u32) {
-        self.i.extend([a, b, c, c, b, a]);
+        self.i.extend([a, b, c]);
         if let Some(p) = self.parts.last_mut() {
             p.count = self.i.len() as u32 - p.first;
         }
+    }
+
+    fn both(&mut self, a: u32, b: u32, c: u32) {
+        self.tri(a, b, c);
+        self.tri(c, b, a);
     }
 
     /// A flat face through these points, in order round it.
@@ -89,12 +96,56 @@ impl Shape {
         let span = if self.metres > 0.0 { Vec2::splat(self.metres) } else { (hi - lo).max(Vec2::splat(1e-4)) };
         let b: Vec<u32> = p.iter().map(|q| self.put(*q, n, (q.dot(x) - lo.x) / span.x, (q.dot(y) - lo.y) / span.y)).collect();
         for k in 1..b.len() - 1 {
-            self.tri(b[0], b[k], b[k + 1]);
+            self.both(b[0], b[k], b[k + 1]);
         }
         self
     }
 
-    /// A smooth skin over rings: each a centre and its half width and half height across the way to the next one.
+    /// A bent sheet, seen from both sides: rows of points, as many in each, the picture once over it.
+    pub fn sheet(&mut self, rows: &[Vec<Vec3>]) -> &mut Self {
+        let (first, w, h) = (self.v.len() as u32, rows[0].len(), rows.len());
+        for (r, row) in rows.iter().enumerate() {
+            for (c, &p) in row.iter().enumerate() {
+                let along = rows[(r + 1).min(h - 1)][c] - rows[r.saturating_sub(1)][c];
+                let across = row[(c + 1).min(w - 1)] - row[c.saturating_sub(1)];
+                let n = along.cross(across).normalize_or(Vec3::Z);
+                self.put(p, if n.z < 0.0 { -n } else { n }, c as f32 / (w - 1) as f32, r as f32 / (h - 1) as f32);
+            }
+        }
+        let w = w as u32;
+        for r in 0..h as u32 - 1 {
+            for c in 0..w - 1 {
+                let a = first + r * w + c;
+                self.both(a, a + 1, a + w + 1);
+                self.both(a, a + w + 1, a + w);
+            }
+        }
+        self
+    }
+
+    /// A skin over these rings with `cuts` more between each two, on a smooth line through them.
+    pub fn flow(&mut self, rings: &[(Vec3, Vec2)], cuts: usize, sides: usize) -> &mut Self {
+        let last = rings.len() - 1;
+        let mut all = Vec::with_capacity(last * (cuts + 1) + 1);
+        for k in 0..last {
+            let q = [rings[k.saturating_sub(1)], rings[k], rings[k + 1], rings[(k + 2).min(last)]];
+            for c in 0..=cuts {
+                let t = c as f32 / (cuts + 1) as f32;
+                let f = [-t + 2.0 * t * t - t * t * t, 2.0 - 5.0 * t * t + 3.0 * t * t * t, t + 4.0 * t * t - 3.0 * t * t * t, t * t * t - t * t].map(|v| v * 0.5);
+                let (mut p, mut r) = (Vec3::ZERO, Vec2::ZERO);
+                for (f, q) in f.iter().zip(&q) {
+                    p += q.0 * *f;
+                    r += q.1 * *f;
+                }
+                all.push((p, r.max(Vec2::splat(1e-3))));
+            }
+        }
+        all.push(rings[last]);
+        self.skin(&all, sides)
+    }
+
+    /// A smooth closed skin over rings: each a centre and its half width and half height across the way to the next one.
+    /// Only its outside is there: nobody sees the other one.
     pub fn skin(&mut self, rings: &[(Vec3, Vec2)], sides: usize) -> &mut Self {
         let first = self.v.len() as u32;
         // round it there and back again, so that it meets itself without a seam; along it from the one end to the other
@@ -107,11 +158,16 @@ impl Shape {
                 so_far += c.distance(rings[k - 1].0);
             }
             let way = (rings[(k + 1).min(rings.len() - 1)].0 - rings[k.saturating_sub(1)].0).normalize_or(Vec3::Y);
-            let side = way.cross(if way.z.abs() > 0.95 { Vec3::Y } else { Vec3::Z }).normalize();
+            let across = if way.x.abs() > 0.9 { Vec3::Y } else { Vec3::X };
+            let side = (across - way * across.dot(way)).normalize();
             let up = side.cross(way);
+            // (how fast it widens there: the light falls on the slope)
+            let (p, q) = (rings[k.saturating_sub(1)], rings[(k + 1).min(rings.len() - 1)]);
+            let grows = ((q.1 - p.1) / p.0.distance(q.0).max(1e-3)).clamp(Vec2::splat(-2.0), Vec2::splat(2.0));
             for s in 0..sides {
                 let (sn, cs) = (s as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
                 let n = (side * cs / r.x.max(1e-3) + up * sn / r.y.max(1e-3)).normalize();
+                let n = (n - way * (grows.x * cs * cs + grows.y * sn * sn)).normalize();
                 // (from the belly, 0, to the back, 1)
                 let u = ((s as f32 / sides as f32 + 0.25).fract() * 2.0 - 1.0).abs();
                 self.put(c + side * cs * r.x + up * sn * r.y, n, (1.0 - u) * du, so_far * dv);
@@ -121,16 +177,18 @@ impl Shape {
         for k in 0..rings.len() as u32 - 1 {
             for s in 0..n {
                 let (a, b) = (first + k * n + s, first + k * n + (s + 1) % n);
-                self.tri(a, b, b + n);
-                self.tri(a, b + n, a + n);
+                self.tri(a, b + n, b);
+                self.tri(a, a + n, b + n);
             }
         }
-        for (k, way) in [(0, -1.0), (rings.len() - 1, 1.0)] {
+        let end = rings.len() - 1;
+        for (k, way) in [(0, rings[0].0 - rings[1].0), (end, rings[end].0 - rings[end - 1].0)] {
             if rings[k].1.max_element() > 0.004 {
-                let c = self.put(rings[k].0, Vec3::Y * way, 0.5 * du, if k == 0 { 0.0 } else { so_far * dv });
+                let c = self.put(rings[k].0, way.normalize_or(Vec3::Y), 0.5 * du, if k == 0 { 0.0 } else { so_far * dv });
                 let b = first + k as u32 * n;
                 for s in 0..n {
-                    self.tri(c, b + s, b + (s + 1) % n);
+                    let (p, q) = (b + s, b + (s + 1) % n);
+                    if k == 0 { self.tri(c, p, q) } else { self.tri(c, q, p) }
                 }
             }
         }

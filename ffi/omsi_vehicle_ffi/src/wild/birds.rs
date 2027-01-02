@@ -17,6 +17,8 @@ const UP: i32 = 3;
 const LEVEL: i32 = 4;
 const DOWN: i32 = 5;
 const GLIDE: i32 = 6;
+/// On the way up again: the wrist ahead, the hand folded.
+const LIFT: i32 = 7;
 
 /// From the view (m): where they come to, and where nobody keeps them.
 const COME: (f32, f32) = (14.0, 85.0);
@@ -262,11 +264,12 @@ impl Birds {
                 }
                 Does::Sits { .. } => STAND,
                 Does::Circles { .. } => if (b.beat * 0.13).fract() < 0.25 { flap(b.beat, 2.6) } else { GLIDE },
+                // (pigeons beat 8.6 times a second in level flight and faster when they take off: Dial and Biewener 1993)
                 Does::Flies { t, takes, .. } => match b.kind {
-                    _ if t < 1.0 || takes - t < 0.7 => flap(b.beat, [8.0, 4.0, 13.0][b.kind as usize]),
+                    _ if t < 1.0 || takes - t < 0.7 => flap(b.beat, [9.4, 4.0, 14.5][b.kind as usize]),
                     GULL if (b.beat * 0.3).fract() < 0.6 => GLIDE,
                     PIGEON if (b.beat * 0.45).fract() < 0.18 => GLIDE,
-                    _ => flap(b.beat, [6.5, 3.0, 12.0][b.kind as usize]),
+                    _ => flap(b.beat, [8.6, 3.2, 13.0][b.kind as usize]),
                 },
             };
             let lod = if d > 28.0 { 100 } else { 0 };
@@ -277,7 +280,7 @@ impl Birds {
 }
 
 fn flap(beat: f32, hz: f32) -> i32 {
-    [UP, LEVEL, DOWN, LEVEL][(beat * hz * 4.0) as usize % 4]
+    [UP, LEVEL, DOWN, LIFT][(beat * hz * 4.0) as usize % 4]
 }
 
 impl Bird {
@@ -487,87 +490,131 @@ struct Look {
     head: u32,
     beak: u32,
     legs: u32,
-    /// of a body as long as a pigeon's; the wings' reach to one side (m, before it)
+    /// of a body as long as a pigeon's; the wings' reach to one side (m, before it); how far the folded ones go past the body
     size: f32,
     reach: f32,
+    past: f32,
+    /// a tail of the body's own colour
+    plain: bool,
 }
 
+/// As long and as wide from tip to tip as the books have them: a pigeon 33 and 66 cm, a common gull 43 and 115, a sparrow 15
+/// and 24.
 const LOOKS: [Look; 3] = [
-    Look { body: 0x8A8E96, wing: 0x9EA2AA, tip: 0x3A3D44, head: 0x4C5A58, beak: 0x2E2A28, legs: 0xA8483C, size: 1.0, reach: 0.31 },
-    Look { body: 0xF0F0EC, wing: 0xA9B0B8, tip: 0x1E1F22, head: 0xF4F4F0, beak: 0xE0A528, legs: 0xD9A24A, size: 1.3, reach: 0.46 },
-    Look { body: 0x8C7A66, wing: 0x6A4F38, tip: 0x3C2D22, head: 0x6B5443, beak: 0x3A332C, legs: 0x8A6A58, size: 0.5, reach: 0.25 },
+    Look { body: 0x8A8E96, wing: 0x9EA2AA, tip: 0x3A3D44, head: 0x4C5A58, beak: 0x2E2A28, legs: 0xA8483C, size: 0.97, reach: 0.315, past: 0.0, plain: false },
+    Look { body: 0xF0F0EC, wing: 0xA9B0B8, tip: 0x1E1F22, head: 0xF4F4F0, beak: 0xE0A528, legs: 0xD9A24A, size: 1.25, reach: 0.435, past: 0.045, plain: true },
+    Look { body: 0x8C7A66, wing: 0x6A4F38, tip: 0x3C2D22, head: 0x6B5443, beak: 0x3A332C, legs: 0x8A6A58, size: 0.45, reach: 0.24, past: -0.03, plain: false },
 ];
 
 pub fn mesh(k: i32) -> Option<Shape> {
     let (far, kind, pose) = (k >= 100, k % 100 / 10, k % 10);
-    let l = LOOKS.get(kind as usize).filter(|_| k < 200 && pose <= GLIDE)?;
-    let n = if far { 4 } else { 8 };
+    let l = LOOKS.get(kind as usize).filter(|_| k < 200 && pose <= LIFT)?;
+    let (n, cuts) = if far { (5, 0) } else { (8, 1) };
     let mut s = Shape::default();
+    let p = |y: f32, z: f32| Vec3::new(0.0, y, z);
     let r = |x: f32, y: f32| Vec2::new(x, y);
-    let p = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
     let flies = pose >= UP;
-    // the body: level in the air, a little up in front on the ground
-    let (back, belly, chest, neck) = if flies { (0.13, 0.13, 0.135, 0.15) } else { (0.095, 0.115, 0.14, 0.18) };
-    s.colour(l.body);
-    if far {
-        s.skin(&[(p(0.0, -0.11, back), r(0.012, 0.01)), (p(0.0, 0.0, belly), r(0.05, 0.05)), (p(0.0, 0.09, neck), r(0.02, 0.022))], n);
+    // the body: level in the air, up in front on the ground, the neck part of it
+    let body: &[(Vec3, Vec2)] = &if flies {
+        [(p(-0.115, 0.131), r(0.013, 0.008)), (p(-0.06, 0.133), r(0.036, 0.031)), (p(0.0, 0.133), r(0.048, 0.045)), (p(0.05, 0.139), r(0.041, 0.042)), (p(0.088, 0.147), r(0.025, 0.026))]
     } else {
-        s.skin(&[(p(0.0, -0.12, back), r(0.014, 0.008)), (p(0.0, -0.06, belly), r(0.04, 0.036)), (p(0.0, 0.01, belly + 0.005), r(0.055, 0.053)), (p(0.0, 0.065, chest), r(0.046, 0.05)), (p(0.0, 0.1, neck), r(0.022, 0.026))], n);
+        [(p(-0.115, 0.1), r(0.014, 0.009)), (p(-0.07, 0.11), r(0.037, 0.03)), (p(-0.01, 0.123), r(0.051, 0.046)), (p(0.045, 0.145), r(0.047, 0.05)), (p(0.078, 0.174), r(0.031, 0.034))]
+    };
+    s.colour(l.body).flow(body, cuts, n);
+    // the head, down to the ground when it pecks, forward at each step
+    let (head, way) = match pose {
+        PECK => (p(0.142, 0.05), p(0.4, -1.0)),
+        STEP => (p(0.132, 0.226), p(1.0, -0.16)),
+        STAND => (p(0.108, 0.235), p(1.0, -0.16)),
+        _ => (p(0.13, 0.155), p(1.0, -0.1)),
+    };
+    let way = way.normalize();
+    let (base, mid) = match pose {
+        PECK => (p(0.068, 0.15), p(0.115, 0.11)),
+        STEP => (p(0.068, 0.17), p(0.104, 0.202)),
+        STAND => (p(0.066, 0.168), p(0.09, 0.204)),
+        _ => (p(0.072, 0.145), p(0.103, 0.151)),
+    };
+    s.colour(l.head).flow(&[(base, r(0.0335, 0.038)), (mid, r(0.0215, 0.0235)), (head - way * 0.004, r(0.0185, 0.0195)), (head + way * 0.012, r(0.0135, 0.0145)), (head + way * 0.02, r(0.0065, 0.0075))], cuts, n.min(7));
+    s.colour(l.beak).bar(head + way * 0.016 - Vec3::Z * 0.001, head + way * if kind == 1 { 0.055 } else if kind == 2 { 0.046 } else { 0.041 } - Vec3::Z * 0.004, 0.0055, 0.0012, 4);
+    if !far {
+        for side in [-1.0, 1.0f32] {
+            s.bar(head + way * 0.007 + Vec3::new(side * 0.0135, 0.0, 0.004), head + way * 0.007 + Vec3::new(side * 0.0172, 0.0, 0.0045), 0.0036, 0.002, 5);
+        }
     }
     // the tail: a fan, wider in the air
-    let w = if flies { 0.055 } else { 0.026 };
-    s.colour(l.tip).face(&[p(-0.012, -0.1, back), p(0.012, -0.1, back), p(w, -0.215, back - 0.012), p(-w, -0.215, back - 0.012)]);
-    // the head, down to the ground when it pecks, forward at each step
-    let head = match pose {
-        PECK => p(0.0, 0.15, 0.045),
-        STEP => p(0.0, 0.135, 0.225),
-        STAND => p(0.0, 0.105, 0.232),
-        _ => p(0.0, 0.155, 0.158),
-    };
-    let way = match pose {
-        PECK => p(0.0, 0.35, -1.0).normalize(),
-        _ => p(0.0, 1.0, -0.12).normalize(),
-    };
-    s.colour(l.head);
-    s.bar(p(0.0, 0.085, neck - if flies { 0.004 } else { 0.02 }), head - way * 0.01, 0.03, 0.018, n.min(6));
-    s.skin(&[(head - way * 0.026, r(0.008, 0.008)), (head, r(0.0235, 0.024)), (head + way * 0.022, r(0.012, 0.012))], n);
-    s.colour(l.beak).bar(head + way * 0.018, head + way * if kind == 1 { 0.062 } else { 0.045 }, 0.006, 0.001, 3);
+    let back = body[0].0.z;
+    let (w, drop) = if flies { (0.052, 0.004) } else { (0.021, 0.014) };
+    s.colour(if l.plain { l.body } else { l.tip });
+    let edge = |x: f32, y: f32| Vec3::new(x, y, back - drop * (-y - 0.1) / 0.09 + 0.004);
+    s.face(&[edge(-0.012, -0.1), edge(0.012, -0.1), edge(w, -0.18), edge(w * 0.45, -0.19), edge(-w * 0.45, -0.19), edge(-w, -0.18)]);
     if flies {
-        // the wings in two pieces each, the arm and the hand
-        let (arm, hand) = match pose {
-            UP => (0.85, 1.15),
-            LEVEL => (0.12, -0.05),
-            DOWN => (-0.55, -0.95),
-            _ => (0.16, 0.05),
+        // the wings: an arm and a hand, the front edge bent at the wrist, the tips drawn out
+        let (arm, hand, open) = match pose {
+            UP => (0.8, 1.15, 1.0),
+            LEVEL => (0.12, -0.02, 1.0),
+            DOWN => (-0.5, -0.9, 0.96),
+            LIFT => (0.42, -0.5, 0.8),
+            _ => (0.16, 0.05, 1.0),
         };
+        // (part of the reach, front edge, rear edge)
+        const EDGE: [(f32, f32, f32); 7] = [(0.0, 0.06, -0.065), (0.2, 0.085, -0.062), (0.44, 0.102, -0.055), (0.62, 0.088, -0.066), (0.8, 0.055, -0.08), (0.93, 0.008, -0.088), (1.0, -0.05, -0.085)];
+        let some: &[usize] = if far { &[0, 2, 4, 6] } else { &[0, 1, 2, 3, 4, 5, 6] };
         for side in [-1.0, 1.0f32] {
-            let at = |x: f32, y: f32| {
-                let bend = l.reach * 0.48;
+            let row = |k: &usize| -> Vec<Vec3> {
+                let (x, front, rear) = EDGE[*k];
+                let x = x * l.reach * open;
+                let bend = l.reach * 0.44 * open;
                 let (a, h) = (x.min(bend), (x - bend).max(0.0));
-                p(side * (0.03 + a * f32::cos(arm) + h * f32::cos(hand)), y, belly + 0.035 + a * f32::sin(arm) + h * f32::sin(hand))
+                let (x, z) = (0.022 + a * f32::cos(arm) + h * f32::cos(hand), 0.158 + a * f32::sin(arm) + h * f32::sin(hand));
+                // (thicker in front of the middle, as a wing is)
+                let arch = 0.011 * (1.0 - EDGE[*k].0);
+                if far { vec![Vec3::new(side * x, front, z), Vec3::new(side * x, rear, z)] } else { vec![Vec3::new(side * x, front, z - arch * 0.4), Vec3::new(side * x, front * 0.55 + rear * 0.45, z + arch), Vec3::new(side * x, rear, z)] }
             };
-            let e = l.reach;
-            s.colour(l.wing).face(&[at(0.0, 0.07), at(e * 0.48, 0.1), at(e * 0.48, -0.055), at(0.0, -0.07)]);
-            s.face(&[at(e * 0.48, 0.1), at(e * 0.78, 0.055), at(e * 0.78, -0.065), at(e * 0.48, -0.055)]);
-            s.colour(l.tip).face(&[at(e * 0.78, 0.055), at(e, -0.03), at(e * 0.95, -0.08), at(e * 0.78, -0.065)]);
+            let cut = some.iter().position(|&k| k == 4).unwrap();
+            s.colour(l.wing).sheet(&some[..=cut].iter().map(row).collect::<Vec<_>>());
+            s.colour(l.tip).sheet(&some[cut..].iter().map(row).collect::<Vec<_>>());
         }
     } else {
-        // folded along the body, their tips over the tail
+        // folded: a shell close to the body, its point over the tail
+        // (along: y, the body's middle there, its half width and height, from where to where up its side, degrees)
+        let f = l.past;
+        let shell = [(0.066, 0.158, 0.039, 0.04, 2.0, 42.0), (0.03, 0.14, 0.05, 0.05, -22.0, 62.0), (-0.02, 0.122, 0.051, 0.045, -24.0, 74.0), (-0.075, 0.111, 0.036, 0.03, -18.0, 82.0), (-0.12 - f * 0.5, 0.104, 0.019, 0.017, -6.0, 86.0), (-0.165 - f, 0.097, 0.007, 0.011, 20.0, 80.0)];
         for side in [-1.0, 1.0f32] {
-            let (a, b, c, d) = (p(side * 0.05, 0.06, chest + 0.03), p(side * 0.07, -0.005, belly + 0.02), p(side * 0.018, -0.17, back + 0.006), p(side * 0.042, -0.03, belly + 0.056));
-            s.colour(l.wing).face(&[a, b, c, d]);
+            let on = |t: f32, c: f32, lift: f32| -> Vec3 {
+                let k = (t as usize).min(shell.len() - 2);
+                let (a, b, u) = (shell[k], shell[k + 1], t - k as f32);
+                let mix = |x: f32, y: f32| x + (y - x) * u;
+                let up = mix(a.4, b.4) + (mix(a.5, b.5) - mix(a.4, b.4)) * c;
+                let off = 0.0015 + 0.006 * (c * std::f32::consts::PI).sin() + lift;
+                let (sn, cs) = up.to_radians().sin_cos();
+                Vec3::new(side * (mix(a.2, b.2) + off) * cs, mix(a.0, b.0), mix(a.1, b.1) + (mix(a.3, b.3) + off) * sn)
+            };
+            let wide = if far { 2 } else { 4 };
+            let row = |t: f32| -> Vec<Vec3> { (0..=wide).map(|c| on(t, c as f32 / wide as f32, 0.0)).collect() };
+            let first: &[f32] = if far { &[0.0, 1.5, 3.3] } else { &[0.0, 1.0, 2.0, 2.7, 3.4] };
+            s.colour(l.wing).sheet(&first.iter().map(|t| row(*t)).collect::<Vec<_>>());
+            s.colour(l.tip).sheet(&if far { vec![row(3.3), row(5.0)] } else { vec![row(3.4), row(4.2), row(5.0)] });
             if !far && kind == 0 {
                 // a pigeon's two dark bars
-                let o = Vec3::new(side * 0.003, 0.0, 0.003);
-                s.colour(l.tip).face(&[b.lerp(c, 0.3) + o, b.lerp(c, 0.38) + o, d.lerp(c, 0.38) + o, d.lerp(c, 0.3) + o]);
+                for t in [2.15, 2.75] {
+                    s.sheet(&[t, t + 0.24].map(|t| (0..=3).map(|c| on(t, 0.02 + c as f32 * 0.24, 0.0022)).collect()));
+                }
             }
         }
         if !far {
-            s.colour(l.legs);
             for side in [-1.0, 1.0f32] {
-                let y = if pose == STEP { side * 0.03 } else { 0.0 };
-                s.bar(p(side * 0.022, 0.0, 0.07), p(side * 0.024, y, 0.004), 0.004, 0.004, 3);
-                s.face(&[p(side * 0.024, y - 0.012, 0.003), p(side * 0.038, y + 0.03, 0.003), p(side * 0.01, y + 0.03, 0.003)]);
+                let y = if pose == STEP { side * 0.028 } else { 0.0 };
+                let (hip, heel, foot) = (Vec3::new(side * 0.02, -0.005, 0.092), Vec3::new(side * 0.0215, -0.012 + y * 0.4, 0.04), Vec3::new(side * 0.0225, y, 0.004));
+                s.colour(l.body).bar(hip, heel.lerp(hip, 0.25), 0.017, 0.006, 5);
+                s.colour(l.legs).bar(heel.lerp(hip, 0.3), heel, 0.0042, 0.0038, 4).bar(heel, foot, 0.0038, 0.0032, 4);
+                // three toes ahead and one behind
+                for (a, long) in [(-0.45f32, 0.026), (0.0, 0.031), (0.45, 0.026), (std::f32::consts::PI, 0.014)] {
+                    let (sn, cs) = a.sin_cos();
+                    let side = Vec3::new(cs, -sn, 0.0) * 0.0026;
+                    let tip = foot + Vec3::new(sn, cs, 0.0) * long - Vec3::Z * 0.0025;
+                    s.face(&[foot - side, foot + side, tip]);
+                }
             }
         }
     }
@@ -690,14 +737,14 @@ mod tests {
 
     #[test]
     fn meshes_are_small_and_stand_on_the_ground() {
-        for k in (0..200).filter(|k| k % 10 <= GLIDE && k % 100 < 30) {
+        for k in (0..200).filter(|k| k % 10 <= LIFT && k % 100 < 30) {
             let s = mesh(k).unwrap();
             let (lo, hi) = s.size();
-            assert!(s.i.len() / 6 < if k < 100 { 190 } else { 95 }, "{k}: {}", s.i.len() / 6);
+            assert!(s.i.len() / 3 < if k < 100 { 680 } else { 190 }, "{k}: {}", s.i.len() / 3);
             assert!(lo.z > -0.2 && hi.z < 0.8 && hi.y - lo.y < 0.7, "{k}: {lo} {hi}");
             assert_eq!(s.parts.iter().map(|p| p.count).sum::<u32>() as usize, s.i.len());
             assert!(s.v.iter().flatten().all(|f| f.is_finite()));
         }
-        assert!(mesh(37).is_none() && mesh(7).is_none());
+        assert!(mesh(37).is_none() && mesh(8).is_none());
     }
 }
