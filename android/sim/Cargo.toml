@@ -15,6 +15,8 @@ log = "0.4"
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "0.1"
+# (omsi-input names its keys with winit, which wants to know which kind of activity; none of it is used)
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 
 [profile.release]
 opt-level = 3
