@@ -185,9 +185,9 @@ void draw_item(const ws::Item& i, bool own) {
     ImGui::SameLine(w - side + 12.f);
     ImGui::BeginGroup();
     (void)stars("##rating", i.rating, false);
-    if (i.votes) std::snprintf(b, sizeof(b), tr_lit("%.1f de 5 (%d votos)"), i.rating, i.votes);
+    if (i.votes) std::snprintf(b, sizeof(b), tr_lit("%.1f de 5 (votos: %d)"), i.rating, i.votes);
     muted(i.votes ? b : tr_lit("Sin votos todavía"));
-    std::snprintf(b, sizeof(b), tr_lit("%d descargas"), i.downloads);
+    std::snprintf(b, sizeof(b), tr_lit("Descargas: %d"), i.downloads);
     muted(b);
     const bool this_one = busy() && s.act_item == i.id;
     if (this_one && (s.made.valid() || s.progress > 0.f)) {
@@ -306,7 +306,7 @@ void draw_profile() {
     ImGui::PopStyleColor();
     if (s.me.id) {
         char b[200];
-        std::snprintf(b, sizeof(b), tr_lit("%d mapas compartidos  ·  %d descargas  ·  %.1f de 5 (%d votos)"), s.me.items, s.me.downloads, s.me.rating, s.me.votes);
+        std::snprintf(b, sizeof(b), tr_lit("Mapas compartidos: %d  ·  Descargas: %d  ·  %.1f de 5 (votos: %d)"), s.me.items, s.me.downloads, s.me.rating, s.me.votes);
         ImGui::TextUnformatted(b);
         ImGui::Separator();
         if (std::exchange(s.own.q.user, s.me.id) != s.me.id) s.own.again = true;
