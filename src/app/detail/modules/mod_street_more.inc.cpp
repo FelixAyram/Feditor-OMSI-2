@@ -102,6 +102,7 @@
         std::vector<std::array<float, 2>> at;
         for (const auto id : v) {
             auto* s = st_find(id);
+            if (!s) continue;
             const auto was = spline::load_sli_shared(s->sli_path);
             // (rules hang on the number of a lane: kept only where the lanes are the same)
             bool same = was && was->paths.size() == now->paths.size();
@@ -543,6 +544,7 @@
         }
         for (const auto id : mine) {
             auto* p = st_find(id);
+            if (!p) continue;
             const auto s = *p;
             *p = st_flip(s);
             p->next_id = mine.count(s.prev_id) ? s.prev_id : 0, p->prev_id = mine.count(s.next_id) ? s.next_id : 0;
@@ -580,6 +582,7 @@
                 const auto s = *a, t = *b;
                 const auto e = spline::evaluate_spline(t, t.length);
                 auto* k = st_find(s.id);
+                if (!k) break;
                 k->length = s.length + t.length;
                 k->delta_height = e.z - s.position.z;
                 k->end_grad = t.end_grad;
@@ -812,6 +815,7 @@
         for (const auto& c : st_chains())
             for (const auto& [id, dir] : c) {
                 const auto* s = st_find(id);
+                if (!s) continue;
                 const auto was = st_base(s->sli_path, kStDeck);
                 if (!on) {
                     if (!was.empty()) v.push_back({id, was});
@@ -899,6 +903,7 @@
         if (one) {
             const auto def = spline::load_sli_shared(one->sli_path);
             int f = 0, g = 0, b = 0;
+            if (!def) return; // (its .sli went away since)
             for (const auto& p : def->paths)
                 if (p.typ == 0) ++(p.direction == 2 ? b : (p.direction == 1) != static_cast<bool>(one->mirror) ? g : f);
             const auto c = street::carriageway(*def);

@@ -407,6 +407,10 @@ static int self_test(const char* only = "") {
         checks_carriles(check);
         return bad ? 1 : 0;
     }
+    if (!std::strcmp(only, "caidas")) {
+        checks_caidas(check);
+        return bad ? 1 : 0;
+    }
 
     { // what was cut by closing the program: the maps stay whole, and it is offered again
         namespace fs = std::filesystem;
@@ -1468,7 +1472,7 @@ static int self_test(const char* only = "") {
         check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
     }
     std::printf("%d failed\n", bad);
-    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check), checks_carriles(check);
+    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check), checks_carriles(check), checks_caidas(check);
     return bad ? 1 : 0;
 }
 
