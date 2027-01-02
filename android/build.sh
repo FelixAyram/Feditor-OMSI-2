@@ -84,9 +84,11 @@ find "$out/java/classes" -name '*.class' > "$out/java/classlist"
 cp "$out/java/base.apk" "$out/apk/app.zip"
 (cd "$out/apk" && cp ../java/dex/classes.dex . && zip -q app.zip classes.dex && zip -q -0 -r app.zip lib)
 "$tools/zipalign" -f -P 16 4 "$out/apk/app.zip" "$out/apk/aligned.apk"
-key=${FEDITOR_KEYSTORE:-$out/test.keystore}
+# (a release: FEDITOR_KEYSTORE and FEDITOR_KEYPASS are those of the author's own key, which is never here either)
+key=${FEDITOR_KEYSTORE:-$out/test.keystore}; export FEDITOR_KEYPASS=${FEDITOR_KEYPASS:-android}
+[ -z "${FEDITOR_KEYSTORE:-}" ] || [ -f "$key" ] || { echo "no key at $key"; exit 1; }
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias feditor -dname "CN=Feditor test build" -keyalg RSA -keysize 2048 -validity 10000 2>/dev/null
-"$tools/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out "$out/Feditor-android.apk" "$out/apk/aligned.apk"
+"$tools/apksigner" sign --ks "$key" --ks-pass env:FEDITOR_KEYPASS --key-pass env:FEDITOR_KEYPASS --out "$out/Feditor-android.apk" "$out/apk/aligned.apk"
 rm -f "$out/Feditor-android.apk.idsig"
 "$tools/apksigner" verify "$out/Feditor-android.apk"
 ls -l "$out/Feditor-android.apk"
