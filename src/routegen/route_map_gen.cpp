@@ -38,6 +38,7 @@
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
 #include "routegen/bus_bays.hpp"
+#include "routegen/stop_marks.hpp"
 #include "routegen/stop_models.hpp"
 #include "routegen/bents.hpp"
 #include "routegen/rail_decks.hpp"

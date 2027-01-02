@@ -411,7 +411,7 @@ static int self_test(const char* only = "") {
         {"estacion", checks_estacion}, {"pasos", checks_pasos}, {"semaforos", checks_semaforos}, {"paradas", checks_paradas},
         {"faroles", checks_faroles}, {"comercios", checks_comercios}, {"esquinas", checks_esquinas}, {"vias", checks_vias},
         {"bordes", checks_bordes}, {"suelo", checks_suelo}, {"nafta", checks_nafta}, {"anchos", checks_anchos},
-        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas},
+        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas}, {"paradas_pais", checks_paradas_pais},
     };
     for (const auto& [name, part] : kParts)
         if (!std::strcmp(only, name)) {
