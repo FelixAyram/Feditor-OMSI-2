@@ -24,6 +24,7 @@
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/house_ground.hpp"
 #include "routegen/signs.hpp"
 #include "routegen/metro_art.hpp"
 #include "routegen/shop_fronts.hpp"

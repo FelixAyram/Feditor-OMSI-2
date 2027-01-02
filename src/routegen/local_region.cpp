@@ -420,7 +420,7 @@ bool want_node(const Tags& t) {
            one_of(tag(t, "amenity"), {"bench", "waste_basket", "waste_disposal", "recycling", "fountain", "restaurant", "cafe", "bar", "fast_food", "pharmacy", "bank", "ice_cream"});
 }
 bool want_way(const Tags& t) {
-    return any_kind(t) || !tag(t, "highway").empty() || !tag(t, "building").empty() ||
+    return any_kind(t) || !tag(t, "highway").empty() || tag(t, "public_transport") == "platform" || tag(t, "amenity") == "bus_station" || one_of(tag(t, "landuse"), {"construction", "brownfield"}) || !tag(t, "building").empty() ||
            one_of(tag(t, "natural"), {"wood", "water", "tree_row", "scrub", "coastline", "grassland", "heath", "beach", "sand", "shingle", "dune", "bare_rock"}) ||
            one_of(tag(t, "landuse"), {"grass", "forest", "recreation_ground", "village_green", "residential", "farmland", "meadow", "cemetery", "basin", "reservoir", "flowerbed"}) ||
            one_of(tag(t, "leisure"), {"park", "garden", "pitch", "playground", "schoolyard", "common", "dog_park", "recreation_ground", "nature_reserve", "golf_course", "beach_resort"}) ||
@@ -433,7 +433,7 @@ bool want_area(const ORelation& r) { // a relation taken with all its ways
     const auto& t = r.tags;
     if (tag(t, "tourism") == "artwork") return true;
     if (tag(t, "type") != "multipolygon") return false;
-    if (tag(t, "building") == "train_station") return true;
+    if (const auto& b = tag(t, "building"); b == "train_station" || (!b.empty() && r.members.size() < 40)) return true;
     return one_of(tag(t, "tourism"), {"camp_site", "caravan_site"}) || (tag(t, "natural") == "water" && r.members.size() < 160) ||
            (one_of(tag(t, "natural"), {"wood", "scrub", "grassland", "beach", "sand", "shingle", "bare_rock"}) && r.members.size() < 60) ||
            (one_of(tag(t, "landuse"), {"grass", "forest"}) && r.members.size() < 60) || one_of(tag(t, "leisure"), {"park", "garden", "pitch", "playground", "common", "recreation_ground"}) ||

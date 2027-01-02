@@ -402,15 +402,22 @@ static void write_gtfs(const std::filesystem::path& f, const std::vector<std::pa
 
 static int self_test(const char* only = "") {
     int bad = 0;
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // (into a file too, what it was at when it stopped is there)
     const auto check = [&](const char* what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what), bad += !ok; };
-    if (!std::strcmp(only, "carriles")) { // (that part on its own)
-        checks_carriles(check);
-        return bad ? 1 : 0;
-    }
-    if (!std::strcmp(only, "caidas")) {
-        checks_caidas(check);
-        return bad ? 1 : 0;
-    }
+    // one part on its own ("selftest carriles"): several can run side by side
+    static const std::pair<const char*, void (*)(const std::function<void(const char*, bool)>&)> kParts[] = {
+        {"torres", checks_torres}, {"volumenes", checks_volumenes}, {"paises", checks_paises}, {"carteles", checks_carteles},
+        {"arboles", checks_arboles}, {"azoteas", checks_azoteas}, {"paradas_mapa", checks_paradas_mapa}, {"pared", checks_pared},
+        {"estacion", checks_estacion}, {"pasos", checks_pasos}, {"semaforos", checks_semaforos}, {"paradas", checks_paradas},
+        {"faroles", checks_faroles}, {"comercios", checks_comercios}, {"esquinas", checks_esquinas}, {"vias", checks_vias},
+        {"bordes", checks_bordes}, {"suelo", checks_suelo}, {"nafta", checks_nafta}, {"anchos", checks_anchos},
+        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas},
+    };
+    for (const auto& [name, part] : kParts)
+        if (!std::strcmp(only, name)) {
+            part(check);
+            return bad ? 1 : 0;
+        }
 
     { // what was cut by closing the program: the maps stay whole, and it is offered again
         namespace fs = std::filesystem;
@@ -1472,7 +1479,7 @@ static int self_test(const char* only = "") {
         check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
     }
     std::printf("%d failed\n", bad);
-    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check), checks_carriles(check), checks_caidas(check);
+    for (const auto& [name, part] : kParts) part(check);
     return bad ? 1 : 0;
 }
 

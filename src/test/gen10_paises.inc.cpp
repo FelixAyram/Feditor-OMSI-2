@@ -29,7 +29,7 @@ static void checks_paises(const std::function<void(const char*, bool)>& check) {
         {"New York", "US", 40.75, -73.98, "usa", "BUS/ONLY"}, {"Houston", "US", 29.76, -95.37, "usa", "BUS/ONLY"}, {"Toronto", "CA", 43.65, -79.38, "usa", "BUS/ONLY"}, {"London", "GB", 51.51, -0.13, "london", "LANE/BUS"},
         {"Manchester", "GB", 53.48, -2.24, "england", "LANE/BUS"}, {"Dublin", "IE", 53.35, -6.26, "ireland", "LANE/BUS"}, {"Paris", "FR", 48.86, 2.35, "paris", "BUS/"}, {"Lyon", "FR", 45.76, 4.84, "france", "BUS/"},
         {"Amsterdam", "NL", 52.37, 4.90, "netherlands", "BUS/"}, {"Berlin", "DE", 52.52, 13.40, "germany", "BUS/"}, {"Hamburg", "DE", 53.55, 9.99, "germany", "BUS/"}, {"Copenhagen", "DK", 55.68, 12.57, "germany", nullptr},
-        {"Warszawa", "PL", 52.23, 21.01, "poland", "BUS/"}, {"Budapest", "HU", 47.50, 19.04, "poland", "BUS/"}, {"Praha", "CZ", 50.08, 14.43, "poland", "BUS/"}, {"Moskva", "RU", 55.75, 37.62, "poland", "BUS/"},
+        {"Warszawa", "PL", 52.23, 21.01, "poland", "BUS/"}, {"Budapest", "HU", 47.50, 19.04, "hungary", "BUS/"}, {"Praha", "CZ", 50.08, 14.43, "poland", "BUS/"}, {"Moskva", "RU", 55.75, 37.62, "poland", "BUS/"},
         {"Roma", "IT", 41.90, 12.49, "italy", "BUS/"}, {"Athina", "GR", 37.98, 23.73, "italy", nullptr}, {"Istanbul", "TR", 41.01, 28.97, "italy", nullptr}, {"Madrid", "ES", 40.42, -3.70, "spain", "BUS/"},
         {"Lisboa", "PT", 38.72, -9.14, "portugal", "BUS/"}, {"Sydney", "AU", -33.87, 151.21, "london", "LANE/BUS"}, {"Auckland", "NZ", -36.85, 174.76, "london", nullptr}, {"Cape Town", "ZA", -33.92, 18.42, "london", "LANE/BUS"},
         // that had somebody else's
@@ -88,7 +88,7 @@ static void checks_paises(const std::function<void(const char*, bool)>& check) {
         const bool pictures = !look_dir(all_looks()[static_cast<std::size_t>(look_index("germany"))]).empty(); // (the tests may run without them)
         if (pictures && (had.size() != asked || kinds.size() < 5 || sheets.size() > 7)) ++lent, check(("loans of " + l.id + ": " + std::to_string(had.size()) + " of " + std::to_string(asked) + ", " + std::to_string(sheets.size()) + " sheets").c_str(), false);
     }
-    check("the looks are whole: names, storeys, tanks, colours", bad == 0 && own == 11);
+    check("the looks are whole: names, storeys, tanks, colours", bad == 0 && own == 12);
     check("the photographs they are lent are there, on few sheets", lent == 0);
 
     // storeys and walls where nobody has said
@@ -97,7 +97,7 @@ static void checks_paises(const std::function<void(const char*, bool)>& check) {
     std::map<int, int> estate;
     for (unsigned s = 0; s < 4000; ++s) {
         const unsigned seed = s * 2654435761u;
-        for (const char* id : {"china", "japan", "korea", "seasia", "south_asia", "gulf", "africa", "maghreb", "alpine", "austria", "tropics"}) {
+        for (const char* id : {"china", "japan", "korea", "seasia", "south_asia", "gulf", "africa", "maghreb", "alpine", "austria", "tropics", "hungary"}) {
             const CityLook& l = look(id);
             sheds += usual_storeys(l, 6000, Use::works, seed) != 1 || usual_storeys(l, 4000, Use::plain, seed) > 3 || usual_storeys(l, 20, Use::plain, seed) != 1;
             const int n = usual_storeys(l, l.low_m2 + 60, Use::plain, seed);
