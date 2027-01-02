@@ -24,11 +24,12 @@ rm -rf "$out/apk" "$out/java"; mkdir -p "$out/apk" "$out/java/gen" "$out/java/cl
 # ---- the vehicle library: a copy of the sources with Feditor's patch, so that the submodule stays as it is ----
 if [ $sim = 1 ]; then
   [ -f "$root/third_party/openOMSI/Cargo.toml" ] || { echo "third_party/openOMSI is missing: git submodule update --init"; exit 1; }
-  s=$out/sim; stamp=$(cat "$root"/patches/openOMSI-feditor.patch <(git -C "$root/third_party/openOMSI" rev-parse HEAD) | sha1sum)
+  s=$out/sim; stamp=$(cat "$root"/patches/openOMSI-feditor.patch "$root"/patches/openOMSI-1.50-nube.patch <(git -C "$root/third_party/openOMSI" rev-parse HEAD) | sha1sum)
   if [ "$(cat "$s/stamp" 2>/dev/null)" != "$stamp" ]; then
     rm -rf "$s/third_party"; mkdir -p "$s/third_party"
     cp -r "$root/third_party/openOMSI" "$s/third_party/"; rm -rf "$s/third_party/openOMSI/.git"
     (cd "$s/third_party/openOMSI" && patch -s -p1 < "$root/patches/openOMSI-feditor.patch")
+    (cd "$s/third_party/openOMSI" && patch -s -p1 < "$root/patches/openOMSI-1.50-nube.patch") # (the same two as build.bat, in its order)
     echo "$stamp" > "$s/stamp"
   fi
   mkdir -p "$s/ffi" "$s/android"

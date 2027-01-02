@@ -23,7 +23,7 @@ jobs:
           path: |
             ~/.cargo/registry
             android/out/sim/android/sim/target
-          key: sim-host-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          key: sim-host-${{ hashFiles('patches/*.patch', 'android/sim/**', 'ffi/**') }}
           restore-keys: sim-host-
       - run: |
           python3 android/demo/make_demo.py demo
@@ -59,7 +59,7 @@ jobs:
           path: |
             ~/.cargo/registry
             android/out/sim/android/sim/target
-          key: sim-${{ matrix.abi }}-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          key: sim-${{ matrix.abi }}-${{ hashFiles('patches/*.patch', 'android/sim/**', 'ffi/**') }}
           restore-keys: |
             sim-${{ matrix.abi }}-
             sim-
