@@ -6409,6 +6409,13 @@ void free_picture(float out[4]) {
     out[0] = vp->WorkPos.x + l, out[1] = vp->WorkPos.y + kLayToolbarH;
     out[2] = vp->WorkSize.x - l - r, out[3] = vp->WorkSize.y - kLayToolbarH - below;
 }
+// The map explorer and the settings by themselves, before any map (app/start_menu.hpp)
+void build_start_menu_ui(const MapEditorImGuiArgs& args) {
+    if (!args.panel) return;
+    ImGui::GetStyle().FontScaleMain = args.panel->imgui_state().gfx.text_scale;
+    draw_options_editor(args);
+    map_hub::draw();
+}
 static bool g_top_bar_asleep = false;
 void set_top_bar_asleep(bool asleep) { g_top_bar_asleep = asleep; }
 

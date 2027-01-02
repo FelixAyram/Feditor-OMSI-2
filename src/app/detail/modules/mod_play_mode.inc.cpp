@@ -18,6 +18,7 @@
     static int s_play_again = -1; // the way that was played when another map was opened: it goes on there
     int play_resume = s_play_again;
     s_play_again = -1;
+    if (cfg.start_play) play_resume = -3; // (chosen in the start menu: app/start_menu.hpp)
     if (cfg.beamng) play_resume = -1;
     auto play_open_next = [&]() { if (!play_shared.on) s_play_again = -3; }; // «Conducir» on a map of the list: the four cards there
     if (play_resume < 0) ui::set_play_ui(false);

@@ -379,6 +379,7 @@ add_executable(omsi_f4_viewer
     src/app/hello_cube_app.cpp
     src/app/hello_o3d_app.cpp
     src/app/map_editor_app.cpp
+    src/app/start_menu.cpp
     src/app/beamng_main.cpp
     src/app/map_editor_math.cpp
     src/app/spline_creator_app.cpp

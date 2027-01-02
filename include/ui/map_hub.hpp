@@ -20,6 +20,9 @@ void set_context(const std::filesystem::path& omsi_root, const std::filesystem::
 
 void open_browser();
 [[nodiscard]] bool browser_is_open();
+// "Ajustes" in the explorer: the editor's own settings window, drawn in front of it
+[[nodiscard]] bool take_settings_request();
+void keep_browser_behind(bool on); // the settings are open: a click on the explorer does not cover them
 void open_new_map();
 void open_coords();
 void open_restore_points();

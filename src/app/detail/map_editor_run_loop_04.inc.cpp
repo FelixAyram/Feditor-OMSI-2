@@ -5006,9 +5006,9 @@
                     if (pack != editor_sfx.pack()) editor_sfx.set_pack(pack.empty() ? "blocky" : pack);
                     editor_sfx.set_enabled(panel.imgui_state().place_feedback);
                     {
-                        static bool s_ui_hook_set = false;
-                        if (!s_ui_hook_set) {
-                            s_ui_hook_set = true;
+                        static const void* s_ui_hook_for = nullptr; // (they look at this renderer: another map has another)
+                        if (s_ui_hook_for != &renderer) {
+                            s_ui_hook_for = &renderer;
                             ui::set_ui_auto_hooks([&](const std::filesystem::path& p) { renderer.set_pending_screenshot(p); },
                                                   [&] { glfwSetWindowShouldClose(window, GLFW_TRUE); });
                             ui::set_ui_sound_hook([&](int ev) {

@@ -313,6 +313,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     auto& panel = *args.panel;
     auto& st = panel.imgui_state();
     auto& ui = *args.editor_ui_settings;
+    if (map_hub::take_settings_request()) st.options_editor_open = true;
+    map_hub::keep_browser_behind(st.options_editor_open);
     if (!st.options_editor_open) {
         st.options_editor_seeded = false;
         return;
@@ -395,7 +397,9 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             }
             guide_mark("quality_auto");
             ImGui::SameLine();
+            ImGui::BeginDisabled(args.start_menu); // (it goes over a map)
             if (ImGui::Button(i18n::tr_lit("Probar velocidad"))) g_speed_test.request = true;
+            ImGui::EndDisabled();
             guide_mark("speed_test");
             help(i18n::tr_lit("Recorre el mapa unos 25 segundos con tráfico, lluvia y noche, mide los FPS y te dice qué calidad anda bien en tu PC.\nNo cambia nada hasta que lo aceptes."));
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
@@ -935,7 +939,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         }
         section(i18n::tr_lit("Teclado"));
 
-        if (ImGui::Button(i18n::tr_lit("Atajos…"))) {
+        ImGui::BeginDisabled(args.start_menu); // (the editor's own window)
+        const bool keys = ImGui::Button(i18n::tr_lit("Atajos…"));
+        ImGui::EndDisabled();
+        if (keys) {
             EditorSidePanelState ev{};
             ev.show_shortcuts_dialog = true;
             fire(panel, ev);
@@ -1001,6 +1008,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                            "en vez de frenar el bus como una pared."));
         check(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk,
               i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
+    }
+    if (args.start_menu && s_page >= 4) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", i18n::tr_lit("El resto de esta página aparece con un mapa abierto."));
     }
 
     ImGui::EndChild();

@@ -18,8 +18,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <future>
+#include <utility>
 #include <vector>
 
 namespace omsi::ui::map_hub {
@@ -36,6 +39,10 @@ struct State {
     bool browser = false;
     bool browser_focus = false;
     std::vector<map::MapSummary> maps;
+    std::future<std::vector<map::MapSummary>> reading; // (every global.cfg there is: on a worker)
+    bool read_again = false; // asked for while it was reading
+    bool ask_settings = false;
+    bool behind = false; // the settings are in front
     char search[96]{};
     fs::path other_root;    // OMSI folder chosen here (the open editor keeps its own until a map of it is opened)
     bool view_only = false; // open to look at, without the edit copy
@@ -103,7 +110,17 @@ std::string lower(std::string s) {
 }
 
 fs::path maps_root() { return st().other_root.empty() ? st().omsi_root : st().other_root; }
-void refresh_maps() { st().maps = map::list_omsi_maps(maps_root()); }
+void refresh_maps() {
+    auto& s = st();
+    if (s.reading.valid()) s.read_again = true;
+    else s.reading = std::async(std::launch::async, [root = maps_root()] { return map::list_omsi_maps(root); });
+}
+void take_maps() { // once per picture of the explorer
+    auto& s = st();
+    if (!s.reading.valid() || s.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    s.maps = s.reading.get();
+    if (std::exchange(s.read_again, false)) refresh_maps();
+}
 void refresh_points() {
     st().points = st().live_map.empty() ? std::vector<map::RestorePoint>{} : map::restore_list_points(st().live_map);
 }
@@ -153,6 +170,7 @@ void draw_coords_result(const char* text, bool with_copy) {
 
 void draw_browser() {
     auto& s = st();
+    take_maps();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->Pos);
     ImGui::SetNextWindowSize(vp->Size);
@@ -163,23 +181,28 @@ void draw_browser() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::crust, 0.985f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(40.f, 28.f));
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                (proton_window_open() ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below that one)
+                                (proton_window_open() || s.behind ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below those)
     if (ImGui::Begin("##feditor_map_browser", nullptr, fl)) {
         if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
         ImGui::SetWindowFontScale(1.7f);
         ImGui::TextColored(theme::rgb(theme::accent), "%s", tr_lit("Mapas de OMSI 2"));
         ImGui::SetWindowFontScale(1.f);
         if (ui_font_title()) ImGui::PopFont();
-        ImGui::TextColored(theme::rgb(theme::muted), "%d %s  ·  %s", static_cast<int>(s.maps.size()),
-                           tr_lit("mapas instalados"), u8(maps_root() / "maps").c_str());
+        if (s.maps.empty() && s.reading.valid()) ImGui::TextColored(theme::rgb(theme::muted), "%s", tr_lit("Leyendo la lista de mapas…"));
+        else
+            ImGui::TextColored(theme::rgb(theme::muted), "%d %s  ·  %s", static_cast<int>(s.maps.size()),
+                               tr_lit("mapas instalados"), u8(maps_root() / "maps").c_str());
         ImGui::SameLine(ImGui::GetContentRegionMax().x - 470.f);
         ImGui::SetNextItemWidth(260.f);
         ImGui::InputTextWithHint("##search", tr_lit("Buscar mapa…"), s.search, sizeof(s.search));
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Actualizar"))) refresh_maps();
         ImGui::SameLine();
-        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !proton_window_open()))
+        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !s.behind && !proton_window_open()))
             s.browser = false;
+        if (ImGui::Button(tr_lit("Ajustes"))) s.ask_settings = true;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Gráficos, distancia, sonido, tráfico y controles, sin abrir un mapa."));
+        ImGui::SameLine();
         // (what the old start window had besides the list)
         if (ImGui::Button(tr_lit("Cambiar carpeta de OMSI 2..."))) {
             if (const auto dir = launcher::browse_omsi_root(static_cast<HWND>(vp->PlatformHandleRaw))) {
@@ -715,6 +738,8 @@ void open_browser() {
     refresh_maps();
 }
 bool browser_is_open() { return st().browser; }
+bool take_settings_request() { return std::exchange(st().ask_settings, false); }
+void keep_browser_behind(bool on) { st().behind = on; }
 void open_new_map() {
     st().new_map = true;
     st().new_map_focus = true;

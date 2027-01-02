@@ -65,6 +65,7 @@
 #include "omsi/updater.hpp"
 #include "omsi/vehicle_pack.hpp"
 #include "ui/news_window.hpp"
+#include "app/start_menu.hpp"
 #include "app/streetview.hpp"
 #include "app/earth3d.hpp"
 #include "app/earth3d_export.hpp"
