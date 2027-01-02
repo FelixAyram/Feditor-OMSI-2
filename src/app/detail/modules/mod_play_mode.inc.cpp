@@ -61,6 +61,7 @@
             st.show_onlyeditor_objects = false, st.hide_onlyeditor_splines = true;
             st.buses_window = st.show_ai_bus_list = st.options_editor_open = false;
             omsi::duty::panel_open() = false, omsi::duty::story_open() = false;
+            if (!play_online()) st.ai_traffic_on = true, st.ai_traffic_cars = (std::max)(st.ai_traffic_cars, 20); // (the phone switches it off)
             panel.clear_selection_props();
             if (mode != 2 && story.on != play.with_story) story.on = play.with_story, story.dirty = true;
         }
