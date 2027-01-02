@@ -165,7 +165,7 @@ def run():
     time.sleep(3)
     shot("saved")
     alive("saving")
-    files = adb("shell", "ls -R /sdcard/Download/Feditor/Feditor_backup*", check=False)
+    files = adb("shell", "ls -R /sdcard/Download/Feditor/maps/Feditor_Demo/Feditor_backup", check=False)
     if ".map" not in files:
         raise RuntimeError("no copy of the map was made before saving")
     print("copies kept:", len(files.split("\n")) - 1)

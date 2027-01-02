@@ -85,9 +85,10 @@ final class Ui {
     /** A picture with its word under it. */
     /** One line, in smaller letters where it does not fit. */
     static void shrink(TextView t, int least, int most) {
-        t.setSingleLine();
+        t.setMaxLines(1); // (a "single line" scrolls instead of shrinking)
         if (android.os.Build.VERSION.SDK_INT >= 26) t.setAutoSizeTextTypeUniformWithConfiguration(least, most, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         else {
+            t.setSingleLine();
             t.setTextSize(Math.max(least, most - 2));
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
