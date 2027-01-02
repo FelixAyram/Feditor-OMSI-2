@@ -204,10 +204,13 @@
         }
     };
     std::function<void()> wild_options_ref = [] {}; // (set where the birds are, mod_wildlife)
+    std::function<void()> clip_options_ref = [] {}; // (mod_clips)
     ui::set_options_traffic_section([&]() {
         ai_life_options();
         ImGui::Separator();
         people_options();
+        ImGui::Separator();
+        clip_options_ref();
         ImGui::Separator();
         wild_options_ref();
     });

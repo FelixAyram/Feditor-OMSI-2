@@ -1940,6 +1940,7 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "glam",
+ "gltf",
  "hashbrown 0.17.1",
  "log",
  "omsi-audio",
@@ -1956,6 +1957,7 @@ dependencies = [
  "omsi-vehicle",
  "omsi-weather",
  "parking_lot",
+ "ufbx",
 ]
 
 [[package]]

@@ -657,6 +657,12 @@ size_t oo_wild_arms(OoWild* w, uint64_t* out, size_t cap); /* who lets go of som
 /* mesh k, 8 floats a vertex; sizes: vertices, indices, parts, written when `caps` are enough. 0: there is none */
 int32_t oo_wild_mesh(int32_t k, float* v, uint32_t* i, OoWildPart* parts, const size_t* caps, size_t* sizes);
 
+/* Animations out of files (.glb .gltf .fbx .bvh) for the people, whatever people there are. What they do: 0 walk 1 run 2 stand
+   3 sit 4 talk 5 phone 6 wave 7 change a wheel 8 carry 9 wheelchair. Any thread. */
+int32_t oo_clips_read(const char* path, char* out, size_t cap); /* a line each: "what|seconds|name"; 0: none, `out` says why */
+int32_t oo_clips_set(int32_t act, const char* path, const char* name); /* no path: as the game has it */
+void oo_clips_on(int32_t on);
+
 #ifdef __cplusplus
 }
 #endif

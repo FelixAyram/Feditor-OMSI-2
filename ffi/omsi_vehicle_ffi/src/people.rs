@@ -30,6 +30,8 @@ use super::OoTraffic;
 use super::reader::lock;
 use crate::{OoBus, cstr, global, guard, say, write_cstr};
 
+#[path = "clips/mod.rs"]
+mod clips;
 #[path = "smooth.rs"]
 mod smooth;
 #[path = "uniform.rs"]
@@ -461,6 +463,15 @@ fn gesture(s: &PeopleSim, q: &omsi_sim::people::Person, bones: &mut Bones) {
 }
 
 fn pose_bones(ty: &HumanType, pose: i32) -> Bones {
+    let at = |from: i32| (pose - from) as f32 * 2.0 / WALK as f32;
+    if let Some(b) = match pose {
+        0 => clips::shared(&ty.rig, clips::Act::Stand, 0.0, 0.0),
+        p if (1..=WALK as i32).contains(&p) => clips::shared(&ty.rig, clips::Act::Walk, at(1), 1.2),
+        p if (POSE_RUN..POSE_RUN + WALK as i32).contains(&p) => clips::shared(&ty.rig, clips::Act::Run, at(POSE_RUN), 3.3),
+        _ => None,
+    } {
+        return b;
+    }
     let mut a = OmsiAnim::default();
     let mut inp = AnimInput { room_height: 50.0, dt_ms: 16.0, ..Default::default() };
     if (1..=WALK as i32).contains(&pose) {
@@ -620,6 +631,7 @@ struct Sim {
     net_is: (usize, u64),
     turn: u32,
     kept: HashMap<u32, Kept>,
+    clips: clips::Near,
     poses: HashMap<u32, i32>,
     /// the ticket has been taken: `GivenTicket` goes back
     took: bool,
@@ -822,6 +834,7 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
                 net_is: (0, 0),
                 turn: 0,
                 kept: HashMap::new(),
+                clips: clips::Near::default(),
                 poses: HashMap::new(),
                 took: false,
                 filled: 0,
@@ -1518,25 +1531,56 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
     for (_, at, i) in near {
         let q = &s.sim.people[i];
         let mut bones = omsi_sim::human::slots_from_omsi(&q.anim.bones(&q.ty.omsi));
+        // (a clip out of a file, where there is one for what they do: not while they get into a car or pay)
+        let (pose, now) = (out.people[at].pose, s.sim.time);
+        let act = match pose {
+            _ if matches!(&q.state, State::Boarding(_)) => None,
+            0 => Some(clips::Act::Stand),
+            p if p <= WALK as i32 => Some(clips::Act::Walk),
+            p if (POSE_RUN..POSE_RUN + WALK as i32).contains(&p) => Some(clips::Act::Run),
+            _ => None,
+        };
+        if let Some(b) = act.and_then(|a| s.clips.whole(&q.ty.rig, q.id, a, q.anim.phase, q.vel.length() as f32, now)) {
+            bones = b;
+        } else if sits(pose) && !matches!(&q.state, State::Boarding(_)) {
+            clips::arms(&q.ty.rig, &mut bones, clips::Act::Sit, now + q.id as f64 * 0.37, 1.0);
+        }
         gesture(&s.sim, q, &mut bones);
         if let Some(f) = s.folk.fx(q, s.sim.time) {
             if f.sit {
                 bones = pose_bones(&q.ty, POSE_SIT + 5);
             } else if f.squat {
-                bones = pose_bones(&q.ty, POSE_SIT + 2);
+                bones = s.clips.whole(&q.ty.rig, q.id, clips::Act::Work, 0.0, 0.0, now).unwrap_or_else(|| pose_bones(&q.ty, POSE_SIT + 2));
             }
             super::folk::pose(&q.ty.rig, &mut bones, &f, q.id, s.sim.time);
+            if f.flail <= 0.0 && f.brace <= 0.0 {
+                let does = match (f.prop, f.hands) {
+                    (1, _) => Some((clips::Act::Chair, 1.0)),
+                    (_, 2) => Some((clips::Act::Phone, f.into)),
+                    (_, 3) => Some((clips::Act::Talk, f.into)),
+                    _ => None,
+                };
+                if let Some((a, k)) = does {
+                    clips::arms(&q.ty.rig, &mut bones, a, now + q.id as f64 * 0.37, k);
+                }
+            }
         }
         if let Some(m) = s.crew.of(q.id) {
             // (the bin's handle in both hands; the rail over the step)
             let (prop, hold) = if m.hands { (2, 0.0) } else { (0, if m.at == super::crew::At::Rides { 1.0 } else { 0.0 }) };
             super::folk::pose(&q.ty.rig, &mut bones, &super::folk::Fx { prop, hold, ..Default::default() }, q.id, s.sim.time);
+            if m.hands {
+                clips::arms(&q.ty.rig, &mut bones, clips::Act::Carry, now, 1.0);
+            }
         }
         // (at the car that comes for them, while it is in sight and not beside them yet: they face it)
         let comes = s.bus.as_ref().is_some_and(|b| (3.0..60.0).contains(&(b.position - q.position).truncate().length()));
         if let Some((_, t)) = s.fares.waves(s.sim.time).filter(|w| comes && w.0 == q.id && w.1 % 7.0 < 3.0) {
             let w = (t % 7.0) as f32;
-            super::folk::raise(&q.ty.rig, &mut bones, 1, &super::folk::hailing(w), ((w * 2.2).min((3.0 - w) * 2.2)).clamp(0.0, 1.0));
+            let up = ((w * 2.2).min((3.0 - w) * 2.2)).clamp(0.0, 1.0);
+            if !clips::arms(&q.ty.rig, &mut bones, clips::Act::Wave, w as f64, up) {
+                super::folk::raise(&q.ty.rig, &mut bones, 1, &super::folk::hailing(w), up);
+            }
         }
         if let Some(b) = s.folk.limbs(q, &bones) {
             bones = b;

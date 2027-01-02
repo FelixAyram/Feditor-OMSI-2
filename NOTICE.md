@@ -63,6 +63,10 @@ its code. Their picture, `assets/wild/wild.png`, is made by `tools/wild_atlas.py
 cardboard and the paper, and "Fur of Tiger, Giraffe and Zebra"
 (https://opengameart.org/content/fur-of-tiger-giraffe-and-zebra) for the hair. Feathers, labels and print are drawn by the script.
 
+The animations that come with the mode "Animaciones de archivo" (`assets/animaciones`) are clips of the free packs **Universal
+Animation Library** 1 and 2 of **Quaternius** (https://quaternius.com), CC0-1.0, taken out by `tools/clips_pack.py`. Files that
+people add themselves stay on their computer, under the licence they have.
+
 The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts
 and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or
 recording is in them.
