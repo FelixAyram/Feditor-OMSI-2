@@ -73,6 +73,7 @@ struct GraphicsSettings {
     float reflect_amount = 0.8f;     // 0..1
     float reflect_distance = 120.f;  // m: how far off things are mirrored
     int tree_density = 1;            // 0 the flat boards of OMSI, 1 a crown with depth near by, 2 further off too
+    bool tree_shapes = true;         // those crowns irregular, no two trees alike
     // (no part of the picture: left out of the comparison)
     int street_water = 1;         // the rain's water on the streets: 0 painted puddles, 1 it gathers in puddles, 2 it floods them
     int street_water_quality = 1; // its cells: 0 192 of 50 cm, 1 256 of 40 cm, 2 384 of 30 cm a side
@@ -111,7 +112,7 @@ struct GraphicsSettings {
                mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
                mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px &&
                live_reflections == o.live_reflections && reflect_px == o.reflect_px && reflect_every == o.reflect_every &&
-               reflect_amount == o.reflect_amount && reflect_distance == o.reflect_distance && tree_density == o.tree_density;
+               reflect_amount == o.reflect_amount && reflect_distance == o.reflect_distance && tree_density == o.tree_density && tree_shapes == o.tree_shapes;
     }
     bool operator!=(const GraphicsSettings& o) const { return !(*this == o); }
 };

@@ -836,6 +836,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "bus_damage") g.bus_damage = i != 0;
         else if (key == "gfx_bus_full_tex") g.bus_full_tex = i != 0;
         else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
+        else if (key == "gfx_tree_shapes") g.tree_shapes = i != 0;
         else if (key == "gfx_street_water") g.street_water = (std::clamp)(i, 0, 2);
         else if (key == "gfx_street_water_quality") g.street_water_quality = (std::clamp)(i, 0, 2);
         else if (key == "gfx_street_water_drive") g.street_water_drive = i != 0;
@@ -985,6 +986,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "bus_damage=" << (ui.gfx.bus_damage ? 1 : 0) << "\r\n";
     out << "gfx_bus_full_tex=" << (ui.gfx.bus_full_tex ? 1 : 0) << "\r\n";
     out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";
+    out << "gfx_tree_shapes=" << (ui.gfx.tree_shapes ? 1 : 0) << "\r\n";
     out << "gfx_street_water=" << ui.gfx.street_water << "\r\n";
     out << "gfx_street_water_quality=" << ui.gfx.street_water_quality << "\r\n";
     out << "gfx_street_water_drive=" << (ui.gfx.street_water_drive ? 1 : 0) << "\r\n";

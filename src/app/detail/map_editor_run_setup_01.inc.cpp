@@ -2116,6 +2116,7 @@
                 renderer.set_chunk_wind_sway(chunk, true); // tree prototype: wind sway (clones inherit)
                     renderer.grow_tree_crown(chunk, tex_resolved);
             }
+            renderer.set_chunk_tree_seed(chunk, obj.id);
             const bool abs_z = sco::skip_terrain_add(*sco);
             const float th = terrain_add(abs_z, obj.position.x + rx, obj.position.y + ry);
             const XMMATRIX S = DirectX::XMMatrixScaling(width, width, height);
@@ -2308,6 +2309,7 @@
                 ok = true;
             }
             if (!ok) return;
+            renderer.set_chunk_tree_seed(chunk, o.id);
             ScenePlace sp{};
             sp.object_id = o.id;
             sp.chunk = chunk;

@@ -644,6 +644,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             changed |= segmented(i18n::tr_lit("Copas de los árboles"), &g.tree_density, v, n, 3,
                                  i18n::tr_lit("Tupidos: los árboles cercanos tienen tronco redondo y hojas en todo el volumen de la copa. Muy tupidos: también los que están más lejos."));
             guide_mark("dense_trees");
+            ImGui::BeginDisabled(g.tree_density < 1);
+            changed |= check(i18n::tr_lit("Cada árbol con su forma"), &g.tree_shapes,
+                             i18n::tr_lit("Copas irregulares, con ramas que salen y huecos, distintas de un árbol a otro. Cada árbol es siempre el mismo. No cambia el mapa. Necesita los árboles tupidos."));
+            ImGui::EndDisabled();
         }
         section(i18n::tr_lit("Espejos del bus"));
         changed |= check(i18n::tr_lit("Espejos con imagen"), &g.mirrors,
