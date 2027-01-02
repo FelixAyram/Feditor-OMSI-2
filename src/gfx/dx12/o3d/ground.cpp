@@ -132,6 +132,7 @@ bool HelloO3dRenderer::upload_ground_plane(float center_x, float center_y, float
 bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, std::uint32_t vertex_count,
                                            const std::uint32_t* indices, std::uint32_t index_count,
                                            const std::filesystem::path& texture_path) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (impl_) scene_dirty(*impl_, "upload_terrain_mesh");
     if (!impl_ || !vertices || !indices || vertex_count == 0 || index_count == 0) return false;
     auto& d = *impl_;
@@ -201,10 +202,9 @@ bool HelloO3dRenderer::upload_terrain_mesh(const omsi::o3d::Vertex* vertices, st
         const D3D12_CPU_DESCRIPTOR_HANDLE white_srv_cpu =
             offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
         try {
-            if (!try_reset_upload_allocator()) {
+            if (!reset_upload_command_list("terrain tex cmd reset")) {
                 omsi_gl_copy_descriptors(d.device, 1, dst_cpu, white_srv_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             } else {
-            throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "terrain tex cmd reset");
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, texture_path);
             if (tex.valid) {
                 d.texture_by_slot[slot] = tex.resource;

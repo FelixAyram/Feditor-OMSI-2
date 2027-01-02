@@ -112,6 +112,12 @@ void Gen::find_country() {
         if (at != std::string::npos) cc = t.substr(at + 16, 2);
     }
     cc = place_code(la, lo, cc);
+    const bool hk_line = std::any_of(routes.begin(), routes.end(), [](const Route& route) {
+        return route.v.cc == "HK" || route.v.cc == "hk";
+    });
+    const bool hk = cc == "hk" || hk_line;
+    hong_kong = hk;
+    if (hk) cc = "hk";
     left_hand = left_side(cc, opt.side);
     static const std::set<std::string> kFar = {"ar", "uy", "py", "bo", "br", "cl", "pe", "ec", "co", "ve", "gy", "sr", "pa", "cr", "ni", "hn", "sv",
                                                "gt", "bz", "mx", "us", "ca", "cu", "do", "ht", "pr", "jm", "tt"};
@@ -3229,6 +3235,7 @@ bool Gen::run() {
         fr.to_latlon({o.x + fr.tile_span(), o.y + fr.tile_span()}, b.n, b.e);
         boxes.push_back(b);
     }
+    if (hong_kong && opt.buildings && opt.hk_3d_buildings) load_hk_buildings(boxes);
     std::string err;
     // streets, heights and aerials come from different servers: all three at once
     dem = std::make_unique<Dem>(cache / "dem", opt.own_ground, opt.world_ground);
@@ -3627,7 +3634,10 @@ bool Gen::run() {
             const double ez = spot(e, s.fwd ? s.s : e.length - s.s).z + 0.2; // (over the asphalt: the ground is pressed down under it)
             enter(p, ez, hd, (r.v.ref.empty() ? "" : r.v.ref + " ") + s.name);
         }
-        if (opt.buildings) alone("houses", [&] { add_houses(t); });
+        if (opt.buildings) {
+            alone("houses", [&] { add_houses(t); });
+            if (hong_kong && opt.hk_3d_buildings) alone("HK buildings", [&] { add_hk_buildings(t); });
+        }
         alone("wires", [&] { add_wires(t); });
         lap(t_house);
         if (opt.lamps) alone("lamps", [&] { add_lamps(t); });

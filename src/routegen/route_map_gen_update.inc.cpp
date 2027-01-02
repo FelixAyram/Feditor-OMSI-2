@@ -659,6 +659,10 @@ bool made_with(const fs::path& map_dir, Options& out) {
 }
 
 bool start_update(Job& job, Options opt) {
+    struct KeyWiper {
+        std::string& value;
+        ~KeyWiper() { clear_hk_api_key(value); }
+    } key_wiper{opt.hk_3d_api_key};
     if (job.running()) return false;
     {
         std::lock_guard<std::mutex> lk(g_upd_mu);
@@ -709,6 +713,12 @@ static bool run_update(Job& job) {
         std::lock_guard<std::mutex> lk(g_upd_mu);
         opt.swap(g_upd);
     }
+    struct KeyWiper {
+        std::optional<Options>& value;
+        ~KeyWiper() {
+            if (value) clear_hk_api_key(value->hk_3d_api_key);
+        }
+    } key_wiper{opt};
     g_upd_last = opt.has_value();
     if (!opt) return false;
     const auto fail = [&](const std::string& e) {
@@ -756,6 +766,7 @@ static bool run_update(Job& job) {
     bool ok = false;
     {
         Gen g(*opt, job);
+        clear_hk_api_key(opt->hk_3d_api_key);
         g.aside_root = u.stage;
         g.aside_lib = u.lib;
         g.next_id = u.first;

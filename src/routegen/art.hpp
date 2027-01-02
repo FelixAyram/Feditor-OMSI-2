@@ -179,6 +179,7 @@ struct House {
 void add_house(o3d::WritableMesh& m, const House& h);
 void house_materials(o3d::WritableMesh& m);
 // <dir>\<stem>.sco with its model
-bool write_house_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height = false);
+bool write_house_sco(const std::filesystem::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height = false,
+                     bool emit_opaque_materials = false);
 
 } // namespace omsi::routegen

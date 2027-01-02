@@ -27,6 +27,7 @@ bool block_format(const DXGI_FORMAT f) {
 } // namespace
 
 void HelloO3dRenderer::pump_far_textures() {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     static const bool s_on = [] {
         const char* e = std::getenv("FEDITOR_TEX_FAR");
         return !(e && *e == '0');
@@ -178,8 +179,7 @@ void HelloO3dRenderer::pump_far_textures() {
     if (down.size() > 24) down.resize(24);
     if (fetch.empty() && down.empty()) return;
 
-    if (!try_reset_upload_allocator() || !d.upload_command_list || !d.upload_allocator) return;
-    if (FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) return;
+    if (!reset_upload_command_list("far texture cmd reset")) return;
     auto* cl = d.upload_command_list.Get();
     std::vector<FarTextures::Move> made;
     if (!ft.scratch_heap) {

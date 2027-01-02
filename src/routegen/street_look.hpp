@@ -22,6 +22,12 @@ struct StreetTile { // a picture that repeats
     bool round = false;         // (a cover)
     [[nodiscard]] bool ok() const { return !file.empty(); }
 };
+struct HkRoadMaterial {
+    std::filesystem::path source_sli;
+    StreetTile tile;
+    int lanes = 0;
+    float width = 0.f;
+};
 struct TilePicture {
     Image im;
     Rgb mean{};
@@ -52,6 +58,7 @@ struct StreetStyle {
     StreetTile concrete, kerb, cover, drain;
     bool own_walk = false;                 // the sidewalks are the user's picture (Options::walk_picture): no pack's goes before it
     RoadPaint paint;
+    std::vector<HkRoadMaterial> hk_road_materials;
 
     // Its picture, no finer than needed. Null: it cannot be read.
     [[nodiscard]] std::shared_ptr<const TilePicture> picture(const StreetTile& t, double px_per_m) const;
@@ -64,6 +71,7 @@ private:
 // The streets of a place. source: 0 the city's tiles, 1 the game's textures, 2 both. Null: there are no tiles, all is drawn.
 [[nodiscard]] std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double lat, double lon, int source,
                                                               const std::filesystem::path& omsi_root, const std::function<bool()>& stop = {});
+[[nodiscard]] StreetTile hk_road_material(const StreetStyle& style, int lanes, float width);
 // <dir>\f4_calles.txt: a map keeps its style, for what is added to it later. Null: a map made before there were any.
 bool keep_style(const std::filesystem::path& dir, const StreetStyle& s);
 // The same style with the sidewalks of one picture, `metres` of ground down its height. file: in the game's folder, or anywhere (it is

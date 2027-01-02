@@ -92,12 +92,15 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <climits>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
+#include <cwchar>
 #include <iomanip>
 #include <deque>
 #include <fstream>
@@ -120,6 +123,15 @@ namespace omsi::routegen {
 
 namespace fs = std::filesystem;
 using omsi::ui::i18n::tr_lit;
+
+namespace {
+
+void clear_hk_api_key(std::string& key) {
+    if (!key.empty()) SecureZeroMemory(key.data(), key.size());
+    key.clear();
+}
+
+} // namespace
 
 // ---- the job ----
 
@@ -183,6 +195,7 @@ bool Job::start(const Options& opt) {
                 s.error = e.what();
             });
         }
+        clear_hk_api_key(opt_.hk_3d_api_key);
         if (SUCCEEDED(co)) CoUninitialize();
         edit([&](Snapshot& s) {
             s.running = false;
@@ -642,8 +655,8 @@ struct Gen {
     Network net;
     Palette pal;
     bool left_hand = false;
-    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool hong_kong = false;  // (british too, but for what route_map_gen_hongkong.inc.cpp has of its own)
+    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::string land;        // the country it is in, "AR": as the map service says, else the nearest place's we know
     double land_up = std::numeric_limits<double>::quiet_NaN(); // how high it lies, m (NaN: not known)
@@ -652,6 +665,23 @@ struct Gen {
     std::map<TileKey, int> tile_order;
     bool part = false; // a zone of a map there is already (zone.hpp): nobody opens this one
     std::map<TileKey, fs::path> own_photos; // aerials the map has, used instead of fetching them
+    struct HkSheet {
+        std::string id;
+        double south = 0, west = 0, north = 0, east = 0;
+    };
+    struct HkBuilding {
+        std::string sheet_id;
+        fs::path sheet_dir;
+        fs::path obj_path;
+        double lat = 0, lon = 0;
+    };
+    std::vector<HkSheet> hk_sheets;
+    std::vector<HkBuilding> hk_buildings;
+    fs::path hk_cache_root;
+    void load_hk_buildings(const std::vector<Box>& boxes, bool allow_auto_prepare = true);
+    [[nodiscard]] bool prepare_hk_buildings(const std::vector<Box>& boxes);
+    void add_hk_buildings(map::MapTileData& t);
+    [[nodiscard]] bool hk_buildings_cover(V2d p) const;
     std::set<TileKey> ctx; // enlarging a map: its tiles beside the new ones (never written)
     // the map's tile a place belongs to: the one it is on or, just past the map's edge, the one beside it
     [[nodiscard]] bool tile_near(V2d p, TileKey* k = nullptr, double past = 30) const {

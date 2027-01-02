@@ -251,20 +251,21 @@ Image picture_of(const Canvas& c) {
 } // namespace
 
 bool save_dds(const fs::path& p, const Image& im) {
-    if (!im.ok() || (im.w & (im.w - 1)) || (im.h & (im.h - 1)) || im.w < 4 || im.h < 4) return false;
+    if (!im.ok() || im.w < 1 || im.h < 1) return false;
     int levels = 1;
     while ((im.w | im.h) >> levels) ++levels;
     std::uint32_t h[32]{};
     h[0] = 0x20534444, h[1] = 124, h[2] = 0xA1007; // caps, height, width, pixel format, mipmaps, size
     h[3] = static_cast<std::uint32_t>(im.h), h[4] = static_cast<std::uint32_t>(im.w);
-    h[5] = static_cast<std::uint32_t>(im.w / 4 * (im.h / 4) * 8), h[7] = static_cast<std::uint32_t>(levels);
+    const auto blocks = [](int size) { return (std::max)(1, size / 4 + (size % 4 != 0)); };
+    h[5] = static_cast<std::uint32_t>(blocks(im.w) * blocks(im.h) * 8), h[7] = static_cast<std::uint32_t>(levels);
     h[19] = 32, h[20] = 4, h[21] = 0x31545844; // "DXT1"
     h[27] = 0x401008;
     std::vector<std::uint8_t> out;
     std::vector<std::uint8_t> f = im.bgr;
     for (int w = im.w, hh = im.h;;) {
         const auto at = out.size();
-        const int bw = (std::max)(1, w / 4), bh = (std::max)(1, hh / 4);
+        const int bw = blocks(w), bh = blocks(hh);
         out.resize(at + static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 8);
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < bw; ++x) {
@@ -921,7 +922,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const auto style = pal.style ? pal.style : kept_style(dir);
     const StreetStyle* const st = c.bike || c.bus_lane ? nullptr : style.get();
     const RoadPaint how = style ? style->paint : RoadPaint{};
-    const StreetTile tile = !st || surf == 3 ? StreetTile{} : surf == 1 ? st->sett[c.tone < kSetts ? c.tone : 0] : surf == 2 ? st->concrete : st->road[c.tone < kTones ? c.tone : 0];
+    const StreetTile hk_tile = st && st->cc == "HK" && surf == 0 ? hk_road_material(*st, c.fwd + c.back, static_cast<float>(c.road_half() * 2)) : StreetTile{};
+    const StreetTile tile = !st || surf == 3 ? StreetTile{} : surf == 1 ? st->sett[c.tone < kSetts ? c.tone : 0] : surf == 2 ? st->concrete : hk_tile.ok() ? hk_tile : st->road[c.tone < kTones ? c.tone : 0];
     const bool styled = tile.ok();
     PackWant want{{}, c.lane_dm * 0.1, 0.1 * (c.cyc_l_dm + c.park_l_dm), 0.1 * (c.cyc_r_dm + c.park_r_dm), c.rank, c.bus_f || c.bus_b}; // (and the pack's street that is like it)
     for (const auto& l : lanes_of(c, left_hand))
@@ -2210,7 +2212,8 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     }
 }
 
-bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height) {
+bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height,
+                     bool emit_opaque_materials) {
     std::error_code ec;
     fs::create_directories(dir / "model", ec);
     mesh.z_up = true;
@@ -2253,10 +2256,17 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     if (has_walls) o << "[collision_mesh]\n" << stem << "_c.o3d\n\n";
     o << "[mesh]\n"
       << stem << ".o3d\n\n";
-    for (const auto& t : mesh.materials) // (the photographed fronts have their windows lit at night)
-        if (t.texture == kThingsTexture) o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n[matl_nightmap]\n" << kThingsNight << "\n\n";
-        else if (const std::string night = front_night(t.texture); !night.empty()) o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
-        else if (is_cut_out(t.texture)) o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+    for (const auto& t : mesh.materials) { // (the photographed fronts have their windows lit at night)
+        if (emit_opaque_materials && !t.texture.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n0\n\n";
+        } else if (t.texture == kThingsTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n[matl_nightmap]\n" << kThingsNight << "\n\n";
+        } else if (const std::string night = front_night(t.texture); !night.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
+        } else if (is_cut_out(t.texture) || t.texture == kIronTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+        }
+    }
     o << "[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
     return static_cast<bool>(o);
 }

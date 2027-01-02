@@ -17,6 +17,7 @@
 #include "routegen/line_index.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/osm_data.hpp"
+#include "routegen/place_data.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_hub.hpp"
 #include "ui/news_window.hpp"
@@ -107,6 +108,7 @@ struct ImportState {
         std::future<std::pair<std::vector<rg::LineVariant>, std::string>> take;
     } old;
     char folder[128]{};
+    char hk_api_key[512]{};
     bool far_away = false; // the last one ticked is in another city than those chosen before
     std::vector<rg::LineVariant> chosen; // the ways the map gets, of one line or several
     [[nodiscard]] int chosen_at(const rg::LineVariant& v) const {
@@ -136,6 +138,7 @@ struct ImportState {
     char bus_filter[64]{};
     bool strip_closed = false;
     ~ImportState() {
+        SecureZeroMemory(hk_api_key, sizeof(hk_api_key));
         finder.stop(); // (first: what follows may wait for a thread)
         for (auto& t : takes) t->sweep->stop = true;
         if (old.sweep) old.sweep->stop = true;
@@ -269,6 +272,12 @@ void draw_progress(const rg::Snapshot& p, bool small_box) {
         else if (left > 0) ImGui::TextUnformatted(tr_lit("Falta alrededor de un minuto"));
         else if (const double said = omsi::gen_speed::left(); said > 0) ImGui::TextDisabled(tr_lit("Faltan unos %s"), omsi::gen_speed::span(said).c_str()); // (what was said before it began)
         else if (p.tiles_total > 0 && p.tiles_done < p.tiles_total) ImGui::TextDisabled("%s", tr_lit("El tiempo que falta se sabe cuando hay algunos tiles hechos"));
+    }
+    if (p.hk_import_total > 0) {
+        char b[192];
+        std::snprintf(b, sizeof(b), "Hong Kong buildings: %d%% - %s",
+                      static_cast<int>(p.hk_import_progress * 100.f), p.hk_import_stage.c_str());
+        ImGui::ProgressBar(p.hk_import_progress, ImVec2(small_box ? 330.f : -1.f, 0.f), b);
     }
     ImGui::PushTextWrapPos(small_box ? 350.f : 0.f);
     if (p.failed) ImGui::TextColored(theme::rgb(theme::danger), "%s", p.error.c_str());
@@ -462,18 +471,21 @@ bool is_update(const rg::Options& o) {
 }
 // An old line somebody dug out for the editor: once its map is made, how to support it is said again.
 bool s_thanks = false;
-void start_job(const rg::Options& go) {
+void start_job(rg::Options go) {
+    auto& state = is();
+    if (go.buildings && go.hk_3d_buildings && go.hk_3d_auto_prepare) go.hk_3d_api_key = state.hk_api_key;
+    SecureZeroMemory(state.hk_api_key, sizeof(state.hk_api_key));
     is().strip_closed = false;
     s_thanks = std::any_of(go.lines.begin(), go.lines.end(), [](const auto& l) { const auto f = l.gtfs_zip.filename(); return f == L"viareggio_2005.zip" || f == L"lucca_2005.zip"; });
     if (!is_update(go)) {
         rg::global_job().start(go);
+        if (!go.hk_3d_api_key.empty()) SecureZeroMemory(go.hk_3d_api_key.data(), go.hk_3d_api_key.size());
         return;
     }
     omsi::gen_speed::ended(false); // (an update keeps most of the map: what was said is of a whole one)
-    auto o = go;
-    if (rg::Options was; o.edits.empty()) (void)rg::made_with(o.omsi_root / "maps" / fs::u8path(o.folder), was), o.edits = was.edits; // (what its preview changed holds)
-    o.friendly.clear(); // (the name it has)
-    (void)rg::start_update(rg::global_job(), std::move(o));
+    if (rg::Options was; go.edits.empty()) (void)rg::made_with(go.omsi_root / "maps" / fs::u8path(go.folder), was), go.edits = was.edits; // (what its preview changed holds)
+    go.friendly.clear(); // (the name it has)
+    (void)rg::start_update(rg::global_job(), std::move(go));
 }
 
 // The open map made again with the generator as it is now.
@@ -1437,6 +1449,26 @@ void step_what() {
         ImGui::SliderFloat("##corridor", &o.corridor_m, 60.f, 500.f, tr_lit("calles hasta a %.0f m del recorrido"));
         tip(tr_lit("Qué tan lejos del recorrido llegan las calles y casas. Más ancho se ve más completo, pero tarda más, pesa más y baja los fps."));
     }
+    const bool hk = s.cc == "HK" || s.cc == "hk" ||
+                    std::any_of(s.chosen.begin(), s.chosen.end(), [](const rg::LineVariant& line) {
+                        return line.cc == "HK" || line.cc == "hk" || rg::in_hong_kong(line.lat, line.lon);
+                    });
+    if (hk) {
+        ImGui::Checkbox(tr_lit("Hong Kong 3D buildings (local cache)"), &o.hk_3d_buildings);
+        tip(tr_lit("Usa los modelos 3D de Lands Department ya preparados en esta computadora; las hojas sin modelos usan edificios procedurales."));
+        if (o.hk_3d_buildings) {
+            ImGui::Checkbox(tr_lit("Automatically prepare missing 3D tiles/sheets"), &o.hk_3d_auto_prepare);
+            tip(tr_lit("Ejecuta el preparador Python durante la generación. Descarga el FBX texturado (puede ser grande) y requiere Python, pyproj, Assimp y el índice local. Podés ingresar una clave sólo para esta generación o usar HK_MAP_API_KEY; las hojas preparadas se reutilizan."));
+            if (o.hk_3d_auto_prepare) {
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::InputTextWithHint("##hk_api_key", tr_lit("API key (optional if HK_MAP_API_KEY is already configured)"), s.hk_api_key,
+                                         sizeof(s.hk_api_key), ImGuiInputTextFlags_Password);
+                tip(tr_lit("Se usa sólo para esta generación y no se guarda en el mapa ni se muestra en el comando de Python."));
+            }
+        }
+    }
+    if (!hk || !o.buildings || !o.hk_3d_buildings || !o.hk_3d_auto_prepare)
+        SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     ImGui::SeparatorText(tr_lit("Qué lleva"));
     if (ImGui::BeginTable("##what", 2, ImGuiTableFlags_SizingStretchSame)) {
         const auto box = [](const char* t, bool* v, const char* what) {
@@ -1740,6 +1772,7 @@ void open_route_import_line(const std::string& line) {
 
 void draw_route_import() {
     auto& s = is();
+    if (!s.open) SecureZeroMemory(s.hk_api_key, sizeof(s.hk_api_key));
     // a map was made, updated or extended (not a zone of the terrain tab): the thank-you of news_window.inc.cpp
     static bool s_ran = false;
     if (const auto q = rg::global_job().snapshot(); q.running) s_ran = true;
