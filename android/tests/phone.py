@@ -202,7 +202,7 @@ def streets(w, h):
         adb("shell", "input", "text", "call")
         time.sleep(3)
         shot("streets-search")
-        tap("calle.sli")
+        tap("calle  ·")
         time.sleep(1.5)
     x, y = w // 2, h * 2 // 5
     for a, b, c, d in ((x - w // 4, y, x + w // 4, y), (x, y - w // 4, x, y + w // 4)):
