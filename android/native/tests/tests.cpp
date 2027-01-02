@@ -1,4 +1,11 @@
 // Checks of the native part on a PC: feditor_tests <empty work folder>
+#include "editor/editor_ground.hpp"
+#include "engine/editor.hpp"
+#include "engine/etc2.hpp"
+#include "omsi/editor_map_workspace.hpp"
+#include "tests/egl.hpp"
+#include <algorithm>
+#include <unistd.h>
 #include "vfs/vfs.hpp"
 
 #include <cstdio>
@@ -105,10 +112,191 @@ static void test_vfs(const fs::path& work) {
     CHECK(!fs::exists(o / "maps/demo/global.cfg", ec));
 }
 
+
+std::vector<std::string> lines_of(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    std::vector<std::string> v;
+    for (std::string l; std::getline(f, l);) {
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+        if (l.empty() || l.rfind("Object Nr", 0) == 0) continue;
+        // (numbers by value: "75" and "75.000" are the same)
+        char* e = nullptr;
+        const double d = std::strtod(l.c_str(), &e);
+        if (e && !*e) {
+            char b[40];
+            std::snprintf(b, sizeof b, "%.3f", d == 0 ? 0.0 : d);
+            l = b;
+        }
+        v.push_back(l);
+    }
+    return v;
+}
+int different(const fs::path& a, const fs::path& b) { // lines of one that the other does not have
+    auto x = lines_of(a), y = lines_of(b);
+    std::sort(x.begin(), x.end()), std::sort(y.begin(), y.end());
+    std::vector<std::string> d;
+    std::set_symmetric_difference(x.begin(), x.end(), y.begin(), y.end(), std::back_inserter(d));
+    for (std::size_t i = 0; i < d.size() && i < 12; ++i) std::printf("   | %s\n", d[i].c_str());
+    return static_cast<int>(d.size());
+}
+using namespace feditor;
+namespace vfs = feditor::vfs;
+namespace ed = omsi::editor;
+void test_etc2() {
+    std::vector<std::uint8_t> px(32 * 32 * 4);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            auto* p = &px[static_cast<std::size_t>(y * 32 + x) * 4];
+            p[0] = static_cast<std::uint8_t>(x * 8), p[1] = static_cast<std::uint8_t>(y * 8), p[2] = static_cast<std::uint8_t>(128 + 60 * ((x / 8 + y / 8) % 2)), p[3] = static_cast<std::uint8_t>(x * 8);
+        }
+    for (const bool alpha : {false, true}) {
+        const auto e = encode_etc2(px.data(), 32, 32, alpha);
+        CHECK(e.size() == etc2_size(32, 32, alpha));
+        GLuint t = 0, f = 0;
+        glGenTextures(1, &t), glBindTexture(GL_TEXTURE_2D, t);
+        glCompressedTexImage2D(GL_TEXTURE_2D, 0, alpha ? GL_COMPRESSED_RGBA8_ETC2_EAC : GL_COMPRESSED_RGB8_ETC2, 32, 32, 0, static_cast<GLsizei>(e.size()), e.data());
+        CHECK(glGetError() == GL_NO_ERROR);
+        double err = 0;
+        const std::size_t step = alpha ? 16 : 8;
+        for (std::size_t b = 0; b < 64; ++b) {
+            std::uint8_t out[64];
+            decode_etc2_block(&e[b * step], alpha, out);
+            for (int k = 0; k < 16; ++k) {
+                const auto* p = &px[((b / 8 * 4 + static_cast<std::size_t>(k / 4)) * 32 + b % 8 * 4 + static_cast<std::size_t>(k % 4)) * 4];
+                for (int c = 0; c < (alpha ? 4 : 3); ++c) err += std::fabs(static_cast<double>(p[c]) - out[k * 4 + c]);
+            }
+        }
+        err /= 1024 * (alpha ? 4 : 3);
+        std::printf("  etc2 %s: %.2f of 255 a channel\n", alpha ? "rgba" : "rgb", err);
+        CHECK(err < 7);
+        glDeleteTextures(1, &t);
+        (void)f;
+    }
+}
+void wait_ready(Engine& en) {
+    for (int i = 0, quiet = 0; i < 3000 && quiet < 4; ++i) en.frame(0.03f, 0), quiet = en.ready() ? quiet + 1 : 0, usleep(1000);
+}
+void test_editor(const fs::path& work, const fs::path& demo) {
+    fs::remove_all(work);
+    fs::create_directories(work);
+    fs::copy(demo, work / "omsi", fs::copy_options::recursive);
+    fs::create_directories(work / "cache");
+    auto b = vfs::begin(vfs::posix_provider(), (work / "omsi").string());
+    vfs::scan_posix(*b);
+    const auto found = vfs::publish(b);
+    CHECK(found.roots.size() == 1);
+    const fs::path map = "/feditor/omsi/maps/Feditor_Demo", was = demo / "maps/Feditor_Demo";
+    Engine en(work / "cache", 2);
+    std::string error;
+    CHECK(en.gl_start(error));
+    CHECK(en.open("/feditor/omsi", map / "global.cfg", error));
+    en.size(480, 800);
+    Editor ed(en);
+    en.fingers = &ed;
+    wait_ready(en);
+    CHECK(en.renderer().tiles().size() == 9);
+    auto& sc = en.scene();
+    const TileKey mid{1, 1};
+    // a tile read and written is the same tile
+    {
+        const auto d = sc.data(mid);
+        fs::create_directories(work / "same");
+        fs::copy_file(was / "tile_1_1.map", work / "same/t.map");
+        CHECK(omsi::map::write_tile_map_file(work / "same/t.map", *d, "/feditor/omsi"));
+        CHECK(different(work / "same/t.map", was / "tile_1_1.map") == 0);
+    }
+    // an object found on the screen, dragged with a finger
+    const auto d0 = sc.data(mid);
+    const auto house = *std::find_if(d0->objects.begin(), d0->objects.end(), [](const auto& o) { return o.sco_path.filename().string().starts_with("casa"); });
+    en.orbit = {{300 + house.position.x, 300 + house.position.y, 0}, 0, 55, 70};
+    wait_ready(en);
+    float x, y;
+    const V3 on{300 + house.position.x, 300 + house.position.y, sc.ground_z(300 + house.position.x, 300 + house.position.y) + 2};
+    CHECK(en.renderer().project(en.camera, on, x, y));
+    en.touch({Touch::down, 1, x, y, 1.0}), en.touch({Touch::up, 1, x, y, 1.1});
+    CHECK(ed.selected().id == house.id && ed.selected().movable && ed.selected().kind == Kind::object);
+    en.touch({Touch::down, 1, x, y, 2.0});
+    for (int i = 1; i <= 10; ++i) en.touch({Touch::move, 1, x + static_cast<float>(i) * 8, y, 2.0 + i * 0.02}), en.frame(0.02f, 0);
+    en.touch({Touch::up, 1, x + 80, y, 2.4});
+    wait_ready(en);
+    const auto moved = ed.selected().at;
+    std::printf("  dragged from %.1f %.1f to %.1f %.1f\n", on.x, on.y, moved.x, moved.y);
+    CHECK(moved.x > on.x + 3 && std::fabs(moved.y - on.y) < 0.5f);
+    CHECK(ed.changed() == 1 && ed.can_undo());
+    CHECK(ed.undo());
+    CHECK(std::fabs(ed.selected().at.x - on.x) < 0.01f);
+    CHECK(ed.redo());
+    CHECK(ed.turn_by(30));
+    // over the border: it goes to the other tile's file
+    CHECK(ed.move_by(0, 300, 0));
+    CHECK((ed.selected().tile == TileKey{1, 2}));
+    const auto crossed = ed.selected().id;
+    // a tree, a street that joins another, one erased
+    CHECK(ed.put_object("Sceneryobjects/Feditor_Demo/arbol.sco", 420, 420));
+    const auto tree = ed.selected().id;
+    CHECK(tree >= 100000);
+    CHECK(ed.put_street("Splines/Feditor_Demo/calle.sli", {450, 450, 1}, 45, {500, 480, 1}));
+    CHECK(ed.selected().length > 50 && std::fabs(ed.selected().radius) > 1);
+    const auto street = ed.selected().id;
+    const auto lorry = *std::find_if(d0->objects.begin(), d0->objects.end(), [](const auto& o) { return o.sco_path.filename().string().starts_with("Feditor_camion"); });
+    ed.select({Kind::object, lorry.id, mid, {}, 0});
+    CHECK(ed.erase());
+    // the ground, over a border of tiles
+    ed.clear();
+    ed.tool = Tool::raise, ed.brush = 25, ed.strength = 3;
+    en.orbit = {{600, 440, 0}, 0, 80, 120};
+    for (int i = 0; i < 30; ++i) en.frame(0.05f, 0);
+    en.touch({Touch::down, 1, 240, 400, 5.0});
+    for (int i = 0; i < 20; ++i) en.frame(0.05f, 0);
+    en.touch({Touch::up, 1, 240, 400, 6.0});
+    const auto hl = *sc.heights(mid), hr = *sc.heights({2, 1});
+    CHECK(hl != *ed::load_terrain_heights(was / "tile_1_1.map"));
+    bool same_border = true;
+    for (std::size_t j = 0; j < 61; ++j) same_border = same_border && std::fabs(hl[j * 61 + 60] - hr[j * 61]) < 1e-3f;
+    CHECK(same_border);
+    ed.tool = Tool::look;
+    wait_ready(en);
+    // the draft, and what it brings back
+    CHECK(ed.keep_draft(work / "draft"));
+    std::string backup;
+    CHECK(ed.save(error, backup));
+    if (!error.empty()) std::printf("  %s\n", error.c_str());
+    CHECK(ed.changed() == 0);
+    CHECK(fs::exists(fs::path(backup) / "tile_1_1.map") && different(fs::path(backup) / "tile_1_1.map", was / "tile_1_1.map") == 0);
+    CHECK(different(work / "omsi/maps/Feditor_Demo/tile_0_0.map", was / "tile_0_0.map") == 0);
+    {
+        const auto now = omsi::map::load_map_tile(map / "tile_1_1.map", "/feditor/omsi"), north = omsi::map::load_map_tile(map / "tile_1_2.map", "/feditor/omsi");
+        const auto has = [](const auto& v, std::int32_t id) { return std::any_of(v.begin(), v.end(), [&](const auto& o) { return o.id == id; }); };
+        CHECK(now && north && has(north->objects, crossed) && !has(now->objects, crossed) && has(now->objects, tree) && has(now->splines, street) && !has(now->objects, lorry.id));
+        CHECK(now->objects.size() == d0->objects.size() - 1 && north->objects.size() == d0->objects.size() + 1);
+        std::ifstream g(map / "global.cfg");
+        std::string all{std::istreambuf_iterator<char>(g), {}};
+        CHECK(all.find("[NextIDCode]\r\n100002\r\n") != std::string::npos);
+        CHECK(*ed::load_terrain_heights(map / "tile_1_1.map") == hl);
+    }
+    en.close();
+    fs::copy(demo / "maps", work / "omsi/maps", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    CHECK(en.open("/feditor/omsi", map / "global.cfg", error));
+    Editor again(en);
+    en.fingers = &again;
+    CHECK(again.load_draft(work / "draft"));
+    CHECK(again.changed() == 3);
+    const auto back = en.scene().data(mid);
+    CHECK(std::any_of(back->splines.begin(), back->splines.end(), [&](const auto& s) { return s.id == street; }) && *en.scene().heights(mid) == hl);
+    wait_ready(en);
+    en.close();
+    en.gl_stop();
+    vfs::unmount();
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path work = argc > 1 ? argv[1] : "sample";
     test_vfs(work / "vfs");
+    if (egl(480, 800)) {
+        test_etc2();
+        if (argc > 2) test_editor(work / "editor", argv[2]);
+    } else std::puts("no OpenGL here: the drawing and the editor are not tested"), ++g_bad;
     std::printf("%d checks, %d failed\n", g_all, g_bad);
     return g_bad != 0;
 }

@@ -173,7 +173,7 @@ def main():
             def spline(x, y, head, length):
                 i = new()
                 vals = ["0", "Splines\\Feditor_Demo\\calle.sli", i, 0, 0, x, 0.05, y, head, length, 0, 0, 0, 0, 0, 0, 0, 0]
-                return "[spline]\n" + "\n".join(map(str, vals)) + "\n\n[spline_terrain_align]\n\n"
+                return "[spline]\n" + "\n".join(map(str, vals)) + "\n\n[spline_terrain_align_2]\n1\n\n"
 
             def obj(path, x, y, z, yaw, extra=(0,)):
                 vals = ["0", path, new(), x, y, z, yaw, 0, 0, *extra]
@@ -196,7 +196,7 @@ def main():
                             s += obj(f"Sceneryobjects\\Feditor_Demo\\casa{h}.sco", round(x, 2), round(y, 2), -.3, 0)
                         x2, y2 = bx * 150 + 75 + 20 + k * 30, by * 150 + 75 - 5
                         if 0 < x2 < 300 and 0 < y2 < 300 and min(abs(x2 % 150 - 75), 999) > 12:
-                            s += obj("Sceneryobjects\\Feditor_Demo\\arbol.sco", round(x2, 2), round(y2, 2), 0, rnd.randrange(360), (4, "arbol.png", round(rnd.uniform(5, 9), 1), .9))
+                            s += obj("Sceneryobjects\\Feditor_Demo\\arbol.sco", round(x2, 2), round(y2, 2), 0, rnd.randrange(360), (3, "arbol.png", round(rnd.uniform(5, 9), 1), .9))
             s += obj("Sceneryobjects\\Feditor_Demo\\parada.sco", 79.6, 120, .15, 90, (7, "Parada Feditor", 5, 1, 5, 0.3, 0, ""))
             s += obj("Sceneryobjects\\Feditor_Camiones\\Feditor_camion_azul.sco", 77.3, 150, 0.05, 0)
             text(md / f"tile_{gx}_{gy}.map", s)
