@@ -641,6 +641,7 @@ bool ensure_global_cfg_utf16(const std::filesystem::path& map_dir) {
     return ensure_global_cfg_utf16_body(map_dir);
 }
 
+#ifdef _WIN32 // (the edit copies and who has one open: the phone keeps its edits in its own storage)
 namespace {
 // Who has an edit copy open: <copy>.open, held for reading by every editor that uses it, and alone by the one that removes
 // it. The copy was removed on the way out with nobody asked: a map opened again right after closing it (or in a second
@@ -810,6 +811,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
               " actual=" + omsi::path_text(ws.actual_dir));
     return ws;
 }
+#endif // _WIN32
 
 std::filesystem::path workspace_global_cfg_for_read(const EditorMapWorkspace& ws) {
     if (!ws.actual_global_cfg.empty() && std::filesystem::exists(ws.actual_global_cfg))
@@ -1629,6 +1631,7 @@ bool commit_editor_workspace(EditorMapWorkspace& ws) {
     return true;
 }
 
+#ifdef _WIN32
 bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     if (ws.actual_dir.empty() || !std::filesystem::exists(ws.actual_dir)) return true;
     // only ever an edit copy (<Name>_actual), never a live map
@@ -1685,6 +1688,7 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
               std::to_string(static_cast<std::uint64_t>(n)));
     return true;
 }
+#endif // _WIN32
 
 namespace {
 
@@ -1808,6 +1812,7 @@ std::size_t publish_workspace_to_live(const EditorMapWorkspace& ws, const std::s
     return n;
 }
 
+#ifdef _WIN32
 namespace {
 constexpr const wchar_t* k_recovered = L"recovered";
 
@@ -2044,4 +2049,5 @@ std::size_t migrate_legacy_workspaces(const std::filesystem::path& omsi_root) {
     return moved;
 }
 
+#endif // _WIN32
 } // namespace omsi::map

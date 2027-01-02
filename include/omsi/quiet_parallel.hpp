@@ -1,4 +1,7 @@
 #pragma once
+#ifndef _WIN32
+#include "omsi/quiet_parallel_posix.hpp" // (no std::execution nor windows.h on Android)
+#else
 // Work on every processor that must not take the picture's turn. std::execution::par runs on Windows' own pool at normal
 // priority, as many threads as processors: while textures and objects were read during a drive, the threads the frame
 // waits for lost whole turns to them. Each piece runs below normal here, and the pool's thread is given back as it was.
@@ -35,3 +38,5 @@ void for_each_quiet(It first, It last, Fn fn) {
 }
 
 } // namespace omsi
+
+#endif // _WIN32

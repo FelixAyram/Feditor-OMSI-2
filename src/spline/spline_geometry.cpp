@@ -141,7 +141,7 @@ bool texture_has_terrain_mapping(const std::filesystem::path& sli, const std::fi
     if (tex.empty()) return false;
     const auto r = gfx::dx12::resolve_texture_path(sli, omsi::path_utf8(tex), omsi_root);
     if (!r) return false;
-    std::wstring key = r->lexically_normal().native();
+    std::wstring key = r->lexically_normal().wstring();
     for (auto& c : key) c = static_cast<wchar_t>(towlower(c));
     {
         std::lock_guard<std::mutex> lk(g_tm_mu);

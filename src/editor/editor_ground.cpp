@@ -6,6 +6,9 @@
 #include "omsi/logger.hpp"
 #include "omsi/o3d_format.hpp"
 
+#ifndef _WIN32
+#include "gfx/common/texture_files.hpp"
+#else
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -18,6 +21,7 @@
 #undef min
 #endif
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -446,6 +450,15 @@ bool load_file_bgr(const std::filesystem::path& path, std::vector<std::uint8_t>&
     bgr.clear();
     w = h = 0;
     if (path.empty() || !omsi::vfs::exists(path)) return false;
+#ifndef _WIN32
+    const auto im = omsi::gfx::dx12::load_image_cpu_rgba_max(path, 512);
+    if (!im) return false;
+    w = static_cast<int>(im->width), h = static_cast<int>(im->height);
+    bgr.resize(im->rgba.size() / 4 * 3);
+    for (std::size_t i = 0; i < im->rgba.size() / 4; ++i)
+        for (std::size_t c = 0; c < 3; ++c) bgr[i * 3 + c] = im->rgba[i * 4 + 2 - c];
+    return true;
+#else
     IWICImagingFactory* factory = nullptr;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))))
         return false;
@@ -476,6 +489,7 @@ bool load_file_bgr(const std::filesystem::path& path, std::vector<std::uint8_t>&
     }
     factory->Release();
     return ok;
+#endif
 }
 
 } // namespace
@@ -717,7 +731,9 @@ std::filesystem::path bake_ground_layer_paint_bmp(const std::filesystem::path& m
                                                   const std::filesystem::path& omsi_root, const float size_meters,
                                                   const int out_px) {
     if (map_path.empty() || ground_textures.empty() || out_px < 64) return {};
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     const float size = size_meters > 0.01f ? size_meters : map::kStandardTileMeters;
 
     struct LayerImg {
