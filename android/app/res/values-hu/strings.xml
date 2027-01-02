@@ -265,4 +265,20 @@
     <string name="steer_right">Kormányzás jobbra</string>
     <string name="made_1">Tetszik, hogy milyen lett? A Feditor mindenki számára ingyenes, és egy személy készíti, egy mesterséges intelligencia segítségével, amelyért havonta fizetnek.</string>
     <string name="made_2">Ha teheti, egy kis adomány segít tovább javítani. És ha nem, mutasd meg a térképedet, és mondd el, miből készült: ez is sokat segít.</string>
+    <string name="least">Legalacsonyabb</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Kedvencek</string>
+    <string name="favourite_on">Hozzáadás a kedvencekhez</string>
+    <string name="favourite_off">Eltávolítás a kedvencek közül</string>
+    <string name="off">Ki</string>
+    <string name="set_shadows">A nap árnyékai</string>
+    <string name="shadows_near">Közel</string>
+    <string name="shadows_far">Közepes távolság</string>
+    <string name="shadows_best">Távol és élesen</string>
+    <string name="set_pbr">Valósághű anyagok (PBR)</string>
+    <string name="set_relief">Utcák és falak mélysége (POM)</string>
+    <string name="set_mirror">Tükröződések az ablakokban és a festékben</string>
+    <string name="set_smooth">Sima élek</string>
+    <string name="effects_text">Ezek mindegyike többet kér a telefontól. Ha felforrósodik vagy lassú lesz, válasszon gyengébb minőséget.</string>
+    <string name="old_card">Ennek a telefonnak a grafikus chipje csak OpenGL ES 2-vel rendelkezik: nincsenek árnyékok, tükröződések vagy valósághű anyagok.</string>
 </resources>

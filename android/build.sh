@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Feditor for Android: everything from the source to an installable .apk, with the SDK's own tools (no Gradle).
-#   android/build.sh [--abis "arm64-v8a x86_64"] [--no-sim]      ->  android/out/Feditor-android.apk
+#   android/build.sh [--abis "arm64-v8a armeabi-v7a"] [--no-sim]      ->  android/out/Feditor-android.apk
 # Needs: ANDROID_HOME (platforms, build-tools), its NDK (r27), cmake, ninja, a JDK 17+; for the driving, cargo with the
 # targets of rustup (aarch64-linux-android...) and the submodule third_party/openOMSI.
 set -euo pipefail
@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 version=$(cat "$here/VERSION"); code=$(echo "$version" | awk -F. '{print $1*10000+$2*100+$3}')
-min=26; target=34
+min=21; target=34 # (Android 5)
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}; [ -d "$sdk" ] || { echo "ANDROID_HOME is not set"; exit 1; }
 ndk=${ANDROID_NDK_HOME:-$(ls -d "$sdk"/ndk/27.* 2>/dev/null | sort -V | tail -1)}; [ -d "$ndk" ] || { echo "no NDK r27 in $sdk/ndk"; exit 1; }
 tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1); jar=$(ls "$sdk"/platforms/android-3[5-9]*/android.jar | sort -V | head -1)

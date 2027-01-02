@@ -265,4 +265,20 @@
     <string name="steer_right">오른쪽으로 조향</string>
     <string name="made_1">결과가 마음에 드시나요? Feditor은(는) 모든 사람에게 무료이며 매달 지불되는 AI의 도움으로 한 사람이 만듭니다.</string>
     <string name="made_2">가능하다면 작은 기부가 계속해서 개선되는 데 도움이 됩니다. 그렇지 않다면 지도를 보여주고 무엇으로 지도를 만들었는지 말해보세요. 그것도 많은 도움이 됩니다.</string>
+    <string name="least">최저</string>
+    <string name="ultra">울트라</string>
+    <string name="favourites">즐겨찾기</string>
+    <string name="favourite_on">즐겨찾기에 추가</string>
+    <string name="favourite_off">즐겨찾기에서 제거</string>
+    <string name="off">끄기</string>
+    <string name="set_shadows">태양의 그림자</string>
+    <string name="shadows_near">근처</string>
+    <string name="shadows_far">중거리</string>
+    <string name="shadows_best">멀고 날카로운</string>
+    <string name="set_pbr">사실적인 재질(PBR)</string>
+    <string name="set_relief">거리와 벽의 깊이(POM)</string>
+    <string name="set_mirror">창문과 페인트의 반사</string>
+    <string name="set_smooth">부드러운 가장자리</string>
+    <string name="effects_text">이들 각각은 전화에 더 많은 것을 요구합니다. 뜨거워지거나 느려지면 낮은 품질을 선택하세요.</string>
+    <string name="old_card">이 전화기의 그래픽 칩에는 OpenGL ES 2만 있습니다. 그림자, 반사 또는 사실적인 재질이 없습니다.</string>
 </resources>

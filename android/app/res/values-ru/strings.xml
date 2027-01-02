@@ -265,4 +265,20 @@
     <string name="steer_right">Повернуть вправо</string>
     <string name="made_1">Вам нравится, как это получилось? Feditor бесплатен для всех и создается одним человеком с помощью ИИ, за который взимается ежемесячная плата.</string>
     <string name="made_2">Если можете, небольшое пожертвование поможет ему продолжать улучшаться. А если нет, покажите свою карту и скажите, чем вы ее сделали: это тоже очень помогает.</string>
+    <string name="least">Самый низкий</string>
+    <string name="ultra">Ультра</string>
+    <string name="favourites">Избранное</string>
+    <string name="favourite_on">Добавить в избранное</string>
+    <string name="favourite_off">Удалить из избранного</string>
+    <string name="off">Выкл.</string>
+    <string name="set_shadows">Тени солнца</string>
+    <string name="shadows_near">Рядом</string>
+    <string name="shadows_far">Среднее расстояние</string>
+    <string name="shadows_best">Далеко и остро</string>
+    <string name="set_pbr">Реалистичные материалы (PBR)</string>
+    <string name="set_relief">Глубина улиц и стен (POM)</string>
+    <string name="set_mirror">Отражения в окнах и краске</string>
+    <string name="set_smooth">Гладкие края</string>
+    <string name="effects_text">Каждый из них требует больше от телефона. Если он становится горячим или медленным, выберите более низкое качество.</string>
+    <string name="old_card">Графический чип этого телефона имеет только OpenGL ES 2: никаких теней, отражений и реалистичных материалов.</string>
 </resources>

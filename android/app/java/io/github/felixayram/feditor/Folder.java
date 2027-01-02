@@ -23,7 +23,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntConsumer;
 
 /** The folder the user picked: remembered, and listed into the native side. */
 final class Folder {
@@ -57,7 +56,7 @@ final class Folder {
     // ---- all-files access: only if the user wants it ----
     static boolean allFiles(Context c) {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-        return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        return Build.VERSION.SDK_INT < 23 || c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
     static void askAllFiles(Activity a) {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -66,7 +65,7 @@ final class Folder {
             } catch (RuntimeException e) {
                 a.startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), ALLOW);
             }
-        } else a.requestPermissions(new String[] {Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, ALLOW);
+        } else if (Build.VERSION.SDK_INT >= 23) a.requestPermissions(new String[] {Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE}, ALLOW);
     }
     /** The folder's path, if it may be used; else null. */
     String path() {

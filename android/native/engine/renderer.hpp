@@ -1,5 +1,6 @@
 #pragma once
-// Draws the map with OpenGL ES 3.0. Everything is placed relative to the eye, so that a big map does not shake.
+// Draws the map with OpenGL ES 3.0, or 2.0 where there is no other. Everything is placed relative to the eye, so that a big map does not shake.
+#include "engine/gl.hpp"
 #include "engine/scene.hpp"
 
 #include <unordered_set>
@@ -13,8 +14,17 @@ struct Profile { // how much the phone is asked for
     float small;          // things under this share of the screen's height are left out
     float lod;            // > 1: the finer shapes from further away
     float pixels;         // share of the screen's own pixels drawn
+    int shadows = 0;      // of the sun: 0 none, 1 near ones, 2, 3 far and sharp
+    bool rich = false;    // PBR
+    bool relief = false;  // (of them) depth of the streets and walls
+    bool mirror = false;  // and what is round it in the panes and paint
+    int smooth = 0;       // samples a dot, for the edges
 };
-inline constexpr Profile k_profiles[3] = {{"low", 350.f, 128, 70u << 20, 0.022f, 0.6f, 0.65f}, {"medium", 650.f, 256, 140u << 20, 0.014f, 1.f, 0.8f}, {"high", 1200.f, 512, 280u << 20, 0.008f, 1.5f, 1.f}};
+inline constexpr Profile k_profiles[5] = {{"low", 350.f, 128, 70u << 20, 0.022f, 0.6f, 0.65f},
+                                          {"medium", 650.f, 256, 140u << 20, 0.014f, 1.f, 0.8f},
+                                          {"high", 1200.f, 512, 280u << 20, 0.008f, 1.5f, 1.f, 1, true},
+                                          {"ultra", 1500.f, 1024, 600u << 20, 0.006f, 2.f, 1.f, 3, true, true, true, 4},
+                                          {"least", 190.f, 128, 32u << 20, 0.035f, 0.4f, 0.5f}}; // (1.5 GB and a card of 2012)
 
 struct Camera {
     V3 eye{0, 0, 50};
@@ -88,6 +98,7 @@ public:
     V3 ray(const Camera& cam, float px, float py) const; // towards that point of the screen
     bool project(const Camera& cam, const V3& p, float& px, float& py) const;
     void delete_model(Model& m);
+    bool portrait(const std::shared_ptr<Model>& model, const Mat& at, bool street, int edge, std::vector<std::uint8_t>& rgba); // thumb.cpp
     const Stats& stats() const { return stats_; }
 
     std::unordered_set<std::int32_t> hidden_objects, hidden_splines; // the one being moved is drawn as an actor
@@ -121,21 +132,49 @@ private:
     };
     struct Prog {
         GLuint id = 0;
+        GLint shadow_m = -1, shadow_k = -1, mat = -1;
         GLint vp = -1, off = -1, color = -1, cut = -1, sun = -1, fog = -1, repeat = -1, size = -1, who = -1, use_mask = -1, slide = -1, map = -1;
     };
     bool upload(Model& m);
     void gather(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors);
     void matrices(const Camera& cam, float far);
     void bind_instances(std::uint32_t first);
+    void draw_part(const Model& m, std::uint32_t first, std::uint32_t count, std::uint32_t from, std::uint32_t many);
     void static_place();
     void use(const Prog& p, const V3& eye, float far);
-    void roads(const Prog& p, int alpha, const V3& eye, bool pick);
+    void roads(const Prog& p, int alpha, const V3& eye);
     bool sees(const V3& c, float r) const;
     Textures& tex_;
-    Prog lit_, ground_, pick_, sky_, line_, glow_, lit_day_, ground_day_, lit_night_, ground_night_;
+    enum : unsigned { k_ground = 1, k_lamps = 2, k_shadow = 4, k_rich = 8, k_relief = 16, k_mirror = 32 };
+    Prog make(const std::string& vs, const std::string& fs, std::string& error);
+    const Prog& prog(unsigned bits); // compiled when first wanted
+    std::map<unsigned, Prog> progs_;
+    Prog pick_, sky_, line_, glow_, cast_, copy_;
+    void scene(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors, unsigned bits);
+    // rich.cpp: the sun's shadows, what is mirrored, and the smooth edges
+    struct Cascade {
+        M4 at; // from the eye of then
+        V3 eye;
+        bool there = false;
+    };
+    void shadows(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors);
+    void mirror(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors);
+    bool smooth_target(int samples);
+    void drop_rich();
+    Cascade cascades_[4];
+    GLuint shadow_tex_ = 0, shadow_fbo_ = 0, env_tex_ = 0, env_fbo_ = 0, env_depth_ = 0, aa_fbo_ = 0, aa_color_ = 0, aa_depth_ = 0, flat_fbo_ = 0, flat_tex_ = 0;
+    int shadow_n_ = 0, shadow_size_ = 0, env_face_ = 0, aa_w_ = 0, aa_h_ = 0, aa_n_ = 0;
+    float shadow_far_ = 0;
+    bool env_ready_ = false;
+    std::uint64_t picture_ = 0;
+    float plane_w_[5]{};
+    bool alone_ = false; // no sky: on this colour
+    V3 back_;
+    V3 up_{0, 0, 0}; // (of the sides of what is mirrored; 0: upright)
     void send_lamps(const Prog& p, const Camera& cam);
     void glows(const Camera& cam);
-    GLuint inst_vbo_ = 0, line_vbo_ = 0, line_vao_ = 0, glow_vbo_ = 0, glow_vao_ = 0, empty_vao_ = 0, pick_fbo_ = 0, pick_tex_ = 0, pick_depth_ = 0;
+    GLuint inst_vbo_ = 0, pick_fbo_ = 0, pick_tex_ = 0, pick_depth_ = 0;
+    Stream lines_, glows_, quad_;
     std::map<TileKey, TileGl> tiles_;
     std::vector<TileKey> tile_list_;
     int w_ = 1, h_ = 1;

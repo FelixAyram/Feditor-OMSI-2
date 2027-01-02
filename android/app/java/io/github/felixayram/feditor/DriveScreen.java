@@ -197,7 +197,7 @@ final class DriveScreen implements MainActivity.Screen {
             TextView t = Ui.text(a, a.getString(word), 11, Ui.TEXT);
             t.setSingleLine();
             t.setGravity(Gravity.CENTER);
-            t.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            Ui.shrink(t, 7, 11);
             view.addView(t, Ui.lp(Ui.FILL, Ui.dp(a, 16)));
             view.setContentDescription(a.getString(word));
             Ui.pad(view, 2, 4);
@@ -302,8 +302,11 @@ final class DriveScreen implements MainActivity.Screen {
         LinearLayout mid = Ui.tool(a, R.drawable.ic_target, a.getString(R.string.center), () -> tell("ahead"));
         LinearLayout set = Ui.tool(a, R.drawable.ic_more, a.getString(R.string.more), this::more);
         for (LinearLayout q : new LinearLayout[] {cam, other, mid, set}) {
-            q.setMinimumWidth(Ui.dp(a, 54));
-            Ui.pad(q, 3, 5);
+            q.setMinimumWidth(Ui.dp(a, 60));
+            Ui.pad(q, 2, 5);
+            TextView word = (TextView) q.getChildAt(1);
+            word.setLayoutParams(Ui.lp(Ui.dp(a, 56), Ui.dp(a, 17)));
+            Ui.shrink(word, 7, 12);
         }
         LinearLayout views = top;
         boolean chart = p.getBoolean("chart", true);
@@ -609,7 +612,7 @@ final class DriveScreen implements MainActivity.Screen {
         for (int i = 0; i < words.length; ++i) {
             TextView t = (TextView) ((LinearLayout) tabs.getChildAt(0)).getChildAt(i);
             t.setSingleLine();
-            t.setAutoSizeTextTypeUniformWithConfiguration(8, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            Ui.shrink(t, 8, 14);
         }
         all.addView(tabs, Ui.lp(Ui.FILL, Ui.WRAP));
         Ui.gap(tabs, 0, 0);
@@ -706,7 +709,7 @@ final class DriveScreen implements MainActivity.Screen {
             d[0].show();
         });
     }
-    private int cars() { return p.getInt("cars", new int[] {6, 12, 20}[Math.max(0, Math.min(2, a.quality()))]); }
+    private int cars() { return p.getInt("cars", new int[] {6, 12, 20, 24, 3}[Math.max(0, Math.min(4, a.quality()))]); }
     private void traffic() {
         tell("traffic|" + cars() + "|" + (p.getBoolean("people", true) ? 1 : 0));
         tell("bump|" + (p.getBoolean("bump", true) ? 1 : 0));
@@ -715,7 +718,7 @@ final class DriveScreen implements MainActivity.Screen {
 
     /** The phone itself is the wheel. */
     private final class Tilt implements SensorEventListener {
-        private final SensorManager m = a.getSystemService(SensorManager.class);
+        private final SensorManager m = (SensorManager) a.getSystemService(Context.SENSOR_SERVICE);
         private boolean on;
         private float now;
         private int was;

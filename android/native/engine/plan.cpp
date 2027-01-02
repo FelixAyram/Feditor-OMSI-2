@@ -248,7 +248,7 @@ std::optional<Route> Plan::route(int i, int departure) const {
         std::string name = s.name;
         for (const auto& b : tt_.busstops)
             if (name.empty() && b.object_id == s.object_id) name = b.name;
-        r.stops.push_back({s.object_id, name, o->second.at.x, o->second.at.y, 0});
+        r.stops.push_back({s.object_id, name, o->second.at.x, o->second.at.y, 0, -1, static_cast<int>(&s - t.stations.data())});
     }
     // each piece the way round that goes on from the one before
     const auto gap = [](const V3& a, const V3& b) { return std::hypot(a.x - b.x, a.y - b.y); };

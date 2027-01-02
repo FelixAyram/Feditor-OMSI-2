@@ -44,7 +44,9 @@ final class Chart extends View {
                     float u = f.getFloat(), v = f.getFloat();
                     if (i > 0) {
                         int cx = (int) Math.floor(x / CELL), cy = (int) Math.floor(y / CELL);
-                        Cell c = at.computeIfAbsent((long) cx << 32 | cy & 0xFFFFFFFFL, q -> new Cell(cx * CELL, cy * CELL));
+                        long key = (long) cx << 32 | cy & 0xFFFFFFFFL;
+                        Cell c = at.get(key);
+                        if (c == null) at.put(key, c = new Cell(cx * CELL, cy * CELL));
                         c.made.add(new float[] {x - c.x, y - c.y, u - c.x, v - c.y, k & 15});
                     }
                     x = u;

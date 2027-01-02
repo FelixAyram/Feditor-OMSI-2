@@ -19,6 +19,7 @@ final class Lang {
         k.setLocale(new Locale(l));
         return c.createConfigurationContext(k);
     }
+    @SuppressWarnings("deprecation") static Locale now(Context c) { return c.getResources().getConfiguration().locale; }
     static void show(MainActivity a) {
         LinearLayout l = Ui.column(a);
         Dialog[] d = new Dialog[1];

@@ -16,7 +16,6 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.Locale;
-import java.util.function.IntConsumer;
 import org.json.JSONObject;
 
 /** The map, and everything to change it with the fingers. */

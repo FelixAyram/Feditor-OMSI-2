@@ -18,7 +18,6 @@ import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.TreeSet;
@@ -251,7 +250,7 @@ final class NewMap implements MainActivity.Screen {
         File to = home(a), done = new File(to, "version");
         try {
             String now = "" + a.getPackageManager().getPackageInfo(a.getPackageName(), 0).lastUpdateTime;
-            if (done.isFile() && new String(Files.readAllBytes(done.toPath()), "UTF-8").equals(now)) return;
+            if (done.isFile() && now.equals(a.getSharedPreferences("feditor", 0).getString("gen", ""))) return;
             done.delete();
             byte[] b = new byte[1 << 16];
             try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(a.getAssets().open("gen.zip"), 1 << 16))) {
@@ -262,7 +261,8 @@ final class NewMap implements MainActivity.Screen {
                     try (OutputStream o = new FileOutputStream(f)) { for (int n; (n = z.read(b)) > 0;) o.write(b, 0, n); }
                 }
             }
-            Files.write(done.toPath(), now.getBytes("UTF-8"));
+            done.createNewFile();
+            a.getSharedPreferences("feditor", 0).edit().putString("gen", now).apply();
         } catch (Exception e) {
             android.util.Log.e("Feditor", "the generator's pictures", e); // (the map is made with plain colours)
         }
@@ -337,7 +337,7 @@ final class NewMap implements MainActivity.Screen {
         ArrayList<String> notes = new ArrayList<>();
         JSONArray v = s.optJSONArray("notes");
         for (int i = 0; v != null && i < v.length(); ++i) notes.add(v.optString(i));
-        if (!notes.isEmpty()) full(l, Ui.text(a, String.join("\n\n", notes), 14, Ui.DIM), 20);
+        if (!notes.isEmpty()) full(l, Ui.text(a, android.text.TextUtils.join("\n\n", notes), 14, Ui.DIM), 20);
         full(l, Ui.text(a, "© OpenStreetMap contributors (ODbL) · Esri World Imagery · Overture Maps", 12, Ui.DIM), 20);
     }
 }

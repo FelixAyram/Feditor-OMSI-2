@@ -263,4 +263,20 @@
     <string name="steer_right">Doblar a la derecha</string>
     <string name="made_1">¿Te gustó cómo quedó? Feditor es gratis para todos y lo hace una sola persona, con ayuda de una IA que paga todos los meses.</string>
     <string name="made_2">Si podés, un cafecito ayuda a que siga mejorando. Y si no, mostrá tu mapa y contá con qué lo hiciste: eso también ayuda un montón.</string>
+    <string name="least">Mínima</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favoritos</string>
+    <string name="favourite_on">Agregar a favoritos</string>
+    <string name="favourite_off">Quitar de favoritos</string>
+    <string name="off">No</string>
+    <string name="set_shadows">Sombras del sol</string>
+    <string name="shadows_near">Cerca</string>
+    <string name="shadows_far">Media distancia</string>
+    <string name="shadows_best">Lejos y nítidas</string>
+    <string name="set_pbr">Materiales realistas (PBR)</string>
+    <string name="set_relief">Relieve en calles y paredes (POM)</string>
+    <string name="set_mirror">Reflejos en vidrios y pintura</string>
+    <string name="set_smooth">Bordes suaves</string>
+    <string name="effects_text">Cada una le exige más al teléfono. Si se calienta o va lento, elegí una calidad más baja.</string>
+    <string name="old_card">El chip gráfico de este teléfono solo tiene OpenGL ES 2: sin sombras, reflejos ni materiales realistas.</string>
 </resources>

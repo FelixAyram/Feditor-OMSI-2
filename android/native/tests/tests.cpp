@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <set>
 #include <string>
 
 #include "miniz/miniz.h"
@@ -146,6 +147,7 @@ using namespace feditor;
 namespace vfs = feditor::vfs;
 namespace ed = omsi::editor;
 void test_etc2() {
+    read_caps();
     std::vector<std::uint8_t> px(32 * 32 * 4);
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 32; ++x) {
@@ -157,7 +159,8 @@ void test_etc2() {
         CHECK(e.size() == etc2_size(32, 32, alpha));
         GLuint t = 0, f = 0;
         glGenTextures(1, &t), glBindTexture(GL_TEXTURE_2D, t);
-        glCompressedTexImage2D(GL_TEXTURE_2D, 0, alpha ? GL_COMPRESSED_RGBA8_ETC2_EAC : GL_COMPRESSED_RGB8_ETC2, 32, 32, 0, static_cast<GLsizei>(e.size()), e.data());
+        if (caps.es2 && alpha) continue; // (there such a picture goes uncompressed)
+        glCompressedTexImage2D(GL_TEXTURE_2D, 0, caps.es2 ? 0x8D64 /* ETC1 */ : alpha ? GL_COMPRESSED_RGBA8_ETC2_EAC : GL_COMPRESSED_RGB8_ETC2, 32, 32, 0, static_cast<GLsizei>(e.size()), e.data());
         CHECK(glGetError() == GL_NO_ERROR);
         double err = 0;
         const std::size_t step = alpha ? 16 : 8;
@@ -329,6 +332,15 @@ static void test_app(const fs::path& work, const fs::path& demo) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(120));
                     if (has(ask("state"), "\"sel\"")) break;
                 }
+                CHECK(ask("thumb", "Sceneryobjects/no/no.sco").empty());
+                for (const char* f : {"Sceneryobjects/Feditor_Demo/arbol.sco", "Sceneryobjects/Feditor_Demo/casa1.sco", "Sceneryobjects/Feditor_Demo/cruce.sco", "Sceneryobjects/Feditor_Camiones/Feditor_camion_azul.sco", "Splines/Feditor_Demo/calle.sli"}) {
+                    const auto px = ask("thumb", f); // the picture of each, to choose it
+                    CHECK(px.size() == 128 * 128 * 4);
+                    std::set<std::string> colours;
+                    for (std::size_t i = 0; i + 4 <= px.size(); i += 4) colours.insert(px.substr(i, 3));
+                    CHECK(colours.size() > 60);
+                    put(work / (fs::path(f).stem().string() + ".rgba"), px);
+                }
                 CHECK(has(ask("state"), "\"sel\""));
                 CHECK(has(ask("erase"), "true") && has(ask("state"), "\"changed\":1"));
                 CHECK(has(ask("pause"), "true") && has(ask("maps"), "\"draft\":true"));
@@ -360,6 +372,10 @@ static void test_scripts(const fs::path& work, const fs::path& demo) {
     put(o / "script/reloj.osc", "{init}\n\t\"Hola\" (S.$.T_Text)\n{end}\n\n{frame}\n\t(L.L.T_Sum) (L.S.Timegap) + (S.L.T_Sum)\n\t(L.L.T_Sum) 1 > (S.L.T_On)\n\t(L.L.T_Sum) 10 * (S.L.T_Turn)\n{end}\n");
     const auto map = work / "omsi/maps/Feditor_Demo";
     put(map / "tile_1_1.map", get(map / "tile_1_1.map") + "\r\n[object]\r\n0\r\nSceneryobjects\\Feditor_Demo\\reloj.sco\r\n990001\r\n100\r\n100\r\n0\r\n0\r\n0\r\n0\r\n2\r\n\r\nPlaza\r\n\r\n");
+    // somebody to wait at the stops (with the shape of a sign: what counts is that they get on)
+    const auto h = work / "omsi/Humans/Feditor";
+    put(h / "uno.hum", "[model]\nmodel\\uno.cfg\n\n[seatheight]\n0.45\n\n[humangeom]\n0.1\n1.75\n\n[links]\n0.09\n0\n0.92\n0.09\n-0.03\n0.53\n0.02\n1.17\n0.18\n-0.05\n1.43\n0.44\n-0.04\n1.41\n-0.02\n1.55\n0.69\n-0.03\n1.43\n0.9\n-0.03\n1.43\n\n[mass]\n75\n");
+    put(h / "model/uno.cfg", "[mesh]\nuno.o3d\n"), put(h / "model/uno.o3d", get(o / "model/parada.o3d")), put(h / "texture/parada.png", get(o / "texture/parada.png")), put(h / "texture/hormigon_calle.jpg", get(o / "texture/hormigon_calle.jpg"));
     put(map / "TTData/Uno.ttr", "[track_entry]\n162\n0\n0\n0\n138\n0\n\n[track_entry]\n164\n0\n0\n0\n12\n0\n\n[track_entry]\n165\n0\n0\n0\n69\n0\n\n[track_entry]\n217\n0\n0\n0\n69\n0\n\n[track_entry]\n211\n0\n0\n0\n12\n0\n\n[track_entry]\n212\n0\n0\n0\n138\n0\n");
     put(map / "TTData/Ida.ttp", "[trip]\nUno\nPlaza\n42\n\n[station]\n209\n0\nSur\n0\n0\n0\n0\n0\n\n[station]\n259\n5\nNorte\n0\n300\n0\n0\n0\n\n[profile]\nstandard\n5\n");
     put(map / "TTData/L42.ttl", "[newtour]\n1\nFeditor\n\n\n[addtrip]\nIda\n0\n480\n\n[addtrip]\nIda\n0\n540\n");
@@ -415,6 +431,13 @@ static void test_scripts(const fs::path& work, const fs::path& demo) {
     auto q = d.report();
     std::printf("  at the first stop: %.1f %.1f heading %.1f, next %d %s in %.0f m\n", q.x, q.y, q.heading, q.next, q.stop.c_str(), q.stop_m);
     CHECK(d.state() == Drive::State::driving && std::hypot(q.x - 377, q.y - 120) < 4 && std::fabs(std::remainder(q.heading, 360.f)) < 3 && q.next >= 0);
+    // the people of that stop get on, for the trip takes them where they want to go
+    for (int i = 0; i < 3000 && d.report().people < 1; ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    for (const char* k : {"door_1", "door_2"}) app.key(k, true), app.frame(0.033f, 0), app.frame(0.033f, 0), app.key(k, false);
+    for (int i = 0; i < 3000 && d.report().riders < 2; ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    std::printf("  people: %d round the bus, %d in it\n", d.report().people, d.report().riders);
+    CHECK(d.report().riders >= 1);
+    for (const char* k : {"door_1", "door_2"}) app.key(k, true), app.frame(0.033f, 0), app.frame(0.033f, 0), app.key(k, false);
     d.put(376.5f, 300, 0);
     for (int i = 0; i < 30; ++i) app.frame(0.033f, 0);
     q = d.report();

@@ -265,4 +265,20 @@
     <string name="steer_right">No riets lenken</string>
     <string name="made_1">Hutt Dir gär wéi et erausgaang ass? Feditor ass gratis fir jiddereen a gëtt vun enger Persoun gemaach, mat der Hëllef vun enger AI déi fir all Mount bezuelt gëtt.</string>
     <string name="made_2">Wann Dir kënnt, e klengen Don hëlleft et weider ze verbesseren. A wann net, weist Är Kaart a sot mat wat Dir gemaach hutt: dat hëlleft och vill.</string>
+    <string name="least">Niddregsten</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favoritten</string>
+    <string name="favourite_on">Add to Favorites</string>
+    <string name="favourite_off">Ewechzehuelen aus Favoritten</string>
+    <string name="off">Off</string>
+    <string name="set_shadows">Schatten vun der Sonn</string>
+    <string name="shadows_near">Noper</string>
+    <string name="shadows_far">Mëttelméisseg Distanz</string>
+    <string name="shadows_best">Wäit a schaarf</string>
+    <string name="set_pbr">Realistesch Materialien (PBR)</string>
+    <string name="set_relief">Déift a Stroossen a Maueren (POM)</string>
+    <string name="set_mirror">Reflexiounen a Fënsteren a Faarwen</string>
+    <string name="set_smooth">Glat Kanten</string>
+    <string name="effects_text">Jiddereng vun dësen freet méi vum Telefon. Wann et waarm oder lues gëtt, wielt eng méi niddereg Qualitéit.</string>
+    <string name="old_card">De Grafikchip vun dësem Telefon huet nëmmen OpenGL ES 2: keng Schatten, Reflexiounen oder realistesch Materialien.</string>
 </resources>

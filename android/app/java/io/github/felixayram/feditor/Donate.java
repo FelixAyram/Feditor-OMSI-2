@@ -18,7 +18,7 @@ final class Donate {
     /** The handiest way first, by country; nothing is asked of the internet. */
     private static String[][] ways(MainActivity a) {
         String c = "";
-        TelephonyManager t = a.getSystemService(TelephonyManager.class);
+        TelephonyManager t = (TelephonyManager) a.getSystemService(android.content.Context.TELEPHONY_SERVICE);
         if (t != null) c = t.getNetworkCountryIso();
         if (c == null || c.isEmpty()) c = Locale.getDefault().getCountry();
         c = c.toUpperCase(Locale.ROOT);

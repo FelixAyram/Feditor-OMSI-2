@@ -263,4 +263,20 @@
     <string name="steer_right">Steer right</string>
     <string name="made_1">Do you like how it turned out? Feditor is free for everybody and is made by one person, with the help of an AI that is paid for every month.</string>
     <string name="made_2">If you can, a small donation helps it keep improving. And if not, show your map and say what you made it with: that helps a lot too.</string>
+    <string name="least">Lowest</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favourites</string>
+    <string name="favourite_on">Add to favourites</string>
+    <string name="favourite_off">Remove from favourites</string>
+    <string name="off">Off</string>
+    <string name="set_shadows">Shadows of the sun</string>
+    <string name="shadows_near">Near</string>
+    <string name="shadows_far">Medium distance</string>
+    <string name="shadows_best">Far and sharp</string>
+    <string name="set_pbr">Realistic materials (PBR)</string>
+    <string name="set_relief">Depth in streets and walls (POM)</string>
+    <string name="set_mirror">Reflections in windows and paint</string>
+    <string name="set_smooth">Smooth edges</string>
+    <string name="effects_text">Each of these asks more of the phone. If it gets hot or slow, choose a lower quality.</string>
+    <string name="old_card">The graphics chip of this phone has only OpenGL ES 2: no shadows, reflections or realistic materials.</string>
 </resources>

@@ -51,6 +51,7 @@ struct Part {
     Texture* map = nullptr; // [matl_lightmap]: how the light of the saloon or the desk falls on it, as strong as `map_var` says
     std::int16_t map_var = -1;
     bool hidden = false;    // not seen until a script says so
+    float rough = 0.85f, mirror = 0.04f; // how it shines, where the quality shows it
 };
 struct Mesh { // vertices and triangles on their way to the card
     std::vector<Vtx> v;

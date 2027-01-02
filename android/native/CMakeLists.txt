@@ -39,6 +39,9 @@ target_compile_options(feditor_core PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-include ${
 target_compile_options(feditor_core PRIVATE -ffunction-sections -fdata-sections -Wno-unknown-pragmas)
 target_compile_definitions(feditor_core PUBLIC MINIZ_NO_TIME _FILE_OFFSET_BITS=64)
 target_link_libraries(feditor_core PUBLIC Threads::Threads)
+if(ANDROID AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND ANDROID_PLATFORM_LEVEL LESS 24) # (the C library of those has them only for 64 bits)
+  set_source_files_properties(${R}/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-Dfseeko=fseek;-Dftello=ftell")
+endif()
 
 # New maps from a real line or a place: the PC's generator as it is, with what it asks of Windows in compat/win
 file(GLOB GEN CONFIGURE_DEPENDS ${R}/src/routegen/*.cpp)
@@ -67,7 +70,7 @@ if(ANDROID)
   target_link_libraries(feditor PRIVATE feditor_gen feditor_core EGL GLESv3 android log OpenSLES ${WRAP} -Wl,--gc-sections -Wl,--no-dependent-libraries -Wl,-z,max-page-size=16384) # (no-dependent...: a "#pragma comment(lib)" asks for a library of Windows)
   if(FEDITOR_SIM)
     target_compile_definitions(feditor_core PUBLIC FEDITOR_SIM=1)
-    target_link_libraries(feditor PRIVATE ${FEDITOR_SIM} aaudio dl m)
+    target_link_libraries(feditor PRIVATE ${FEDITOR_SIM} dl m) # (its sound finds AAudio by itself, and takes OpenSL ES where there is none)
   endif()
 else()
   enable_testing()

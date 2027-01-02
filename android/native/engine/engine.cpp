@@ -14,10 +14,11 @@ Engine::Engine(fs::path cache, int threads) {
 Engine::~Engine() { jobs_ = nullptr; }
 
 void Engine::profile(int i) {
-    prof_i_ = std::clamp(i, 0, 2);
+    prof_i_ = std::clamp(i, 0, 4);
     const int old = prof_.texture_edge;
     prof_ = k_profiles[prof_i_];
     tex_->set_limits(prof_.texture_edge, prof_.texture_bytes);
+    tex_->set_aniso(prof_.relief ? 8.f : prof_.rich ? 4.f : 1.f);
     if (old != prof_.texture_edge && gl_) tex_->release_all();
 }
 bool Engine::open(const fs::path& omsi, const fs::path& cfg, std::string& error) {
@@ -48,6 +49,8 @@ void Engine::close() {
     draw_->live = nullptr;
     jobs_->clear();
     jobs_->wait();
+    if (sitter_ && sitter_->street && sitter_->model && gl_) draw_->delete_model(*sitter_->model);
+    sitter_ = nullptr;
     actors.clear();
     {
         std::lock_guard lk(done_mu_);

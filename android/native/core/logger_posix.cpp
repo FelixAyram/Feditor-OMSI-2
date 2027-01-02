@@ -26,7 +26,8 @@ void line(char level, std::string_view msg) {
     const int prio = level == 'E' ? ANDROID_LOG_ERROR : level == 'W' ? ANDROID_LOG_WARN : ANDROID_LOG_INFO;
     if (level != 'T') __android_log_print(prio, "Feditor", "%.*s", static_cast<int>(msg.size()), msg.data());
 #else
-    if (level == 'E' || level == 'W') std::fprintf(stderr, "[%c] %.*s\n", level, static_cast<int>(msg.size()), msg.data());
+    static const bool every = std::getenv("FEDITOR_LOG") != nullptr;
+    if (level == 'E' || level == 'W' || (every && level == 'I')) std::fprintf(stderr, "[%c] %.*s\n", level, static_cast<int>(msg.size()), msg.data());
 #endif
     std::lock_guard lock(g_mu);
     if (!g_file.is_open()) return;

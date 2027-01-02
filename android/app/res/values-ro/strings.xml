@@ -265,4 +265,20 @@
     <string name="steer_right">Virează la dreapta</string>
     <string name="made_1">Îți place cum a ieșit? Feditor este gratuit pentru toată lumea și este realizat de o singură persoană, cu ajutorul unui AI care este plătit pentru fiecare lună.</string>
     <string name="made_2">Dacă puteți, o mică donație îl ajută să se îmbunătățească în continuare. Și dacă nu, arată-ți harta și spune cu ce ai făcut-o: și asta ajută foarte mult.</string>
+    <string name="least">Cel mai scăzut</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favorite</string>
+    <string name="favourite_on">Adăugați la favorite</string>
+    <string name="favourite_off">Eliminați din favorite</string>
+    <string name="off">Oprit</string>
+    <string name="set_shadows">Umbrele soarelui</string>
+    <string name="shadows_near">Aproape</string>
+    <string name="shadows_far">Distanta medie</string>
+    <string name="shadows_best">Departe și ascuțit</string>
+    <string name="set_pbr">Materiale realiste (PBR)</string>
+    <string name="set_relief">Adâncime în străzi și pereți (POM)</string>
+    <string name="set_mirror">Reflecții în ferestre și vopsea</string>
+    <string name="set_smooth">Margini netede</string>
+    <string name="effects_text">Fiecare dintre acestea cere mai mult de la telefon. Dacă devine fierbinte sau încet, alege o calitate mai scăzută.</string>
+    <string name="old_card">Cipul grafic al acestui telefon are doar OpenGL ES 2: fara umbre, reflexii sau materiale realiste.</string>
 </resources>

@@ -265,4 +265,20 @@
     <string name="steer_right">右にハンドルを切る</string>
     <string name="made_1">結果は気に入りましたか? Feditor は誰でも無料で、AI の助けを借りて 1 人によって作成され、毎月料金が支払われます。</string>
     <string name="made_2">可能であれば、少額の寄付をしていただくと、改善を続けることができます。そうでない場合は、地図を見せて、何で作ったかを言ってください。これも非常に役立ちます。</string>
+    <string name="least">最低</string>
+    <string name="ultra">ウルトラ</string>
+    <string name="favourites">お気に入り</string>
+    <string name="favourite_on">お気に入りに追加</string>
+    <string name="favourite_off">お気に入りから削除</string>
+    <string name="off">オフ</string>
+    <string name="set_shadows">太陽の影</string>
+    <string name="shadows_near">近く</string>
+    <string name="shadows_far">中距離</string>
+    <string name="shadows_best">遠くて鋭い</string>
+    <string name="set_pbr">リアルなマテリアル (PBR)</string>
+    <string name="set_relief">道路と壁の奥行き (POM)</string>
+    <string name="set_mirror">窓や塗装の反射</string>
+    <string name="set_smooth">滑らかなエッジ</string>
+    <string name="effects_text">これらはそれぞれ、電話でより多くのことを要求します。熱くなったり遅くなったりする場合は、低い品質を選択してください。</string>
+    <string name="old_card">この携帯電話のグラフィック チップには OpenGL ES 2 のみが搭載されており、影、反射、リアルなマテリアルはありません。</string>
 </resources>

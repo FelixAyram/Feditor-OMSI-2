@@ -47,13 +47,15 @@ bool Screen::context() {
     d_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!eglInitialize(d_, nullptr, nullptr)) return false;
     EGLint n = 0;
-    for (const EGLint depth : {24, 16}) {
-        const EGLint want[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth, EGL_NONE};
-        if (eglChooseConfig(d_, want, &c_, 1, &n) && n) break;
+    EGLint version = 3;
+    for (const EGLint depth : {24, 16, 24 | 64, 16 | 64}) { // (64: OpenGL ES 2, where there is no other)
+        version = depth & 64 ? 2 : 3;
+        const EGLint want[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, version == 2 ? EGL_OPENGL_ES2_BIT : EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth & 63, EGL_NONE};
+        const EGLint v[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+        if (eglChooseConfig(d_, want, &c_, 1, &n) && n && (x_ = eglCreateContext(d_, c_, EGL_NO_CONTEXT, v)) != EGL_NO_CONTEXT) break;
     }
     if (!n) return false;
-    const EGLint v[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, one[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-    x_ = eglCreateContext(d_, c_, EGL_NO_CONTEXT, v);
+    const EGLint one[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     none_ = eglCreatePbufferSurface(d_, c_, one);
     return x_ != EGL_NO_CONTEXT && eglMakeCurrent(d_, none_, none_, x_);
 }
@@ -84,7 +86,7 @@ bool Screen::take(ANativeWindow* w) {
 void Screen::run() {
     std::string error;
     bool gl = context() && app_.gl_start(error);
-    if (!gl) omsi::log::error("OpenGL ES 3 did not start: " + error + " " + std::to_string(eglGetError()));
+    if (!gl) omsi::log::error("OpenGL ES did not start: " + error + " " + std::to_string(eglGetError()));
     else omsi::log::info(std::string("gl: ") + reinterpret_cast<const char*>(glGetString(GL_RENDERER)) + ", " + reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     app_.serve(true, [this] { wake(); });
     ANativeWindow* w = nullptr;

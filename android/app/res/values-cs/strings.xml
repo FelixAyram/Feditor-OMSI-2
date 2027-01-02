@@ -265,4 +265,20 @@
     <string name="steer_right">Zatočit vpravo</string>
     <string name="made_1">Líbí se vám, jak to dopadlo? Feditor je zdarma pro každého a vytváří ho jedna osoba s pomocí AI, za kterou se platí každý měsíc.</string>
     <string name="made_2">Pokud můžete, malý dar pomůže, aby se stále zlepšovala. A pokud ne, ukažte svou mapu a řekněte, s čím jste to udělali: to také hodně pomáhá.</string>
+    <string name="least">Nejnižší</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Oblíbené</string>
+    <string name="favourite_on">Přidat k oblíbeným</string>
+    <string name="favourite_off">Odebrat z oblíbených</string>
+    <string name="off">Vypnuto</string>
+    <string name="set_shadows">Stíny slunce</string>
+    <string name="shadows_near">Blízko</string>
+    <string name="shadows_far">Střední vzdálenost</string>
+    <string name="shadows_best">Daleko a ostře</string>
+    <string name="set_pbr">Realistické materiály (PBR)</string>
+    <string name="set_relief">Hloubka v ulicích a zdech (POM)</string>
+    <string name="set_mirror">Odrazy v oknech a malbě</string>
+    <string name="set_smooth">Hladké okraje</string>
+    <string name="effects_text">Každý z nich vyžaduje více telefonu. Pokud se zahřívá nebo pomalu, zvolte nižší kvalitu.</string>
+    <string name="old_card">Grafický čip tohoto telefonu má pouze OpenGL ES 2: žádné stíny, odlesky ani realistické materiály.</string>
 </resources>

@@ -265,4 +265,20 @@
     <string name="steer_right">向右转</string>
     <string name="made_1">你喜欢结果吗？ Feditor 对所有人免费，由一个人在人工智能的帮助下制作，按月付费。</string>
     <string name="made_2">如果可以的话，一小笔捐款可以帮助它不断改进。如果没有，请出示您的地图并说明您是用什么制作的：这也有很大帮助。</string>
+    <string name="least">最低</string>
+    <string name="ultra">超</string>
+    <string name="favourites">收藏夹</string>
+    <string name="favourite_on">添加到收藏夹</string>
+    <string name="favourite_off">从收藏夹中删除</string>
+    <string name="off">关闭</string>
+    <string name="set_shadows">太阳的影子</string>
+    <string name="shadows_near">近</string>
+    <string name="shadows_far">中距离</string>
+    <string name="shadows_best">又远又锐</string>
+    <string name="set_pbr">真实材质 (PBR)</string>
+    <string name="set_relief">街道和墙壁的深度 (POM)</string>
+    <string name="set_mirror">窗户和油漆中的反射</string>
+    <string name="set_smooth">光滑的边缘</string>
+    <string name="effects_text">这些都对手机提出了更高的要求。如果变热或变慢，请选择较低质量的。</string>
+    <string name="old_card">这款手机的图形芯片只有 OpenGL ES 2：没有阴影、反射或真实材质。</string>
 </resources>

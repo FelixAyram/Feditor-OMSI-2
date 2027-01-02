@@ -12,6 +12,7 @@
 #include <chrono>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #include <unistd.h>
 
 namespace feditor {
@@ -141,6 +142,14 @@ std::string App::cmd(const std::string& name, const std::string& arg) {
             std::string b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
             return b.size() > (16u << 20) ? std::string() : b;
         }
+        if (name == "thumb") { // a small picture of a .sco or .sli, 128 x 128 x RGBA (not JSON); nothing: there is none
+            for (int i = 0; i < 400; ++i) {
+                const auto a = ask(name, arg);
+                if (a != "wait") return a;
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            }
+            return {};
+        }
         if (name == "search") {
             const auto v = split(arg);
             return v.size() < 2 ? good(false) : search(v[0], v[1]);
@@ -149,6 +158,9 @@ std::string App::cmd(const std::string& name, const std::string& arg) {
         omsi::log::error("command " + name + ": " + e.what());
         return fail(e.what());
     }
+    return ask(name, arg);
+}
+std::string App::ask(const std::string& name, const std::string& arg) {
     {
         std::unique_lock lk(job_mu_);
         if (serving_) {
@@ -163,7 +175,7 @@ std::string App::cmd(const std::string& name, const std::string& arg) {
 }
 std::string App::now(const std::string& name, const std::string& arg) {
     std::lock_guard lk(mu_);
-    if (name != "state") awake_ = 1.5;
+    if (name != "state" && name != "thumb") awake_ = 1.5;
     try {
         return run(name, arg);
     } catch (const std::exception& e) {
@@ -215,11 +227,19 @@ std::string App::run(const std::string& name, const std::string& arg) {
     }
     if (name == "fps") return want_fps_ = std::clamp(std::atoi(arg.c_str()), 20, 120), good();
     if (name == "image") { // view in metres|share of the pixels %|scripts of the map 0 / 1; 0 or nothing: as the quality says
+        // |shadows 0..3|PBR 0 / 1|relief|reflections|samples for smooth edges; -1: as the quality says
         const auto v = split(arg);
         e_.profile(e_.profile());
         if (const float m = num(v, 0); m > 0) e_.tuning().view = std::clamp(m, 150.f, 2000.f);
         pixels_ = num(v, 1) > 0 ? std::clamp(num(v, 1) / 100.f, 0.3f, 1.f) : e_.tuning().pixels;
         e_.scripts_on = num(v, 2, 1) != 0;
+        auto& t = e_.tuning();
+        if (const int k = static_cast<int>(num(v, 3, -1)); k >= 0) t.shadows = std::min(k, 3);
+        if (const int k = static_cast<int>(num(v, 4, -1)); k >= 0) t.rich = k != 0;
+        if (const int k = static_cast<int>(num(v, 5, -1)); k >= 0) t.relief = k != 0;
+        if (const int k = static_cast<int>(num(v, 6, -1)); k >= 0) t.mirror = k != 0;
+        if (const int k = static_cast<int>(num(v, 7, -1)); k >= 0) t.smooth = std::min(k, 8);
+        t.relief = t.relief && t.rich, t.mirror = t.mirror && t.rich;
         return good();
     }
     if (name == "memory") { // the system asks for some
@@ -228,6 +248,11 @@ std::string App::run(const std::string& name, const std::string& arg) {
         return good();
     }
     if (!e_.opened()) return fail("no map");
+    if (name == "thumb") {
+        std::vector<std::uint8_t> px;
+        const auto r = e_.thumb(arg, 128, px);
+        return r == Engine::Thumb::wait ? "wait" : r == Engine::Thumb::none ? "" : std::string(px.begin(), px.end());
+    }
     if (name == "drive") return drive(split(arg));
     if (name == "plan") return plan().picture(); // (not JSON: see Plan)
     if (name == "departures") { // of that trip of `places`: minutes of the day, line, tour, days (bits)
@@ -601,7 +626,7 @@ std::string App::state() {
     Json j;
     double mb = 0;
     process_mb(mb);
-    j.obj().put("open", e_.opened()).put("map", map_).put("fps", fps_).put("ms", ms_).put("mb", mb).put("profile", e_.profile());
+    j.obj().put("open", e_.opened()).put("map", map_).put("fps", fps_).put("ms", ms_).put("mb", mb).put("profile", e_.profile()).put("old_card", caps.es2);
     j.put("gl_mb", static_cast<double>(e_.memory_used()) / 1048576.0);
     if (e_.opened()) {
 #ifdef FEDITOR_SIM

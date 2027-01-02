@@ -100,6 +100,7 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
                 p.text = static_cast<std::int16_t>(1000 + m.named.size()), p.own = false;
                 m.named.emplace_back(*mat->freetex_label, omsi::path_utf8(owner));
             }
+            if (mat->envmap_strength > 0) p.mirror = std::max(p.mirror, std::min(0.6f, mat->envmap_strength * 0.55f)), p.rough = 0.12f;
             if (mat->texcoord_trans_x_var) p.slide_x = var(*mat->texcoord_trans_x_var);
             if (mat->texcoord_trans_y_var) p.slide_y = var(*mat->texcoord_trans_y_var);
             if (mat->alpha_scale_var && p.alpha) p.fade = var(*mat->alpha_scale_var);
@@ -113,6 +114,8 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
                     m.named.emplace_back("\n" + called, p.alpha ? "a" : "");
                     break;
                 }
+        if (p.alpha == 2 && p.text < 0) p.rough = std::min(p.rough, 0.10f);
+        else if (vehicle) p.rough = std::min(p.rough, 0.42f);
         p.tex = picture(file, owner, use, p.alpha != 0, mask);
         if (!p.tex && defaults && !defaults->empty()) p.tex = picture(file, owner, defaults->front(), p.alpha != 0);
     };
@@ -207,7 +210,7 @@ void ModelMaker::finish() {
     m.centre = (lo + hi) * 0.5f;
     m.radius = std::max(0.05f, (hi - lo).len() * 0.5f);
     // one draw for all the parts with the same look
-    const auto look = [](const Part& p) { return std::tie(p.lod, p.mesh, p.alpha, p.no_depth, p.tex, p.two_sided, p.glow, p.text, p.change, p.slide_x, p.slide_y, p.fade, p.hidden, p.on, p.color[0], p.color[1], p.color[2]); };
+    const auto look = [](const Part& p) { return std::tie(p.lod, p.mesh, p.alpha, p.no_depth, p.tex, p.two_sided, p.glow, p.text, p.change, p.slide_x, p.slide_y, p.fade, p.hidden, p.on, p.rough, p.mirror, p.color[0], p.color[1], p.color[2]); };
     std::stable_sort(m.parts.begin(), m.parts.end(), [&](const Part& a, const Part& b) { return look(a) < look(b); });
     std::vector<std::uint32_t> idx;
     idx.reserve(m.mesh.i.size());

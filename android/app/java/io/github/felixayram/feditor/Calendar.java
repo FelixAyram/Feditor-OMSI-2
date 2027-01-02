@@ -11,7 +11,7 @@ final class Calendar {
         if (d > 0) c.set(d / 10000, d / 100 % 100 - 1, d % 100);
         return c;
     }
-    static String text(MainActivity a) { return java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL, a.getResources().getConfiguration().getLocales().get(0)).format(of(a).getTime()); }
+    static String text(MainActivity a) { return java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL, Lang.now(a)).format(of(a).getTime()); }
     static String clock(int minutes) { return String.format(Locale.ROOT, "%d:%02d", minutes / 60 % 24, minutes % 60); }
     static void pick(MainActivity a, Runnable then) {
         java.util.Calendar c = of(a);

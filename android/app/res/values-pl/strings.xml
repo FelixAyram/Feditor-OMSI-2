@@ -265,4 +265,20 @@
     <string name="steer_right">Skręć w prawo</string>
     <string name="made_1">Czy podoba Ci się, jak to wyszło? Feditor jest bezpłatny dla wszystkich i jest tworzony przez jedną osobę przy pomocy sztucznej inteligencji, za którą płaci się co miesiąc.</string>
     <string name="made_2">Jeśli możesz, niewielka darowizna pomoże w dalszym doskonaleniu. A jeśli nie, pokaż swoją mapę i powiedz, z czego ją zrobiłeś: to też bardzo pomaga.</string>
+    <string name="least">Najniższy</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Ulubione</string>
+    <string name="favourite_on">Dodaj do ulubionych</string>
+    <string name="favourite_off">Usuń z ulubionych</string>
+    <string name="off">Wyłączone</string>
+    <string name="set_shadows">Cienie słońca</string>
+    <string name="shadows_near">Blisko</string>
+    <string name="shadows_far">Średni dystans</string>
+    <string name="shadows_best">Daleko i ostro</string>
+    <string name="set_pbr">Realistyczne materiały (PBR)</string>
+    <string name="set_relief">Głębokość w ulicach i murach (POM)</string>
+    <string name="set_mirror">Odbicia w oknach i farbie</string>
+    <string name="set_smooth">Gładkie krawędzie</string>
+    <string name="effects_text">Każdy z nich wymaga więcej od telefonu. Jeśli robi się gorąco lub wolno, wybierz niższą jakość.</string>
+    <string name="old_card">Układ graficzny tego telefonu obsługuje tylko OpenGL ES 2: bez cieni, odbić i realistycznych materiałów.</string>
 </resources>

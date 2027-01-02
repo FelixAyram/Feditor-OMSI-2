@@ -26,7 +26,10 @@ final class HomeScreen implements MainActivity.Screen {
     HomeScreen(MainActivity a, boolean again) {
         this.a = a;
         root = new FrameLayout(a);
-        if (again) loaded = false;
+        if (again) {
+            loaded = false;
+            Thumbs.forget(a);
+        }
         lay();
         if (!a.folder.picked()) return;
         if (loaded) fetch();

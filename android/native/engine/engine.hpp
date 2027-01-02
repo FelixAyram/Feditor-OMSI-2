@@ -4,6 +4,7 @@
 #include "engine/scripts.hpp"
 #include "engine/renderer.hpp"
 
+#include <atomic>
 #include <deque>
 #include <set>
 
@@ -65,12 +66,23 @@ public:
     Fingers* fingers = nullptr;
     void look_at(const V3& p, float dist);
     Hit pick(float x, float y) { return draw_->pick(camera, prof_, actors, x, y); }
+    enum class Thumb { wait, done, none };
+    Thumb thumb(const std::string& file, int edge, std::vector<std::uint8_t>& rgba); // of a .sco or .sli; wait: ask again. Drawing thread
     bool on_ground(float x, float y, V3& p); // where that point of the screen meets the ground
     bool ready(); // nothing left to read for this view
     std::size_t memory_used() const;
     std::shared_ptr<TileBuild> built(TileKey k) const;
 
 private:
+    struct Sitter {
+        std::string file;
+        std::atomic<bool> read{false};
+        std::shared_ptr<Model> model;
+        Mat at = DirectX::XMMatrixIdentity();
+        bool street = false;
+        int tries = 0;
+    };
+    std::shared_ptr<Sitter> sitter_;
     void stream();
     void move_camera(float dt);
     std::unique_ptr<Jobs> jobs_;

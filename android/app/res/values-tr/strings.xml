@@ -265,4 +265,20 @@
     <string name="steer_right">Sağa dön</string>
     <string name="made_1">Nasıl ortaya çıktığını beğendin mi? Feditor herkes için ücretsizdir ve her ay ödenen bir yapay zekanın yardımıyla tek bir kişi tarafından yapılmıştır.</string>
     <string name="made_2">Yapabiliyorsanız, küçük bir bağış gelişmeye devam etmesine yardımcı olur. Değilse, haritanızı gösterin ve onu neyle yaptığınızı söyleyin: bu da çok yardımcı olur.</string>
+    <string name="least">En düşük</string>
+    <string name="ultra">ultra</string>
+    <string name="favourites">Favoriler</string>
+    <string name="favourite_on">Favorilere ekle</string>
+    <string name="favourite_off">Favorilerden kaldır</string>
+    <string name="off">Kapalı</string>
+    <string name="set_shadows">Güneşin gölgeleri</string>
+    <string name="shadows_near">Yakın</string>
+    <string name="shadows_far">Orta mesafe</string>
+    <string name="shadows_best">Uzak ve keskin</string>
+    <string name="set_pbr">Gerçekçi malzemeler (PBR)</string>
+    <string name="set_relief">Sokaklarda ve duvarlarda derinlik (POM)</string>
+    <string name="set_mirror">Pencerelerdeki ve boyadaki yansımalar</string>
+    <string name="set_smooth">Pürüzsüz kenarlar</string>
+    <string name="effects_text">Bunların her biri telefondan daha fazlasını ister. Isınıyor veya yavaşlıyorsa daha düşük bir kalite seçin.</string>
+    <string name="old_card">Bu telefonun grafik yongası yalnızca OpenGL ES 2\'ye sahiptir: gölge, yansıma veya gerçekçi malzeme yoktur.</string>
 </resources>

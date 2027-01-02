@@ -265,4 +265,20 @@
     <string name="steer_right">Naar rechts sturen</string>
     <string name="made_1">Vind je het leuk hoe het is geworden? Feditor is gratis voor iedereen en wordt gemaakt door één persoon, met behulp van een AI die elke maand wordt betaald.</string>
     <string name="made_2">Als je kunt, helpt een kleine donatie het steeds beter te worden. En zo niet, laat dan je kaart zien en zeg waarmee je het gemaakt hebt: dat helpt ook enorm.</string>
+    <string name="least">Laagste</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favorieten</string>
+    <string name="favourite_on">Toevoegen aan favorieten</string>
+    <string name="favourite_off">Verwijderen uit favorieten</string>
+    <string name="off">Uit</string>
+    <string name="set_shadows">Schaduwen van de zon</string>
+    <string name="shadows_near">Dichtbij</string>
+    <string name="shadows_far">Middellange afstand</string>
+    <string name="shadows_best">Ver en scherp</string>
+    <string name="set_pbr">Realistische materialen (PBR)</string>
+    <string name="set_relief">Diepte in straten en muren (POM)</string>
+    <string name="set_mirror">Reflecties in ramen en verf</string>
+    <string name="set_smooth">Gladde randen</string>
+    <string name="effects_text">Elk van deze vraagt meer van de telefoon. Als het heet of langzaam wordt, kies dan een lagere kwaliteit.</string>
+    <string name="old_card">De grafische chip van deze telefoon heeft alleen OpenGL ES 2: geen schaduwen, reflecties of realistische materialen.</string>
 </resources>

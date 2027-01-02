@@ -13,16 +13,16 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Choosing an object or a street: by folders, by name, or one of the last ones. */
+/** Choosing an object or a street by its picture: by folders, by name, one of the favourites or of the last ones. */
 final class Picker {
     private final MainActivity a;
     private final boolean street;
     private final String top;
     private final Consumer<String> then;
+    private final ArrayList<String> liked = new ArrayList<>();
     private final ArrayList<String[]> rows = new ArrayList<>(); // kind, what is shown, path
     private final BaseAdapter list;
     private final Dialog d;
@@ -36,6 +36,7 @@ final class Picker {
         this.street = street;
         this.then = then;
         at = top = street ? "Splines" : "Sceneryobjects";
+        for (String f : a.getSharedPreferences("feditor", 0).getString(loved(), "").split("\n")) if (!f.isEmpty()) liked.add(f);
         LinearLayout l = Ui.column(a);
         EditText find = new EditText(a);
         find.setHint(R.string.search);
@@ -58,15 +59,32 @@ final class Picker {
                     r = Ui.row(a);
                     r.setMinimumHeight(Ui.dp(a, 54));
                     Ui.pad(r, 4, 4);
-                    r.addView(new ImageView(a), Ui.lp(Ui.dp(a, 24), Ui.dp(a, 24)));
+                    r.addView(new ImageView(a));
                     TextView t = Ui.text(a, "", 16, Ui.TEXT);
                     r.addView(t, Ui.share());
                     Ui.gap(t, 14, 0);
+                    ImageView star = new ImageView(a);
+                    star.setScaleType(ImageView.ScaleType.CENTER);
+                    star.setFocusable(false); // (or the row could not be tapped)
+                    r.addView(star, Ui.lp(Ui.dp(a, 48), Ui.dp(a, 54)));
                 }
                 String[] x = rows.get(i);
                 ImageView im = (ImageView) r.getChildAt(0);
                 im.setVisibility(x[0].equals("note") ? View.GONE : View.VISIBLE);
-                im.setImageResource(x[0].equals("dir") ? R.drawable.ic_folder : x[0].equals("up") ? R.drawable.ic_back : street ? R.drawable.ic_street : R.drawable.ic_object);
+                boolean file = x[0].equals("file");
+                int edge = Ui.dp(a, file ? 76 : 24);
+                im.setLayoutParams(Ui.lp(edge, edge));
+                im.setTag(null);
+                if (file) Thumbs.into(a, im, x[2], street ? R.drawable.ic_street : R.drawable.ic_object);
+                else im.setImageResource(x[0].equals("dir") ? R.drawable.ic_folder : R.drawable.ic_back);
+                ImageView star = (ImageView) r.getChildAt(2);
+                star.setVisibility(file ? View.VISIBLE : View.GONE);
+                if (file) {
+                    boolean on = liked.contains(x[2]);
+                    star.setImageResource(on ? R.drawable.ic_star_on : R.drawable.ic_star);
+                    star.setContentDescription(a.getString(on ? R.string.favourite_off : R.string.favourite_on));
+                    star.setOnClickListener(q -> like(x[2]));
+                }
                 ((TextView) r.getChildAt(1)).setText(x[1]);
                 ((TextView) r.getChildAt(1)).setTextColor(x[0].equals("note") ? Ui.ACCENT : Ui.TEXT);
                 return r;
@@ -94,6 +112,12 @@ final class Picker {
         d.show();
     }
     private String key() { return street ? "recent_street" : "recent_object"; }
+    private String loved() { return street ? "favourite_street" : "favourite_object"; }
+    private void like(String f) {
+        if (!liked.remove(f)) liked.add(0, f);
+        a.getSharedPreferences("feditor", 0).edit().putString(loved(), android.text.TextUtils.join("\n", liked)).apply();
+        list.notifyDataSetChanged();
+    }
     private void go(String dir) {
         at = dir;
         int mine = ++asked;
@@ -103,11 +127,15 @@ final class Picker {
             where.setText(dir.replace("/", " / "));
             if (dir.equals(top)) {
                 String was = a.getSharedPreferences("feditor", 0).getString(key(), "");
+                if (!liked.isEmpty()) {
+                    rows.add(new String[] {"note", a.getString(R.string.favourites), ""});
+                    for (String f : liked) rows.add(new String[] {"file", short_(f), f});
+                }
                 if (!was.isEmpty()) {
                     rows.add(new String[] {"note", a.getString(R.string.recent), ""});
-                    for (String f : was.split("\n")) rows.add(new String[] {"file", short_(f), f});
-                    rows.add(new String[] {"note", top, ""});
+                    for (String f : was.split("\n")) if (!liked.contains(f)) rows.add(new String[] {"file", short_(f), f});
                 }
+                if (!rows.isEmpty()) rows.add(new String[] {"note", top, ""});
             } else rows.add(new String[] {"up", a.getString(R.string.back), dir.substring(0, dir.lastIndexOf('/'))});
             fill(r.optJSONArray("dirs"), "dir", dir + "/");
             fill(r.optJSONArray("files"), "file", dir + "/");

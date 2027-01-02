@@ -19,6 +19,7 @@ struct Route {
         std::string name;
         float x, y, along; // metres from the beginning of the way
         float due = -1;    // minutes of the day, with a departure chosen
+        int station = 0;   // its place in the timetable's list
     };
     std::vector<Stop> stops;
     float length = 0;

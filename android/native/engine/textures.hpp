@@ -27,6 +27,7 @@ class Textures {
 public:
     Textures(Jobs& jobs, std::filesystem::path cache_dir) : jobs_(jobs), cache_(std::move(cache_dir)) {}
     void set_limits(int max_edge, std::size_t max_bytes) { max_edge_ = max_edge, max_bytes_ = max_bytes; }
+    void set_aniso(float a) { aniso_ = a; } // (of what comes from now on)
     // From any thread. alpha: its transparency matters (else it is left out, and half the memory with it).
     // mask: a picture whose transparency takes the place of its own ([matl_transmap])
     Texture* get(const std::filesystem::path& file, bool alpha, const std::filesystem::path& mask = {});
@@ -67,5 +68,6 @@ private:
     std::uint64_t frame_ = 1;
     std::size_t bytes_ = 0, live_ = 0, max_bytes_ = 180u << 20;
     int max_edge_ = 256;
+    float aniso_ = 1;
 };
 } // namespace feditor

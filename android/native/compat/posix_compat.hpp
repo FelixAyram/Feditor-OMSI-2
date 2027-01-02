@@ -9,6 +9,11 @@
 #include <cwctype>
 #include <strings.h>
 
+#if defined(__ANDROID__) && !defined(__LP64__) && __ANDROID_API__ < 24 // (32 bits before Android 7: files up to 2 GB)
+inline int fseeko(FILE* f, off_t at, int from) { return std::fseek(f, static_cast<long>(at), from); }
+inline off_t ftello(FILE* f) { return std::ftell(f); }
+#endif
+
 inline int _stricmp(const char* a, const char* b) { return strcasecmp(a, b); }
 inline int _strnicmp(const char* a, const char* b, std::size_t n) { return strncasecmp(a, b, n); }
 inline int _wcsicmp(const wchar_t* a, const wchar_t* b) {
@@ -56,7 +61,9 @@ inline from_chars_result from_chars(const char* a, const char* b, float& out) {
     if (r.ec == errc{}) out = static_cast<float>(d);
     return r;
 }
+#ifdef __SIZEOF_INT128__
 inline string to_string(__int128 v) { return to_string(static_cast<long long>(v)); } // (the time of a file counts in those)
+#endif
 namespace chrono {
 template <class To, class From, class D> time_point<To, D> clock_cast(const time_point<From, D>& t) { return time_point<To, D>(t.time_since_epoch()); } // (both count from 1970)
 } // namespace chrono

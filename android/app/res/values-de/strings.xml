@@ -265,4 +265,20 @@
     <string name="steer_right">Nach rechts lenken</string>
     <string name="made_1">Gefällt dir, wie es geworden ist? Feditor ist für alle kostenlos und wird von einer Person mit Hilfe einer KI erstellt, die jeden Monat bezahlt wird.</string>
     <string name="made_2">Wenn Sie können, helfen Sie mit einer kleinen Spende dabei, sich weiter zu verbessern. Und wenn nicht, zeigen Sie Ihre Karte und sagen Sie, womit Sie sie erstellt haben: Auch das hilft sehr.</string>
+    <string name="least">Am niedrigsten</string>
+    <string name="ultra">Ultra</string>
+    <string name="favourites">Favoriten</string>
+    <string name="favourite_on">Zu Favoriten hinzufügen</string>
+    <string name="favourite_off">Aus Favoriten entfernen</string>
+    <string name="off">Aus</string>
+    <string name="set_shadows">Schatten der Sonne</string>
+    <string name="shadows_near">In der Nähe</string>
+    <string name="shadows_far">Mittlere Distanz</string>
+    <string name="shadows_best">Weit und scharf</string>
+    <string name="set_pbr">Realistische Materialien (PBR)</string>
+    <string name="set_relief">Tiefe in Straßen und Mauern (POM)</string>
+    <string name="set_mirror">Spiegelungen in Fenstern und Farbe</string>
+    <string name="set_smooth">Glatte Kanten</string>
+    <string name="effects_text">Jedes davon verlangt mehr vom Telefon. Wenn es heiß oder langsam wird, wählen Sie eine niedrigere Qualität.</string>
+    <string name="old_card">Der Grafikchip dieses Telefons verfügt nur über OpenGL ES 2: keine Schatten, Reflexionen oder realistischen Materialien.</string>
 </resources>

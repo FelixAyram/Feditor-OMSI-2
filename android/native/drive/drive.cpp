@@ -224,6 +224,19 @@ void Drive::feed_people() {
             stops.push_back(s.s), stops.back().name = s.name.c_str();
             double z = 0;
             if (ground(*world_, s.s.x, s.s.y, s.s.z + 1.0, z) && s.s.z - z > 0.5 && s.s.z - z < 6.0) stops.back().z = z; // (a sign up on its pole)
+            // (they get on where a bus going its way stands within two metres of the stop: one put on the pavement, or that
+            //  faces the street, counts as in the lane beside it; and nobody on a phone stops to the metre)
+            auto& q = stops.back();
+            q.length = std::max(q.length, 25.f);
+            const auto x = static_cast<float>(q.x), y = static_cast<float>(q.y);
+            V3 at;
+            float h = 0;
+            if (!lane_along(*world_, x, y, 9.f, static_cast<float>(q.heading), at, h)) {
+                if (!nearest_lane(*world_, x, y, 9.f, at, h)) continue;
+                q.heading = h;
+            }
+            const double sx = std::cos(h * k_deg), sy = -std::sin(h * k_deg), off = (at.x - q.x) * sx + (at.y - q.y) * sy;
+            if (std::fabs(off) > 1.2 && std::fabs(off) < 8.0) q.x += sx * off, q.y += sy * off;
         }
     for (const auto& [k, w] : *world_)
         for (const auto& o : w->things)
@@ -1040,7 +1053,11 @@ void Drive::before_draw(float dt) {
     oo_set_analog(bus_, 1, throttle_, brake_, steer_);
     step_world_ = world_;
     const V3 eye = e_.camera.eye, dir = e_.camera.dir;
-    if (people_) oo_people_before(people_, bus_, nullptr, -1, 0, 0.f);
+    if (people_) { // (whom this bus takes where they want to go: they only know it by its trip)
+        const int n = route_ ? static_cast<int>(route_->stops.size()) : 0;
+        const bool done = n > 0 && next_ >= n;
+        oo_people_before(people_, bus_, n > 0 ? route_->trip.c_str() : nullptr, n > 0 ? route_->stops[static_cast<std::size_t>(std::min(next_, n - 1))].station : -1, done ? 1 : 0, r_.timed ? r_.late : 0.f);
+    }
     const float fov = e_.camera.fov / k_deg, aspect = static_cast<float>(e_.renderer().width()) / static_cast<float>(std::max(1, e_.renderer().height()));
     run([this, dt, eye, dir, fov, aspect] {
         const auto t0 = std::chrono::steady_clock::now();

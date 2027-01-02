@@ -46,6 +46,7 @@ public:
     void published(vfs::Found f, double seconds); // the chosen folder has been read
 
 private:
+    std::string ask(const std::string& name, const std::string& arg); // by the drawing thread, if it serves
     std::string now(const std::string& name, const std::string& arg);
     std::string run(const std::string& name, const std::string& arg);
     std::string found() const;

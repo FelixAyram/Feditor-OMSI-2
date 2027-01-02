@@ -153,7 +153,8 @@ std::shared_ptr<Tree> tree() {
 
 int temp_file() {
     std::string p = g_cache + "/zXXXXXX";
-    const int fd = ::mkostemp(p.data(), O_CLOEXEC);
+    const int fd = ::mkstemp(p.data()); // (mkostemp: only from Android 6 on)
+    if (fd >= 0) ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (fd >= 0) __real_unlink(p.c_str()); // (gone when closed)
     return fd;
 }

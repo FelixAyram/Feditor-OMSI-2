@@ -14,7 +14,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
@@ -76,7 +75,7 @@ public final class MainActivity extends Activity {
         if (q >= 0) return q;
         android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
         ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(m);
-        return m.totalMem < 3L << 30 ? 0 : m.totalMem < 7L << 30 ? 1 : 2;
+        return m.totalMem < 1800L << 20 ? 4 : m.totalMem < 3L << 30 ? 0 : m.totalMem < 7L << 30 ? 1 : 2;
     }
 
     void show(Screen s) {
@@ -145,6 +144,7 @@ public final class MainActivity extends Activity {
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         boolean all = level >= TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_RUNNING_CRITICAL;
+        if (all) Thumbs.rest();
         work.execute(() -> Native.ask("memory", all ? "all" : "some"));
     }
     @SuppressWarnings("deprecation") @Override public void onBackPressed() {

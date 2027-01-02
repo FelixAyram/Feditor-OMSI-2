@@ -265,4 +265,20 @@
     <string name="steer_right">Повернути праворуч</string>
     <string name="made_1">Вам подобається, як вийшло? Feditor безкоштовний для всіх і створений однією людиною за допомогою штучного інтелекту, який оплачується щомісяця.</string>
     <string name="made_2">Якщо ви можете, невелика пожертва допоможе йому продовжувати вдосконалюватися. А якщо ні, покажіть свою карту та скажіть, з чого ви її зробили: це теж дуже допомагає.</string>
+    <string name="least">Найнижчий</string>
+    <string name="ultra">Ультра</string>
+    <string name="favourites">Вибране</string>
+    <string name="favourite_on">Додати в обране</string>
+    <string name="favourite_off">Видалити з вибраного</string>
+    <string name="off">Вимкнено</string>
+    <string name="set_shadows">Тіні сонця</string>
+    <string name="shadows_near">Поруч</string>
+    <string name="shadows_far">Середня дистанція</string>
+    <string name="shadows_best">Далеко і різко</string>
+    <string name="set_pbr">Реалістичні матеріали (PBR)</string>
+    <string name="set_relief">Глибина вулиць і стін (POM)</string>
+    <string name="set_mirror">Відображення у вікнах і фарбі</string>
+    <string name="set_smooth">Гладкі краї</string>
+    <string name="effects_text">Кожен із них потребує більше від телефону. Якщо він стає гарячим або повільним, виберіть нижчу якість.</string>
+    <string name="old_card">Графічний чіп цього телефону має тільки OpenGL ES 2: без тіней, відображень і реалістичних матеріалів.</string>
 </resources>

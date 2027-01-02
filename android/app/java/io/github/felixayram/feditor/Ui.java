@@ -83,6 +83,15 @@ final class Ui {
         return t;
     }
     /** A picture with its word under it. */
+    /** One line, in smaller letters where it does not fit. */
+    static void shrink(TextView t, int least, int most) {
+        t.setSingleLine();
+        if (android.os.Build.VERSION.SDK_INT >= 26) t.setAutoSizeTextTypeUniformWithConfiguration(least, most, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        else {
+            t.setTextSize(Math.max(least, most - 2));
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
+    }
     static LinearLayout tool(Context c, int icon, CharSequence s, Runnable r) {
         LinearLayout l = column(c);
         l.setGravity(Gravity.CENTER);
@@ -93,7 +102,7 @@ final class Ui {
             TextView t = text(c, s, 12, TEXT);
             t.setSingleLine();
             t.setGravity(Gravity.CENTER);
-            l.addView(t);
+            l.addView(t, lp(FILL, WRAP));
             l.setContentDescription(s);
         }
         l.setMinimumHeight(dp(c, 56));
@@ -115,7 +124,7 @@ final class Ui {
     }
 
     /** A name, and a bar to slide; `show` says the value in words. */
-    static LinearLayout slider(Context c, CharSequence name, int now, int least, int most, int step, java.util.function.IntFunction<String> show, java.util.function.IntConsumer set) {
+    static LinearLayout slider(Context c, CharSequence name, int now, int least, int most, int step, IntFunction<String> show, IntConsumer set) {
         LinearLayout l = column(c), r = row(c);
         TextView v = text(c, show.apply(now), 15, ACCENT);
         r.addView(text(c, name, 15, TEXT), share());
@@ -132,10 +141,11 @@ final class Ui {
             @Override public void onStopTrackingTouch(android.widget.SeekBar s) { set.accept(s.getProgress() * step + least); }
         });
         l.addView(b, lp(FILL, WRAP));
+        l.setLayoutParams(lp(FILL, WRAP));
         return gap(l, 0, 10);
     }
     /** One of a few. */
-    static LinearLayout choice(Context c, CharSequence name, String[] words, int now, java.util.function.IntConsumer set) {
+    static LinearLayout choice(Context c, CharSequence name, String[] words, int now, IntConsumer set) {
         LinearLayout l = column(c), r = row(c);
         if (name != null) l.addView(text(c, name, 15, TEXT));
         TextView[] b = new TextView[words.length];
@@ -158,7 +168,7 @@ final class Ui {
         if (name != null) gap(r, 0, 6);
         return gap(l, 0, 12);
     }
-    static android.widget.CheckBox check(Context c, CharSequence name, boolean now, java.util.function.Consumer<Boolean> set) {
+    static android.widget.CheckBox check(Context c, CharSequence name, boolean now, Consumer<Boolean> set) {
         android.widget.CheckBox b = new android.widget.CheckBox(c);
         b.setText(name);
         b.setTextSize(15);
