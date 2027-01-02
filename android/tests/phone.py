@@ -83,6 +83,7 @@ def run():
     adb("shell", "mkdir", "-p", "/sdcard/Download/Feditor")
     for d in sorted(demo.iterdir()):
         adb("push", str(d), "/sdcard/Download/Feditor/", timeout=300)
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed", check=False)  # (the system's own hint over the map)
     adb("logcat", "-c", check=False)
     adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
     wait("Pick folder", "Elegir carpeta")
