@@ -157,14 +157,14 @@ inline QualityPreset quality_preset(int q) {
     switch (q) {
     //     msaa post still scale af  ao   bloom sharp tex  shadows size dist   plus   fog    wet   tiles vis  min%   cars   anim   ai  mirrors: dist px  hz  min px
     // (for a PC without a real graphics card: half the pixels each way, sharpened, and little textures)
-    case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 200.f, 2.0f, false, false, 8, 30.f, 256, 5, 16, false, 64, 8, 0};
-    case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 300.f, 1.0f, false, false, 20, 60.f, 256, 10, 10, false, 64, 8, 0};
-    case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 450.f, 0.6f, true, true, 60, 100.f, 256, 15, 8, false, 64, 8, 0};
-    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 2, 600.f, 0.35f, true, true, 120, 120.f, 512, 20, 5, false, 256, 4, 1, 0};
-    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 3, 900.f, 0.2f, true, true, 200, 150.f, 512, 30, 5, true, 512, 4, 1, 1};
+    case 0: return {1, 0, false, 0.5f, 1, 0.f, 0.f, 0.4f, 128, false, 1024, 150.f, false, true, false, 1, 500.f, 2.0f, false, false, 8, 30.f, 256, 5, 16, false, 64, 8, 0};
+    case 1: return {1, 0, false, 0.75f, 2, 0.f, 0.f, 0.3f, 256, false, 1024, 150.f, false, true, false, 1, 500.f, 1.0f, false, false, 20, 60.f, 256, 10, 10, false, 64, 8, 0};
+    case 2: return {1, 1, true, 1.f, 4, 0.f, 0.f, 0.2f, 512, true, 2048, 300.f, false, true, true, 1, 500.f, 0.6f, true, true, 60, 100.f, 256, 15, 8, false, 64, 8, 0};
+    case 3: return {2, 2, true, 1.f, 8, 0.6f, 0.2f, 0.2f, 0, true, 2048, 500.f, false, true, true, 1, 500.f, 0.35f, true, true, 120, 120.f, 512, 20, 5, false, 256, 4, 1, 0};
+    case 4: return {4, 2, true, 1.f, 16, 0.7f, 0.25f, 0.2f, 0, true, 4096, 900.f, false, true, true, 1, 500.f, 0.2f, true, true, 200, 150.f, 512, 30, 5, true, 512, 4, 1, 1};
     // (4 samples with SMAA after them, not 8: side by side the same picture, standing and driving, for a fifth less of
     //  the card's time and 60 MB less of its memory. 8 stays to be chosen by hand.)
-    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 5, 1500.f, 0.f, true, true, 400, 200.f, 512, 30, 3, true, 512, 4, 1, 2};
+    default: return {4, 2, true, 1.f, 16, 0.8f, 0.3f, 0.15f, 0, true, 4096, 0.f, true, true, true, 1, 500.f, 0.f, true, true, 400, 200.f, 512, 30, 3, true, 512, 4, 1, 2};
     }
 }
 

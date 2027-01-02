@@ -284,6 +284,8 @@
         }
         s.shadow_map_size = (std::min)(s.shadow_map_size, 1024u);
     }
+    // One tile and 500 m for everybody, once, whatever was chosen before; what is changed afterwards stays.
+    if (auto& s = editor_ui_settings; !s.reach_500_set) s.reach_500_set = true, s.editor_tile_radius = 1, s.editor_visual_radius_m = 500.f;
     // Relief of the textures: on, once, where it was never chosen (until now it was saved as 0 for everybody). Not on
     // a laptop, where the material maps stay off too until somebody makes some.
     if (auto& s = editor_ui_settings; !s.relief_default_set) {
