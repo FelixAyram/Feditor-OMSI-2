@@ -28,7 +28,7 @@ la IA** le cuenta cómo salió, y se sigue. No hay conexión ni cuenta de por me
 | Grok | Sí: «available to all Grok users», con MCP propio. Otros sitios dicen que pide plan pago: probalo | [docs.grok.com](https://docs.grok.com/grok/connectors) |
 | Mistral (Le Chat / Vibe) | Sí | [docs.mistral.ai](https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors) |
 | Gemini | Sólo en **Estados Unidos**, mayores de 18, en inglés, con cuenta personal y agregándolo en la web. La página no nombra los planes | [support.google.com](https://support.google.com/gemini/answer/17209137?hl=en) |
-| ChatGPT | **No** en la gratis. La ayuda de OpenAI lo da para Business, Enterprise y Edu, en la web; otras páginas suyas no nombran planes, y para Plus y Pro hay versiones contrarias | [help.openai.com](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [pedido de usuarios](https://community.openai.com/t/support-custom-mcp-server-connections-for-chatgpt-free-users-and-on-android/1428282) |
+| ChatGPT | **No** en la gratis: usá la manera 2. La ayuda de OpenAI lo da para Business, Enterprise y Edu, en la web; para Plus y Pro hay versiones contrarias. Un GPT propio con «Actions» tampoco sirve: se retiraron para la mayoría el 11 de diciembre de 2026 y las cuentas personales no pueden crearlos | [conectores](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt), [GPTs](https://help.openai.com/en/articles/9300383-using-gpts-on-our-free-tier-faq), [pedido de usuarios](https://community.openai.com/t/support-custom-mcp-server-connections-for-chatgpt-free-users-and-on-android/1428282) |
 | Meta: Muse | Parece que sí, pidiéndoselo en el chat y sólo en algunos países. No hay guía oficial de MCP | [about.fb.com](https://about.fb.com/news/2026/09/introducing-muse-small-business/), [guía ajena](https://wpnews.pro/news/meta-muse-vs-meta-ai-how-to-connect-an-mcp-server) |
 | Meta AI (el chat común) | No | la misma guía ajena |
 | Perplexity | No en la gratis, según guías ajenas | [hjarni.com](https://hjarni.com/mcp-fix/perplexity-mcp-connector-not-showing.md) |
@@ -40,6 +40,9 @@ Nada de esto se probó todavía con las cuentas de verdad. Donde dice que no, si
 **A. El túnel gratis de Cloudflare (lo que viene puesto).** No hay que hacer nada ni pagar. Feditor baja `cloudflared`, el
 mismo del modo cooperativo. Cloudflare avisa que estos túneles son «para pruebas», sin garantía de estar siempre, y que
 [la dirección cambia cada vez](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/): hay que volver a pegar el enlace.
+
+Mientras el enlace está abierto, si se corta internet el túnel vuelve solo con la misma dirección. Si el túnel se pierde, Feditor
+abre otro: la dirección es otra, y lo avisa en pantalla con «Copiar el enlace nuevo» para cambiarlo en la IA.
 
 **B. Un servidor propio** con `feditor-relay.mjs`: un archivo, Node 18 o más, sin dependencias. Da siempre el mismo dominio,
 aunque cada enlace es nuevo. Sólo pasa mensajes: no guarda ni anota nada, pero quien lo maneja podría leerlos.
@@ -55,10 +58,9 @@ su memoria. En Feditor, la dirección va en «Usar otro servidor».
 | Dónde | Precio visto el 2 de enero de 2027 |
 | --- | --- |
 | [Fly.io](https://fly.io/docs/about/pricing/), 256 MB | unos US$ 2 por mes si está siempre prendida, más el tráfico |
-| [Render](https://render.com/pricing) | gratis, pero [se duerme a los 15 minutos sin pedidos](https://render.com/docs/free) |
 | [Hetzner](https://www.hetzner.com/cloud/) | desde € 5,49 por mes, sin IVA |
 
-Con `Dockerfile` alcanza en los tres. Un dominio se paga aparte; Fly y Render dan uno suyo.
+Con `Dockerfile` alcanza en los dos. Un dominio se paga aparte; Fly da uno suyo.
 
 **C. Publicar Feditor en el directorio de ChatGPT.** Sería la única forma de que una cuenta gratis de ChatGPT lo use sin copiar
 y pegar. Pide un servidor propio siempre prendido, un inicio de sesión que una la cuenta con el Feditor de cada uno (no está

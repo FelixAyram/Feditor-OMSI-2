@@ -81,7 +81,10 @@ void draw_ai_link(const LineToEditor& line) {
         std::snprintf(b, sizeof b, tr_lit("Enlace abierto: le quedan %d min"), st.minutes);
         ImGui::TextUnformatted(b);
         // (the link itself is not written: it would be in the pictures of this window)
-        if (ImGui::Button(tr_lit("Copiar el enlace"), ImVec2(half, 0.f))) copy(st.link);
+        if (st.moved) warns(tr_lit("La dirección del túnel cambió: el enlace anterior ya no sirve. Copiá el nuevo y cambialo en el conector de la IA."));
+        ImGui::BeginDisabled(st.link.empty());
+        if (ImGui::Button(st.moved ? tr_lit("Copiar el enlace nuevo") : tr_lit("Copiar el enlace"), ImVec2(half, 0.f))) copy(st.link), link::copied();
+        ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Cortar ahora"), ImVec2(half, 0.f))) link::stop();
         copied();
@@ -148,9 +151,13 @@ void ai_link_frame(bool& assistant_open) {
     if (ImGui::Begin("###feditor_ai_link_notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
         const bool now = st.since >= 0.0 && st.since < 10.0;
         ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(now ? theme::accent_hi : theme::warning));
-        ImGui::TextUnformatted(st.since < 0.0 ? tr_lit("Enlace para una IA: abierto") : now ? tr_lit("Una IA de internet está usando el mapa") : tr_lit("Una IA de internet está conectada"));
+        ImGui::TextUnformatted(st.moved ? tr_lit("El enlace para la IA cambió: hay que pegar el nuevo") : st.link.empty() ? tr_lit("Enlace para una IA: volviendo a conectar…") : st.since < 0.0 ? tr_lit("Enlace para una IA: abierto") : now ? tr_lit("Una IA de internet está usando el mapa") : tr_lit("Una IA de internet está conectada"));
         ImGui::PopStyleColor();
         ImGui::SameLine();
+        if (st.moved) {
+            if (ImGui::SmallButton(tr_lit("Copiar el enlace nuevo"))) copy(st.link), link::copied();
+            ImGui::SameLine();
+        }
         if (ImGui::SmallButton(tr_lit("Ver"))) assistant_open = true;
         ImGui::SameLine();
         if (ImGui::SmallButton(tr_lit("Cortar"))) link::stop();

@@ -230,6 +230,8 @@ void talk(const std::shared_ptr<Live>& l, SOCKET s) {
     const auto r = answer(l, body, {header(head, "mcp-protocol-version"), header(head, "mcp-method"), header(head, "mcp-name")}, header(head, "user-agent"));
     say(r.status, r.body);
 }
+int knock(const std::string& address); // what answers there (0: nothing)
+
 void by_tunnel(const std::shared_ptr<Live>& l) {
     WSADATA w{};
     WSAStartup(MAKEWORD(2, 2), &w);
@@ -271,17 +273,58 @@ void by_tunnel(const std::shared_ptr<Live>& l) {
         now_is(l, Is::opening, tr_lit("Preparando el enlace… La primera vez baja un programa de Cloudflare (unos 20 MB)."));
         const bool ok = tunnel.start(ntohs(a.sin_port), 0);
         if (!ok) now_is(l, Is::failed, tunnel.status());
-        const auto since = Clock::now();
+        // cloudflared goes back by itself to the same address after a cut. Once it has ended, or Cloudflare has forgotten
+        // the tunnel, only another one is left, and that has another address.
+        const auto wait = [&](int seconds) {
+            for (int i = 0; i < seconds * 5 && !l->off && Clock::now() < l->until; ++i) Sleep(200);
+        };
+        std::string base; // the address in use, and the last there was
         bool there = false;
+        auto since = Clock::now(), look = since;
+        int silent = 0, tries = 0;
         while (ok && !l->off && Clock::now() < l->until) {
-            if (const auto u = there ? std::string{} : tunnel.url(); !u.empty()) {
-                there = true;
+            bool again = !tunnel.running();
+            if (const auto u = tunnel.url(); !again && !u.empty() && (!there || u != base)) {
+                const bool other = !base.empty() && u != base;
                 now_is(l, Is::on, {}, u + "/s/" + l->secret + "/mcp");
-                log::info("ai link: open, by tunnel");
+                if (other) {
+                    std::lock_guard lk(l->mu);
+                    l->st.moved = true;
+                }
+                there = true, base = u, silent = tries = 0;
+                look = Clock::now() + std::chrono::seconds(60); // (asked for too soon, its name would be taken for one that does not exist)
+                log::info(other ? "ai link: open again, at another address" : "ai link: open, by tunnel");
             }
-            if (!there && Clock::now() - since > std::chrono::seconds(60)) {
+            if (!there && !again && Clock::now() - since > std::chrono::seconds(60)) again = true;
+            if (there && !again && Clock::now() >= look) {
+                const int got = knock(base);
+                if (got > 0 && got < 500) { // (404 is ours)
+                    if (std::exchange(silent, 0) > 1) now_is(l, Is::on, {});
+                } else {
+                    if (++silent == 2) now_is(l, Is::on, tr_lit("El enlace no responde: probando de nuevo…"));
+                    // (without internet there is nothing to open: it waits, and the address is still the same)
+                    if (silent >= 4 && knock("https://www.cloudflare.com") > 0) again = true;
+                }
+                look = Clock::now() + std::chrono::seconds(silent ? 15 : 60);
+            }
+            if (again && base.empty()) {
                 now_is(l, Is::failed, tr_lit("Cloudflare no dio una dirección. Probá de nuevo en un rato."));
                 break;
+            }
+            if (again) {
+                log::warn("ai link: the tunnel is gone, opening another");
+                now_is(l, Is::on, tr_lit("Se cortó el túnel de Cloudflare: abriendo otro…"));
+                {
+                    std::lock_guard lk(l->mu);
+                    l->st.link.clear(), l->st.moved = false;
+                }
+                there = false;
+                tunnel.stop();
+                wait((std::min)(60, 5 << (std::min)(tries++, 4)));
+                if (l->off || Clock::now() >= l->until) break;
+                (void)tunnel.start(ntohs(a.sin_port), 0); // (not started: it is not running, and the next round tries again)
+                since = Clock::now();
+                continue;
             }
             Sleep(200);
         }
@@ -357,6 +400,11 @@ private:
     Place p_;
     HINTERNET s_ = nullptr, c_ = nullptr;
 };
+int knock(const std::string& address) {
+    Place p;
+    std::string none;
+    return place_of(address, p) ? Web(p).ask(L"GET", "/", {}, {}, none) : 0;
+}
 bool hex64(const std::string& s) { return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == s.npos; }
 
 void by_relay(const std::shared_ptr<Live>& l, const std::string& address) {
@@ -590,6 +638,13 @@ void start(mcp::LongCall line, int hours) {
     }).detach();
 }
 
+void copied() {
+    auto& s = shared();
+    std::lock_guard lk(s.mu);
+    if (!s.live) return;
+    std::lock_guard lk2(s.live->mu);
+    s.live->st.moved = false;
+}
 void stop() {
     auto& s = shared();
     std::lock_guard lk(s.mu);

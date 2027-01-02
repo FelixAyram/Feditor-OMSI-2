@@ -382,6 +382,8 @@ std::string HostTunnel::status() {
     return d_->status;
 }
 
+bool HostTunnel::running() { return d_->proc && WaitForSingleObject(d_->proc, 0) == WAIT_TIMEOUT; }
+
 bool HostTunnel::start(std::uint16_t ws_port, std::uint16_t room_port) {
     auto set_status = [&](const std::string& s) {
         std::lock_guard<std::mutex> lk(d_->mu);

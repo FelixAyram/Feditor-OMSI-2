@@ -30,6 +30,7 @@ public:
     void stop();
     [[nodiscard]] std::string url();    // https://<words>.trycloudflare.com once known
     [[nodiscard]] std::string status(); // for the UI
+    [[nodiscard]] bool running();       // cloudflared has not ended (ask on the thread that starts and stops it)
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;

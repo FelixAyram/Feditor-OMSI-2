@@ -36,9 +36,11 @@ struct State {
     int asked = 0;             // so many requests
     double since = -1.0;       // seconds since the last one (< 0: none)
     int minutes = 0;           // it has left
+    bool moved = false;        // the tunnel died and the new one has another address: the link has to be pasted again
 };
 [[nodiscard]] State state();
 void start(mcp::LongCall line, int hours);
+void copied(); // the person has the new address
 void stop(); // the link is dead from this moment; the next one is another
 [[nodiscard]] std::string relay(); // the meeting point of one's own ("": the tunnel), remembered in feditor_enlace.txt
 bool set_relay(std::string address); // false: it is no https:// address
