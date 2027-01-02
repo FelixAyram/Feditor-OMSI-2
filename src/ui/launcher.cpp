@@ -445,7 +445,7 @@ std::vector<MapItem> discover_map_catalog_with_progress(const std::filesystem::p
     std::error_code ec;
     if (std::filesystem::is_directory(maps_dir, ec)) {
         for (const auto& entry : std::filesystem::directory_iterator(maps_dir, ec)) {
-            if (!entry.is_directory()) continue;
+            if (std::error_code e; !std::filesystem::is_directory(entry.path(), e)) continue; // (a link to another disk as well)
             const std::wstring name = entry.path().filename().native();
             if (name.size() >= 9 && _wcsicmp(name.c_str() + name.size() - 9, L"_original") == 0) continue;
             dirs.push_back(entry.path());
@@ -834,7 +834,7 @@ std::vector<MapItem> load_map_items_full(const std::filesystem::path& omsi_root)
 
 } // namespace
 
-std::optional<std::filesystem::path> browse_omsi_root(HWND owner) {
+std::optional<std::filesystem::path> browse_omsi_root(HWND owner, const wchar_t* title) { // title: what is asked for, when it is another folder
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IFileOpenDialog* dlg = nullptr;
     std::optional<std::filesystem::path> result;
@@ -842,7 +842,7 @@ std::optional<std::filesystem::path> browse_omsi_root(HWND owner) {
         DWORD opts = 0;
         dlg->GetOptions(&opts);
         dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        dlg->SetTitle(omsi::ui::i18n::tr_litw(L"Seleccionar carpeta de OMSI 2"));
+        dlg->SetTitle(title ? title : omsi::ui::i18n::tr_litw(L"Seleccionar carpeta de OMSI 2"));
         if (SUCCEEDED(dlg->Show(owner))) {
             IShellItem* item = nullptr;
             if (SUCCEEDED(dlg->GetResult(&item))) {

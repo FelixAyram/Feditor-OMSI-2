@@ -145,7 +145,7 @@ void list_installed() {
     s.installed.clear();
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(maps_folder(), ec))
-        if (e.is_directory(ec) && fs::exists(e.path() / "global.cfg", ec)) s.installed.push_back(e.path());
+        if (std::error_code e2; fs::exists(e.path() / "global.cfg", e2)) s.installed.push_back(e.path());
     std::sort(s.installed.begin(), s.installed.end());
 }
 
@@ -453,6 +453,7 @@ void draw_in(bool busy) {
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(300.f);
     ImGui::InputText(tr_lit("Nombre del mapa nuevo"), s.folder, sizeof(s.folder));
+    draw_map_place(false);
     ImGui::Checkbox(tr_lit("Tráfico"), &s.traffic);
     ImGui::TextDisabled("%s", tr_lit("El mapa sigue siendo de su autor: para publicarlo hace falta su permiso."));
     const auto why = s.folder[0] ? map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder) : std::string();

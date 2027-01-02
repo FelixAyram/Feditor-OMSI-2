@@ -2,6 +2,7 @@
 
 #include "omsi/game_text.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_update.hpp"
 #include <optional>
 #include "omsi/map_restore_points.hpp"
@@ -113,7 +114,7 @@ fs::path maps_root() { return st().other_root.empty() ? st().omsi_root : st().ot
 void refresh_maps() {
     auto& s = st();
     if (s.reading.valid()) s.read_again = true;
-    else s.reading = std::async(std::launch::async, [root = maps_root()] { return map::list_omsi_maps(root); });
+    else s.reading = std::async(std::launch::async, [root = maps_root()] { return map::list_omsi_maps(root, true); });
 }
 void take_maps() { // once per picture of the explorer
     auto& s = st();
@@ -181,7 +182,7 @@ void draw_browser() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::crust, 0.985f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(40.f, 28.f));
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                (proton_window_open() || cleaner_window_open() || s.behind ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below those)
+                                (proton_window_open() || cleaner_window_open() || map_move_open() || s.behind ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below those)
     if (ImGui::Begin("##feditor_map_browser", nullptr, fl)) {
         if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
         ImGui::SetWindowFontScale(1.7f);
@@ -198,7 +199,7 @@ void draw_browser() {
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Actualizar"))) refresh_maps();
         ImGui::SameLine();
-        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !s.behind && !cleaner_window_open() && !proton_window_open()))
+        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !map_move_open() && !s.behind && !cleaner_window_open() && !proton_window_open()))
             s.browser = false;
         if (ImGui::Button(tr_lit("Ajustes"))) s.ask_settings = true;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Gráficos, distancia, sonido, tráfico y controles, sin abrir un mapa."));
@@ -356,15 +357,17 @@ void draw_browser() {
             ImGui::InvisibleButton("##card", ImVec2(card_w, card_h));
             const bool hov = ImGui::IsItemHovered();
             std::error_code eq_ec;
-            const bool current = !s.live_map.empty() && fs::equivalent(m.dir, s.live_map, eq_ec);
-            if (ImGui::IsItemClicked()) {
+            const bool current = !m.missing && !s.live_map.empty() && fs::equivalent(m.dir, s.live_map, eq_ec);
+            ImGui::OpenPopupOnItemClick("##disk", ImGuiPopupFlags_MouseButtonRight);
+            if (ImGui::IsItemClicked() && !m.missing) {
                 s.request.kind = Request::Kind::OpenMap;
                 s.request.global_cfg = m.dir / "global.cfg";
                 s.request.omsi_root = s.other_root;
                 s.request.view_only = s.view_only;
                 s.browser = false;
             }
-            if (hov) ImGui::SetTooltip("%s\n%s", u8(m.dir).c_str(), tr_lit("Clic para abrir"));
+            if (hov && m.missing) ImGui::SetTooltip("%s\n%s", tr_lit("No disponible: el disco donde está no está conectado, o la carpeta ya no existe."), u8(m.real).c_str());
+            else if (hov) ImGui::SetTooltip("%s\n%s%s", u8(m.dir).c_str(), m.real.empty() ? "" : (u8(m.real) + "\n").c_str(), tr_lit("Clic para abrir"));
             const ImVec2 p1(p0.x + card_w, p0.y + card_h);
             const ImVec2 i1(p1.x, p0.y + img_h);
             dl->AddRectFilled(p0, p1, col(hov ? theme::surface_hi : theme::base), 12.f);
@@ -405,7 +408,8 @@ void draw_browser() {
             ImGui::PushClipRect(p0, ImVec2(p1.x - 10.f, p1.y), true);
             dl->AddText(ImVec2(p0.x + 12.f, p0.y + img_h + 10.f), col(theme::text), omsi::text::on_screen(m.friendly).c_str());
             char info[160];
-            std::snprintf(info, sizeof(info), "%s · %d %s", m.folder.c_str(), m.tiles, m.tiles == 1 ? "tile" : "tiles");
+            if (m.missing) std::snprintf(info, sizeof(info), "%s", tr_lit("No disponible"));
+            else std::snprintf(info, sizeof(info), "%s · %d %s", m.folder.c_str(), m.tiles, m.tiles == 1 ? "tile" : "tiles");
             dl->AddText(ImVec2(p0.x + 12.f, p0.y + img_h + 32.f), col(theme::muted), info);
             ImGui::PopClipRect();
             float bx = p0.x + 10.f;
@@ -417,8 +421,26 @@ void draw_browser() {
                 bx = b1.x + 6.f;
             };
             if (current) badge(tr_lit("ABIERTO"), theme::selection);
+            if (m.missing) badge(tr_lit("NO DISPONIBLE"), theme::danger);
+            else if (!m.real.empty()) badge(tr_lit("OTRO DISCO"), theme::muted);
             if (m.world_coordinates) badge("WorldCoordinates", theme::info);
-            { // to play there, nothing else: no edit copy, and the map stays as it is
+            ImGui::SetCursorScreenPos(ImVec2(p0.x + 10.f, p0.y + img_h - ImGui::GetFrameHeight() - 10.f));
+            if (ImGui::Button("...##more")) ImGui::OpenPopup("##disk");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("En qué disco está"));
+            if (ImGui::BeginPopup("##disk")) {
+                if (m.missing) {
+                    ImGui::TextDisabled("%s", u8(m.real).c_str());
+                    if (ImGui::MenuItem(tr_lit("Conecté el disco: buscar de nuevo"))) refresh_maps();
+                    if (ImGui::MenuItem(tr_lit("Quitarlo de la lista (sus archivos no se borran)"))) {
+                        if (map::elsewhere::drop_link(m.dir)) log::info("maps: link taken away: " + u8(m.dir) + ", its files stay in " + u8(m.real));
+                        refresh_maps();
+                    }
+                } else if (m.real.empty()) {
+                    if (ImGui::MenuItem(tr_lit("Mover a otro disco…"))) open_map_move(m.dir, false);
+                } else if (ImGui::MenuItem(tr_lit("Traer a la carpeta de OMSI…"))) open_map_move(m.dir, true);
+                ImGui::EndPopup();
+            }
+            if (!m.missing) { // to play there, nothing else: no edit copy, and the map stays as it is
                 const char* t = tr_lit("Conducir");
                 const ImVec2 b(ImGui::CalcTextSize(t).x + 22.f, ImGui::GetFrameHeight());
                 ImGui::SetCursorScreenPos(ImVec2(p1.x - b.x - 10.f, p0.y + img_h - b.y - 10.f));
@@ -438,9 +460,9 @@ void draw_browser() {
                 }
                 ImGui::PopStyleColor(3);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Abre el mapa sólo para jugar, sin copiarlo ni cambiarlo. Sirve para cualquier mapa instalado, también los de otros."));
-                ImGui::SetCursorScreenPos(p0); // (the next card goes beside this one, not beside its button)
-                ImGui::Dummy(ImVec2(card_w, card_h));
             }
+            ImGui::SetCursorScreenPos(p0); // (the next card goes beside this one, not beside its button)
+            ImGui::Dummy(ImVec2(card_w, card_h));
             ImGui::PopID();
         }
         ImGui::EndDisabled();
@@ -502,11 +524,12 @@ void draw_new_map() {
         }
         ImGui::Unindent();
     }
+    draw_map_place(s.kind >= 2);
     const auto why = map::invalid_map_folder_reason(s.omsi_root, s.folder);
     ImGui::Spacing();
     if (!why.empty() && s.folder[0] != '\0') ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
     if (!s.create_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.create_error.c_str());
-    const bool can = have_tmpl && coords_ok && (why.empty() || (s.kind == 3 && !s.folder[0])); // (a line gives the map its name)
+    const bool can = have_tmpl && coords_ok && map_place_ok() && (why.empty() || (s.kind == 3 && !s.folder[0])); // (a line gives the map its name)
     ImGui::BeginDisabled(!can);
     ImGui::PushStyleColor(ImGuiCol_Button, theme::rgb(theme::accent_lo));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme::rgb(theme::accent_hi));
@@ -741,6 +764,7 @@ void open_browser() {
     refresh_maps();
 }
 bool browser_is_open() { return st().browser; }
+void refresh_browser() { refresh_maps(); }
 bool take_settings_request() { return std::exchange(st().ask_settings, false); }
 void keep_browser_behind(bool on) { st().behind = on; }
 void open_new_map() {
@@ -799,6 +823,7 @@ void draw() {
     if (s.restore) draw_restore();
     draw_hof_window();
     draw_disk_window();
+    draw_map_move();
     draw_cleaner_window();
     draw_proton_window();
     draw_send_log_window();

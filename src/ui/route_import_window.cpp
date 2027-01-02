@@ -1482,6 +1482,7 @@ void step_map() {
     tip(tr_lit("Con este nombre aparece en OMSI y en el editor. Es una carpeta nueva dentro de maps: nunca pisa otro mapa."));
     if (std::error_code ec; s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", ec))
         say(tr_lit("Ese mapa ya existe y lo hizo Feditor: se actualiza en su lugar. Quedan tus cambios, y la versión de ahora se guarda para poder volver."), theme::rgb(theme::warning));
+    else draw_map_place(true);
     ImGui::SeparatorText(tr_lit("Fondo y alturas"));
     double la = 0, lo = 0;
     (void)spot_of_map(la, lo);

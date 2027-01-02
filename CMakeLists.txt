@@ -310,6 +310,7 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/map_place.cpp
     src/ui/cleaner_window.cpp
     src/editor/omsi_cleaner.cpp
     src/ui/send_log_window.cpp

@@ -180,7 +180,7 @@ Maps maps(const fs::path& omsi_root, bool again) {
             std::error_code ec;
             for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
                 std::error_code e2;
-                if (!it->is_directory(e2)) continue;
+                if (!fs::is_directory(it->path(), e2)) continue; // (a link to another disk as well)
                 const auto folder = it->path().filename().native();
                 const auto lf = lower(folder);
                 if (lf.size() > 7 && lf.compare(lf.size() - 7, 7, L"_actual") == 0) continue; // (the editor's working copies)

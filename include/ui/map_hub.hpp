@@ -41,6 +41,14 @@ void draw_hof_window();
 // What Feditor left on the disk (disk_window.cpp)
 void open_disk_window();
 void draw_disk_window();
+// Where new maps are kept: the OMSI folder or another disk (map_place.cpp). of_a_line: one with streets and houses.
+void draw_map_place(bool of_a_line);
+[[nodiscard]] bool map_place_ok();
+// A map that is already there, to another disk or back
+void open_map_move(const std::filesystem::path& live, bool back);
+void draw_map_move();
+[[nodiscard]] bool map_move_open();
+void refresh_browser(); // reads the list of maps again
 // What no map uses in the OMSI folder (cleaner_window.cpp)
 void open_cleaner_window();
 void draw_cleaner_window();
