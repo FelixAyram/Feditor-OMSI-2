@@ -28,6 +28,740 @@ index e3cedfd..43b3ca9 100644
      /// Deliver the player's moving-vehicle contacts to the AI cars so their collision
      /// scripts and per-instance damage visuals respond to the same impact.
      pub fn player_impacts(&mut self, impacts: Vec<crate::vehicle::DynamicImpact>) {
+diff --git a/crates/omsi-sim/src/ai_traffic/face_off.rs b/crates/omsi-sim/src/ai_traffic/face_off.rs
+index d00139d..0f34a22 100644
+--- a/crates/omsi-sim/src/ai_traffic/face_off.rs
++++ b/crates/omsi-sim/src/ai_traffic/face_off.rs
+@@ -109,6 +109,10 @@ impl TrafficSim {
+             let pressed = c.horn.asked.0 >= 2 && now - c.horn.asked.1 < 10.0;
+             let patient = if c.nature == Character::Kind { KIND_TURN } else { HIS_TURN };
+             let his_turn = pressed || (mine, u64::MAX - id) < (o.rank, u64::MAX - o.id) || (o.rank != 4 && c.stopped > patient);
++            // (before the player's eyes nobody backs up unless he is hooted at: `near_bus`)
++            if !self.may_back(i, ts, o.id != PLAYER) {
++                continue;
++            }
+             if !his_turn {
+                 self.ask_for_room(i, o.id);
+                 continue;
+@@ -166,7 +170,7 @@ impl TrafficSim {
+         let Some(j) = self.tangled_with(i) else { return };
+         let (me, o) = (&self.cars[i], &self.cars[j]);
+         let (mine, theirs) = ((self.rank_of(i), u64::MAX - me.id), (self.rank_of(j), u64::MAX - o.id));
+-        if mine >= theirs && me.stopped < HIS_TURN || o.backs_for_room() {
++        if mine >= theirs && me.stopped < HIS_TURN || o.backs_for_room() || !self.may_back(i, ts, true) {
+             return;
+         }
+         let id = o.id;
+diff --git a/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs
+new file mode 100644
+index 0000000..c788174
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs
+@@ -0,0 +1,175 @@
++//! (Feditor) Manners towards the player's bus (`near_bus`).
++
++use super::scenario_tests::{add_car, side_road, street, traffic, Fixture};
++use super::*;
++
++const DT: f32 = 0.05;
++
++fn at(t: &TrafficSim, id: u64) -> Option<&AiCar> {
++    t.cars.iter().find(|c| c.id == id)
++}
++
++/// A street to the north, and the bus nose to nose with a car on it. How far the car backs up in 12 s.
++fn backs(alone: bool, toots: usize) -> f64 {
++    let f = Fixture::new();
++    let mut net = Network { lanes: vec![street(DVec3::new(0.0, 0.0, 0.0), 0.0, 200.0)], ..Default::default() };
++    net.link(1.5);
++    let mut t = traffic(&f, net);
++    t.near_bus.backs_alone = alone;
++    let id = add_car(&mut t, &f, 0, 100.0, 0x42, Some(0.0));
++    let p = (DVec3::new(0.0, 100.0 + 2.3 + 1.5 + 6.0, 0.0), 180.0, 6.0, 1.25, 0.0);
++    let y = at(&t, id).unwrap().vehicle.position.y;
++    let mut now = 0.0f32;
++    while now < 24.0 {
++        let k = ((now - 4.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 4.0) % 0.5 < 0.2;
++        t.tick(DT, Some(p));
++        now += DT;
++    }
++    y - at(&t, id).unwrap().vehicle.position.y
++}
++
++#[test]
++fn nobody_backs_up_unless_the_horn_asks() {
++    assert!(backs(true, 0) > 1.0, "left to themselves they do: {:.2}", backs(true, 0));
++    let quiet = backs(false, 0);
++    assert!(quiet.abs() < 0.3, "without the horn: {quiet:.2} m");
++    let asked = backs(false, 2);
++    assert!(asked > 1.0, "asked: {asked:.2} m");
++}
++
++/// A car from the side road is over its line already, at 3 m/s, when the bus comes along the main road: its front
++/// `far` metres from the car's way, at `v`. (How slow it gets in the bus's way, do they touch.)
++fn crossing(clears: bool, far: f64, v: f32) -> (f32, bool) {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    t.near_bus.clears = clears;
++    let id = add_car(&mut t, &f, 4, 5.5, 0x99, Some(3.0));
++    let (mut bx, mut slow, mut touch) = (-far - 7.0, f32::MAX, false);
++    for _ in 0..(7.0 / DT) as usize {
++        bx += (v * DT) as f64;
++        t.tick(DT, Some((DVec3::new(bx, 0.0, 0.0), 90.0, 6.0, 1.25, v)));
++        let Some(c) = at(&t, id) else { break };
++        let foot = car_foot(c, 0.0);
++        if foot.center.y.abs() < foot.half_len + 1.2 && bx < 0.0 {
++            slow = slow.min(c.state.speed);
++        }
++        let bus = Footprint { car: 0, center: DVec2::new(bx, 0.0), fwd: DVec2::X, right: DVec2::new(0.0, -1.0), half_len: 6.0, half_w: 1.25, speed: v, z: 0.0 };
++        touch |= bus.overlaps(&foot, 0.0);
++    }
++    (slow, touch)
++}
++
++#[test]
++fn one_already_across_the_bus_s_way_does_not_stop_in_it() {
++    for (far, v) in [(14.0, 5.0), (18.0, 8.0), (30.0, 12.0)] {
++        let (slow, touch) = crossing(true, far, v);
++        let was = crossing(false, far, v);
++        eprintln!("{far} m, {v} m/s: now {slow:.1} {touch}, before {was:?}");
++        assert!(!touch, "from {far} at {v}: they touch");
++        assert!(slow > 2.0, "from {far} at {v}: it stands in the way, {slow:.1} m/s");
++    }
++}
++
++/// A car at the side road's line before a main road busy with cars, the bus behind it. When it is over the line.
++fn goes_after(toots: usize) -> (Option<f32>, f32) {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    let id = add_car(&mut t, &f, 3, 80.0, 0x99, Some(0.0));
++    let mut seed = 0x200;
++    for k in 0..8 {
++        seed += 1;
++        add_car(&mut t, &f, 0, 20.0 + 21.0 * k as f32, seed, Some(8.0));
++    }
++    let (mut now, mut hard) = (0.0f32, 0.0f32);
++    while now < 30.0 {
++        if !t.cars.iter().any(|c| c.state.lane == 0 && c.state.s < 23.0) {
++            seed += 1;
++            add_car(&mut t, &f, 0, 2.0, seed, Some(8.0));
++        }
++        for c in t.cars.iter_mut().filter(|c| c.id != id) {
++            c.state.max_speed_kmh = 29.0;
++        }
++        let c = at(&t, id).unwrap();
++        let p = (c.vehicle.position - DVec3::new(0.0, 2.3 + 2.0 + 6.0, 0.0), 0.0, 6.0, 1.25, 0.0);
++        let k = ((now - 3.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 3.0) % 0.5 < 0.2;
++        t.tick(DT, Some(p));
++        now += DT;
++        hard = t.cars.iter().map(|c| -c.state.acc).fold(hard, f32::max);
++        if at(&t, id).is_none_or(|c| c.state.lane != 3) {
++            return (Some(now), hard);
++        }
++    }
++    (None, hard)
++}
++
++#[test]
++fn hooted_at_again_and_again_it_goes_and_the_others_let_it() {
++    let (alone, _) = goes_after(0);
++    let (urged, hard) = goes_after(4);
++    eprintln!("alone {alone:?}, hooted at {urged:?}, braking {hard:.1}");
++    let urged = urged.expect("it goes");
++    assert!(urged < 12.0 && alone.is_none_or(|a| a > urged + 2.0), "alone {alone:?}, hooted at {urged:.1}");
++    assert!(hard < 5.0, "nobody has to stand on his brakes: {hard:.1}");
++}
++
++/// Both stand, the car waiting for the bus: he flashes twice, and not again at once.
++#[test]
++fn one_who_waits_for_a_bus_that_waits_flashes() {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    t.near_bus.backs_alone = false;
++    let id = add_car(&mut t, &f, 0, 180.0, 0x42, Some(0.0));
++    // (the bus across the road before him, a little to the left)
++    let p = (DVec3::new(0.0, 4.0, 0.0), 225.0, 6.0, 1.25, 0.0);
++    let (mut on, mut times, mut last) = (false, 0, Default::default());
++    for _ in 0..(16.0 / DT) as usize {
++        t.tick(DT, Some(p));
++        let now = at(&t, id).unwrap().manner.flashes(t.time);
++        let c = at(&t, id).unwrap();
++        last = (c.why, c.waits_on, c.stopped, c.state.speed);
++        times += u32::from(now && !on);
++        on = now;
++    }
++    assert!((2..=4).contains(&times), "{times} {last:?}");
++}
++
++/// The bus beside a car that stands on its right; how far `toots` move it.
++fn beside(blinker: u8, toots: usize) -> f64 {
++    let f = Fixture::new();
++    let mut net = Network { lanes: vec![street(DVec3::new(3.5, 0.0, 0.0), 0.0, 300.0)], ..Default::default() };
++    net.link(1.5);
++    let mut t = traffic(&f, net);
++    t.near_bus.backs_alone = false;
++    t.player_blinker = blinker;
++    let id = add_car(&mut t, &f, 0, 101.0, 0x70, Some(0.0));
++    let p = (DVec3::new(0.0, 100.0, 0.0), 0.0, 6.0, 1.25, 0.0);
++    let y = at(&t, id).unwrap().vehicle.position.y;
++    let mut now = 0.0f32;
++    while now < 15.0 {
++        let k = ((now - 1.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 1.0) % 0.5 < 0.2;
++        // (something before it: it cannot go on)
++        t.others = vec![(1, (DVec3::new(3.5, 101.0 + 2.3 + 2.5, 0.0), 0.0, 2.0, 0.9, 0.0))];
++        // (held where it is but for what it is asked)
++        let c = t.cars.iter_mut().find(|c| c.id == id).unwrap();
++        (c.state.max_speed_kmh, c.state.speed) = (0.0, if c.curb.is_some() { c.state.speed } else { 0.0 });
++        let (was, lane) = (c.state.s, c.state.lane);
++        t.tick(DT, Some(p));
++        let c = t.cars.iter_mut().find(|c| c.id == id).unwrap();
++        if c.curb.is_none() && c.state.lane == lane && c.state.s > was {
++            c.state.s = was;
++        }
++        now += DT;
++    }
++    at(&t, id).unwrap().vehicle.position.y - y
++}
++
++#[test]
++fn one_toot_and_the_indicator_mean_those_on_that_side() {
++    assert!(beside(2, 1) < -2.5, "asked: {:.2}", beside(2, 1));
++    assert!(beside(2, 2) < -2.5, "two are the same: {:.2}", beside(2, 2));
++    assert!(beside(2, 0).abs() < 0.5, "only the indicator: {:.2}", beside(2, 0));
++    assert!(beside(0, 1).abs() < 0.5, "only a toot: {:.2}", beside(0, 1));
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/junctions.rs b/crates/omsi-sim/src/ai_traffic/junctions.rs
+index 38624f5..1ec32dc 100644
+--- a/crates/omsi-sim/src/ai_traffic/junctions.rs
++++ b/crates/omsi-sim/src/ai_traffic/junctions.rs
+@@ -582,7 +582,7 @@ impl TrafficSim {
+         let committed = car.reserved.contains(&jn.lanes[0].0);
+         // a junction kept for an emergency vehicle: wait at the entry (unless too close to
+         // stop there)
+-        if let Some(owner) = self.emergency_entry_hold(i, jn, committed) {
++        if let Some(owner) = self.emergency_entry_hold(i, jn, committed).or_else(|| self.urged_entry_hold(i, jn)) {
+             let room = entry - st.front - 0.6;
+             if v <= 1.0 || room >= v * v / (2.0 * MAX_BRAKE * 0.7) {
+                 let old = std::mem::take(&mut self.cars[i].reserved);
+@@ -991,7 +991,8 @@ impl TrafficSim {
+         // (Omsi.exe: a vehicle whose script sets `TrafficPriority` takes a junction ahead of
+         // any reservation but one of a vehicle already on the path, FUN_00716970; here an
+         // emergency vehicle on an active drive, `emergency`)
+-        let prio = |c: &AiCar| self.emergency.is_siren(c.id);
++        // (Feditor: one the player has hooted on its way goes before the others, as far as they can still stop)
++        let prio = |c: &AiCar| self.emergency.is_siren(c.id) || (self.urged(c) && c.id != car.id);
+         let me_prio = prio(car);
+         // (on the movement kept for it, it waits only for who is in the junction or has
+         // decided to go: not for those that stand for it)
+diff --git a/crates/omsi-sim/src/ai_traffic/make_way.rs b/crates/omsi-sim/src/ai_traffic/make_way.rs
+index 2c5f613..feebbd7 100644
+--- a/crates/omsi-sim/src/ai_traffic/make_way.rs
++++ b/crates/omsi-sim/src/ai_traffic/make_way.rs
+@@ -427,7 +427,8 @@ impl TrafficSim {
+                 self.riders_draw_aside(p);
+             }
+         }
+-        let two = rooms.beeps.hear(rooms.horn && ts.player.is_some(), ts.dt);
++        let one = self.manners_step(rooms.horn, ts);
++        let two = (rooms.beeps.hear(rooms.horn && ts.player.is_some(), ts.dt) && !self.just_asked()) || one;
+         if two {
+             rooms.asked_until = self.time + ASKED;
+         }
+@@ -708,7 +709,8 @@ impl TrafficSim {
+             self.cars[i].room = Some(Room { doing: Doing::Moves, ..room });
+             return;
+         }
+-        if let Some(chain) = self.back_up(i, None, Some(k), ROOM_CARS, ts) {
++        let backs = asked || self.may_back(i, ts, false);
++        if let Some(chain) = backs.then(|| self.back_up(i, None, Some(k), ROOM_CARS, ts)).flatten() {
+             for (j, back, bend) in chain {
+                 self.set_off(j, vec![Leg { len: -back, k: bend }], book);
+                 self.cars[j].room = Some(Room { from, doing: Doing::Moves, at: now, tried: 0, stuck: false });
+@@ -738,7 +740,7 @@ impl TrafficSim {
+     }
+ 
+     /// Car `i`, driven `d` metres on along its way.
+-    fn foot_on_way(&self, c: &AiCar, d: f32) -> Footprint {
++    pub fn foot_on_way(&self, c: &AiCar, d: f32) -> Footprint {
+         let st = &c.state;
+         let (p, q) = (st.way_point(&self.net, d), st.way_point(&self.net, d - (st.rear * 0.6).clamp(1.0, 3.0)));
+         let fwd = (p - q).truncate().normalize_or(dir(c.vehicle.heading));
+diff --git a/crates/omsi-sim/src/ai_traffic/model.rs b/crates/omsi-sim/src/ai_traffic/model.rs
+index dcda5c1..73192b9 100644
+--- a/crates/omsi-sim/src/ai_traffic/model.rs
++++ b/crates/omsi-sim/src/ai_traffic/model.rs
+@@ -235,6 +235,8 @@ pub struct AiCar {
+     pub face_at: f32,
+     /// (Feditor) Until then it counts on getting by those who stand in the crossing before it (`tangle`).
+     pub gets_by: f32,
++    /// (Feditor) Towards the player's bus (`near_bus`).
++    pub manner: super::near_bus::Manner,
+     /// The way it came there, to drive out again.
+     pub way_back: Vec<super::curb::Leg>,
+ }
+@@ -876,6 +878,7 @@ impl TrafficSim {
+             aside: None,
+             face_at: f32::MIN,
+             gets_by: f32::MIN,
++            manner: Default::default(),
+             way_back: Vec::new(),
+             park: None,
+             seed,
+diff --git a/crates/omsi-sim/src/ai_traffic/near_bus.rs b/crates/omsi-sim/src/ai_traffic/near_bus.rs
+new file mode 100644
+index 0000000..7c7e5b5
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/near_bus.rs
+@@ -0,0 +1,304 @@
++//! (Feditor) Manners towards the player's bus.
++//!
++//! * Nobody backs up unless the horn asks for it (`backs_alone` off): one toot with an indicator on means those on
++//!   that side, two toots those ahead, as `player_gap::meant` has it. Out of the player's sight
++//!   the drivers still sort out their jams by themselves, and so does one who has stood before another car for
++//!   three quarters of a minute.
++//! * Somebody crossing the bus's way looks whether both fit when he drives on: he does not brake for the bus only to
++//!   stand in its lane, he puts his foot down and is out of it.
++//! * One who gives way and is hooted at again and again goes, and those who can still stop let him.
++//! * One who waits for the bus flashes his headlights when it waits as well: go ahead. And one who was let
++//!   through by a flash of the bus thanks for it.
++
++use super::*;
++
++/// Further from the bus than this nobody sees a car back up (m).
++const SIGHT: f64 = 90.0;
++/// The horn is heard for so long after it (s).
++const HEARD: f32 = 10.0;
++/// He has stood so long before another car that he sorts it out without the horn (s).
++const LONG: f32 = 45.0;
++/// So many toots in so many seconds are impatience, and what they do lasts so long (s).
++const MANY: usize = 3;
++const WITHIN: f32 = 9.0;
++const URGED: f32 = 8.0;
++/// How far ahead he weighs whether both fit (s), and what he keeps free round the bus (m): from outside its way,
++/// and once he is in it.
++const WEIGHS: f32 = 6.0;
++const ROOM: (f64, f64) = (0.7, 0.3);
++/// Two flashes: how long each is on and the pause between (s), and nobody flashes more often than this (s).
++const ON: f32 = 0.2;
++const PAUSE: f32 = 0.18;
++const AGAIN: f32 = 9.0;
++
++/// Of the traffic (`TrafficSim::near_bus`).
++#[derive(Debug, Clone)]
++pub struct NearBus {
++    /// The drivers back up of their own accord too, as openOMSI has it.
++    pub backs_alone: bool,
++    /// They flash their headlights.
++    pub flashes: bool,
++    /// Who is across the bus's way drives on out of it.
++    pub clears: bool,
++    horn: bool,
++    heard: f32,
++    /// One toot asked for something then.
++    asked: f32,
++    toots: Vec<f32>,
++    /// Those hooted on their way just now.
++    urged: Vec<u64>,
++}
++
++impl Default for NearBus {
++    fn default() -> NearBus {
++        NearBus { backs_alone: true, flashes: true, clears: true, horn: false, heard: f32::MIN, asked: f32::MIN, toots: Vec::new(), urged: Vec::new() }
++    }
++}
++
++/// Of one driver (`AiCar::manner`).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Manner {
++    /// He goes, hooted at, until then.
++    pub urged: f32,
++    /// He clears the bus's way, until then.
++    pub clears: f32,
++    /// The bus stands in his way.
++    pub stopped_by: bool,
++    /// His last flash began then.
++    flash: f32,
++}
++
++impl Default for Manner {
++    fn default() -> Manner {
++        Manner { urged: f32::MIN, clears: f32::MIN, stopped_by: false, flash: f32::MIN }
++    }
++}
++
++impl Manner {
++    /// Are his headlights on for a flash at `now`?
++    pub fn flashes(&self, now: f32) -> bool {
++        let t = now - self.flash;
++        (0.0..ON).contains(&t) || (ON + PAUSE..2.0 * ON + PAUSE).contains(&t)
++    }
++}
++
++impl NearBus {
++    /// The bus's horn sounds or not at `now`: has a toot just ended?
++    fn hear(&mut self, sounds: bool, now: f32) -> bool {
++        let ended = self.horn && !sounds;
++        self.horn = sounds;
++        if sounds {
++            self.heard = now;
++        }
++        if ended {
++            self.toots.retain(|t| now - t < WITHIN);
++            self.toots.push(now);
++        }
++        ended
++    }
++}
++
++/// Where the bus `p` is in `t` seconds if it goes on round its curve `turn` (1/m, + = right): grown by `room`.
++fn bus_in(p: &PlayerBox, turn: f64, t: f32, room: f64) -> Footprint {
++    let turn = if turn.abs() < 0.01 { 0.0 } else { turn.clamp(-0.12, 0.12) };
++    // (round a quarter turn at most, then straight on)
++    let s = (p.4 * t) as f64;
++    let bent = if turn == 0.0 { 0.0 } else { s.clamp(-std::f64::consts::FRAC_PI_2 / turn.abs(), std::f64::consts::FRAC_PI_2 / turn.abs()) };
++    let (at, h) = super::curb::move_on((p.0.truncate(), p.1), bent, turn);
++    let (at, h) = super::curb::move_on((at, h), s - bent, 0.0);
++    let (sin, cos) = h.to_radians().sin_cos();
++    Footprint { car: usize::MAX, center: at, fwd: DVec2::new(sin, cos), right: DVec2::new(cos, -sin), half_len: p.2 as f64 + room, half_w: p.3 as f64 + room * 0.5, speed: p.4, z: p.0.z }
++}
++
++impl TrafficSim {
++    /// The horn this step, and what comes of it besides the two toots of `make_way`. True: one toot asks as two do
++    /// (the bus indicates to a side).
++    pub fn manners_step(&mut self, horn: bool, ts: &TickScene) -> bool {
++        let Some(p) = ts.player else {
++            self.near_bus.horn = false;
++            return false;
++        };
++        let ended = self.near_bus.hear(horn, self.time);
++        if !self.near_bus.urged.is_empty() {
++            let (cars, index, now) = (&self.cars, &self.index_of, self.time);
++            self.near_bus.urged.retain(|id| index.get(id).and_then(|&k| cars.get(k)).is_some_and(|c| c.id == *id && c.manner.urged > now));
++        }
++        if ended && self.near_bus.toots.len() >= MANY {
++            self.urge(&p);
++        }
++        if self.near_bus.flashes {
++            self.look_to_flash(&p, ts.player_standing);
++        }
++        // (the first of two toots: the second says nothing new)
++        let one = ended && !self.near_bus.backs_alone && matches!(self.player_blinker, 1 | 2) && self.time - self.near_bus.asked > 2.0;
++        if one {
++            self.near_bus.asked = self.time;
++        }
++        one
++    }
++
++    /// Has one toot just asked already?
++    pub fn just_asked(&self) -> bool {
++        (1e-3..1.5).contains(&(self.time - self.near_bus.asked))
++    }
++
++    /// May car `i` back up? `before`: the one it stands before, if that is one of the traffic.
++    pub fn may_back(&self, i: usize, ts: &TickScene, before: bool) -> bool {
++        let c = &self.cars[i];
++        self.near_bus.backs_alone
++            || self.time - self.near_bus.heard < HEARD
++            || before && c.stopped > LONG
++            || ts.player.as_ref().is_none_or(|p| (p.0 - c.vehicle.position).truncate().length() > SIGHT)
++    }
++
++    /// Hooted at again and again: the first ahead of the bus who stands only to give way goes.
++    fn urge(&mut self, p: &PlayerBox) {
++        let (sin, cos) = p.1.to_radians().sin_cos();
++        let (fwd, right) = (DVec2::new(sin, cos), DVec2::new(cos, -sin));
++        let ahead = self.cars.iter().enumerate().filter_map(|(i, c)| {
++            let f = car_foot(c, 0.0);
++            let rel = f.center - p.0.truncate();
++            let gap = rel.dot(fwd) - p.2 as f64 - f.half_len;
++            let meant = (f.z - p.0.z).abs() < 3.0 && rel.dot(right).abs() < 2.6 && (-1.0..18.0).contains(&gap) && f.fwd.dot(fwd) > 0.3;
++            meant.then_some((gap, i))
++        });
++        let Some((_, mut i)) = ahead.min_by(|a, b| a.0.total_cmp(&b.0).then(self.cars[a.1].id.cmp(&self.cars[b.1].id))) else { return };
++        // (the first of the queue it stands in)
++        for _ in 0..6 {
++            let c = &self.cars[i];
++            if c.yielding || c.state.speed > 1.0 {
++                break;
++            }
++            let Some(&k) = c.lead_car.and_then(|id| self.index_of.get(&id)) else { break };
++            if k == i || (self.cars[k].vehicle.position - c.vehicle.position).length() > 15.0 {
++                break;
++            }
++            i = k;
++        }
++        let now = self.time;
++        let c = &mut self.cars[i];
++        if !c.yielding || c.light_hold || c.is_rail() {
++            return;
++        }
++        c.manner.urged = now + URGED;
++        let id = c.id;
++        c.yield_pass = c.yield_pass.max(now + URGED);
++        c.state.start_timer = c.state.start_timer.min(0.2);
++        self.near_bus.urged.retain(|&o| o != id);
++        self.near_bus.urged.push(id);
++    }
++
++    /// Who was hooted on his way and wants across the way of car `i`, if that one can still stop gently at its
++    /// junction `jn`: it lets him go first.
++    pub fn urged_entry_hold(&self, i: usize, jn: &junctions::Junction) -> Option<u64> {
++        if self.near_bus.urged.is_empty() || jn.inside {
++            return None;
++        }
++        let c = &self.cars[i];
++        let v = c.state.speed;
++        let room = jn.lanes[0].1 - c.state.front - 0.6;
++        self.near_bus.urged.iter().copied().find(|&id| {
++            let Some(o) = self.index_of.get(&id).and_then(|&k| self.cars.get(k)).filter(|o| o.id == id && o.id != c.id && self.urged(o)) else { return false };
++            let held = c.yield_to == Some(id);
++            if self.urged(c) || !held && room < v * v / (2.0 * c.state.decel.max(1.0)) + 0.5 * v {
++                return false;
++            }
++            self.way_lanes(&o.state, 45.0).iter().any(|&(l, _)| jn.lanes.iter().any(|m| self.net.crossings[m.0].iter().any(|x| x.other == l)))
++        })
++    }
++
++    /// Has car `i` been hooted on its way: do those who can still stop let it go?
++    pub fn urged(&self, c: &AiCar) -> bool {
++        c.manner.urged > self.time
++    }
++
++    /// Car `i`, whose way the bus is in or about to be in: does it get across before or behind the bus if it just
++    /// drives on, or would it only stop in the middle of the bus's way? `free`: metres its own way is free for.
++    pub fn clears_bus(&self, i: usize, p: &PlayerBox, free: f32) -> bool {
++        let c = &self.cars[i];
++        let st = &c.state;
++        if !self.near_bus.clears || p.4 < 0.5 || c.is_rail() || c.light_hold || c.curb.is_some() || (p.0.z - c.vehicle.position.z).abs() > 3.0 {
++            return false;
++        }
++        let now = car_foot(c, 0.0);
++        let bus = bus_in(p, self.player_turn, 0.0, 0.0);
++        if (now.center - bus.center).length() > 45.0 {
++            return false;
++        }
++        const STEP: f32 = 0.25;
++        let steps = (WEIGHS / STEP) as usize;
++        // the ground the bus drives over in that time
++        let way: Vec<Footprint> = (0..=steps).map(|k| bus_in(p, self.player_turn, k as f32 * STEP, 0.2)).collect();
++        let in_way = |f: &Footprint| way.iter().any(|b| b.overlaps(f, 0.0));
++        let inside = in_way(&now);
++        let room = if inside { ROOM.1 } else { ROOM.0 };
++        let most = st.speed.max(st.curve_speed(&self.net)).max(4.0);
++        let (mut v, mut d) = (st.speed, 0.0f32);
++        let (mut across, mut been) = (false, inside);
++        let mut meets = false;
++        let mut out = false;
++        for k in 1..=steps {
++            v = (v + st.accel.max(1.5) * STEP).min(most);
++            d += v * STEP;
++            let f = self.foot_on_way(c, d);
++            let b = bus_in(p, self.player_turn, k as f32 * STEP, room);
++            across |= in_way(&f) && f.fwd.dot(b.fwd).abs() < 0.75;
++            let is_in = in_way(&f);
++            been |= is_in;
++            if b.overlaps(&f, 0.0) {
++                meets = true;
++                break;
++            }
++            if been && !is_in {
++                // (before the bus, not behind it: there its tail may follow)
++                out = (f.center - b.center).dot(b.fwd) > 0.0;
++                break;
++            }
++        }
++        // (one that goes the bus's way, or towards it, keeps its distance as ever; and nobody drives up behind
++        // somebody else who stands there)
++        if !(across || inside && now.fwd.dot(bus.fwd).abs() < 0.75) || free < d + 1.0 {
++            return false;
++        }
++        if out && !meets {
++            return true;
++        }
++        if !inside {
++            return false;
++        }
++        // in it already, and it will be close: braking he would stand there. He goes on unless his own nose
++        // would run into the bus
++        let brakes = st.speed * st.speed / (2.0 * 5.0);
++        let stands = self.foot_on_way(c, brakes);
++        let nose = self.foot_on_way(c, brakes.max(1.0) + 1.0);
++        in_way(&stands) && !bus_in(p, self.player_turn, 0.4, 0.2).overlaps(&nose, 0.0)
++    }
++
++    /// Who flashes his headlights at the bus.
++    fn look_to_flash(&mut self, p: &PlayerBox, standing: f32) {
++        let now = self.time;
++        let waves = self.player_waving();
++        let (at, fwd) = (p.0.truncate(), DVec2::new(p.1.to_radians().sin(), p.1.to_radians().cos()));
++        let mut first: Option<(f64, usize)> = None;
++        for (i, c) in self.cars.iter().enumerate() {
++            let rel = c.vehicle.position.truncate() - at;
++            let far = rel.length();
++            if far > 40.0 || now - c.manner.flash < AGAIN || c.is_rail() || c.rider.is_some() || c.at_curb() || rel.dot(fwd) < p.2 as f64 * 0.5 {
++                continue;
++            }
++            let me = car_foot(c, 0.0);
++            if me.fwd.dot(rel) > -0.25 * far {
++                continue; // (the driver does not see his lights)
++            }
++            // both wait: after you; or he was waved on, and goes
++            let after_you = (c.waits_on == Some(stats::WAITS_ON_PLAYER) || c.manner.stopped_by) && c.stopped > 1.2 && p.4.abs() < 1.5 && standing < 30.0 && !c.light_hold;
++            let thanks = waves && standing > 0.5 && (0.6..5.0).contains(&c.state.speed) && c.state.acc > 0.3;
++            if (after_you || thanks) && first.is_none_or(|f| far < f.0) {
++                first = Some((far, i));
++            }
++        }
++        if let Some((_, i)) = first {
++            self.cars[i].manner.flash = now;
++        }
++    }
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/player_gap.rs b/crates/omsi-sim/src/ai_traffic/player_gap.rs
+index 587ca21..3bdcf03 100644
+--- a/crates/omsi-sim/src/ai_traffic/player_gap.rs
++++ b/crates/omsi-sim/src/ai_traffic/player_gap.rs
+@@ -8,6 +8,7 @@
+ 
+ use super::make_way::Rooms;
+ use super::*;
++use crate::traffic::wrap_deg;
+ 
+ /// Room beside the bus at least, what is liked on top of it, and beside the kerb (m).
+ pub const BESIDE: f32 = 0.25;
+@@ -18,6 +19,8 @@ const STEP_UP: f64 = 0.05;
+ const ACROSS: f32 = 0.15;
+ /// Past the lane's edge with no kerb in sight (m).
+ const VERGE: f32 = 0.6;
++/// Turning in a junction he cuts inside his lane by so much at most (m).
++const CUTS: f32 = 1.6;
+ /// How far ahead it is looked for (m).
+ const LOOK: f32 = 45.0;
+ /// The tightest curve on the way over (m).
+@@ -131,7 +134,10 @@ impl TrafficSim {
+             // (towards the oncoming traffic no further than the line; nor into a lane beside)
+             let kerb_side = side * self.net.oncoming_sign() < 0.0;
+             let beside = if side > 0.0 { lane.right } else { lane.left };
+-            if !kerb_side || beside.is_some() {
++            // (turning in a junction he may cut it: there is no line on that side, only the ground that steps up)
++            let cuts = self.net.crossings.get(l).is_some_and(|c| !c.is_empty()) && wrap_deg(lane.end_heading() - lane.start_heading()) * side > 35.0;
++            let half = if cuts { half + CUTS } else { half };
++            if (!kerb_side || beside.is_some()) && !cuts {
+                 most = most.min(half);
+             }
+             let mut s = from;
+@@ -265,7 +271,7 @@ impl TrafficSim {
+             Err(short) => {
+                 // nose to nose with it, and there would be room: back a little, then round it
+                 let c = &self.cars[i];
+-                if c.stopped > 2.5 && now > c.room_rest && ts.player.is_some_and(|p| p.4.abs() < 0.5) {
++                if c.stopped > 2.5 && now > c.room_rest && self.may_back(i, ts, false) && ts.player.is_some_and(|p| p.4.abs() < 0.5) {
+                     self.cars[i].room_rest = now + 12.0;
+                     self.push_back(i, short, false, ts, book);
+                 }
+diff --git a/crates/omsi-sim/src/ai_traffic/setup.rs b/crates/omsi-sim/src/ai_traffic/setup.rs
+index 67fba45..bc25b6e 100644
+--- a/crates/omsi-sim/src/ai_traffic/setup.rs
++++ b/crates/omsi-sim/src/ai_traffic/setup.rs
+@@ -201,6 +201,7 @@ impl TrafficSim {
+             player_hook: None,
+             deep: Vec::new(),
+             makes_room: Default::default(),
++            near_bus: Default::default(),
+             removals: [0; Removal::COUNT],
+             ran_out: 0,
+             admission: Default::default(),
+diff --git a/crates/omsi-sim/src/ai_traffic/tick.rs b/crates/omsi-sim/src/ai_traffic/tick.rs
+index 71b975e..9e2183f 100644
+--- a/crates/omsi-sim/src/ai_traffic/tick.rs
++++ b/crates/omsi-sim/src/ai_traffic/tick.rs
+@@ -641,9 +641,16 @@ impl TrafficSim {
+         // the player's bus, wherever it overlaps this car's way, or a LAN player's (the
+         // nearest in the way stands for "the player's bus" in what follows)
+         let (mut player, mut player_standing) = (player, player_standing);
++        let mut clears = false;
+         if let Some(p) = player.as_ref() {
+             if let Some(l) = self.player_in_way(i, p) {
+-                if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
++                // ((Feditor) both fit, or it would stop in the bus's way: then it drives on out of it)
++                let c = &self.cars[i];
++                let free = lead.map(|x| x.0.gap).into_iter().chain(c.light_at.map(|a| a - c.state.front)).chain(c.wait_at.map(|a| a - c.state.front)).fold(f32::MAX, f32::min);
++                clears = self.clears_bus(i, p, free);
++                if clears {
++                    self.cars[i].manner.clears = self.time + 0.3;
++                } else if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
+                     lead = Some((l, Some(usize::MAX)));
+                 }
+             }
+@@ -655,6 +662,9 @@ impl TrafficSim {
+             }
+         }
+         for (id, o) in others.iter() {
++            // (the bus's own coupled sections only where they are)
++            let still = PlayerBox::from((o.0, o.1, o.2, o.3, 0.0));
++            let o = if clears && *id >= 0xFFFF_0000 { &still } else { o };
+             if let Some(l) = self.player_in_way(i, o) {
+                 if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
+                     lead = Some((l, Some(usize::MAX)));
+@@ -1270,6 +1280,7 @@ impl TrafficSim {
+         let priority_warning = self.priority_warning(i, lead.map(|l| l.0)) || (self.cars[i].on_call && self.cars[i].state.speed > 1.0);
+         let car = &mut self.cars[i];
+         car.lead_car = lead_id;
++        car.manner.stopped_by = lead.is_some_and(|l| l.1 == Some(usize::MAX) && l.0.gap < 15.0);
+         if car.state.speed.abs() < 0.1 && !car.at_stop() {
+             car.stopped += dt;
+         } else {
+@@ -1371,6 +1382,8 @@ impl TrafficSim {
+         let own = (car.state.accel, car.state.desire);
+         if let Some(o) = car.sideways.pass.over {
+             (car.state.accel, car.state.desire) = o.foot(own);
++        } else if car.manner.clears > self.time {
++            car.state.accel = own.0.max(1.5) * 1.4;
+         }
+         let mut on_road = car.state.drive(&self.net, dt, lead_now, stop_at);
+         (car.state.accel, car.state.desire) = own;
+@@ -1449,7 +1462,7 @@ impl TrafficSim {
+             steer_deg: 0.0,
+             blinker: car.state.blinker,
+             brake: car.state.braking,
+-            lights: self.night,
++            lights: self.night != car.manner.flashes(self.time),
+             at_station: car.at_station() as i32,
+             at_station_side: car.at_station_side(),
+             priority_warning,
+diff --git a/crates/omsi-sim/src/ai_traffic.rs b/crates/omsi-sim/src/ai_traffic.rs
+index 79a57de..6b84bf0 100644
+--- a/crates/omsi-sim/src/ai_traffic.rs
++++ b/crates/omsi-sim/src/ai_traffic.rs
+@@ -30,6 +30,7 @@ pub mod lights;
+ pub mod make_way;
+ pub mod mirror;
+ pub mod model;
++pub mod near_bus;
+ pub mod obstacles;
+ pub mod foot_grid;
+ pub mod parked;
+@@ -61,6 +62,8 @@ mod feditor_push_tests;
+ #[cfg(test)]
+ mod feditor_face_tests;
+ #[cfg(test)]
++mod feditor_near_bus_tests;
++#[cfg(test)]
+ mod feditor_tangle_tests;
+ #[cfg(test)]
+ pub(crate) mod service_tests;
+@@ -399,6 +402,8 @@ pub struct TrafficSim {
+     pub deep: Vec<deep::Deep>,
+     /// (Feditor) The room a long vehicle needs in its turn, and the player's horn (`make_way`).
+     pub makes_room: make_way::Rooms,
++    /// (Feditor) The drivers' manners towards the player's bus: who backs up, who flashes (`near_bus`).
++    pub near_bus: near_bus::NearBus,
+     /// Cars taken off the road, by `Removal` (diagnostics).
+     pub removals: [u64; Removal::COUNT],
+     /// (Feditor) Those of them that ran out of road (diagnostics).
 diff --git a/crates/omsi-sim/src/hull.rs b/crates/omsi-sim/src/hull.rs
 index 2665d82..4bca02c 100644
 --- a/crates/omsi-sim/src/hull.rs

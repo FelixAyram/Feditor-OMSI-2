@@ -231,6 +231,9 @@ int32_t oo_traffic_car_driver(OoTraffic* t, uint64_t id, float* out6);
 int32_t oo_traffic_car_errand(OoTraffic* t, uint64_t id, int32_t* out2);
 /* how hard it rains (0..1; snow counts as 1): the cars go slower and keep further apart */
 void oo_traffic_set_rain(OoTraffic* t, float rain);
+/* The drivers' manners towards your bus: 1 they back up only when the horn asks them, 2 they flash their headlights
+   when they wait for it, 4 whoever is across its way drives on out of it instead of braking there. */
+void oo_traffic_set_manners(OoTraffic* t, int32_t bits);
 /* where deep water lies on the streets, n times x, y, height of its surface, depth (m), instead of the last call's: the
    cars slow down for it */
 void oo_traffic_set_deep(OoTraffic* t, const float* spots, size_t n);

@@ -1270,6 +1270,31 @@ pub extern "C" fn oo_traffic_set_night(t: *mut OoTraffic, night: i32) {
     with_t(t, (), |t| t.sim.night = night != 0)
 }
 
+/// The drivers' manners towards the player's bus (openOMSI ai_traffic near_bus.rs): 1 they back up only when the horn
+/// asks them, 2 they flash their headlights when they wait for it, 4 whoever is across its way drives on out of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_set_manners(t: *mut OoTraffic, bits: i32) {
+    with_t(t, (), |t| {
+        let m = &mut t.sim.near_bus;
+        (m.backs_alone, m.flashes, m.clears) = (bits & 1 == 0, bits & 2 != 0, bits & 4 != 0);
+    })
+}
+
+/// The headlights of a driver who flashes them: two lamps at the corners of its front, whatever its model has.
+fn flash_lamps(car: &omsi_sim::ai_traffic::model::AiCar, now: f32, out: &mut Vec<[f32; 10]>, cap: usize) {
+    if !car.manner.flashes(now) || out.len() + 2 > cap {
+        return;
+    }
+    let v = &car.vehicle;
+    let bb = v.ty.def.bounding_box.unwrap_or([1.8, 4.5, 1.5, 0.0, 0.0, 0.7]);
+    let m = glam::Mat4::from_translation(v.position.as_vec3()) * v.body_rotation();
+    let d = m.transform_vector3(glam::Vec3::Y).normalize_or_zero();
+    for side in [-1.0, 1.0] {
+        let p = m.transform_point3(glam::Vec3::new(bb[3] + side * bb[0] * 0.36, bb[4] + bb[1] * 0.5 + 0.03, (bb[5] - bb[2] * 0.5 + 0.65).clamp(0.5, 1.1)));
+        out.push([p.x, p.y, p.z, d.x, d.y, d.z, 1.0, 0.97, 0.88, 0.9]);
+    }
+}
+
 /// The lit lamps of the cars within `radius` of (cx, cy) (see `vehicle_lamps`), 10 floats each, at most
 /// `cap`, the nearest cars first. Returns how many.
 #[unsafe(no_mangle)]
@@ -1302,6 +1327,7 @@ pub extern "C" fn oo_traffic_lamps_of(t: *mut OoTraffic, cx: f64, cy: f64, radiu
             }
             let (car, from) = (&t.sim.cars[i], v.len());
             crate::vehicle_lamps(&car.vehicle, &mut v, cap);
+            flash_lamps(car, t.sim.time, &mut v, cap);
             t.audio.rails.glows(car.id, &mut v, cap);
             let at = car.vehicle.position.as_vec3().to_array();
             for k in from..v.len() {
