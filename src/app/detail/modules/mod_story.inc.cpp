@@ -1164,7 +1164,14 @@
                 a = story_buttons({yes, i18n::tr_lit("No, por la puerta de atrás")});
                 break;
             case 3:
-            case 4: a = story_buttons({i18n::tr_lit("Bajo la rampa"), i18n::tr_lit("No tengo rampa"), i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")}); break;
+            case 4:
+                if (!story_ask.text.empty()) { // (the bus has one: they wait until it is down)
+                    a = story_buttons({i18n::tr_lit("Bajo la rampa"), i18n::tr_lit("No tengo rampa"), i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")});
+                } else {
+                    a = story_buttons({i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")});
+                    a = a == 1 ? 3 : a == 2 ? 4 : 0;
+                }
+                break;
             case 5: {
                 const auto d = omsi::duty::current();
                 std::snprintf(t, sizeof(t), i18n::tr_lit("La %s a %s"), d.line.empty() ? "?" : d.line.c_str(), d.destination.empty() ? "?" : d.destination.c_str());

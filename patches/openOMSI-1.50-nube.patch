@@ -11,6 +11,23 @@ index 88a4683..a1523ae 100644
      /// (Feditor) So many walk the pavements near the player, whatever the map's own numbers
      /// make of `pedestrians`. None: the map's.
      pub crowd_walking: Option<usize>,
+diff --git a/crates/omsi-sim/src/people/pax_tick.rs b/crates/omsi-sim/src/people/pax_tick.rs
+index 2a460a3..d5a8991 100644
+--- a/crates/omsi-sim/src/people/pax_tick.rs
++++ b/crates/omsi-sim/src/people/pax_tick.rs
+@@ -311,6 +311,12 @@ impl PeopleSim {
+             room = OUTSIDE_ROOM;
+         }
+         let dist = d.length() as f32;
++        // (Feditor: round the bus and the cars that stand in between, not through them)
++        if p0.st == 1 && p0.inside.is_none() && p0.pax_state != 2.0 {
++            if let Some(first) = self.round_to(p0.pos.truncate(), tgt.truncate()) {
++                d = (first - p0.pos.truncate()).extend(0.0);
++            }
++        }
+         let mut st = p0.st;
+         let mut pt = p0.pt;
+         let mut link = p0.link;
 diff --git a/crates/omsi-sim/src/people/populate.rs b/crates/omsi-sim/src/people/populate.rs
 index a662d07..29ca4ae 100644
 --- a/crates/omsi-sim/src/people/populate.rs
@@ -55,6 +72,131 @@ index a662d07..29ca4ae 100644
                      continue;
                  }
              }
+diff --git a/crates/omsi-sim/src/people/round.rs b/crates/omsi-sim/src/people/round.rs
+index 51b51a5..b6f7ee5 100644
+--- a/crates/omsi-sim/src/people/round.rs
++++ b/crates/omsi-sim/src/people/round.rs
+@@ -6,11 +6,13 @@ use super::*;
+ 
+ /// How far from a vehicle's side they walk (m), and how long they wait before they go round: on the road, on a pavement (s).
+ const CLEAR: f64 = BODY_OUTSIDE + 0.04;
+-const WAIT_ROAD: f32 = 2.0;
+-const WAIT_PAVEMENT: f32 = 8.0;
++const WAIT_ROAD: f32 = 0.6;
++const WAIT_PAVEMENT: f32 = 0.5;
++/// Who finds no way round on the pavement turns back after this long (s).
++const GIVES_UP: f32 = 8.0;
+ /// The longest way round, over the straight one (m).
+ const FAR_ROAD: f64 = 14.0;
+-const FAR_PAVEMENT: f64 = 8.0;
++const FAR_PAVEMENT: f64 = 16.0;
+ 
+ /// What somebody does about the vehicles before them.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+@@ -108,6 +110,35 @@ pub fn way_round(from: DVec2, to: DVec2, blocks: &[Block]) -> Option<(DVec2, f64
+     }
+ }
+ 
++/// Where somebody at `from` who wants straight `to` a place goes first, with the standing vehicles `near` on that line: the
++/// corner the shortest way round them leads to. None: nothing is in the way, or they are there. A place at a vehicle's
++/// side (its door) is reached from that side.
++pub fn past(from: DVec2, to: DVec2, near: &[Block]) -> Option<DVec2> {
++    let off = CLEAR + 0.08;
++    let out = |p: DVec2| {
++        let mut p = p;
++        for _ in 0..3 {
++            let Some(k) = near.iter().find(|k| k.near(p, off - 0.01)) else { break };
++            let (q, inside) = k.closest(p);
++            let away = if inside { q - p } else { p - q };
++            let way = if away.length() > 1e-4 { away.normalize() } else { (q - k.center).normalize_or(DVec2::Y) };
++            p = q + way * off;
++        }
++        p
++    };
++    if (to - from).length() < 1.2 {
++        return None;
++    }
++    if near.iter().any(|k| k.near(from, -0.05)) {
++        return Some(out(from));
++    }
++    let goal = out(to);
++    if (goal - from).length() < 0.7 || !near.iter().any(|k| through(k, from, goal, 0.02)) {
++        return None;
++    }
++    way_round(from, goal, near).map(|w| w.0)
++}
++
+ /// What somebody at `pos` on `walk`, who wants to go `dir`, does about the standing vehicles `near`; `waited` (s) counts
+ /// how long one has been in the way. `side`: how far to the right of the path they walk.
+ #[allow(clippy::too_many_arguments)]
+@@ -152,6 +183,13 @@ pub fn step(net: &Network, walk: &PedWalk, pos: DVec2, dir: DVec2, side: f64, ne
+ }
+ 
+ impl PeopleSim {
++    /// `past` with the vehicles that stand about.
++    pub fn round_to(&self, from: DVec2, to: DVec2) -> Option<DVec2> {
++        let blocks = &self.scratch.blocks;
++        let near: Vec<Block> = self.scratch.blocks_at(from).iter().map(|&k| blocks[k as usize]).filter(|k| k.vel.length() < 0.5 && k.near(from, 20.0)).collect();
++        if near.is_empty() { None } else { past(from, to, &near) }
++    }
++
+     /// The pedestrians with a standing vehicle before them.
+     pub fn round_vehicles(&mut self, wants: &mut [Want], gone: &[bool], net: Option<&Network>, traffic: Option<&TrafficSim>, dt: f32) {
+         let Some(net) = net else { return };
+@@ -160,6 +198,16 @@ impl PeopleSim {
+             if gone[i] || p.puppet.is_some() || p.remote {
+                 continue;
+             }
++            if let State::Leaving { to } = &p.state {
++                let (pos, to, speed) = (p.position.truncate(), to.truncate(), wants[i].vel.length());
++                if speed > 0.2 {
++                    if let Some(first) = self.round_to(pos, to) {
++                        wants[i].vel = (first - pos).normalize_or_zero() * speed;
++                        wants[i].corridor = None;
++                    }
++                }
++                continue;
++            }
+             let State::Strolling(walk) = &p.state else { continue };
+             let (pos, speed) = (p.position.truncate(), wants[i].vel.length());
+             if speed < 0.2 {
+@@ -200,7 +248,7 @@ impl PeopleSim {
+                         walk.turn_back();
+                         wants[i].vel = DVec2::ZERO;
+                         p.car_wait = 0.0;
+-                    } else if waited > WAIT_PAVEMENT {
++                    } else if waited > GIVES_UP {
+                         p.detour = p.detour.max(4.0);
+                         p.car_wait = 0.0;
+                     } else if p.detour <= 0.0 {
+@@ -290,6 +338,27 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn to_a_door_on_the_far_side_they_go_round_the_bus() {
++        let k = bus(0.0, 1.25);
++        for (from, to) in [(DVec2::new(-4.0, k.center.y), DVec2::new(1.2, k.center.y + 2.0)), (DVec2::new(5.0, k.center.y - 1.0), DVec2::new(-6.0, k.center.y))] {
++            let (mut at, mut far) = (from, 0.0);
++            for _ in 0..4000 {
++                let goal = past(at, to, &[k]).unwrap_or(to);
++                let step = (goal - at).clamp_length_max(0.03);
++                at += step;
++                far += step.length();
++                assert!(!k.near(at, -0.06), "through the bus at {at}");
++                if (at - to).length() < 0.05 {
++                    break;
++                }
++            }
++            assert!((at - to).length() < 0.06, "never there: {at}");
++            assert!(far < (to - from).length() + 2.0 * k.half.y, "{far}");
++        }
++        assert_eq!(past(DVec2::new(4.0, 0.0), DVec2::new(4.0, 9.0), &[k]), None, "along its side");
++    }
++
+     #[test]
+     fn behind_an_articulated_bus_they_turn_back() {
+         // two sections and a car close behind, the path through the joint
 diff --git a/crates/omsi-sim/src/people/spawn.rs b/crates/omsi-sim/src/people/spawn.rs
 index 09688c3..c4bd30d 100644
 --- a/crates/omsi-sim/src/people/spawn.rs

@@ -542,11 +542,13 @@ typedef struct OoPerson {
     float m[16];     /* DirectXMath row-vector, row-major */
     int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella; + 16 a dog's lead in the right hand */
     int32_t moves;   /* their own skin is not that of the frame before */
+    float rolled;    /* how far their wheelchair has gone (m, round and round up to 1000) */
+    float spare;
 } OoPerson;
 /* what happened to somebody. kind: 1 asks the driver `what` (1 goes to `text`?, 2 may I get off at the front?, 3 ramp in,
    4 ramp out, 5 which line?, 6 push my wheelchair?), 2 fell (what 1: off the seat), 3 complains, 4 run over (value km/h),
    5 thanks (what 9: for being let across the street), 6 the question is over, 7 was given a seat, 8 angry, 9 says `what` (1 I am fine
-   again, 2 are you all right?, 3 all right, all right!, 4 good day, 5 help me, 6 was run down by the traffic). The value of 5
+   again, 2 are you all right?, 3 all right, all right!, 4 good day, 5 help me, 6 was run down by the traffic, 7 who helps me in with the wheelchair?, 8 I do). The value of 5
    and 8: how much */
 typedef struct OoFolkEvent {
     int32_t kind;
@@ -602,6 +604,7 @@ void oo_people_body(OoPeople* p, int32_t on, int32_t human, double x, double y, 
 int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, each figure in each of its clothes */
 /* while no step runs. questions: 0 none, 1 they ask the player who drives, 2 the editor drives the bus: nobody asks, and
    after a minute with its doors open at a stop nobody else gets on */
+void oo_people_set_feel(OoPeople* p, float feel); /* how much of the bus's push its riders feel, 1: all of it */
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
 void oo_people_set_stop_most(OoPeople* p, int32_t most); /* while no step runs: never more than so many wait at one stop (0: no limit) */
 void oo_people_set_dogs(OoPeople* p, float share); /* while no step runs: which share of those who stroll has a dog */

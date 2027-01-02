@@ -15,6 +15,8 @@ use omsi_sim::people::{BusId, PeopleSim, Person, Place, PlayerBusView, State, Wo
 
 use super::OoTraffic;
 
+#[path = "folk_ramp.rs"]
+pub mod ramp;
 #[path = "folk_life.rs"]
 pub mod life;
 #[path = "folk_city.rs"]
@@ -135,6 +137,12 @@ enum Wait {
     Works { at: DVec3, until: f64 },
     /// The driver comes to help on foot.
     Helps { at: DVec3, until: f64 },
+    /// The driver said the ramp goes down: until it is.
+    Ramp { at: DVec3, until: f64 },
+    /// Somebody else is to lend a hand (`ramp`).
+    Hand { at: DVec3, until: f64 },
+    /// Another one is talking to the driver.
+    Turn { at: DVec3, until: f64 },
 }
 
 struct Life {
@@ -175,6 +183,12 @@ struct Life {
     stoops: f32,
     /// Walks at their own pace already.
     paced: bool,
+    /// In a wheelchair: how far it has gone (m), and how much the hands are at it (0..1); how often they asked for the ramp.
+    rolled: f32,
+    rolls: f32,
+    tries: u8,
+    /// Turning towards what they will hold on to (rad, the bus's frame), and the step to it.
+    face: Option<f32>,
 }
 
 impl Life {
@@ -208,6 +222,10 @@ impl Life {
             talks: 0.0,
             stoops: 0.0,
             paced: false,
+            rolled: 0.0,
+            rolls: 0.0,
+            tries: 0,
+            face: None,
         }
     }
 }
@@ -241,6 +259,9 @@ pub struct Fx {
     pub lead: bool,
     /// the right arm out: it lets go of something
     pub drops: bool,
+    /// how far the wheelchair has gone (m), and the hands on its wheels (`ramp::stroke`), by how much
+    pub rolled: f32,
+    pub rolls: f32,
 }
 
 /// The driver on foot.
@@ -315,6 +336,11 @@ pub struct Folk {
     pub boxes: Vec<[f32; 6]>,
     /// (test, FEDITOR_TEST_RIDERS) since when (s), and the most anybody who stands, sits, leant in that while (rad)
     probe: (f32, f32, f32),
+    /// The ramp of the player's bus, and who pushes a wheelchair in.
+    pub ramp: ramp::Ramp,
+    lifts: Vec<ramp::Lift>,
+    /// How much of the floor's push the riders feel (1: all of it).
+    pub feel: f32,
     /// (test) who stands on the carriageway, and for how long (s)
     stuck: HashMap<u32, f32>,
 }
@@ -335,7 +361,7 @@ const NEAR: f64 = 90.0;
 
 impl Folk {
     pub fn new(share: f32, questions: bool) -> Self {
-        Folk { share, questions, ..Default::default() }
+        Folk { share, questions, feel: 0.5, ..Default::default() }
     }
     fn say(&mut self, kind: i32, id: u32, what: i32, value: f32, text: &str) {
         if self.events.len() < 64 {
@@ -358,7 +384,8 @@ impl Folk {
         let a = bus.map_or(Vec3::ZERO, |b| b.a_trans);
         // (standing at a stop the engine, the kneeling and a slope push nobody about)
         self.still = if bus.is_some_and(|b| b.speed.abs() < 0.3) { self.still + dt } else { 0.0 };
-        self.acc += (a.truncate() * calm(self.still) - self.acc) * (dt / 0.2).min(1.0);
+        // (a jolt shorter than a third of a second moves nobody, and a bus that brakes as buses do hardly anybody)
+        self.acc += (a.truncate() * (calm(self.still) * self.feel) - self.acc) * (dt / 0.3).min(1.0);
         let shake = a.z - self.was_a.z;
         self.was_a = a;
         let buses = sim.last_buses.clone();
@@ -414,11 +441,18 @@ impl Folk {
                     self.eyes(sim, &mut l, i, dt);
                 }
             }
+            if l.kind == Kind::Chair {
+                let v = sim.people[i].vel.length() as f32;
+                l.rolled = (l.rolled + v * dt).rem_euclid(1000.0);
+                let to = if v > 0.1 && !self.is_pushed(id) { 1.0 } else { 0.0 };
+                l.rolls += (to - l.rolls) * (dt * 5.0).min(1.0);
+            }
             l.brace = (l.brace - dt).max(0.0);
             l.stoops = (l.stoops - dt).max(0.0);
             self.lives.insert(id, l);
         }
         self.pushing(sim, world, me);
+        self.lifting(sim);
         self.asks_for_help(sim, me, bus.filter(|_| !self.driven), t.as_deref().map(|t| &t.sim.net));
         self.together(sim, world, t.as_deref());
         self.town(sim, t.as_deref().map(|t| &t.sim.net));
@@ -524,8 +558,8 @@ impl Folk {
         for l in self.lives.values_mut() {
             l.wait = match l.wait {
                 _ if late => Wait::No,
-                Wait::Asked { what: RAMP_IN | RAMP_OUT, at, .. } | Wait::Helps { at, .. } => Wait::Works { at, until: now + RAMP_TAKES },
-                Wait::Asked { .. } => Wait::No,
+                Wait::Asked { what: RAMP_IN | RAMP_OUT, at, .. } | Wait::Helps { at, .. } | Wait::Ramp { at, .. } | Wait::Hand { at, .. } => Wait::Works { at, until: now + RAMP_TAKES },
+                Wait::Asked { .. } | Wait::Turn { .. } => Wait::No,
                 w => w,
             };
         }
@@ -644,33 +678,107 @@ impl Folk {
         if let (true, Some(bn)) = (comes, mine) {
             if bn.speed.abs() < 0.5 && bn.entry_open.iter().any(|o| *o) {
                 if l.kind == Kind::Chair && !l.asked[RAMP_IN as usize] {
-                    self.ask(sim, l, i, RAMP_IN, "");
+                    self.ramp_in(sim, l, i);
                 } else if l.kind == Kind::Blind && !l.asked[WHICH_LINE as usize] && dice(sim.people[i].id as u64, 506) < 0.7 {
                     self.ask(sim, l, i, WHICH_LINE, "");
                 }
             }
         }
+        // (the traffic's buses have no ramp anybody puts down: whoever is near lends a hand)
+        if l.kind == Kind::Chair && !l.asked[RAMP_IN as usize] {
+            let bus = sim.pax(i).filter(|p| p.task == Task::WalkingToBus).and_then(|p| p.bus).filter(|b| *b != BusId::Player);
+            if bus.and_then(|b| sim.last_buses.iter().find(|q| q.id == b)).is_some_and(|b| b.speed.abs() < 0.5 && b.entry_open.iter().any(|o| *o)) {
+                let at = sim.pax(i).map_or(sim.people[i].position, |p| p.pos);
+                l.asked[RAMP_IN as usize] = true;
+                l.wait = Wait::Hand { at, until: now + ramp::COMES * 0.6 };
+                self.say(SAYS, sim.people[i].id, ramp::WHO_LIFTS_ME, 0.0, "");
+            }
+        }
         self.held(sim, l, i, me, now);
+    }
+
+    /// Somebody in a wheelchair before the open doors: in over the ramp if it is down, else they ask the driver, or whoever
+    /// is near where the driver is not to be asked; and they wait until one or the other is there.
+    fn ramp_in(&mut self, sim: &PeopleSim, l: &mut Life, i: usize) {
+        let now = sim.time;
+        let at = sim.pax(i).map_or(sim.people[i].position, |p| p.pos);
+        if self.ramp.out {
+            l.asked[RAMP_IN as usize] = true;
+            l.wait = Wait::Works { at, until: now + 1.5 };
+        } else if !self.driven && !self.questions {
+            l.asked[RAMP_IN as usize] = true;
+            l.wait = Wait::Hand { at, until: now + ramp::COMES };
+            self.say(SAYS, sim.people[i].id, ramp::WHO_LIFTS_ME, 0.0, "");
+        } else if !self.ask(sim, l, i, RAMP_IN, if self.ramp.has { "1" } else { "" }) && !self.driven {
+            l.wait = Wait::Turn { at, until: now + 0.5 };
+        }
     }
 
     /// Whoever waits for something stands still.
     fn held(&mut self, sim: &mut PeopleSim, l: &mut Life, i: usize, me: Me, now: f64) {
         let id = sim.people[i].id;
+        let outside = !l.inside;
+        // (the bus has gone without them: the next one is asked again)
+        if outside && l.kind == Kind::Chair && l.wait != Wait::No {
+            let bus = sim.pax(i).map(|p| p.bus.and_then(|b| sim.last_buses.iter().find(|q| q.id == b)).is_some_and(|b| b.speed.abs() < 1.0));
+            if bus == Some(false) {
+                (l.wait, l.asked[RAMP_IN as usize], l.tries) = (Wait::No, false, 0);
+                self.close(id);
+                return;
+            }
+        }
+        let mine = l.inside || sim.pax(i).is_some_and(|p| p.bus == Some(BusId::Player));
+        if let (true, Wait::Asked { what: RAMP_IN | RAMP_OUT, at, .. } | Wait::Ramp { at, .. } | Wait::Helps { at, .. } | Wait::Hand { at, .. }) = (mine && self.ramp.out, l.wait) {
+            l.wait = Wait::Works { at, until: now + 1.5 };
+            self.close(id);
+        }
         let at = match l.wait {
             Wait::No => return,
             Wait::Asked { at, until, what } => {
                 if now > until {
-                    // (no answer: a shrug, and in or out they go as they can)
-                    l.wait = if matches!(what, RAMP_IN | RAMP_OUT) { Wait::Works { at, until: now + 8.0 } } else { Wait::No };
+                    // (no answer: somebody else is asked, and out they go as they can)
+                    l.wait = match what {
+                        RAMP_IN => Wait::Hand { at, until: now + ramp::COMES },
+                        RAMP_OUT => Wait::Works { at, until: now + 8.0 },
+                        _ => Wait::No,
+                    };
                     self.close(id);
-                    self.say(ANGRY, id, what, 1.0, "");
+                    if what == RAMP_IN {
+                        self.say(SAYS, id, ramp::WHO_LIFTS_ME, 0.0, "");
+                    } else {
+                        self.say(ANGRY, id, what, 1.0, "");
+                    }
+                }
+                at
+            }
+            Wait::Turn { at, until } => {
+                if now > until {
+                    l.wait = Wait::No;
+                }
+                at
+            }
+            Wait::Ramp { at, until } => {
+                if now > until {
+                    l.wait = if outside { Wait::Hand { at, until: now + ramp::COMES } } else { Wait::Works { at, until: now + 8.0 } };
+                }
+                at
+            }
+            Wait::Hand { at, until } => {
+                if now > until && !self.lifts.iter().any(|h| h.to == id) {
+                    // (nobody about: the driver is asked once more, then those at the doors lift them in)
+                    l.tries += 1;
+                    if l.tries < 2 && mine && self.questions && !self.driven {
+                        (l.wait, l.asked[RAMP_IN as usize]) = (Wait::No, false);
+                    } else {
+                        l.wait = Wait::Works { at, until: now + 6.0 };
+                    }
                 }
                 at
             }
             Wait::Works { at, until } => {
                 if now > until {
                     l.wait = Wait::No;
-                    if !self.driven {
+                    if !self.driven && mine {
                         self.say(THANKS, id, RAMP_IN, 1.0, "");
                     }
                 }
@@ -679,7 +787,7 @@ impl Folk {
             Wait::Helps { at, until } => {
                 let by = me.on && (me.at - sim.people[i].position).truncate().length() < 2.6;
                 if by || now > until {
-                    l.wait = Wait::Works { at, until: now + if by { 3.0 } else { 0.5 } };
+                    l.wait = if by || !outside { Wait::Works { at, until: now + if by { 3.0 } else { 0.5 } } } else { Wait::Hand { at, until: now + ramp::COMES } };
                     if by {
                         self.say(THANKS, id, RAMP_IN, 3.0, "");
                     }
@@ -702,7 +810,7 @@ impl Folk {
         let (id, age, now) = (sim.people[i].id, sim.people[i].age, sim.time);
         let Some(bn) = ix.get(&BusId::Player).map(|k| &buses[*k]) else { return };
         let Some(p) = sim.pax(i) else { return };
-        let (task, seat) = (p.task, p.seat);
+        let (task, seat, speed, here) = (p.task, p.seat, p.speed, p.pos);
         let sitting = task == Task::SittingInBus && seat.and_then(|k| bn.cabin.seats.get(k)).is_some_and(|s| s.seated);
         let me = self.me;
         // sway: a stick on a spring, less for who sits or holds on
@@ -711,17 +819,36 @@ impl Folk {
         let moving = bus.is_some_and(|b| b.speed.abs() > 1.0);
         let hard = self.acc.length();
         // (a hand on a bar of the bus, and it stays on that place of it; on the way through the bus there is none)
-        let stays = !sitting && p.speed.abs() < 0.05 && l.fall.is_none();
+        let stays = !sitting && speed.abs() < 0.05 && l.fall.is_none();
         l.stood = if stays { l.stood + dt } else { 0.0 };
-        if stays && l.grip.is_none() && l.stood > 0.5 && l.stood - dt <= 0.5 && matches!(l.kind, Kind::Plain | Kind::Broad | Kind::Blind) {
+        // (once a second until there is something: the bars of a bus just got into are still being looked for)
+        if stays && l.grip.is_none() && l.stood > 0.4 && ((l.stood - 0.4) as i32 != (l.stood - dt - 0.4) as i32 || l.stood - dt <= 0.4) && matches!(l.kind, Kind::Plain | Kind::Broad | Kind::Blind) {
             if let Place::Bus(_, feet) = sim.people[i].place {
                 let (rig, bars) = (&sim.people[i].ty.rig, super::reader::lock(&self.bars).clone());
-                l.grip = grips::place(&bars, feet, sim.people[i].lheading as f32, rig.upper_arm + rig.forearm + PALM * 0.9, rig.scale, id);
+                let arm = rig.upper_arm + rig.forearm + PALM * 0.9;
+                let h = sim.people[i].lheading as f32;
+                if let Some((at, turn)) = grips::best(&bars, feet, h, arm, rig.scale, id) {
+                    l.grip = Some(at);
+                    l.face = (turn != 0.0).then_some((h + turn).to_radians());
+                }
             }
         }
-        let want = if stays && l.grip.is_some() { 1.0 } else { 0.0 };
+        // (they turn to what they hold on to)
+        if let Some(to) = l.face.filter(|_| stays) {
+            if let Some(p) = sim.pax_mut(i) {
+                let d = (to as f64 - p.yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+                p.yaw += d.clamp(-2.5 * dt as f64, 2.5 * dt as f64);
+                p.target_yaw = p.yaw;
+                if d.abs() < 0.03 {
+                    l.face = None;
+                }
+            }
+        } else {
+            l.face = None;
+        }
+        let want = if stays && l.grip.is_some() && l.face.is_none() { 1.0 } else { 0.0 };
         l.hold += (want - l.hold) * (dt / if stays { 0.3 } else { 0.1 }).min(1.0);
-        if want == 0.0 && l.hold < 0.03 {
+        if want == 0.0 && l.hold < 0.03 && l.face.is_none() {
             (l.hold, l.grip) = (0.0, None);
         }
         // (the feet stay where they are and the body gives a little, each in their own way: it comes back slowly and
@@ -753,7 +880,7 @@ impl Folk {
             let dir = (-self.acc).normalize_or(Vec2::Y);
             // (to the side the seats are in the way; whoever sits slides against the one in front or into the aisle)
             let most = (if sitting { 0.55f32 } else if dir.x.abs() > 0.75 { 0.8 } else { 1.42 }).min(free(dir));
-            l.fall = Some(Fall { dir, t: 0.0, most, at: p.pos });
+            l.fall = Some(Fall { dir, t: 0.0, most, at: here });
             sim.say_ex(i, "TooBad_B", true);
             if let Some(p) = sim.pax_mut(i) {
                 p.discomfort = (p.discomfort + 0.25).min(1.0);
@@ -783,7 +910,12 @@ impl Folk {
         }
         // the ramp, or the way out at the front
         if task == Task::InBusToExit && bn.speed.abs() < 0.5 && bn.exit_open.iter().any(|o| *o) && l.kind == Kind::Chair && !l.asked[RAMP_OUT as usize] && sim.pax(i).is_some_and(|p| matches!(p.st, 5..=7)) {
-            self.ask(sim, l, i, RAMP_OUT, "");
+            if self.ramp.out {
+                l.asked[RAMP_OUT as usize] = true;
+            } else if !self.ask(sim, l, i, RAMP_OUT, if self.ramp.has { "1" } else { "" }) && !self.driven {
+                l.wait = if self.questions { Wait::Turn { at: here, until: now + 0.5 } } else { Wait::Works { at: here, until: now + 6.0 } };
+                l.asked[RAMP_OUT as usize] |= !self.questions;
+            }
         }
         if task == Task::InBusToExit && !l.asked[FRONT_DOOR as usize] && old > 0.2 && l.kind != Kind::Chair && bn.cabin.exits.len() > 1 && moving && d(510) < 0.35 {
             self.ask(sim, l, i, FRONT_DOOR, "");
@@ -921,19 +1053,14 @@ impl Folk {
                 self.say(if answer == 1 { THANKS } else { ANGRY }, id, what, 0.5, "");
             }
             RAMP_IN | RAMP_OUT => match answer {
-                1 => l.wait = Wait::Works { at, until: now + 5.0 },
+                1 if self.ramp.has => l.wait = Wait::Ramp { at, until: now + ramp::DOWN },
                 3 => l.wait = Wait::Helps { at, until: now + 60.0 },
-                4 => l.wait = Wait::Works { at, until: now + 9.0 },
+                // (none, or by hand: whoever is near)
                 _ if what == RAMP_IN => {
-                    self.say(ANGRY, id, what, 1.0, "");
-                    if let Some(p) = sim.pax_mut(i) {
-                        p.shunned = Some(BusId::Player);
-                    }
-                    if let Some(k) = sim.pax_mut(i).and_then(|p| p.seat.take()) {
-                        sim.free_seat(BusId::Player, k);
-                    }
+                    l.wait = Wait::Hand { at, until: now + ramp::COMES };
+                    self.say(SAYS, id, ramp::WHO_LIFTS_ME, 0.0, "");
                 }
-                _ => l.wait = Wait::Works { at, until: now + 12.0 },
+                _ => l.wait = Wait::Works { at, until: now + 9.0 },
             },
             _ => {
                 if answer == 1 {
@@ -1215,7 +1342,10 @@ impl Folk {
             let up = outside && self.city.umbrella(q.id, time) && kind_of(q.id, q.age, self.share) == Kind::Plain;
             return up.then(|| Fx { prop: UMBRELLA, ..Default::default() });
         };
-        let mut f = Fx { tilt: Mat4::IDENTITY, prop: l.kind.prop(), broad: l.kind == Kind::Broad, sit: l.kind == Kind::Chair, lift: l.lift, hold: l.hold, brace: l.brace, ..Default::default() };
+        let mut f = Fx { tilt: Mat4::IDENTITY, prop: l.kind.prop(), broad: l.kind == Kind::Broad, sit: l.kind == Kind::Chair, lift: l.lift, hold: l.hold, brace: l.brace, rolled: l.rolled, rolls: l.rolls, ..Default::default() };
+        if self.pushes(q.id) {
+            f.brace = 1.0; // (the handles)
+        }
         let over = |dir: DVec2, angle: f32| {
             let axis = Vec3::Z.cross(dir.extend(0.0).as_vec3());
             Mat4::from_axis_angle(axis.normalize_or(Vec3::X), angle)
@@ -1507,6 +1637,10 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
         1 => {
             for side in 0..2 {
                 arm(rig, bones, side, Vec3::new(if side == 0 { -0.25 } else { 0.25 }, 0.35, -1.0), 1.0);
+                if f.rolls > 0.02 {
+                    let at = ramp::on_wheel(side, ramp::stroke(f.rolled));
+                    take_hold(bones, side, [rig.shoulder[side], rig.elbow[side], rig.wrist[side]], at, f.rolls);
+                }
             }
         }
         2 => {

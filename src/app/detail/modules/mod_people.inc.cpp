@@ -16,6 +16,7 @@
         int needs = 8;          // % in a wheelchair, with a pram, blind...
         bool questions = true;  // they ask the driver things
         bool by_town = true;    // more or fewer by the place, the hour and the weather
+        int feel = 50;          // % of the bus's push its riders feel
         int police = 3;         // on foot near the camera
     } people_opt;
     struct PeoplePose { // a pose of a look, on the card once
@@ -38,6 +39,8 @@
         std::uint32_t seen = 0;
         std::size_t prop = kNoChunk; // what they have with them (a wheelchair, a pram...), and which
         int prop_kind = 0;
+        std::array<std::size_t, 2> wheels{kNoChunk, kNoChunk}; // of the wheelchair: the big ones and the small ones, which turn
+        float rolled = -1.f;
     };
     struct People {
         OoPeople* sim = nullptr;
@@ -58,7 +61,7 @@
         std::unordered_map<std::uint32_t, PeopleShown> shown;
         std::unordered_map<int, PeopleLook> looks;
         std::unordered_map<std::int64_t, PeoplePose> poses;
-        std::array<std::size_t, 9> props{kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk}; // the first of each kind
+        std::array<std::size_t, 11> props{kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk, kNoChunk}; // the first of each kind
         std::size_t skins = 0;   // chunks with a skin of their own, worn or not
         std::uint32_t round = 0;
         OoPeopleStats st{};
@@ -124,6 +127,7 @@
             else if (key == "necesidades") people_opt.needs = (std::clamp)(v, 0, 50);
             else if (key == "preguntas") people_opt.questions = v != 0;
             else if (key == "segun_lugar") people_opt.by_town = v != 0;
+            else if (key == "frenazos") people_opt.feel = (std::clamp)(v, 0, 150);
             else if (key == "policias") people_opt.police = (std::clamp)(v, 0, 20);
             else if (key == "version") current = v >= 2;
         }
@@ -192,6 +196,8 @@
             row("##needs", i18n::tr_lit("Con silla de ruedas, cochecito, bastón… (%)"), &o.needs, 0, 50,
                 i18n::tr_lit("Cuántos van en silla de ruedas, con un cochecito, con un bebé en brazos, son ciegos o necesitan más lugar. "
                              "Tienen prioridad en los asientos."));
+            row("##feel", i18n::tr_lit("Cuánto sienten los frenazos (%)"), &o.feel, 0, 150,
+                i18n::tr_lit("Los pasajeros de tu bus: se inclinan, se quejan o se caen. Con 100 sienten todo, con 0 nada."));
             if (ImGui::Checkbox(i18n::tr_lit("Le preguntan cosas al chofer"), &o.questions)) people.limits_sent = false, done = true;
             tip(i18n::tr_lit("Si vas a su parada, si pueden bajar adelante, la rampa. Se contesta con los botones o con Ctrl+1 a Ctrl+4."));
             if (people.sim && !people.leaving)
@@ -204,7 +210,7 @@
             std::ofstream f(people_file(), std::ios::trunc);
             f << "gente=" << (o.on ? 1 : 0) << "\ntope=" << o.most << "\ndetalle=" << o.skins << "\ncantidad=" << std::lround(o.density) << "\nparadas=" << o.stops
               << "\npor_parada=" << o.each << "\nparada_tope=" << o.stop_most << "\ncaminando=" << o.walking << "\nnecesidades=" << o.needs
-              << "\npreguntas=" << (o.questions ? 1 : 0) << "\nsegun_lugar=" << (o.by_town ? 1 : 0) << "\npolicias=" << o.police << "\nversion=2\n";
+              << "\npreguntas=" << (o.questions ? 1 : 0) << "\nsegun_lugar=" << (o.by_town ? 1 : 0) << "\nfrenazos=" << o.feel << "\npolicias=" << o.police << "\nversion=2\n";
         }
     };
     std::function<void()> wild_options_ref = [] {}; // (set where the birds are, mod_wildlife)
@@ -228,10 +234,14 @@
         else people.poses[people_pose_key(w.look, w.pose)].idle.push_back(w.chunk);
         w.chunk = kNoChunk;
     };
+    auto people_put_down = [&](PeopleShown& w) { // what they have with them off the card
+        for (auto* ch : {&w.prop, &w.wheels[0], &w.wheels[1]})
+            if (*ch != kNoChunk) renderer.release_chunk_gpu(*ch), *ch = kNoChunk;
+    };
     auto people_clear = [&]() { // nothing of them is left on the card
         for (auto& [id, w] : people.shown) {
             people_undress(w);
-            if (w.prop != kNoChunk) renderer.release_chunk_gpu(w.prop);
+            people_put_down(w);
         }
         for (auto& ch : people.props) {
             if (ch != kNoChunk) renderer.release_chunk_gpu(ch);
@@ -381,6 +391,7 @@
             oo_people_set_limits(p.sim, people_opt.most, people_opt.skins, people_opt.density * 0.01f);
             oo_people_set_crowd(p.sim, people_opt.stops * 0.01f, static_cast<float>(people_opt.each), people_opt.walking);
             oo_people_set_stop_most(p.sim, people_opt.stop_most);
+            oo_people_set_feel(p.sim, people_opt.feel * 0.01f);
             p.asks_sent = -1;
         }
         // (the questions are for the player: the editor at the wheel cannot answer, and its bus stood at the stop for good)
@@ -495,7 +506,8 @@
         return ch;
     };
     // What somebody has with them, in their own frame (feet at the origin, y ahead, z up): 1 a wheelchair, 2 a pram,
-    // 3 a baby in the arms, 4 a white cane, 5 to 8 an open umbrella of one colour or another
+    // 3 a baby in the arms, 4 a white cane, 5 to 8 an open umbrella of one colour or another; 9 and 10 the wheelchair's big
+    // and small wheels, about their axle
     auto people_prop_mesh = [&](int kind) -> std::size_t {
         std::vector<omsi::o3d::Vertex> v;
         std::vector<std::uint32_t> idx;
@@ -569,7 +581,6 @@
         };
         if (kind == 1) {
             colour(0.05f, 0.05f, 0.06f);
-            for (const float x : {-0.31f, 0.31f}) wheel(x, -0.08f, 0.29f, 0.035f), wheel(x * 0.8f, 0.42f, 0.09f, 0.035f);
             box(0.f, 0.05f, 0.44f, 0.23f, 0.22f, 0.025f);  // seat
             box(0.f, -0.2f, 0.68f, 0.23f, 0.02f, 0.22f);   // back
             box(0.f, 0.52f, 0.1f, 0.2f, 0.08f, 0.012f);    // for the feet
@@ -595,6 +606,21 @@
             ball({0.04f, 0.25f, 1.24f}, {0.2f, 0.09f, 0.095f}); // in a blanket, the head on the left arm
             colour(0.86f, 0.64f, 0.5f);
             ball({-0.17f, 0.25f, 1.3f}, {0.066f, 0.066f, 0.072f});
+        } else if (kind == 9 || kind == 10) {
+            const float r = kind == 9 ? 0.29f : 0.09f, x0 = kind == 9 ? 0.31f : 0.248f;
+            const std::size_t first = v.size();
+            colour(0.05f, 0.05f, 0.06f);
+            for (const float x : {-x0, x0}) wheel(x, 0.f, r, 0.035f);
+            colour(0.70f, 0.72f, 0.75f);
+            if (kind == 9) // (what the hands push)
+                for (const float x : {-x0 - 0.03f, x0 + 0.03f})
+                    for (int k = 0; k < 16; ++k) {
+                        const float a = 6.2831853f * k / 16.f, b = 6.2831853f * (k + 1) / 16.f;
+                        bar({x, 0.25f * std::cos(a), r + 0.25f * std::sin(a)}, {x, 0.25f * std::cos(b), r + 0.25f * std::sin(b)}, 0.014f);
+                    }
+            else
+                for (const float x : {-x0, x0}) bar({x, 0.f, r - 0.07f}, {x, 0.f, r + 0.07f}, 0.02f); // (so that one sees it turn)
+            for (std::size_t k = first; k < v.size(); ++k) v[k].position[2] -= r;
         } else if (kind >= 5) {
             // (held in the left hand, leaning over the head: eight ribs, the cloth hollow between them)
             static constexpr float kCloth[4][3] = {{0.05f, 0.05f, 0.07f}, {0.10f, 0.14f, 0.30f}, {0.42f, 0.07f, 0.09f}, {0.16f, 0.28f, 0.20f}};
@@ -645,6 +671,8 @@
         case 4: return i18n::tr_lit("¡Buen día!");
         case 5: return i18n::tr_lit("¿Alguien me ayuda a levantarme?");
         case 6: return i18n::tr_lit("¡Atropellaron a alguien!");
+        case 7: return i18n::tr_lit("¿Alguien me ayuda a subir con la silla?");
+        case 8: return i18n::tr_lit("Yo lo ayudo.");
         default: return nullptr;
         }
     };
@@ -672,7 +700,16 @@
             PeopleShown& w = p.shown[q.id];
             const int has = q.prop & 15; // (16: a dog's lead, drawn with the dog)
             const int prop = has == 5 ? 5 + static_cast<int>((q.id * 2654435761u) >> 30) : has >= 1 && has <= 4 ? has : 0;
-            if (w.prop != kNoChunk && w.prop_kind != prop) renderer.release_chunk_gpu(w.prop), w.prop = kNoChunk;
+            if (w.prop != kNoChunk && w.prop_kind != prop) people_put_down(w);
+            if (prop == 1)
+                for (std::size_t k = 0; k < 2; ++k) {
+                    if (w.wheels[k] != kNoChunk) continue;
+                    auto& first = p.props[9 + k];
+                    if (first == kNoChunk) first = people_prop_mesh(9 + static_cast<int>(k));
+                    if (first != kNoChunk)
+                        if (const auto c = renderer.clone_chunk(first)) w.wheels[k] = *c, renderer.set_chunk_visible(*c, false);
+                    w.rolled = -1.f;
+                }
             if (prop && w.prop == kNoChunk) {
                 auto& first = p.props[static_cast<std::size_t>(prop)];
                 if (first == kNoChunk) first = people_prop_mesh(prop);
@@ -750,6 +787,19 @@
             }
             if (q.bus != 0 && q.bus != UINT64_MAX) // (a car is drawn between two steps, turning too: they go with it)
                 if (const auto it = ai_traffic_cars.find(q.bus); it != ai_traffic_cars.end() && !it->second.base.empty()) ai_car_carry(it->second, m);
+            if (w.prop_kind == 1 && w.prop != kNoChunk && (w.rolled != q.rolled || std::memcmp(&m, &w.at, sizeof(m)) != 0)) {
+                // (ahead: the top of the wheel goes forward)
+                static constexpr float kAxle[2][2] = {{-0.08f, 0.29f}, {0.42f, 0.09f}}; // where along the chair, and the radius
+                w.rolled = q.rolled;
+                for (std::size_t k = 0; k < 2; ++k) {
+                    if (w.wheels[k] == kNoChunk) continue;
+                    const float r = kAxle[k][1];
+                    const XMMATRIX turn = XMMatrixRotationX(-std::fmod(q.rolled / r, 6.2831853f)) * XMMatrixTranslation(0.f, kAxle[k][0], r) * XMLoadFloat4x4(&m);
+                    renderer.set_chunk_world_matrix(w.wheels[k], store_world_transposed(turn).data());
+                    if (q.bus == UINT64_MAX) renderer.set_chunk_world_lo(w.wheels[k], q.lo[0], q.lo[1], q.lo[2]);
+                    renderer.set_chunk_visible(w.wheels[k], true);
+                }
+            }
             if (std::memcmp(&m, &w.at, sizeof(m)) != 0) {
                 w.at = m;
                 renderer.set_chunk_world_matrix(w.chunk, store_world_transposed(XMLoadFloat4x4(&m)).data());
@@ -768,7 +818,7 @@
                 continue;
             }
             people_undress(it->second);
-            if (it->second.prop != kNoChunk) renderer.release_chunk_gpu(it->second.prop);
+            people_put_down(it->second);
             it = p.shown.erase(it);
         }
         // what nobody has worn for a while goes off the card
@@ -807,7 +857,7 @@
         if (p.sim && (!want || p.dir != dir) && !p.leaving) {
             p.leaving = true;
             for (auto& [id, w] : p.shown) // (gone at once; the rest when no step runs)
-                for (const auto ch : {w.chunk, w.prop})
+                for (const auto ch : {w.chunk, w.prop, w.wheels[0], w.wheels[1]})
                     if (ch != kNoChunk) renderer.set_chunk_visible(ch, false);
         }
         if (p.leaving) {

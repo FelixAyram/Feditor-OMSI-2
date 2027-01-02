@@ -163,3 +163,57 @@ fn a_bus_the_editor_drives_is_let_go_after_a_minute() {
     let kept = sim.people.iter().filter(|q| (100..103).contains(&q.id)).filter(|q| matches!(&q.state, State::Pax(p) if p.transfer_from.is_none())).count();
     assert_eq!(kept, 3, "they wait for the next bus");
 }
+
+#[test]
+fn a_wheelchair_waits_for_the_ramp_or_for_a_hand() {
+    let chair = one(Kind::Chair);
+    // the ramp of the bus is down: straight in, without a word
+    let (mut sim, view) = at_a_stop("ramp", &[(chair, true)]);
+    let mut folk = Folk::new(1.0, true);
+    (folk.ramp.has, folk.ramp.out) = (true, true);
+    let asked = stand(&mut sim, &mut folk, &view, 30.0);
+    assert!(!asked.contains(&RAMP_IN), "{asked:?}");
+    assert!(inside(&sim, chair));
+
+    // it is up: they ask, and stay out until it comes down
+    let (mut sim, view) = at_a_stop("no-ramp", &[(chair, true)]);
+    let mut folk = Folk::new(1.0, true);
+    folk.ramp.has = true;
+    let asked = stand(&mut sim, &mut folk, &view, 14.0);
+    assert!(asked.contains(&RAMP_IN) && !inside(&sim, chair), "{asked:?}");
+    folk.ramp.out = true;
+    stand(&mut sim, &mut folk, &view, 20.0);
+    assert!(inside(&sim, chair));
+
+    // none, and nobody about: the driver is asked twice, and in the end they are lifted in
+    let (mut sim, view) = at_a_stop("none", &[(chair, true)]);
+    let mut folk = Folk::new(1.0, true);
+    let asked = stand(&mut sim, &mut folk, &view, 170.0);
+    assert_eq!(asked.iter().filter(|w| **w == RAMP_IN).count(), 2, "{asked:?}");
+    assert!(inside(&sim, chair));
+
+    // somebody who comes by pushes them in
+    let of = |kind: Kind| (1..).find(|&i| kind_of(i, 40.0, 0.5) == kind).unwrap();
+    let (chair, plain) = (of(Kind::Chair), of(Kind::Plain));
+    let (mut sim, view) = at_a_stop("hand", &[(chair, true)]);
+    let world = Flat::default();
+    let mut folk = Folk::new(0.5, false);
+    let i = sim.spawn_as(&world, DVec3::new(9.0, -6.0, 0.0), 0.0, State::Idle, None).unwrap();
+    (sim.people[i].id, sim.people[i].age) = (plain, 40.0);
+    let mut pushed = false;
+    for _ in 0..(40.0 / 0.05) as i32 {
+        // (at leisure as the helpers see it; there is no pavement here to stroll on)
+        let free = sim.people.iter_mut().find(|q| q.id == plain && matches!(q.state, State::Idle | State::Standing)).filter(|_| !folk.pushes(plain));
+        if let Some(q) = free {
+            q.state = State::Strolling(omsi_sim::people::pednet::PedWalk::new(Vec::new(), true, 0.0));
+        }
+        folk.step(&mut sim, &world, Some(&view), None, 0.05, Me::default(), 0, &[], &[]);
+        if let Some(q) = sim.people.iter_mut().find(|q| q.id == plain && matches!(q.state, State::Strolling(_))) {
+            q.state = State::Idle;
+        }
+        sim.tick_inner(0.05, &world, Some(&view), None);
+        pushed |= folk.pushes(plain) && folk.is_pushed(chair);
+    }
+    assert!(pushed && inside(&sim, chair), "pushed {pushed}");
+    assert!(folk.lifts.is_empty() && !inside(&sim, plain));
+}

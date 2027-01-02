@@ -91,6 +91,9 @@ pub struct OoPerson {
     pub prop: i32,
     /// their own skin is not that of the frame before
     pub moves: i32,
+    /// how far their wheelchair has gone (m, round and round up to 1000)
+    pub rolled: f32,
+    pub spare: f32,
 }
 
 /// Something that happened to somebody (`folk`), for the editor to show or to ask the driver.
@@ -551,6 +554,7 @@ struct Drawn {
     /// a body on the ground: its turn, instead of the heading and all that
     lies: Option<Quat>,
     prop: i32,
+    rolled: f32,
     /// from the eye (m)
     dist: f32,
 }
@@ -1125,6 +1129,8 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 *lock(&s.folk.bars) = Default::default();
                 s.folk.bars = Default::default();
                 let (bars, ty) = (s.folk.bars.clone(), v.ty.clone());
+                let seats: Vec<_> = s.sim.player_cabin.iter().flat_map(|c| c.seats.iter().filter(|q| q.seated).map(|q| (q.pos, q.rot, q.floor.z))).collect();
+                s.folk.ramp = super::folk::ramp::Ramp::of(v);
                 // (the sections people walk through to as well, `train_parts` leaves out the others)
                 let parts = omsi_sim::people::cabin::train_parts(v);
                 let train: Vec<_> = parts.iter().enumerate().map(|(k, p)| (if k == 0 { v.ty.clone() } else { v.trailers[k - 1].ty.clone() }, p.1)).collect();
@@ -1133,6 +1139,7 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                     guard((), || {
                         let all = super::folk::grips::of_train(&train);
                         say(0, &format!("people: {} bars to hold on to in the {} section(s) of {}", all.len(), train.len(), ty.def.path.display()));
+                        let all: Vec<_> = all.into_iter().chain(super::folk::grips::of_seats(seats.into_iter())).collect();
                         *lock(&bars) = Arc::new(all);
                     })
                 });
@@ -1141,6 +1148,7 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 say(1, "people: this bus has no passenger cabin ([passengercabin]): nobody gets on");
             }
         } else {
+            s.folk.ramp.read(v);
             if std::mem::take(&mut s.took) {
                 v.set_var("GivenTicket", -1.0);
             }
@@ -1508,6 +1516,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             broad: fx.is_some_and(|f| f.broad),
             lies: lies.map(|l| l.1),
             prop,
+            rolled: fx.map_or(0.0, |f| f.rolled),
             dist: dist as f32,
         });
     }
@@ -1529,6 +1538,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             broad: false,
             lies: None,
             prop: 0,
+            rolled: 0.0,
             dist: (q.pos - eye).length() as f32,
         });
     }
@@ -1698,7 +1708,7 @@ pub extern "C" fn oo_people_picture(p: *mut OoPeople, bus: *mut OoBus, dt: f32, 
             if q.broad {
                 m *= Mat4::from_scale(Vec3::new(1.35, 1.3, 1.0));
             }
-            let person = OoPerson { id: q.id, look: q.look, pose: q.pose, skin, bus: in_bus, lo: lo.to_array(), interior: q.interior, m: m.to_cols_array(), prop: q.prop, moves };
+            let person = OoPerson { id: q.id, look: q.look, pose: q.pose, skin, bus: in_bus, lo: lo.to_array(), interior: q.interior, m: m.to_cols_array(), prop: q.prop, moves, rolled: before.map_or(q.rolled, |w| if (q.rolled - w.rolled).abs() < 2.0 { w.rolled + (q.rolled - w.rolled) * f as f32 } else { q.rolled }), spare: 0.0 };
             unsafe { out.add(n).write(person) };
             n += 1;
         }
@@ -1847,6 +1857,12 @@ pub extern "C" fn oo_people_set_folk(p: *mut OoPeople, share: f32, questions: i3
         s.folk.questions = questions == 1;
         s.folk.driven = questions == 2;
     })
+}
+
+/// How much of the floor's push the riders of the player's bus feel (1: all of it). While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_feel(p: *mut OoPeople, feel: f32) {
+    with_p(p, (), |p| lock(&p.step).folk.feel = if feel.is_finite() { feel.clamp(0.0, 1.5) } else { 0.5 })
 }
 
 /// The driver's answer to person `id` (`folk::Folk::answer`). At any moment.
