@@ -5,6 +5,7 @@
 // restore points of the open map. Drawn by the editor panel every frame; actions that need the editor
 // (open a map, restore a point) come back through take_request().
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -36,6 +37,9 @@ void set_route_import_folder(const std::string& folder); // (the name already ty
 void open_hof_window();
 void draw_hof_window();
 // What Feditor left on the disk (disk_window.cpp)
+// "Borrar tiles…": several to mark in a grid, that one marked already.
+void open_delete_tiles(std::int32_t gx, std::int32_t gy);
+void draw_delete_tiles();
 void open_disk_window();
 void draw_disk_window();
 // Maps to and from Proton Bus Simulator (proton_window.cpp)

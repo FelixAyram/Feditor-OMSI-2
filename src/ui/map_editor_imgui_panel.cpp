@@ -2343,7 +2343,7 @@ void draw_tile_tab(EditorSidePanel& panel, const EditorTilePageInfo& info, const
                 ev.request_open_tile_map = true;
                 fire(panel, ev);
             });
-            grid_button(i18n::tr_lit("Borrar tile"), can_edit && info.tile_in_map, omsi::ui::i18n::tr_lit("Elimina el tile activo del mapa."),
+            grid_button(i18n::tr_lit("Borrar tiles…"), can_edit, omsi::ui::i18n::tr_lit("Borra del mapa el tile activo, u otros que marques."),
                         [&]() {
                             EditorSidePanelState ev{};
                             ev.delete_tile = true;

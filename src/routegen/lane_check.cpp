@@ -50,6 +50,9 @@ struct LanePoint {
     double z;
     std::size_t run;
 };
+struct TileAt {
+    std::int32_t x, y;
+};
 struct WallPoint { // a wall at a place: from where up to where
     V2d p;
     double lo, hi;
@@ -119,7 +122,7 @@ std::vector<LaneGap> lane_gaps(const std::vector<LaneRun>& v, const LaneLimits& 
     return out;
 }
 
-MapCheck check_map(const fs::path& omsi_root, const fs::path& map_dir, const std::function<bool()>& stop) {
+MapCheck check_map(const fs::path& omsi_root, const fs::path& map_dir, const std::function<bool()>& stop, bool lanes_alone) {
     const auto global = map::load_global_map(map_dir / "global.cfg");
     if (!global) return {};
     const double side = global->world_coordinates ? map::world_grid_tile_m(*global) : 300.0;
@@ -136,16 +139,16 @@ MapCheck check_map(const fs::path& omsi_root, const fs::path& map_dir, const std
             return std::pair{std::move(*tile), V2d{ref.grid_x * side, ref.grid_y * side}};
         }
         return std::nullopt;
-    });
+    }, lanes_alone);
 }
 
-MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileData, V2d>>()>& next) {
+MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileData, V2d>>()>& next, bool lanes_alone) {
     MapCheck out;
     Squares<LanePoint> lanes(4);
     std::vector<WallPoint> walls;
     std::vector<std::string> wall_of;
     // one lane, as its points run; both ways: twice
-    const auto lane = [&](const std::vector<std::array<double, 4>>& p, int typ, int dir, bool crossing, const std::string& of) {
+    const auto lane = [&](const std::vector<std::array<double, 4>>& p, int typ, int dir, bool crossing, const std::string& of, std::int32_t id, int path, TileAt tile) {
         if (p.size() < 2) return;
         double l = 0;
         for (std::size_t i = 1; i < p.size(); ++i) l += std::hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
@@ -160,6 +163,9 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
         r.typ = typ;
         r.crossing = crossing;
         r.of = of;
+        r.id = id, r.path = path, r.gx = tile.x, r.gy = tile.y;
+        for (std::size_t i = 0; i <= n; ++i)
+            if (i == 0 || i == n || (r.way.size() && len(at(i) - r.way.back()) > 4 && std::fabs(p[i][3] - p[0][3]) + std::fabs(p[n][3] - p[i][3]) > 0.02)) r.way.push_back(at(i));
         if (typ == 0)
             for (const auto& q : p) lanes.put({q[0], q[1]}, {{q[0], q[1]}, q[2], out.lanes.size()});
         if (dir != 1) out.lanes.push_back(r);
@@ -167,6 +173,8 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
         std::swap(r.from, r.to);
         r.from.d = r.from.d * -1.0;
         r.to.d = r.to.d * -1.0;
+        r.back = true;
+        std::reverse(r.way.begin(), r.way.end());
         out.lanes.push_back(r);
     };
     const auto steps = [](double l) { return (std::max)(2, static_cast<int>(std::ceil(l / 0.5))); };
@@ -186,7 +194,8 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
                 }
                 return v;
             };
-            for (const auto& p : def->paths) lane(line(p.lateral, p.height), p.typ, p.direction, false, of);
+            int no = 0;
+            for (const auto& p : def->paths) lane(line(p.lateral, p.height), p.typ, p.direction, false, of, s.id, no++, {tile->grid_x, tile->grid_y});
             bool any = false;
             for (const auto& pr : def->profiles)
                 for (std::size_t i = 1; i < pr.size(); ++i) {
@@ -204,6 +213,7 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
             const std::string of = path_utf8(o.sco_path.stem()) + " #" + std::to_string(o.id);
             const double h = o.rotation_deg.x / kDeg, ch = std::cos(h), sh = std::sin(h);
             const auto put = [&](double x, double y, double z) { return std::array<double, 3>{o.position.x + x * ch + y * sh + ox, o.position.y + y * ch - x * sh + oy, z + o.position.z}; };
+            int no = 0;
             for (const auto& p : sc->paths) {
                 const auto s = sco::sco_path_to_spline_inst(p);
                 std::vector<std::array<double, 4>> v;
@@ -213,10 +223,10 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
                     const auto w = put(q.x, q.y, q.z);
                     v.push_back({w[0], w[1], w[2], q.heading_rad + h});
                 }
-                lane(v, p.type, p.direction, true, of);
+                lane(v, p.type, p.direction, true, of, o.id, no++, {tile->grid_x, tile->grid_y});
             }
             for (const auto& ref_mesh : sc->meshes) {
-                if (!ref_mesh.is_o3d) continue;
+                if (!ref_mesh.is_o3d || lanes_alone) continue;
                 const auto file = o3d::load_mapped_shared(ref_mesh.mesh_file);
                 if (!file || !file->valid()) continue;
                 const auto& mesh = file->mesh();
@@ -254,6 +264,7 @@ MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileDat
             }
         }
     }
+    if (lanes_alone) return out;
     out.gaps = lane_gaps(out.lanes);
     std::set<std::pair<std::size_t, std::size_t>> told_of;
     for (const auto& w : walls)

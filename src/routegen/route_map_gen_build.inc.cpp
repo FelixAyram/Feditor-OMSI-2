@@ -1,7 +1,7 @@
 // Part of route_map_gen.cpp: the generator's steps.
 
 bool Gen::load_routes() {
-    bool origin = false;
+    bool origin = placed;
     for (const auto& v : opt.lines) {
         if (job.cancelled()) return false;
         Route r;

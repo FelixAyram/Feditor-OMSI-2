@@ -411,7 +411,7 @@ static int self_test(const char* only = "") {
         {"estacion", checks_estacion}, {"pasos", checks_pasos}, {"semaforos", checks_semaforos}, {"paradas", checks_paradas},
         {"faroles", checks_faroles}, {"comercios", checks_comercios}, {"esquinas", checks_esquinas}, {"vias", checks_vias},
         {"bordes", checks_bordes}, {"suelo", checks_suelo}, {"nafta", checks_nafta}, {"anchos", checks_anchos},
-        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas}, {"paradas_pais", checks_paradas_pais},
+        {"carriles", checks_carriles}, {"caidas", checks_caidas}, {"casas", checks_casas}, {"lineas", checks_lineas}, {"paradas_pais", checks_paradas_pais}, {"herramientas", checks_herramientas},
     };
     for (const auto& [name, part] : kParts)
         if (!std::strcmp(only, name)) {
@@ -1824,6 +1824,23 @@ int main(int argc, char** argv) {
         if (const auto e = resume_cut(global_job(), argv[2], v[0]); !e.empty()) return std::printf("%s\n", e.c_str()), 1;
         return wait_and_report(global_job());
     }
+    if (argc >= 6 && !std::strcmp(argv[1], "addline")) { // <omsi root> <map folder> <at most so many tiles> <as for "gen">...: a line more on a map
+        ExtendRequest q;
+        q.omsi_root = argv[2];
+        q.map_dir = q.omsi_root / "maps" / argv[3];
+        q.most = std::atoi(argv[4]);
+        Options o;
+        o.omsi_root = q.omsi_root;
+        if (const char* z = std::getenv("GEN_GTFS")) o.gtfs_zip = z;
+        o.lines = chosen_lines(argc, argv, 5, o.gtfs_zip);
+        q.lines = o.lines, q.gtfs_zip = o.gtfs_zip;
+        Job& j = global_job();
+        if (!start_extension(j, q)) return 1;
+        const int r = wait_and_report(j);
+        for (const auto& n : j.snapshot().notes) std::printf("note: %s\n", n.c_str());
+        for (const auto& n : last_line_files()) std::printf("wrote: %s\n", n.c_str());
+        return r;
+    }
     if (argc >= 6 && !std::strcmp(argv[1], "extend")) {
         ExtendRequest q;
         q.omsi_root = argv[2];
@@ -1862,6 +1879,16 @@ int main(int argc, char** argv) {
     if (argc >= 4 && !std::strcmp(argv[1], "lanes")) { // <omsi root> <map folder> [<how many>]: do its lanes join, does a wall cross one
         const auto c = check_map(argv[2], std::filesystem::path(argv[2]) / "maps" / argv[3]);
         std::printf("%s\n", told(c, argc > 4 ? static_cast<std::size_t>(std::atoi(argv[4])) : 12).c_str());
+        if (const char* f = std::getenv("GEN_LANES_OUT")) { // every lane one drives on, to draw it
+            std::ofstream o(f);
+            o.precision(10);
+            for (const auto& l : c.lanes)
+                if (l.typ == 0) {
+                    o << l.id << ' ' << l.path << ' ' << l.crossing << ' ' << l.length << ' ' << l.from.z << ' ' << l.to.z << ' ' << l.from.d.x << ' ' << l.from.d.y << ' ' << l.to.d.x << ' ' << l.to.d.y;
+                    for (const auto& q : l.way) o << ' ' << q.x << ' ' << q.y;
+                    o << '\n';
+                }
+        }
         return 0;
     }
     if (argc >= 3 && !std::strcmp(argv[1], "junk")) { // only looks

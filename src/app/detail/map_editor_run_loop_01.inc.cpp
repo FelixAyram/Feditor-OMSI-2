@@ -1001,30 +1001,9 @@
             pending_create_dx = ev.create_tile_dx;
             pending_create_dy = ev.create_tile_dy;
         }
-        if (ev.delete_tile && !cfg.beamng) {
+        if (ev.delete_tile && !cfg.beamng && !cfg.view_only) { // (asked in a window, with the others one may want out too)
             sync_centerkachel_from_camera();
-            const std::int32_t gx = centerkachel.gx;
-            const std::int32_t gy = centerkachel.gy;
-            keep_wait(); // (its file may be being written)
-            if (map::delete_map_tile(cfg.global, gx, gy)) {
-                for (auto& tc : terrain_chunks) {
-                    if (tc.tile_gx == gx && tc.tile_gy == gy) {
-                        tc.alive = false;
-                        renderer.set_chunk_visible(tc.chunk, false);
-                    }
-                }
-                auto& tiles = world.tiles_mut();
-                tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
-                                           [&](const map::MapTileData& t) {
-                                               return t.grid_x == gx && t.grid_y == gy;
-                                           }),
-                            tiles.end());
-                world.refresh_tile_layout(cfg.global);
-                tile_frame_empty_pool_dirty = true;
-                panel.set_status(omsi::ui::i18n::tr_lit("Tile borrado (") + std::to_string(gx) + "," + std::to_string(gy) + ")");
-            } else {
-                panel.set_status(omsi::ui::i18n::tr_lit("Delete Tile: no encontrado"));
-            }
+            omsi::ui::map_hub::open_delete_tiles(centerkachel.gx, centerkachel.gy);
         }
 
         main_watchdog.mark("M.lambdas");

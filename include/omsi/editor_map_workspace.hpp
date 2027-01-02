@@ -135,7 +135,4 @@ struct CatalogScanResult {
 [[nodiscard]] CatalogScanResult scan_catalog_files(const std::filesystem::path& root, const char* ext,
                                                    std::size_t max_files = k_catalog_scan_max_files);
 
-// Remove tile from global.cfg [map] and delete .map/.terrain (keeps backup via workspace).
-[[nodiscard]] bool delete_map_tile(GlobalMap& global, std::int32_t grid_x, std::int32_t grid_y);
-
 } // namespace omsi::map

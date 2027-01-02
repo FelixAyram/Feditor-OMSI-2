@@ -339,6 +339,7 @@ void measure_again(Edge& e) { // where its pieces begin, its length, its line
 } // namespace
 
 // All it was asked for; world: whose ground it stands on (Options::world_ground).
+static void put_line(std::ostream& o, const LineVariant& l);
 static void put_options(std::ostream& o, const Options& opt, int world) {
     o << "opciones " << opt.corridor_m << ' ' << opt.buildings << ' ' << opt.fill_houses << ' ' << opt.trees << ' ' << opt.lamps << ' ' << opt.signals << ' ' << opt.aerials << ' ' << opt.aerial_px << ' '
       << static_cast<int>(opt.satellite) << ' ' << opt.aerial_crossings << ' ' << static_cast<int>(opt.elevation) << ' ' << opt.parked << ' ' << opt.only_route << '\n';
@@ -355,7 +356,10 @@ static void put_options(std::ostream& o, const Options& opt, int world) {
     o << "subtes \t" << opt.metro << '\t' << one_line(opt.metro_train) << '\n';
     if (!opt.gtfs_zip.empty()) o << "gtfs " << path_utf8(opt.gtfs_zip) << '\n';
     for (const auto& z : opt.gtfs_more) o << "gtfs_mas " << path_utf8(z) << '\n';
-    for (const auto& l : opt.lines) {
+    for (const auto& l : opt.lines) put_line(o, l);
+}
+static void put_line(std::ostream& o, const LineVariant& l) {
+    {
         o << "linea \t" << l.osm_id << ' ' << l.stops << ' ' << l.km << ' ' << l.lat << ' ' << l.lon << ' ' << l.around << ' ' << l.part;
         for (const auto* t : {&l.ref, &l.name, &l.from, &l.to, &l.op, &l.network, &l.gtfs_shape, &l.place, &l.cc, &l.turn, &l.whole}) o << '\t' << one_line(*t);
         o << '\t' << path_utf8(l.gtfs_zip);
@@ -1037,6 +1041,11 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     job.set(tr_lit("Armando la red de calles"));
     apply_edits(osm, opt.edits, left_hand);
     auto lines = rec.routes;
+    if (joining) line_streets(lines, [&](V2d p) {
+        TileKey q;
+        fr.tile_of(p, q.first, q.second);
+        return tile_order.count(q) || ctx.count(q);
+    });
     cut_street_bays(lines); // (the same ones as when the map was made: its streets have to meet the new ones)
     find_under();
     turns = read_turn_rules(osm);
@@ -1114,6 +1123,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     index_roads();
     find_squares();
     number_all();
+    if (joining) line_stops(); // (before the crossings are made: its turns are wanted)
     list_needs();
     made.resize(net.clusters.size());
     lay_bikes();
@@ -1180,6 +1190,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             if (job.cancelled()) return;
             add_crossing(t, c);
         }
+        if (joining) add_stops(t);
         if (opt.buildings) add_houses(t);
         add_wires(t);
         if (opt.lamps) add_lamps(t);
@@ -1340,12 +1351,15 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         map::invalidate_map_tile_cache(map_dir / file_of(k));
         job.push_ready({k.first, k.second, file_of(k)});
     }
-    look_at_lanes(map_dir);
+    if (!joining) look_at_lanes(map_dir);
     log::info("routegen: enlarging: done " + secs() + ", ids up to " + std::to_string(next_id));
+    if (joining) return true; // (its timetable is still to come)
     job.set(tr_lit("Listo"));
     job.edit([&](Snapshot& s) { s.done = true; s.openable = true; });
     return true;
 }
+
+#include "routegen/route_map_gen_addline.inc.cpp"
 
 namespace {
 std::mutex g_ext_mu;
@@ -1382,6 +1396,7 @@ static bool run_extension(Job& job) {
         req.swap(g_ext);
     }
     g_ext_last = req.has_value();
+    g_line_last = req && !req->lines.empty();
     if (!req) return false;
     undo_cut_extensions(req->omsi_root);
     Recipe rec;
@@ -1394,6 +1409,15 @@ static bool run_extension(Job& job) {
         return true;
     }
     rec.opt.omsi_root = req->omsi_root;
+    if (!req->lines.empty()) {
+        {
+            std::lock_guard<std::mutex> lk(g_line_mu);
+            g_line_files.clear();
+        }
+        Gen g(rec.opt, job);
+        (void)g.add_line(*req, rec);
+        return true;
+    }
     const auto pending = note_pending(job, req->omsi_root, "ampliar", path_utf8(req->map_dir.filename()), nullptr, req->tiles);
     Gen g(rec.opt, job);
     (void)g.extend(*req, rec);

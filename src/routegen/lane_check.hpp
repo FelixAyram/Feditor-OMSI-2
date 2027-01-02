@@ -27,6 +27,11 @@ struct LaneRun { // one lane, as it is driven
     double radius = 0;     // of a curve of more than 20 degrees; 0: none
     bool crossing = false; // a [path] of an object, not of a street
     std::string of;        // its file and id, for the report
+    std::int32_t id = 0;   // of its spline or object
+    int path = 0;          // which [path] of it
+    bool back = false;     // driven against the way it is written
+    std::int32_t gx = 0, gy = 0; // the tile it is on
+    std::vector<V2d> way;  // its points, some 4 m apart in a bend; a straight one: its ends
 };
 
 struct LaneGap {
@@ -54,9 +59,9 @@ struct MapCheck {
     std::vector<WallHit> walls; // one for each pair of wall and lane
 };
 // Of tiles given one after the other, each with the place of its corner, until there is none.
-[[nodiscard]] MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileData, V2d>>()>& next);
+[[nodiscard]] MapCheck check_tiles(const std::function<std::optional<std::pair<map::MapTileData, V2d>>()>& next, bool lanes_alone = false);
 // Reads the map's tiles (all of them). stop: true: no more of it is wanted.
-[[nodiscard]] MapCheck check_map(const std::filesystem::path& omsi_root, const std::filesystem::path& map_dir, const std::function<bool()>& stop = {});
+[[nodiscard]] MapCheck check_map(const std::filesystem::path& omsi_root, const std::filesystem::path& map_dir, const std::function<bool()>& stop = {}, bool lanes_alone = false); // (without what is wrong with them)
 [[nodiscard]] std::string told(const MapCheck& c, std::size_t most = 12); // a line for the log, and the worst places
 
 } // namespace omsi::routegen

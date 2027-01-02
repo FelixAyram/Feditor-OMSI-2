@@ -37,6 +37,7 @@ add_library(omsi_core
     src/map/dem_geotiff.cpp
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
+    src/map/map_tiles_delete.cpp
     src/map/map_create.cpp
     src/map/map_merge.cpp
     src/ets2/archive.cpp
@@ -74,6 +75,7 @@ add_library(omsi_core
     src/routegen/smooth.cpp
     src/routegen/levels.cpp
     src/routegen/lane_check.cpp
+    src/routegen/line_follow.cpp
     src/routegen/open_sides.cpp
     src/routegen/even_lanes.cpp
     src/routegen/turns.cpp
@@ -310,6 +312,7 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/tiles_delete_window.cpp
     src/ui/send_log_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp

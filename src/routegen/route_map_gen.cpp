@@ -35,6 +35,7 @@
 #include "routegen/webp_lossless.hpp"
 #include "routegen/spline_pack.hpp"
 #include "routegen/lane_check.hpp"
+#include "routegen/line_follow.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
 #include "routegen/bus_bays.hpp"
@@ -2423,6 +2424,16 @@ struct Gen {
     void fit_to_old();
     void meet_ground();
     bool extend(const ExtendRequest& req, const Recipe& rec);
+    // a line more on it (route_map_gen_addline.inc.cpp)
+    bool placed = false;  // the map's origin is its own: no line moves it
+    bool joining = false; // the enlargement is for a line: with its stops, and not the end of the job
+    std::vector<std::vector<V2d>> line_ways; // as they are drawn, one for each of `routes`
+    [[nodiscard]] std::vector<V2d> drawn_way(std::size_t r) const;
+    [[nodiscard]] std::vector<TileKey> line_lacks(const map::GlobalMap& have, int most) const;
+    void line_streets(std::vector<std::vector<std::int64_t>>& lines, const std::function<bool(V2d)>& here);
+    void line_stops();
+    std::string tie_line(const Recipe& rec, std::vector<std::string>& wrote);
+    bool add_line(const ExtendRequest& req, const Recipe& rec);
 };
 
 namespace {

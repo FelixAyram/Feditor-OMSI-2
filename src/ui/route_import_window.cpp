@@ -1267,7 +1267,7 @@ void draw_all(const rg::LineFinder::View& v) {
         return t && (t->state < 2 || (t->state == 2 && in_map(*t)));
     };
     ImGui::BeginDisabled(!few);
-    if (ImGui::Button(tr_lit("Todas")))
+    if (ImGui::Button(tr_lit("Seleccionar todo")))
         for (const auto& h : v.hits)
             if (!marked(h)) tick(h, true);
     ImGui::EndDisabled();
@@ -1606,6 +1606,13 @@ void draw_window() {
     const bool updating = s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", there);
     const std::string takes = s.step == 3 && lacks.empty() && !s.chosen.empty() && !updating ? rough_time() : std::string();
     if (!takes.empty()) foot += ImGui::CalcTextSize(takes.c_str(), nullptr, false, wide).y + gap;
+    // (looked at now and then: it reads the map's recipe)
+    static fs::path s_join;
+    static double s_join_at = -10;
+    static bool s_join_ok = false;
+    if (const auto live = live_map_dir(); live != s_join || ImGui::GetTime() - s_join_at > 2.0) s_join = live, s_join_at = ImGui::GetTime(), s_join_ok = !live.empty() && rg::extend_problem(live).empty();
+    const bool can_join = s.step == 3 && s_join_ok && !p.running && std::any_of(s.chosen.begin(), s.chosen.end(), [](const auto& l) { return !l.rail && !rg::is_place(l); });
+    if (can_join) foot += 30.f + gap;
     const char* const kBody[4] = {"##body1", "##body2", "##body3", "##body4"}; // (each step keeps its own scroll)
     ImGui::BeginChild(kBody[s.step], ImVec2(0.f, -foot));
     if (s.step == 0) step_country(next);
@@ -1642,6 +1649,28 @@ void draw_window() {
             if (go.last_hour <= go.first_hour) go.last_hour = go.first_hour + 1;
             return go;
         };
+        if (can_join) { // the lines on the map that is open, in place of one of their own
+            if (ImGui::Button(tr_lit("Sumar al mapa abierto, sin tocar lo que ya tiene"), ImVec2(-1.f, 30.f))) ImGui::OpenPopup("##join_line");
+            if (ImGui::BeginPopupModal("##join_line", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                ImGui::Text("%s: %s", tr_lit("Mapa abierto"), omsi::path_utf8(live_map_dir().filename()).c_str());
+                ImGui::PushTextWrapPos(460.f);
+                ImGui::TextUnformatted(tr_lit("Se agregan los tiles que le falten a la línea, con sus calles y paradas, y sus viajes y horarios. Los tiles que ya tenés quedan como están: ahí usa las calles y paradas que haya."));
+                ImGui::TextDisabled("%s", tr_lit("Antes se guarda un punto de restauración. Guardá el mapa antes de empezar: la línea se une a lo que está guardado."));
+                ImGui::PopTextWrapPos();
+                if (ImGui::Button(tr_lit("Sí, sumar"))) {
+                    rg::ExtendRequest q;
+                    q.omsi_root = omsi_root_for_merge(), q.map_dir = live_map_dir();
+                    q.lines = s.chosen, q.gtfs_zip = s.opt.gtfs_zip;
+                    q.most = s.whole ? 0 : s.tiles;
+                    s.strip_closed = false;
+                    (void)rg::start_extension(rg::global_job(), std::move(q));
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(tr_lit("Cancelar"))) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
         const char* label = updating ? tr_lit("Actualizar este mapa") : tr_lit("Generar sin ver");
         const float quick = wide_of(label);
         if (ImGui::Button(label, ImVec2(quick, 34.f)) && !s.chosen.empty()) start_job(options());
