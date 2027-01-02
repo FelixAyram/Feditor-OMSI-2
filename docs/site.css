@@ -136,3 +136,6 @@ th,td{padding:8px 10px;min-width:104px}
 }
 @media (max-width:520px){.tools{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+#video{margin:28px 0 0}
+#video video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#14100c;border:1px solid var(--line);border-radius:12px}
+#video figcaption{color:var(--dim);font-size:.95rem;margin-top:8px}

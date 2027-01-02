@@ -12,6 +12,10 @@
 
 ### [Download für Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/de/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Video: Feditor herunterladen und installieren" width="640"></a>
+
+**[▶ Video: Feditor herunterladen und installieren](https://felixayram.github.io/Feditor-OMSI-2/de/#video)**
+
 [Webseite](https://felixayram.github.io/Feditor-OMSI-2/de/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Anleitungen](https://felixayram.github.io/Feditor-OMSI-2/de/#guides) · [Fehler melden](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Support](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="Das Feditor-Fenster: eine OMSI-2-Stadt in der 3D-Ansicht mit den umgebenden Bearbeitungsfeldern" width="100%">

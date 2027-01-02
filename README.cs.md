@@ -12,6 +12,10 @@
 
 ### [Stáhnout pro Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/cs/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Video: jak stáhnout a nainstalovat Feditor" width="640"></a>
+
+**[▶ Video: jak stáhnout a nainstalovat Feditor](https://felixayram.github.io/Feditor-OMSI-2/cs/#video)**
+
 [Webová stránka](https://felixayram.github.io/Feditor-OMSI-2/cs/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Návody](https://felixayram.github.io/Feditor-OMSI-2/cs/#guides) · [Nahlásit chybu](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Podpora](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="Okno Feditor: město OMSI 2 v 3D zobrazení s editačními panely kolem něj" width="100%">

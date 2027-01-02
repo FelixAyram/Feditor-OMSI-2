@@ -1,0 +1,81 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Feditor: how to install (the video, drawn frame by frame)</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1280px;height:720px;overflow:hidden;background:#14100c;color:#f1e9dd;font:16px Inter,system-ui,sans-serif;position:relative}
+#stage{position:absolute;left:0;top:0;width:1280px;height:610px;overflow:hidden}
+#cam{position:absolute;inset:0;transform-origin:0 0}
+.sc{position:absolute;inset:0;display:none;background:#14100c}
+#bar{position:absolute;left:0;right:0;bottom:0;height:110px;background:#1e1914;border-top:2px solid #3a3026;display:flex;align-items:center;padding:0 44px;gap:26px}
+#num{flex:none;width:62px;height:62px;border-radius:50%;background:#D9A650;color:#1a120a;font-weight:800;font-size:32px;display:flex;align-items:center;justify-content:center}
+#txt{font-size:31px;font-weight:600;line-height:1.25}#txt b{color:#f0c680}
+#prog{position:absolute;left:0;bottom:0;height:5px;background:#D9A650}
+#cur{position:absolute;left:0;top:0;width:40px;height:40px;z-index:9;filter:drop-shadow(0 2px 4px #000a)}
+#rip{position:absolute;border:4px solid #D9A650;border-radius:50%;z-index:8}
+.ring{position:absolute;border:4px solid #D9A650;border-radius:12px;box-shadow:0 0 0 4000px #0009}
+.desk{background:linear-gradient(140deg,#1b3550,#284b6b 55%,#16283c)!important}
+.win{position:absolute;background:#f6f7f9;color:#1c1f24;border-radius:10px;box-shadow:0 20px 60px #0009;overflow:hidden;font-size:22px}
+.tt{height:46px;background:#e6e9ee;display:flex;align-items:center;padding:0 18px;font-weight:600;font-size:20px}.tt i{margin-left:auto;font-style:normal;letter-spacing:16px;color:#555}
+.row{height:58px;display:flex;align-items:center;gap:16px;padding:0 24px}.row.on{background:#cfe4fb}
+.row span{margin-left:auto;color:#6a7078;font-size:18px}
+.ic{width:34px;height:34px;border-radius:6px;flex:none}.dir{background:#f2c14e;border-top:7px solid #d9a33a}.zip{background:repeating-linear-gradient(#f2c14e 0 6px,#8a6a1f 6px 10px)}.file{background:#dfe3e8;border:2px solid #b5bcc5}
+.menu{position:absolute;background:#fff;color:#1c1f24;border-radius:8px;box-shadow:0 10px 34px #0008;font-size:22px;padding:8px 0;width:330px}.menu div{padding:11px 24px}.menu .on{background:#cfe4fb;font-weight:600}
+.b{display:inline-block;padding:11px 28px;border-radius:6px;font-size:21px;background:#0067c0;color:#fff;font-weight:600}
+.c{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.fit{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;object-position:top}
+</style>
+<div id="stage"><div id="cam">
+<div class="sc c" id="s0"><img id="logo" width="150"><div style="font-size:72px;font-weight:800;margin-top:18px">Feditor</div><div class="t" data-k="title" style="font-size:38px;color:#f0c680;margin-top:10px"></div><div class="t" data-k="free" style="font-size:25px;color:#b8ab98;margin-top:16px"></div></div>
+<div class="sc" id="s1"><img id="web" style="position:absolute;width:1280px"></div>
+<div class="sc" id="s2"><img id="gh" style="position:absolute;width:1280px"><div class="ring" id="r2"></div></div>
+<div class="sc desk" id="s3"><div class="win" style="left:190px;top:60px;width:900px;height:440px"><div class="tt"><u class="t" data-k="dl" style="text-decoration:none"></u><i>–□×</i></div><div class="row on" id="zipr" style="margin-top:14px"><div class="ic zip"></div>Feditor-1.50.zip<span>248 MB</span></div><div class="row" id="outr"><div class="ic dir"></div>Feditor<span>C:\<u class="t" data-k="games" style="text-decoration:none"></u>\Feditor</span></div></div>
+<div class="menu" id="m3" style="left:480px;top:150px"><div class="t" data-k="open"></div><div class="on t" data-k="ext"></div><div class="t" data-k="copy"></div></div>
+<div class="win" id="p3" style="left:330px;top:210px;width:620px;height:190px;padding:28px"><div class="t" data-k="exting" style="font-weight:600"></div><div style="margin-top:12px;color:#555;font-size:20px">C:\<u class="t" data-k="games" style="text-decoration:none"></u>\Feditor</div><div style="height:16px;background:#d9dde3;border-radius:8px;margin-top:26px"><div id="pb" style="height:16px;background:#0067c0;border-radius:8px"></div></div></div></div>
+<div class="sc desk" id="s4"><div class="win" style="left:190px;top:50px;width:900px;height:470px"><div class="tt">C:\<u class="t" data-k="games" style="text-decoration:none"></u>\Feditor<i>–□×</i></div><div class="row" style="margin-top:12px"><div class="ic dir"></div>assets</div><div class="row"><div class="ic dir"></div>shaders</div><div class="row"><div class="ic file"></div>LICENSE</div><div class="row" id="exer"><img class="ic" id="exe">omsi_f4_viewer.exe</div><div class="row"><div class="ic file"></div>README.md</div></div></div>
+<div class="sc desk c" id="s5"><div style="width:690px;height:430px;background:#0b5cad;color:#fff;text-align:left;padding:38px 44px;position:relative;box-shadow:0 20px 60px #000a"><div class="t" data-k="ss" style="font-size:33px;font-weight:600"></div><div class="t" data-k="sst" style="font-size:22px;margin-top:22px;line-height:1.5"></div><div id="more" class="t" data-k="more" style="font-size:22px;text-decoration:underline;margin-top:16px;display:inline-block"></div><div id="app" style="font-size:20px;margin-top:20px">omsi_f4_viewer.exe</div><div id="runb" class="t" data-k="run" style="position:absolute;right:44px;bottom:36px;border:2px solid #fff;padding:11px 26px;font-size:21px;font-weight:600"></div></div></div>
+<div class="sc desk" id="s6"><div class="win" style="left:190px;top:50px;width:900px;height:480px"><div class="tt"><u class="t" data-k="pick" style="text-decoration:none"></u><i>×</i></div><div style="padding:14px 24px;color:#555;font-size:19px">…\Steam\steamapps\common</div><div class="row" id="omr"><div class="ic dir"></div>OMSI 2</div><div class="row" id="ome" style="padding-left:74px"><div class="ic file"></div>Omsi.exe</div><div class="row" id="omm" style="padding-left:74px"><div class="ic dir"></div>maps</div><div style="position:absolute;right:28px;bottom:24px" class="b t" id="okb" data-k="choose"></div></div></div>
+<div class="sc" id="s7"><img class="fit" id="maps"><img class="fit" id="hero"></div>
+<div class="sc" id="s8"><img id="gh8" style="position:absolute;width:1280px"><div class="ring" id="r8"></div></div>
+<div class="sc c" id="s9"><div style="width:1040px;height:500px;border-radius:38px;border:12px solid #05070a;overflow:hidden;position:relative;background:#14181e;box-shadow:0 20px 60px #000"><div id="ph" class="c" style="position:absolute;inset:0;font-size:31px;gap:20px"><div style="display:flex;gap:34px;align-items:center"><div class="c"><div class="ic dir" style="width:96px;height:80px"></div><div style="margin-top:10px">OMSI 2</div></div><div style="font-size:60px;color:#D9A650">→</div><div class="c"><div class="ic dir" style="width:96px;height:80px"></div><div style="margin-top:10px">Download/Feditor</div></div></div></div><img class="fit" id="drive" style="object-position:center"></div></div>
+<div class="sc c" id="s10"><div class="t" data-k="done" style="font-size:60px;font-weight:800"></div><div style="font-size:31px;color:#f0c680;margin-top:22px">felixayram.github.io/Feditor-OMSI-2</div><div class="t" data-k="help" style="font-size:26px;color:#b8ab98;margin-top:22px"></div></div>
+<div id="rip"></div><svg id="cur" viewBox="0 0 24 24"><path d="M4 2l15 11h-7l4 8-3 1.5-4-8-5 5z" fill="#fff" stroke="#111" stroke-width="1.4"/></svg>
+</div></div>
+<div id="bar"><div id="num"></div><div id="txt"></div><div id="prog"></div></div>
+<script src="spots.js"></script>
+<script>
+const L=new URLSearchParams(location.search).get('l')||'es', A='../../docs/assets/', $=i=>document.getElementById(i);
+const T={es:{title:'Cómo descargarlo e instalarlo',free:'Gratis y sin cuenta',dl:'Descargas',games:'Juegos',open:'Abrir',ext:'Extraer todo…',copy:'Copiar',exting:'Extrayendo…',ss:'Windows protegió su PC',sst:'Windows muestra este aviso con programas nuevos que no tienen un certificado pago.',more:'Más información',run:'Ejecutar de todas formas',pick:'Elegí la carpeta de OMSI 2',choose:'Elegir',done:'¡Listo!',help:'¿Dudas? Preguntá en el Discord de Feditor',
+c:['','Entrá a la página y tocá <b>Descargar para Windows</b>','Bajá hasta <b>Assets</b> y elegí el <b>.zip</b>. No hace falta «Source code»','Descomprimí <b>todo</b> en una carpeta tuya, no en Archivos de programa','Abrí <b>omsi_f4_viewer.exe</b>','Si sale este aviso: <b>Más información → Ejecutar de todas formas</b>','Elegí la carpeta de <b>OMSI 2</b>, la que tiene <b>Omsi.exe</b>','Elegí un mapa… ¡y a editar y manejar!','<b>¿En Android?</b> Bajá el <b>.apk</b> y permití instalarlo','Copiá tus archivos de OMSI 2 a <b>Download/Feditor</b> y abrilo','']},
+en:{title:'How to download and install it',free:'Free, no account needed',dl:'Downloads',games:'Games',open:'Open',ext:'Extract All…',copy:'Copy',exting:'Extracting…',ss:'Windows protected your PC',sst:'Windows shows this notice for new programs that have no paid certificate.',more:'More info',run:'Run anyway',pick:'Pick your OMSI 2 folder',choose:'Select',done:'Done!',help:'Questions? Ask on the Feditor Discord',
+c:['','Open the website and click <b>Download for Windows</b>','Go down to <b>Assets</b> and take the <b>.zip</b>. Not “Source code”','Extract <b>everything</b> to a folder of yours, not Program Files','Open <b>omsi_f4_viewer.exe</b>','If you see this notice: <b>More info → Run anyway</b>','Pick your <b>OMSI 2</b> folder, the one with <b>Omsi.exe</b>','Pick a map… then edit it and drive!','<b>On Android?</b> Get the <b>.apk</b> and allow installing it','Copy your OMSI 2 files to <b>Download/Feditor</b> and open it','']}}[L];
+document.querySelectorAll('.t').forEach(e=>e.textContent=T[e.dataset.k]);
+$('logo').src=$('exe').src=A+'logo.svg';$('web').src=`web_${L}.png`;$('gh').src=$('gh8').src='gh.png';
+$('maps').src=A+'screens/explorador-mapas.jpg';$('hero').src=A+'screens/drive-while-editing.jpg';$('drive').src=A+'screens/150-android-conducir.jpg';
+const D=[3,5,7.5,7,4,6.5,5.5,6,5.5,6.5,4], N=['','1','2','3','4','5','6','7','A','A',''], TOTAL=D.reduce((a,b)=>a+b);
+const cl=x=>Math.max(0,Math.min(1,x)), ez=x=>{x=cl(x);return x*x*(3-2*x)}, mix=(a,b,k)=>a+(b-a)*k, show=(e,v)=>$(e).style.opacity=v;
+const mid=(id)=>{let e=$(id),x=0,y=0,w=e.offsetWidth,h=e.offsetHeight;for(;e&&e.id!='cam';e=e.offsetParent)x+=e.offsetLeft+(e.clientLeft||0),y+=e.offsetTop+(e.clientTop||0);return[x+w/2,y+h/2]};
+function cam(z,x,y){const a=Math.max(1280-1280*z,Math.min(0,640-x*z)),b=Math.max(610-610*z,Math.min(0,305-y*z));$('cam').style.transform=`translate(${a}px,${b}px) scale(${z})`}
+function cur(t,keys,clicks=[]){ // keys: [time, x, y]
+  const c=$('cur');c.style.display=keys.length?'block':'none';$('rip').style.display='none';if(!keys.length)return;
+  let k=0;while(k+1<keys.length&&t>=keys[k+1][0])++k;const a=keys[k],b=keys[Math.min(k+1,keys.length-1)],u=b==a?0:ez((t-a[0])/(b[0]-a[0]));
+  const x=mix(a[1],b[1],u),y=mix(a[2],b[2],u);c.style.transform=`translate(${x-6}px,${y-4}px)`;
+  for(const q of clicks)if(t>=q&&t<q+.5){const r=8+70*(t-q),s=$('rip').style;s.display='block';s.left=x-r+'px';s.top=y-r+'px';s.width=s.height=2*r+'px';s.opacity=1-(t-q)*2}}
+function ring(id,b,y,on){const s=$(id).style;s.display=on>0?'block':'none';s.opacity=on;s.left=b.x-52+'px';s.top=b.y+y-12+'px';s.width=b.width+70+'px';s.height=b.height+24+'px'}
+function seek(at){let i=0,t=at;while(i<D.length-1&&t>=D[i])t-=D[i++];const d=D[i];
+  for(let k=0;k<D.length;++k)$('s'+k).style.display=k==i?'':'none';if(['s0','s5','s9','s10'].includes('s'+i))$('s'+i).style.display='flex';else $('s'+i).style.display='block';
+  $('stage').style.opacity=Math.min(ez(t/.3),i==D.length-1?1:ez((d-t)/.2));
+  $('num').textContent=N[i];$('num').style.display=N[i]?'flex':'none';$('txt').innerHTML=T.c[i];$('bar').style.visibility=T.c[i]?'visible':'hidden';$('prog').style.width=100*at/TOTAL+'%';
+  cam(1,0,0);cur(0,[]);
+  if(i==1){const b=SPOTS['web_'+L],x=b.x+b.width*.6,y=b.y+b.height*.6;cam(mix(1,1.5,ez((t-1)/1.4)),x+150,y);cur(t,[[0,900,560],[1,900,560],[2.8,x,y]],[3.4])}
+  if(i==2||i==8){const b=SPOTS[i==2?'zip':'apk'],end=SPOTS.height-610,s=i==2?mix(0,end,ez((t-.5)/2.3)):end;$(i==2?'gh':'gh8').style.top=-s+'px';const k=i==2?3:.5,y=b.y-end;
+    cam(mix(1,1.7,ez((t-k)/1.1)),340,y+20);ring(i==2?'r2':'r8',b,-end,ez((t-k-.7)/.5));cur(t,[[0,760,420],[k,760,420],[k+1.6,b.x+b.width*.6,y+12]],[k+2.2])}
+  if(i==3){const z=mid('zipr'),m=[600,222];show('m3',t>1.4&&t<2.9?1:0);show('p3',t>2.9&&t<5?1:0);$('pb').style.width=100*ez((t-3)/1.8)+'%';show('outr',t>5?1:0);$('outr').className=t>5?'row on':'row';$('zipr').className=t>5?'row':'row on';
+    cur(t,[[0,900,540],[1.1,470,z[1]],[1.5,470,z[1]],[2.4,...m],[5,...m],[6,330,mid('outr')[1]]],[1.2,2.6])}
+  if(i==4){const e=mid('exer');$('exer').className=t>1.3?'row on':'row';cam(mix(1,1.35,ez((t-.5)/1.2)),480,e[1]);cur(t,[[0,900,540],[1.4,400,e[1]+8]],[2.2,2.5])}
+  if(i==5){const a=mid('more'),b=mid('runb'),o=t>2.6;show('app',o?1:0);show('runb',o?1:0);cur(t,[[0,1040,560],[.9,1040,560],[2,a[0],a[1]+6],[3.3,a[0],a[1]+6],[4.4,b[0],b[1]+8]],[2.4,5])}
+  if(i==6){const a=mid('omr'),b=mid('okb'),o=t>1.7;$('omr').className=o?'row on':'row';show('ome',o?1:0);show('omm',o?1:0);cur(t,[[0,1000,560],[1.3,360,a[1]],[2.9,360,a[1]],[3.9,b[0],b[1]+6]],[1.5,4.3])}
+  if(i==7){const k=ez((t-2.4)/.5);show('hero',k);const g=k<1?mix(1,1.25,ez(t/2.4)):mix(1,1.15,ez((t-2.9)/3));cam(g,k<1?400:640,k<1?300:330);if(t<2.5)cur(t,[[0,900,500],[1.5,235,400]],[1.9])}
+  if(i==9){show('drive',ez((t-3)/.5))}
+  if(i==10)$('stage').style.opacity=ez(t/.4);
+}
+seek(0);
+</script>

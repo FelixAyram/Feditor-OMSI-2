@@ -12,6 +12,10 @@
 
 ### [Descărcați pentru Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/ro/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Video: cum descărcați și instalați Feditor" width="640"></a>
+
+**[▶ Video: cum descărcați și instalați Feditor](https://felixayram.github.io/Feditor-OMSI-2/ro/#video)**
+
 [Site web](https://felixayram.github.io/Feditor-OMSI-2/ro/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Ghiduri](https://felixayram.github.io/Feditor-OMSI-2/ro/#guides) · [Raportează o eroare](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Asistență](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="Fereastra Feditor: un oraș OMSI 2 în vizualizarea 3D cu panourile de editare în jurul său" width="100%">

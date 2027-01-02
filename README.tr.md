@@ -12,6 +12,10 @@
 
 ### [Windows için İndir](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/tr/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Video: Feditor nasıl indirilir ve kurulur" width="640"></a>
+
+**[▶ Video: Feditor nasıl indirilir ve kurulur](https://felixayram.github.io/Feditor-OMSI-2/tr/#video)**
+
 [Web sitesi](https://felixayram.github.io/Feditor-OMSI-2/tr/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Kılavuzlar](https://felixayram.github.io/Feditor-OMSI-2/tr/#guides) · [Hata bildir](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Destek](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="Feditor penceresi: OMSI 2 oyunundan bir şehrin 3 boyutlu görünümü ve etrafındaki düzenleme panelleri." width="100%">

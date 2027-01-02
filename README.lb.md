@@ -12,6 +12,10 @@
 
 ### [Eroflueden fir Windows](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/lb/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Video: Feditor eroflueden an installéieren" width="640"></a>
+
+**[▶ Video: Feditor eroflueden an installéieren](https://felixayram.github.io/Feditor-OMSI-2/lb/#video)**
+
 [Websäit](https://felixayram.github.io/Feditor-OMSI-2/lb/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Guiden](https://felixayram.github.io/Feditor-OMSI-2/lb/#guides) · [E Bug mellen](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Support](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="D'Feditor-Fënster: eng OMSI 2-Stad an der 3D-Vue mat den Editiounspanelen ronderëm." width="100%">

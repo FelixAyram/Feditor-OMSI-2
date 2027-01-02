@@ -12,6 +12,10 @@
 
 ### [Letöltés Windowsra](https://github.com/FelixAyram/Feditor-OMSI-2/releases/latest)
 
+<a href="https://felixayram.github.io/Feditor-OMSI-2/hu/#video"><img src="docs/assets/video/install-en-play.jpg" alt="Videó: a Feditor letöltése és telepítése" width="640"></a>
+
+**[▶ Videó: a Feditor letöltése és telepítése](https://felixayram.github.io/Feditor-OMSI-2/hu/#video)**
+
 [Weboldal](https://felixayram.github.io/Feditor-OMSI-2/hu/) · [Discord](https://discord.gg/9TWQfXzUXG) · [WebDisk](https://reboot.omsi-webdisk.de/file/15875-feditor-omsi-2-free-open-source-map-editor/) · [Útmutatók](https://felixayram.github.io/Feditor-OMSI-2/hu/#guides) · [Hiba jelentése](https://github.com/FelixAyram/Feditor-OMSI-2/issues) · [Támogatás](#support-feditor)
 
 <img src="docs/assets/screens/hero.jpg" alt="A Feditor ablak: egy OMSI 2 város 3D nézetben a körülötte lévő szerkesztőpanelekkel" width="100%">
