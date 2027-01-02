@@ -52,7 +52,8 @@ inline constexpr std::uint32_t kSwPassCorona = 3;
 inline constexpr std::uint32_t kSwPassShafts = 4;
 inline constexpr std::uint32_t kSwPassEnv = 5; // the sky of the live reflections
 inline constexpr std::uint32_t kSwPassView = 6; // and of the editor's second view
-inline constexpr std::uint32_t kSwPassCount = 7;
+inline constexpr std::uint32_t kSwPassHaze = 7; // the sky low over the horizon, as a picture
+inline constexpr std::uint32_t kSwPassCount = 8;
 inline constexpr std::uint32_t kSwCoronaMax = 256; // lit lamps' glows a frame (3 float4 each): vehicles, traffic lights, street lamps
 static_assert(sizeof(SwCbCpu) + kSwCoronaMax * 48u <= kSwCbStride);
 // Shader-visible SRV table (contiguous, see sky.cpp): day, dusk, night, cumulus1, cumulus3, ovc1, ovc2,
@@ -103,6 +104,9 @@ struct SkyWeatherGpu {
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> sky_pso;
     ComPtr<ID3D12PipelineState> stars_pso;
+    ComPtr<ID3D12PipelineState> haze_pso;
+    ComPtr<ID3D12Resource> haze_tex; // all round x 0..27 degrees up
+    ComPtr<ID3D12DescriptorHeap> haze_rtv;
     ComPtr<ID3D12PipelineState> water_pso;
     ComPtr<ID3D12PipelineState> precip_pso;
     ComPtr<ID3D12PipelineState> corona_pso;

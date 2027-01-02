@@ -7,6 +7,7 @@
 #include "beamng/bng_assets.hpp"
 #include "editor/editor_ground.hpp"
 #include "gfx/dx12/dx12_texture.hpp"
+#include "omsi/export_papers.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_attachment.hpp"
 #include "omsi/map_tile_layout.hpp"
@@ -68,6 +69,7 @@ struct Out {
     std::set<std::string> written;
     int n_roads = 0, n_things = 0, n_trees = 0, n_lanes = 0, n_lights = 0;
     static constexpr int kLights = 400;
+    export_papers::Papers papers;
 
     Out(const ExportOptions& o, Progress& p) : opt(o), rep{p, {}} {}
 
@@ -144,6 +146,7 @@ struct Out {
     }
     static Picture plain_picture(const std::string& kind) {
         if (kind == "asfalto") return plain(64, 64, 74, 75, 78, 255, 7);
+        if (kind == "parada") return plain(64, 64, 24, 88, 176, 255, 4);
         if (kind == "vereda") return plain(64, 64, 158, 155, 148, 255, 6);
         if (kind == "pasto") return plain(64, 64, 84, 112, 52, 255, 12);
         if (kind == "tierra") return plain(64, 64, 122, 100, 74, 255, 10);
@@ -477,7 +480,7 @@ struct Out {
             }
         if (k.parts.empty()) { // something plain in its place
             if (m.parts.empty() && !m.locked) return k.skip = true, k;
-            rep.lost(tr_lit("Objetos"), leaf, m.locked ? tr_lit("Está protegido: va algo simple del mismo tamaño.") : tr_lit("No es de Feditor: va algo simple del mismo tamaño."));
+            rep.lost(tr_lit("Objetos"), leaf, m.locked ? tr_lit("Está protegido: va algo simple del mismo tamaño o parecido.") : tr_lit("No es de Feditor: va algo simple del mismo tamaño."));
             if (!sc.paths.empty()) { // a crossing: where one drives
                 Part p;
                 p.material = picture({}, false, "ASPHALT", "asfalto").first;
@@ -680,6 +683,13 @@ struct Out {
         const auto* sc = sco::load_sco(file);
         if (!sc) {
             rep.lost(tr_lit("Objetos"), path_utf8(file.filename()), tr_lit("Falta el archivo."));
+            return;
+        }
+        if (sc->special == sco::ScoSpecial::Busstop) { // only the place is known: a post that shows it
+            Part pole = box_of({-0.04, -0.04, 0}, {0.04, 0.04, 2.7}), plate = box_of({-0.25, -0.06, 2.1}, {0.25, 0.06, 2.7});
+            pole.material = picture({}, false, "", "gris").first, plate.material = picture({}, false, "", "parada").first;
+            put_shape("Paradas", "feditor_parada", {pole, plate}, at, bng::editor_euler_to_mat3(static_cast<float>(yaw), 0, 0), false);
+            papers.stops.push_back({text.empty() ? std::string() : text[0], at.x, at.y, at.z});
             return;
         }
         if (tree_h > 0 || sc->tree.valid) {
@@ -937,6 +947,7 @@ struct Out {
         if (title.empty()) title = name;
         JsonValue info = object({{"title", str(title)}, {"description", str(tr_lit("Mapa de OMSI 2 convertido con Feditor. Los derechos del mapa son de su autor."))}, {"authors", str(opt.author)}, {"size", list({std::round(x1 - x0), std::round(y1 - y0)})}, {"biome", str("")},
                                  {"previews", JsonValue::make_array()}, {"defaultSpawnPointName", str(spawns.front().first)}, {"spawnPoints", sp}, {"roadRules", object({{"rightHandDrive", yes(false)}, {"turnOnRed", yes(false)}})}, {"supportsTraffic", yes(n_lanes > 0)}, {"supportsTimeOfDay", yes()}});
+        zip->add(root + "LEEME.txt", "\xEF\xBB\xBF" + export_papers::readme(title));
         zip->add(root + "info.json", bng::json_write_pretty(info) + "\n");
         zip->add(root + "main.level.json", bng::json_write_pretty(object({{"header", object({{"name", str(name)}, {"version", num(1)}})}})) + "\n");
     }
@@ -967,6 +978,15 @@ struct Out {
         rep.note(b);
         std::snprintf(b, sizeof(b), tr_lit("Terreno de %u x %u puntos, uno cada %.1f m (en OMSI hay uno cada %.0f m)."), ter.size, ter.size, square, tiles[0].size / 60);
         rep.note(b);
+        if (!papers.stops.empty()) {
+            std::snprintf(b, sizeof(b), tr_lit("%d paradas, marcadas con un poste."), static_cast<int>(papers.stops.size()));
+            rep.note(b);
+        }
+        if (!opt.papers_dir.empty()) {
+            for (const auto& [k, n] : rep.counted) papers.lost[{k[0], k[2], k[1]}] += n;
+            const std::string title = opt.title.empty() ? (global.friendly_name.empty() ? global.name : global.friendly_name) : opt.title;
+            if (!export_papers::write(opt.papers_dir, title.empty() ? name : title, papers)) throw std::runtime_error(cannot_write());
+        }
         std::lock_guard<std::mutex> lk(rep.pr.mu);
         rep.pr.out = to;
     }

@@ -485,7 +485,8 @@
         for (const auto& c : st_chains())
             for (const auto& [id, dir] : c) {
                 const auto* s = st_find(id);
-                const auto def = spline::load_sli_shared(s->sli_path);
+                const auto def = s ? spline::load_sli_shared(s->sli_path) : nullptr;
+                if (!def) continue; // (its .sli is not there, or cannot be read)
                 const int h = how == 2 ? 2 : (how == 0) == (dir > 0) != static_cast<bool>(s->mirror) ? 0 : 1;
                 auto f = street::generated_ways(s->sli_path, h, err);
                 if (f.empty()) {
@@ -524,7 +525,8 @@
         for (const auto& c : chains)
             for (const auto& [id, dir] : c) {
                 const auto* s = st_find(id);
-                const auto def = spline::load_sli_shared(s->sli_path);
+                const auto def = s ? spline::load_sli_shared(s->sli_path) : nullptr;
+                if (!def) continue;
                 Do d{id, side * dir * (s->mirror ? -1 : 1), -1, {}};
                 const auto w = more ? street::with_lane(*def, d.side) : street::without_lane(*def, d.side, d.gone);
                 if (!w) {
@@ -849,6 +851,7 @@
         for (const auto& c : st_chains())
             for (const auto& [id, dir] : c) {
                 const auto* s = st_find(id);
+                if (!s) continue;
                 const auto was = st_plain_of(s->sli_path);
                 if (!on) {
                     if (!was.empty()) v.push_back({id, was, {}});
@@ -860,6 +863,7 @@
                 d.sli = st_bus_sli(plain, 0.f, 0.f, d.bus, err);
                 if (d.sli.empty()) { // too narrow: a lane more on each side
                     const auto def = spline::load_sli_shared(plain);
+                    if (!def) continue;
                     auto w = street::with_lane(*def, 1);
                     if (w) w = street::with_lane(*w, -1);
                     if (w) plain = street::write_variant(*w, plain, cfg.omsi_root, "carril", err);
@@ -919,6 +923,7 @@
         // on each platform, right of its lane: the shelter and the stop
         const auto now = spline::load_sli_shared(sli);
         for (const int i : bus) {
+            if (!now || static_cast<std::size_t>(i) >= now->paths.size()) break;
             const auto& p = now->paths[static_cast<std::size_t>(i)];
             const bool against = p.direction == 1;
             const float w = street::lane_width(*def, 1), g = against ? -1.f : 1.f;
@@ -1257,6 +1262,7 @@
                 if (parts.empty()) continue;
                 std::sort(parts.begin(), parts.end(), [&](const auto& p, const auto& q) { return street_along(s, p.position.x, p.position.y) < street_along(s, q.position.x, q.position.y); });
                 auto* q = st_find(s.id);
+                if (!q) continue;
                 parts[0].id = s.id;
                 *q = parts[0];
                 st_redraw(*q);

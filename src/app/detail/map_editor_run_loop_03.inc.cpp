@@ -1569,6 +1569,8 @@
         }
         bins_frame(glfwGetTime()); // (mod_street_bins)
         people_frame(sim_paused ? 0.f : script_dt); // (mod_people, after the bus and the traffic have moved)
+        wild_frame(sim_paused ? 0.f : script_dt); // (mod_wildlife)
+        clips_frame();
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
         online_frame(script_dt); // (mod_online_play: the others' vehicles)

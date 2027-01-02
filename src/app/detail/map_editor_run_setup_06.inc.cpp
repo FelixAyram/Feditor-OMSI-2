@@ -74,6 +74,8 @@
     };
 
 #include "detail/map_editor_run_mod_tile.inc.cpp"
+#include "detail/modules/mod_wildlife.inc.cpp" // (birds)
+#include "detail/modules/mod_clips.inc.cpp"
 #include "detail/modules/mod_streetview.inc.cpp"
 #include "detail/modules/mod_google3d.inc.cpp"
 

@@ -80,7 +80,7 @@ void release_scene_pipelines(HelloO3dRenderer::Impl& d) {
         &d.pipeline_state_text_cull,
         &d.pipeline_state_veg_cutout,
         &d.pipeline_state_wireframe,
-        &d.sw.sky_pso, &d.sw.stars_pso, &d.sw.water_pso, &d.sw.precip_pso, &d.sw.corona_pso, &d.sw.shaft_pso,
+        &d.sw.sky_pso, &d.sw.haze_pso, &d.sw.stars_pso, &d.sw.water_pso, &d.sw.precip_pso, &d.sw.corona_pso, &d.sw.shaft_pso,
         &d.sw.shaft_pso_ms, &d.sw.shaft_debug_pso_ms, &d.sw.shaft_debug_pso, &d.sw.shaft_half_pso, &d.sw.shaft_up_pso,
     };
     for (auto* p : all) p->Reset();
@@ -260,7 +260,7 @@ bool HelloO3dRenderer::create_pipeline() {
 
     // t3 shadow map, then t8 and t9: the wet road's mirror and its depth, right after it in the heap (the root
     // signature is at its 64-DWORD limit, so no table of its own)
-    D3D12_DESCRIPTOR_RANGE shadow_srv_ranges[2]{};
+    D3D12_DESCRIPTOR_RANGE shadow_srv_ranges[3]{};
     shadow_srv_ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
     shadow_srv_ranges[0].NumDescriptors = 1;
     shadow_srv_ranges[0].BaseShaderRegister = 3;
@@ -269,6 +269,10 @@ bool HelloO3dRenderer::create_pipeline() {
     shadow_srv_ranges[1].NumDescriptors = 4; // (and t10: the live reflections, t11: the streets' water)
     shadow_srv_ranges[1].BaseShaderRegister = 8;
     shadow_srv_ranges[1].OffsetInDescriptorsFromTableStart = 1;
+    shadow_srv_ranges[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    shadow_srv_ranges[2].NumDescriptors = 2; // t12: the photographed rooms (room_pictures.cpp, 12 after the shadow map), t13: the sky over the horizon (sky.cpp)
+    shadow_srv_ranges[2].BaseShaderRegister = 12;
+    shadow_srv_ranges[2].OffsetInDescriptorsFromTableStart = 12;
 
     D3D12_ROOT_PARAMETER root_params[6]{};
     // Root CBV kept for legacy; WVP for draws comes from instance StructuredBuffer (t2).
@@ -303,7 +307,7 @@ bool HelloO3dRenderer::create_pipeline() {
 
     // gShadowMap Texture2DArray : register(t3)
     root_params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-    root_params[5].DescriptorTable.NumDescriptorRanges = 2;
+    root_params[5].DescriptorTable.NumDescriptorRanges = 3;
     root_params[5].DescriptorTable.pDescriptorRanges = shadow_srv_ranges;
     root_params[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
@@ -374,6 +378,7 @@ bool HelloO3dRenderer::create_pipeline() {
     // (the rooms behind the windows go in at their mark: together the literals are over the compiler's limit)
     const auto with_windows = [](std::string s) {
         static const char* const kWindowHlsl =
+#include "gfx/dx12/o3d/window_rooms_hlsl.inc"
 #include "gfx/dx12/o3d/window_hlsl.inc"
 #include "gfx/dx12/o3d/relief_hlsl.inc"
             ;
@@ -396,7 +401,8 @@ bool HelloO3dRenderer::create_pipeline() {
         const char* e = std::getenv("OMSI_PCF_GATHER");
         return e && e[0] == '0' ? "#define PCF_TAPS9 1\n" : "";
     }();
-    const std::string prefix = kPcfPrefix;
+    // (the rooms behind the windows cost every wall of the picture 5 % with the setting off: not compiled in then)
+    const std::string prefix = std::string(kPcfPrefix) + (d.gfx.window_rooms ? "" : "#define ROOM_SET 9999\n");
     const std::string ps_src = prefix + src_of("kShaderSource", scene_src.c_str());
     const std::string ps_alpha_src = prefix + src_of("kShaderSourceAlpha", with_windows(kShaderSourceAlpha).c_str());
     auto ps = compile_shader(ps_src.c_str(), "ps_main", "ps_5_1");

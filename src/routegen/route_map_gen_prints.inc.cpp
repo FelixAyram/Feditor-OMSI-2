@@ -826,7 +826,7 @@ void Gen::real_houses() {
         }
         who.push_back(i);
         ring.push_back(b.p);
-        still.push_back(!row || told[i].exact || LineUp::area(b.p) > 2500 || kStay.count(tag(*b.tags, "building")) || !LineUp::simple(b.p));
+        still.push_back(!row || told[i].exact || (i < drawn && b.id < 0) || LineUp::area(b.p) > 2500 || kStay.count(tag(*b.tags, "building")) || !LineUp::simple(b.p));
         const std::string& is = tag(*b.tags, "building");
         const Told& t = told[i];
         const bool home = (is == "yes" || is == "house" || is == "detached" || is == "residential" || is == "semidetached_house" || is == "bungalow") && tag(*b.tags, "shop").empty() &&

@@ -171,6 +171,24 @@ static void checks_suelo(const std::function<void(const char*, bool)>& check) {
         HeightScore two = of(flat);
         look_at(two, pit);
         check("tiles that did not come leave them", !take_theirs(two, of(flat)));
+        // Abasar: half a picture empty, one beside it that did not come, and one that is whole
+        std::map<std::pair<int, int>, HeightGrid> m;
+        auto& half = m[{5, 5}];
+        half.n = 64, half.z.assign(64 * 64, -32768.f);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 32; x < 64; ++x) half.z[static_cast<std::size_t>(y * 64 + x)] = 200.f + static_cast<float>(y);
+        m[{4, 5}]; // (never came)
+        m[{6, 5}] = flat;
+        const auto whole_before = m[{6, 5}].z;
+        const std::size_t filled = fill_nothing(m);
+        bool inside = true;
+        for (const auto& [k, g] : m)
+            for (const float z : g.z) inside = inside && z >= 20.f && z <= 263.f;
+        check("points without a height take the one beside them", filled == 64 * 32 + 64 * 64 && inside && m[{5, 5}].at(0, 10) == 210.f && m[{4, 5}].at(63, 10) == 210.f);
+        check("the measured ones stay", m[{6, 5}].z == whole_before && m[{5, 5}].at(40, 7) == 207.f);
+        std::map<std::pair<int, int>, HeightGrid> none;
+        none[{1, 1}];
+        check("where nothing is known nothing is made up", fill_nothing(none) == 0 && !none[{1, 1}].ok());
     }
     { // the land cover
         auto t = layer("land_cover", {{"forest", 3, {{0, 0, 4096, 2048}}}, {"urban", 1, {{0, 0, 1024, 1024}}}, {"crop", 5, {{0, 0, 4096, 4096}, {3000, 3000, 3500, 3500}}}});

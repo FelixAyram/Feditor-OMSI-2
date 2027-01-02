@@ -24,3 +24,8 @@ To reproduce the shipped DLL:
 
     git -C third_party/openOMSI checkout 3cfb0ce7a63f6bd15c5e4adb97f4cc46ac422635
     git -C third_party/openOMSI apply ../../patches/openOMSI-feditor.patch
+
+`openOMSI-1.50-nube.patch` goes on top of the **1.49** state of `openOMSI-feditor.patch` (people and traffic of the 1.50 cloud
+branch). `build.bat` applies it; by hand:
+
+    git -C third_party/openOMSI apply ../../patches/openOMSI-1.50-nube.patch

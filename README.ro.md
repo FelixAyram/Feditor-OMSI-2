@@ -47,9 +47,19 @@ Feditor este un editor de hărți gratuit, open-source, pentru OMSI 2. Acesta de
 
 Fără reclame, fără conturi, fără ediție plătită. Ai nevoie de Windows 10 sau 11 și de propria copie de OMSI 2. Singura descărcare oficială este pagina [Lansări](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Pe această pagină:** [Noutăți în versiunea 1.49](#new-in-149) · [Ce puteți face](#what-you-can-do) · [Instalare](#download-and-install) · [Cerințe](#system-requirements) · [Controale](#controls) · [Performanță](#performance-reaching-60-fps) · [Întrebări frecvente](#faq) · [Compilare din codul sursă](#building-from-source)
+**Pe această pagină:** [Noutăți în versiunea 1.50](#new-in-150) · [Ce puteți face](#what-you-can-do) · [Instalare](#download-and-install) · [Cerințe](#system-requirements) · [Controale](#controls) · [Performanță](#performance-reaching-60-fps) · [Întrebări frecvente](#faq) · [Compilare din codul sursă](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Noutăți în versiunea 1.50
+
+- **Atelier.** Descarcă autobuze și împarte liniile generate de tine, direct din Feditor. Primul autobuz este un cadou: King Long XMQ6127G pe gaz.
+- **Feditor pentru Android.** Deschide, editează, creează și parcurge hărți pe telefon, cu fișierele OMSI 2 pe care le copiezi acolo.
+- **Străzi și intersecții mai bune.** Benzile se unesc, bordurile sunt mai regulate și sunt mult mai puține ziduri de-a curmezișul benzilor. Adaugă o linie la o hartă deja făcută.
+- **Străzi pline de viață.** Păsări, câini, frunze și gunoaie, și mult mai puțini oameni care plutesc.
+- **Hong Kong în 3D.** Clădirile reale din Open3Dhk în hărțile generate, contribuția lui KF8311.
 
 <a id="new-in-149"></a>
 

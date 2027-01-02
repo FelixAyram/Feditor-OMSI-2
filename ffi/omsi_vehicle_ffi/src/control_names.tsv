@@ -1,0 +1,141 @@
+en	es	de	fr	pt	ru
+Heating control temperature	Control de calefacción: temperatura	Heizungsregler Temperatur	Réglage de la température du chauffage	Controle de temperatura do aquecimento	Регулятор температуры отопления
+Heating control footwell	Control de calefacción: zona de los pies	Heizungsregler Fußraum	Réglage du chauffage aux pieds	Controle de aquecimento da área dos pés	Регулятор обогрева ног
+Mirror heating on/off	Calefacción de espejos (activar/desactivar)	Spiegelheizung ein/aus	Chauffage des rétroviseurs marche/arrêt	Aquecimento dos espelhos: ligar/desligar	Обогрев зеркал вкл./выкл.
+Lift down switch on/off	Interruptor de bajada de la suspensión (activar/desactivar)	Schalter Absenken ein/aus	Abaissement de la suspension marche/arrêt	Interruptor de descida do elevador: ligar/desligar	Переключатель опускания подвески вкл./выкл.
+Driver's door	Puerta del conductor	Fahrertür	Porte conducteur	Porta do motorista	Дверь водителя
+Left driver's door	Puerta izquierda del conductor	Linke Fahrertür	Porte conducteur gauche	Porta esquerda do motorista	Левая дверь водителя
+Right driver's door	Puerta derecha del conductor	Rechte Fahrertür	Porte conducteur droite	Porta direita do motorista	Правая дверь водителя
+Ignition key	Llave de contacto	Zündschlüssel	Clé de contact	Chave de ignição	Ключ зажигания
+Door lock	Bloqueo de puertas	Türsperre	Verrouillage des portes	Trava da porta	Блокировка дверей
+Parking Brake On/Off	Freno de estacionamiento (activar/desactivar)	Feststellbremse ein/aus	Frein de stationnement serré/desserré	Freio de estacionamento: ligar/desligar	Стояночный тормоз вкл./выкл.
+Parking Brake Set	Accionar freno de estacionamiento	Feststellbremse anziehen	Serrer le frein de stationnement	Acionar freio de estacionamento	Затянуть стояночный тормоз
+Parking Brake Release	Soltar freno de estacionamiento	Feststellbremse lösen	Desserrer le frein de stationnement	Liberar freio de estacionamento	Отпустить стояночный тормоз
+Electricity On/Off	Electricidad (activar/desactivar)	Strom ein/aus	Courant marche/arrêt	Alimentação elétrica: ligar/desligar	Электропитание вкл./выкл.
+Front Door, 1st Wing Open/Close	Puerta delantera, 1.ª hoja abrir/cerrar	Vordertür, 1. Flügel öffnen/schließen	Porte avant, 1er vantail ouvrir/fermer	Porta dianteira, primeira folha: abrir/fechar	Передняя дверь, 1-я створка открыть/закрыть
+Front Door, 2nd Wing Open/Close	Puerta delantera, 2.ª hoja abrir/cerrar	Vordertür, 2. Flügel öffnen/schließen	Porte avant, 2e vantail ouvrir/fermer	Porta dianteira, segunda folha: abrir/fechar	Передняя дверь, 2-я створка открыть/закрыть
+Stop Request Button	Pulsador de solicitud de parada	Haltewunschtaster	Bouton de demande d'arrêt	Botão de solicitação de parada	Кнопка запроса остановки
+Buggy Request Button	Pulsador de solicitud para carrito de bebé	Haltewunschtaster Kinderwagen	Bouton de demande poussette	Botão de solicitação para carrinho de bebê	Кнопка запроса остановки для коляски
+Buggy Switch (Open Rear Door Manually)	Interruptor del carrito de bebé (abrir la puerta trasera manualmente)	Kinderwagenschalter (hintere Tür manuell öffnen)	Interrupteur poussette (ouvrir la porte arrière manuellement)	Interruptor para carrinho de bebê (abrir porta traseira manualmente)	Переключатель «коляска» (открыть заднюю дверь вручную)
+Cabin Light Lower Deck On/Off	Luz de cabina piso inferior (activar/desactivar)	Innenbeleuchtung Unterdeck ein/aus	Éclairage intérieur pont inférieur marche/arrêt	Iluminação do andar inferior: ligar/desligar	Свет в салоне нижнего этажа вкл./выкл.
+Cabin Light Upper Deck On/Off	Luz de cabina piso superior (activar/desactivar)	Innenbeleuchtung Oberdeck ein/aus	Éclairage intérieur pont supérieur marche/arrêt	Iluminação do andar superior: ligar/desligar	Свет в салоне верхнего этажа вкл./выкл.
+Cabin Light Lower Deck, First on the Right On/Off	Luz de cabina piso inferior, primera a la derecha (activar/desactivar)	Innenbeleuchtung Unterdeck, erste rechts ein/aus	Éclairage intérieur pont inférieur, premier à droite marche/arrêt	Primeira luz à direita do andar inferior: ligar/desligar	Свет в салоне нижнего этажа, первый справа вкл./выкл.
+Driver's Light On/Off	Luz del conductor (activar/desactivar)	Fahrerplatzbeleuchtung ein/aus	Éclairage conducteur marche/arrêt	Luz do motorista: ligar/desligar	Освещение места водителя вкл./выкл.
+Driving Slip Regulation System On/Off	Control de tracción (ASR) (activar/desactivar)	Antriebsschlupfregelung ein/aus	Antipatinage marche/arrêt	Controle de tração: ligar/desligar	Противобуксовочная система вкл./выкл.
+Dimmed Headlights On/Off	Luces de cruce (activar/desactivar)	Abblendlicht ein/aus	Feux de croisement marche/arrêt	Farol baixo: ligar/desligar	Ближний свет вкл./выкл.
+Full Beam On/Off / Flash Light	Luces de carretera (activar/desactivar) / ráfaga	Fernlicht ein/aus / Lichthupe	Feux de route marche/arrêt / appel de phares	Farol alto: ligar/desligar / lampejar	Дальний свет вкл./выкл. / мигнуть фарами
+Engine On/Off	Motor (activar/desactivar)	Motor ein/aus	Moteur marche/arrêt	Motor: ligar/desligar	Двигатель вкл./выкл.
+Engine Shut Down	Apagar el motor	Motor abstellen	Arrêt du moteur	Desligar motor	Заглушить двигатель
+Engine Cooling On/Off	Refrigeración del motor (activar/desactivar)	Motorkühlung ein/aus	Refroidissement du moteur marche/arrêt	Arrefecimento do motor: ligar/desligar	Охлаждение двигателя вкл./выкл.
+Heater Blower On/Off	Ventilador de la calefacción (activar/desactivar)	Heizungsgebläse ein/aus	Ventilation du chauffage marche/arrêt	Ventilador do aquecedor: ligar/desligar	Вентилятор отопителя вкл./выкл.
+Microphone Switch (Announcements)	Interruptor del micrófono (avisos)	Mikrofonschalter (Ansagen)	Interrupteur du micro (annonces)	Interruptor do microfone (anúncios)	Переключатель микрофона (объявления)
+Parking Light On/Off	Luces de posición (activar/desactivar)	Standlicht ein/aus	Feux de position marche/arrêt	Luz de posição: ligar/desligar	Габаритные огни вкл./выкл.
+Park Heating On/Off	Calefacción auxiliar (activar/desactivar)	Standheizung ein/aus	Chauffage d'appoint marche/arrêt	Aquecedor auxiliar: ligar/desligar	Автономный отопитель вкл./выкл.
+Rear Fog Light On/Off	Antiniebla trasero (activar/desactivar)	Nebelschlussleuchte ein/aus	Feu antibrouillard arrière marche/arrêt	Luz de neblina traseira: ligar/desligar	Задний противотуманный фонарь вкл./выкл.
+Retarder Direct Mode On/Off	Modo directo del retardador (activar/desactivar)	Retarder-Direktmodus ein/aus	Ralentisseur mode direct marche/arrêt	Modo direto do retardador: ligar/desligar	Ретардер, прямой режим вкл./выкл.
+Retarder On/Off	Retardador (activar/desactivar)	Retarder ein/aus	Ralentisseur marche/arrêt	Retardador: ligar/desligar	Ретардер вкл./выкл.
+Station Brake & Door Release On/Off	Freno de parada y liberación de puertas (activar/desactivar)	Haltestellenbremse & Türfreigabe ein/aus	Frein d'arrêt et déverrouillage des portes marche/arrêt	Freio de parada e liberação das portas: ligar/desligar	Остановочный тормоз и разблокировка дверей вкл./выкл.
+Only Station Brake (20h switch) On/Off	Solo freno de parada (interruptor 20h) (activar/desactivar)	Nur Haltestellenbremse (20h-Schalter) ein/aus	Frein d'arrêt seul (interrupteur 20h) marche/arrêt	Freio de parada (interruptor 20h): ligar/desligar	Только остановочный тормоз (переключатель 20h) вкл./выкл.
+Warning Lights On/Off	Luces de emergencia (activar/desactivar)	Warnblinker ein/aus	Feux de détresse marche/arrêt	Pisca-alerta: ligar/desligar	Аварийная сигнализация вкл./выкл.
+Set Blinker Left	Intermitente izquierdo	Blinker links setzen	Clignotant à gauche	Acionar seta esquerda	Включить левый поворотник
+Set Blinker Right	Intermitente derecho	Blinker rechts setzen	Clignotant à droite	Acionar seta direita	Включить правый поворотник
+Set Blinker Off	Apagar intermitente	Blinker aus	Couper le clignotant	Desligar setas	Выключить поворотник
+Blinker Left via Off	Intermitente izquierdo pasando por apagado	Blinker links über Aus	Clignotant gauche via arrêt	Seta esquerda passando pela posição desligada	Левый поворотник через выкл.
+Blinker Right via Off	Intermitente derecho pasando por apagado	Blinker rechts über Aus	Clignotant droit via arrêt	Seta direita passando pela posição desligada	Правый поворотник через выкл.
+Steering Left	Girar a la izquierda	Lenkung links	Braquer à gauche	Virar à esquerda	Руль влево
+Steering Right	Girar a la derecha	Lenkung rechts	Braquer à droite	Virar à direita	Руль вправо
+Steering Neutral	Dirección al centro	Lenkung neutral	Direction au neutre	Centralizar direção	Руль прямо
+Throttle Boost/Brake release	Impulso de acelerador / soltar freno	Gas-Boost / Bremse lösen	Kickdown/desserrage du frein	Reforço do acelerador / liberar freio	Кикдаун/отпустить тормоз
+Give Ticket	Dar billete	Fahrschein geben	Donner le billet	Entregar bilhete	Выдать билет
+Give Change	Dar cambio	Wechselgeld geben	Rendre la monnaie	Entregar troco	Выдать сдачу
+Take the change	Recoger el cambio	Wechselgeld nehmen	Prendre la monnaie	Pegar troco	Забрать сдачу
+Wiper On/Off	Limpiaparabrisas (activar/desactivar)	Scheibenwischer ein/aus	Essuie-glaces marche/arrêt	Limpador do para-brisa: ligar/desligar	Дворники вкл./выкл.
+Wiper Fast On/Off	Limpiaparabrisas rápido (activar/desactivar)	Scheibenwischer schnell ein/aus	Essuie-glaces rapide marche/arrêt	Limpador rápido: ligar/desligar	Дворники быстро вкл./выкл.
+Wiper Intermittent On/Off	Limpiaparabrisas intermitente (activar/desactivar)	Scheibenwischer Intervall ein/aus	Essuie-glaces intermittent marche/arrêt	Limpador intermitente: ligar/desligar	Дворники прерывисто вкл./выкл.
+Wiper: Washer	Limpiaparabrisas: lavado	Scheibenwischer: Waschanlage	Essuie-glaces : lave-glace	Limpador: lavador do para-brisa	Дворники: омыватель
+Cassette Recorder Play	Casete: reproducir	Kassettenrekorder Wiedergabe	Lecteur de cassettes : lecture	Reproduzir fita	Кассетный магнитофон: воспроизведение
+Cassette Recorder Stop	Casete: parar	Kassettenrekorder Stopp	Lecteur de cassettes : stop	Parar fita	Кассетный магнитофон: стоп
+Release Curtain	Soltar cortina	Rollo herunterlassen	Baisser le rideau	Soltar cortina	Опустить шторку
+Move Rollsign To Next Notch	Mover el rótulo de lona a la siguiente posición	Rollband eine Raste weiter	Girouette : cran suivant	Avançar letreiro de lona uma posição	Указатель: следующая позиция
+Move Rollsign To Previous Notch	Mover el rótulo de lona a la posición anterior	Rollband eine Raste zurück	Girouette : cran précédent	Recuar letreiro de lona uma posição	Указатель: предыдущая позиция
+Wind Rollsign Down	Bajar el rótulo de lona	Rollband abwärts kurbeln	Dérouler la girouette vers le bas	Rolar letreiro de lona para baixo	Перемотать указатель вниз
+Wind Rollsign Up	Subir el rótulo de lona	Rollband aufwärts kurbeln	Dérouler la girouette vers le haut	Rolar letreiro de lona para cima	Перемотать указатель вверх
+Select Terminus Rollsign	Seleccionar rótulo de destino	Zielrollband wählen	Choisir la girouette de destination	Selecionar destino do letreiro de lona	Выбрать указатель конечной
+IBIS: Back	IBIS: atrás	IBIS: Zurück	IBIS : retour	IBIS: voltar	IBIS: назад
+IBIS: Delete	IBIS: borrar	IBIS: Löschen	IBIS : effacer	IBIS: apagar	IBIS: удалить
+IBIS: Enter	IBIS: confirmar	IBIS: Eingabe	IBIS : valider	IBIS: confirmar	IBIS: ввод
+IBIS: Forward	IBIS: avanzar	IBIS: Vorwärts	IBIS : avancer	IBIS: avançar	IBIS: вперёд
+IBIS: Forward (Mute)	IBIS: avanzar (sin aviso)	IBIS: Vorwärts (stumm)	IBIS : avancer (sans annonce)	IBIS: avançar (sem anúncio)	IBIS: вперёд (без объявления)
+IBIS: Line/Course	IBIS: línea / turno	IBIS: Linie/Kurs	IBIS : ligne/course	IBIS: linha / serviço	IBIS: линия/курс
+IBIS: Route	IBIS: ruta	IBIS: Route	IBIS : itinéraire	IBIS: itinerário	IBIS: маршрут
+IBIS: Terminus	IBIS: destino	IBIS: Ziel	IBIS : destination	IBIS: destino final	IBIS: конечная
+Ticket Printer: Cancel	Impresora de billetes: cancelar	Fahrscheindrucker: Abbruch	Imprimante à billets : annuler	Impressora de bilhetes: cancelar	Билетный принтер: отмена
+Ticket Printer: Enter	Impresora de billetes: confirmar	Fahrscheindrucker: Eingabe	Imprimante à billets : valider	Impressora de bilhetes: confirmar	Билетный принтер: ввод
+Manuel Gearbox: Reverse Gear	Caja manual: marcha atrás	Schaltgetriebe: Rückwärtsgang	Boîte manuelle : marche arrière	Câmbio manual: marcha à ré	Механическая КПП: задний ход
+Manuel Gearbox: No Gear	Caja manual: punto muerto	Schaltgetriebe: Leerlauf	Boîte manuelle : point mort	Câmbio manual: ponto morto	Механическая КПП: нейтраль
+Manuel Gearbox: Next Gear	Caja manual: marcha siguiente	Schaltgetriebe: nächster Gang	Boîte manuelle : rapport suivant	Câmbio manual: próxima marcha	Механическая КПП: следующая передача
+Manuel Gearbox: Prev. Gear	Caja manual: marcha anterior	Schaltgetriebe: vorheriger Gang	Boîte manuelle : rapport précédent	Câmbio manual: marcha anterior	Механическая КПП: предыдущая передача
+Switch Steering Visible/Invisible	Mostrar/ocultar el volante	Lenkrad sichtbar/unsichtbar	Volant visible/invisible	Mostrar / ocultar volante	Показать/скрыть руль
+Automatic Gearbox: 1	Caja automática: 1	Automatikgetriebe: 1	Boîte automatique : 1	Câmbio automático: 1	Автоматическая КПП: 1
+Automatic Gearbox: 2	Caja automática: 2	Automatikgetriebe: 2	Boîte automatique : 2	Câmbio automático: 2	Автоматическая КПП: 2
+Automatic Gearbox: D	Caja automática: D	Automatikgetriebe: D	Boîte automatique : D	Câmbio automático: D	Автоматическая КПП: D
+Automatic Gearbox: N	Caja automática: N	Automatikgetriebe: N	Boîte automatique : N	Câmbio automático: N	Автоматическая КПП: N
+Automatic Gearbox: R	Caja automática: R	Automatikgetriebe: R	Boîte automatique : R	Câmbio automático: R	Автоматическая КПП: R
+Manuel Gearbox: 1st Gear	Caja manual: 1.ª marcha	Schaltgetriebe: 1. Gang	Boîte manuelle : 1re	Câmbio manual: 1ª marcha	Механическая КПП: 1-я передача
+Manual Gearbox: 1st Gear (only while gamectrler button is pressed)	Caja manual: 1.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 1. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 1re (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 1ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 1-я передача (только пока нажата кнопка контроллера)
+Manuel Gearbox: 2nd Gear	Caja manual: 2.ª marcha	Schaltgetriebe: 2. Gang	Boîte manuelle : 2e	Câmbio manual: 2ª marcha	Механическая КПП: 2-я передача
+Manual Gearbox: 2nd Gear (only while gamectrler button is pressed)	Caja manual: 2.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 2. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 2e (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 2ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 2-я передача (только пока нажата кнопка контроллера)
+Manuel Gearbox: 3rd Gear	Caja manual: 3.ª marcha	Schaltgetriebe: 3. Gang	Boîte manuelle : 3e	Câmbio manual: 3ª marcha	Механическая КПП: 3-я передача
+Manual Gearbox: 3rd Gear (only while gamectrler button is pressed)	Caja manual: 3.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 3. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 3e (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 3ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 3-я передача (только пока нажата кнопка контроллера)
+Manuel Gearbox: 4th Gear	Caja manual: 4.ª marcha	Schaltgetriebe: 4. Gang	Boîte manuelle : 4e	Câmbio manual: 4ª marcha	Механическая КПП: 4-я передача
+Manual Gearbox: 4th Gear (only while gamectrler button is pressed)	Caja manual: 4.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 4. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 4e (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 4ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 4-я передача (только пока нажата кнопка контроллера)
+Manuel Gearbox: 5th Gear	Caja manual: 5.ª marcha	Schaltgetriebe: 5. Gang	Boîte manuelle : 5e	Câmbio manual: 5ª marcha	Механическая КПП: 5-я передача
+Manual Gearbox: 5th Gear (only while gamectrler button is pressed)	Caja manual: 5.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 5. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 5e (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 5ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 5-я передача (только пока нажата кнопка контроллера)
+Manuel Gearbox: 6th Gear	Caja manual: 6.ª marcha	Schaltgetriebe: 6. Gang	Boîte manuelle : 6e	Câmbio manual: 6ª marcha	Механическая КПП: 6-я передача
+Manual Gearbox: 6th Gear (only while gamectrler button is pressed)	Caja manual: 6.ª marcha (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: 6. Gang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : 6e (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: 6ª marcha (enquanto o botão do controle estiver pressionado)	Механическая КПП: 6-я передача (только пока нажата кнопка контроллера)
+Manual Gearbox: Reverse Gear (only while gamectrler button is pressed)	Caja manual: marcha atrás (solo mientras se pulsa el botón de gamectrler)	Schaltgetriebe: Rückwärtsgang (nur solange die Gamecontroller-Taste gedrückt ist)	Boîte manuelle : marche arrière (seulement tant que le bouton de la manette est enfoncé)	Câmbio manual: marcha à ré (enquanto o botão do controle estiver pressionado)	Механическая КПП: задний ход (только пока нажата кнопка контроллера)
+IBIS: 0	IBIS: 0	IBIS: 0	IBIS : 0	IBIS: 0	IBIS: 0
+IBIS: 1	IBIS: 1	IBIS: 1	IBIS : 1	IBIS: 1	IBIS: 1
+IBIS: 2	IBIS: 2	IBIS: 2	IBIS : 2	IBIS: 2	IBIS: 2
+IBIS: 3	IBIS: 3	IBIS: 3	IBIS : 3	IBIS: 3	IBIS: 3
+IBIS: 4	IBIS: 4	IBIS: 4	IBIS : 4	IBIS: 4	IBIS: 4
+IBIS: 5	IBIS: 5	IBIS: 5	IBIS : 5	IBIS: 5	IBIS: 5
+IBIS: 6	IBIS: 6	IBIS: 6	IBIS : 6	IBIS: 6	IBIS: 6
+IBIS: 7	IBIS: 7	IBIS: 7	IBIS : 7	IBIS: 7	IBIS: 7
+IBIS: 8	IBIS: 8	IBIS: 8	IBIS : 8	IBIS: 8	IBIS: 8
+IBIS: 9	IBIS: 9	IBIS: 9	IBIS : 9	IBIS: 9	IBIS: 9
+Ticket Printer: Select Ticket 1	Impresora de billetes: elegir billete 1	Fahrscheindrucker: Fahrschein 1 wählen	Imprimante à billets : billet 1	Impressora de bilhetes: selecionar bilhete 1	Билетный принтер: билет 1
+Ticket Printer: Select Ticket 2	Impresora de billetes: elegir billete 2	Fahrscheindrucker: Fahrschein 2 wählen	Imprimante à billets : billet 2	Impressora de bilhetes: selecionar bilhete 2	Билетный принтер: билет 2
+Ticket Printer: Select Ticket 3	Impresora de billetes: elegir billete 3	Fahrscheindrucker: Fahrschein 3 wählen	Imprimante à billets : billet 3	Impressora de bilhetes: selecionar bilhete 3	Билетный принтер: билет 3
+Ticket Printer: Select Ticket 4	Impresora de billetes: elegir billete 4	Fahrscheindrucker: Fahrschein 4 wählen	Imprimante à billets : billet 4	Impressora de bilhetes: selecionar bilhete 4	Билетный принтер: билет 4
+Ticket Printer: Select Ticket 5	Impresora de billetes: elegir billete 5	Fahrscheindrucker: Fahrschein 5 wählen	Imprimante à billets : billet 5	Impressora de bilhetes: selecionar bilhete 5	Билетный принтер: билет 5
+Select Line Rollsign 1	Elegir rótulo de línea 1	Linienrollband 1 wählen	Girouette de ligne 1	Selecionar linha do letreiro de lona 1	Указатель линии 1
+Select Line Rollsign 2	Elegir rótulo de línea 2	Linienrollband 2 wählen	Girouette de ligne 2	Selecionar linha do letreiro de lona 2	Указатель линии 2
+Select Line Rollsign 3	Elegir rótulo de línea 3	Linienrollband 3 wählen	Girouette de ligne 3	Selecionar linha do letreiro de lona 3	Указатель линии 3
+Cashdesk: give 0.05	Caja: dar 0.05	Kasse: 0,05 geben	Caisse : donner 0.05	Mesa de cobrança: entregar 0,05	Касса: выдать 0.05
+Cashdesk: give 0.10	Caja: dar 0.10	Kasse: 0,10 geben	Caisse : donner 0.10	Mesa de cobrança: entregar 0,10	Касса: выдать 0.10
+Cashdesk: give 0.15	Caja: dar 0.15	Kasse: 0,15 geben	Caisse : donner 0.15	Mesa de cobrança: entregar 0,15	Касса: выдать 0.15
+Cashdesk: give 0.30	Caja: dar 0.30	Kasse: 0,30 geben	Caisse : donner 0.30	Mesa de cobrança: entregar 0,30	Касса: выдать 0.30
+Cashdesk: give 0.50	Caja: dar 0.50	Kasse: 0,50 geben	Caisse : donner 0.50	Mesa de cobrança: entregar 0,50	Касса: выдать 0.50
+Cashdesk: give 1.00	Caja: dar 1.00	Kasse: 1,00 geben	Caisse : donner 1.00	Mesa de cobrança: entregar 1,00	Касса: выдать 1.00
+Cashdesk: give 1.50	Caja: dar 1.50	Kasse: 1,50 geben	Caisse : donner 1.50	Mesa de cobrança: entregar 1,50	Касса: выдать 1.50
+Cashdesk: give 2.00	Caja: dar 2.00	Kasse: 2,00 geben	Caisse : donner 2.00	Mesa de cobrança: entregar 2,00	Касса: выдать 2.00
+Cashdesk: give 4.00	Caja: dar 4.00	Kasse: 4,00 geben	Caisse : donner 4.00	Mesa de cobrança: entregar 4,00	Касса: выдать 4.00
+Cashdesk: give 5.00	Caja: dar 5.00	Kasse: 5,00 geben	Caisse : donner 5.00	Mesa de cobrança: entregar 5,00	Касса: выдать 5.00
+Cashdesk: give 8.00	Caja: dar 8.00	Kasse: 8,00 geben	Caisse : donner 8.00	Mesa de cobrança: entregar 8,00	Касса: выдать 8.00
+Cashdesk: give 15.00	Caja: dar 15.00	Kasse: 15,00 geben	Caisse : donner 15.00	Mesa de cobrança: entregar 15,00	Касса: выдать 15.00
+SD83: Rollsign Line Start	SD83: rótulo de línea: inicio	SD83: Rollband Linie Start	SD83 : girouette de ligne, début	SD83: iniciar letreiro de linha	SD83: указатель линии, начало
+SD83: Rollsign Line Select 100s +	SD83: rótulo de línea: centenas +	SD83: Rollband Linie 100er +	SD83 : girouette de ligne, centaines +	SD83: aumentar centenas do letreiro de linha	SD83: указатель линии, сотни +
+SD83: Rollsign Line Select 100s -	SD83: rótulo de línea: centenas -	SD83: Rollband Linie 100er -	SD83 : girouette de ligne, centaines -	SD83: diminuir centenas do letreiro de linha	SD83: указатель линии, сотни -
+SD83: Rollsign Line Select 10s +	SD83: rótulo de línea: decenas +	SD83: Rollband Linie 10er +	SD83 : girouette de ligne, dizaines +	SD83: aumentar dezenas do letreiro de linha	SD83: указатель линии, десятки +
+SD83: Rollsign Line Select 10s -	SD83: rótulo de línea: decenas -	SD83: Rollband Linie 10er -	SD83 : girouette de ligne, dizaines -	SD83: diminuir dezenas do letreiro de linha	SD83: указатель линии, десятки -
+SD83: Rollsign Line Select 1s +	SD83: rótulo de línea: unidades +	SD83: Rollband Linie 1er +	SD83 : girouette de ligne, unités +	SD83: aumentar unidades do letreiro de linha	SD83: указатель линии, единицы +
+SD83: Rollsign Line Select 1s -	SD83: rótulo de línea: unidades -	SD83: Rollband Linie 1er -	SD83 : girouette de ligne, unités -	SD83: diminuir unidades do letreiro de linha	SD83: указатель линии, единицы -
+SD83: Rollsign Terminus Start	SD83: rótulo de destino: inicio	SD83: Rollband Ziel Start	SD83 : girouette de destination, début	SD83: iniciar letreiro de destino final	SD83: указатель конечной, начало
+SD83: Rollsign Terminus Select 100s +	SD83: rótulo de destino: centenas +	SD83: Rollband Ziel 100er +	SD83 : girouette de destination, centaines +	SD83: aumentar centenas do letreiro de destino final	SD83: указатель конечной, сотни +
+SD83: Rollsign Terminus Select 100s -	SD83: rótulo de destino: centenas -	SD83: Rollband Ziel 100er -	SD83 : girouette de destination, centaines -	SD83: diminuir centenas do letreiro de destino final	SD83: указатель конечной, сотни -
+SD83: Rollsign Terminus Select 10s +	SD83: rótulo de destino: decenas +	SD83: Rollband Ziel 10er +	SD83 : girouette de destination, dizaines +	SD83: aumentar dezenas do letreiro de destino final	SD83: указатель конечной, десятки +
+SD83: Rollsign Terminus Select 10s -	SD83: rótulo de destino: decenas -	SD83: Rollband Ziel 10er -	SD83 : girouette de destination, dizaines -	SD83: diminuir dezenas do letreiro de destino final	SD83: указатель конечной, десятки -
+SD83: Rollsign Terminus Select 1s +	SD83: rótulo de destino: unidades +	SD83: Rollband Ziel 1er +	SD83 : girouette de destination, unités +	SD83: aumentar unidades do letreiro de destino final	SD83: указатель конечной, единицы +
+SD83: Rollsign Terminus Select 1s -	SD83: rótulo de destino: unidades -	SD83: Rollband Ziel 1er -	SD83 : girouette de destination, unités -	SD83: diminuir unidades do letreiro de destino final	SD83: указатель конечной, единицы -
+ (outside)	 (exterior)	 (außen)	 (extérieur)	 (externo)	 (снаружи)

@@ -304,6 +304,7 @@ void Gen::lay_rails() {
             });
         }, by_platform);
         for (auto& e : rest) n.edges.push_back(std::move(e));
+        join_switches(n.edges, chains);
     }
     // those no line runs on: a height of their own along each
     std::vector<std::pair<V2d, double>> yard; // points, one track after another; NaN: a track ends before it

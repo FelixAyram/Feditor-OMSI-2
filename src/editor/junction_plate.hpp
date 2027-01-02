@@ -43,6 +43,9 @@ struct PlateDisc {
 [[nodiscard]] PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<PlateStrip>& strips,
                                      const std::vector<std::vector<PlatePt>>& fills, float seal, float hole_min, PlateDisc isle = {},
                                      const std::vector<std::vector<PlatePt>>& cuts = {});
+// A kerb that goes a little way aside and at once back again (two streets' edges a hand's breadth apart, the squares the
+// ground is drawn with): one line between the two. Its ends stay; nothing moves farther than 0.3 m.
+void plate_even(std::vector<PlatePt>& kerb);
 // What is left of an outline where there is room (metres to spare at x, y; under 0: none), without parts under 0.7 m wide:
 // anticlockwise outlines of `least` m2 or more.
 [[nodiscard]] std::vector<std::vector<PlatePt>> plate_carve(const std::vector<PlatePt>& rim, const std::function<float(float, float)>& room, float least);

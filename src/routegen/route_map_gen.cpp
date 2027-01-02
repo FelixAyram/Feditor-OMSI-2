@@ -10,6 +10,7 @@
 #include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
@@ -20,10 +21,12 @@
 #include "omsi/tt_loader.hpp"
 #include "routegen/ai_source.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "omsi/map_share.hpp"
 #include "omsi/map_update.hpp"
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
 #include "routegen/art.hpp"
+#include "routegen/house_ground.hpp"
 #include "routegen/signs.hpp"
 #include "routegen/metro_art.hpp"
 #include "routegen/shop_fronts.hpp"
@@ -33,9 +36,12 @@
 #include "routegen/place_data.hpp"
 #include "routegen/webp_lossless.hpp"
 #include "routegen/spline_pack.hpp"
+#include "routegen/lane_check.hpp"
+#include "routegen/line_follow.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
 #include "routegen/bus_bays.hpp"
+#include "routegen/stop_marks.hpp"
 #include "routegen/stop_models.hpp"
 #include "routegen/bents.hpp"
 #include "routegen/rail_decks.hpp"
@@ -70,6 +76,7 @@
 #include "routegen/rail_level.hpp"
 #include "routegen/yard_stops.hpp"
 #include "routegen/route_map_gen_wires.hpp"
+#include "routegen/seafront.hpp"
 #include "routegen/crossing_gear.hpp"
 #include "routegen/footways.hpp"
 #include "routegen/light_posts.hpp"
@@ -92,12 +99,15 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <climits>
 #include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
+#include <cwchar>
 #include <iomanip>
 #include <deque>
 #include <fstream>
@@ -120,6 +130,15 @@ namespace omsi::routegen {
 
 namespace fs = std::filesystem;
 using omsi::ui::i18n::tr_lit;
+
+namespace {
+
+void clear_hk_api_key(std::string& key) {
+    if (!key.empty()) SecureZeroMemory(key.data(), key.size());
+    key.clear();
+}
+
+} // namespace
 
 // ---- the job ----
 
@@ -183,6 +202,7 @@ bool Job::start(const Options& opt) {
                 s.error = e.what();
             });
         }
+        clear_hk_api_key(opt_.hk_3d_api_key);
         if (SUCCEEDED(co)) CoUninitialize();
         edit([&](Snapshot& s) {
             s.running = false;
@@ -335,6 +355,7 @@ public:
         }
         if (own_ && world_ != 1 && !ground_ && !v.empty() && !job.cancelled()) load_fine(v, job);
         if (world_ != 0 && fine_.empty() && !ground_ && !v.empty() && !job.cancelled()) load_world(v, job, ok);
+        if (fine_.empty() && !ground_ && ok > 0) fill_holes();
         if (!fine_.empty()) ok = (std::max)(ok.load(), 1);
         const int want = static_cast<int>(v.size());
         if (ok < want) log::warn("routegen: " + std::to_string(want - ok) + " of " + std::to_string(want) + " pictures of heights could not be had");
@@ -452,7 +473,7 @@ private:
             cut[{x, y}] = std::move(g);
         }
         const int all = static_cast<int>(v.size());
-        const bool take = world_ == 1 ? lost == 0 : theirs.n == all && take_theirs(ours, theirs);
+        const bool take = world_ == 1 ? lost == 0 : theirs.n == all && take_theirs(ours, theirs) || (no_height(ours.low) && theirs.n > 0); // (ours with holes: theirs wherever they came)
         char b[220];
         std::snprintf(b, sizeof(b), "routegen: the world's heights: %s (Terrarium %d of %d, lowest %.0f m, %.2f m rough; Mapterhorn %d, %.0f m, %.2f m)", take ? "Mapterhorn" : "Terrarium", ours.n, all, ours.low, ours.rough, theirs.n, theirs.low, theirs.rough);
         log::info(b);
@@ -463,16 +484,34 @@ private:
                 have += img_.at(k).ok();
                 continue;
             }
-            Image im;
-            im.w = im.h = 256;
-            im.bgr.resize(256 * 256 * 3);
-            for (std::size_t i = 0; i < g.z.size(); ++i) {
-                const int q = (std::clamp)(static_cast<int>(std::lround((g.z[i] + 32768.0) * 256.0)), 0, 0xFFFFFF);
-                im.bgr[i * 3 + 2] = static_cast<std::uint8_t>(q >> 16), im.bgr[i * 3 + 1] = static_cast<std::uint8_t>(q >> 8), im.bgr[i * 3] = static_cast<std::uint8_t>(q);
-            }
-            img_.at(k) = std::move(im), ++have;
+            img_.at(k) = picture_of(g), ++have;
         }
         took_world_ = true, ok = have;
+    }
+    static Image picture_of(const HeightGrid& g) { // (256 x 256)
+        Image im;
+        im.w = im.h = 256;
+        im.bgr.resize(256 * 256 * 3);
+        for (std::size_t i = 0; i < g.z.size(); ++i) {
+            const int q = (std::clamp)(static_cast<int>(std::lround((g.z[i] + 32768.0) * 256.0)), 0, 0xFFFFFF);
+            im.bgr[i * 3 + 2] = static_cast<std::uint8_t>(q >> 16), im.bgr[i * 3 + 1] = static_cast<std::uint8_t>(q >> 8), im.bgr[i * 3] = static_cast<std::uint8_t>(q);
+        }
+        return im;
+    }
+    // What neither source knows, and the pictures that did not come: as high as what is beside it, never a pit.
+    void fill_holes() {
+        std::map<std::pair<int, int>, HeightGrid> m;
+        for (const auto& [k, im] : img_) {
+            auto& g = m[k];
+            if (!im.ok()) continue;
+            g.n = 256, g.z.resize(256 * 256);
+            for (int j = 0; j < 256; ++j)
+                for (int i = 0; i < 256; ++i) g.z[static_cast<std::size_t>(j) * 256 + static_cast<std::size_t>(i)] = static_cast<float>(metres_in(im.at(i, j)));
+        }
+        const std::size_t n = fill_nothing(m);
+        if (!n) return;
+        log::warn("routegen: heights: " + std::to_string(n) + " points nobody has measured, filled from beside them");
+        for (const auto& [k, g] : m) img_[k] = picture_of(g);
     }
     [[nodiscard]] double fine_at(std::pair<int, int> k, double fx, double fy) const {
         const auto here = fine_.find(k);
@@ -538,7 +577,9 @@ private:
                     const double qx = x0 + (i + 0.5) * part - 0.5, qy = y0 + (j + 0.5) * part - 0.5;
                     const int ix = static_cast<int>(std::floor(qx)), iy = static_cast<int>(std::floor(qy));
                     const double ax = qx - ix, ay = qy - iy;
-                    const double h = (metres_in(a.at(ix, iy)) * (1 - ax) + metres_in(a.at(ix + 1, iy)) * ax) * (1 - ay) + (metres_in(a.at(ix, iy + 1)) * (1 - ax) + metres_in(a.at(ix + 1, iy + 1)) * ax) * ay;
+                    const double q4[4]{metres_in(a.at(ix, iy)), metres_in(a.at(ix + 1, iy)), metres_in(a.at(ix, iy + 1)), metres_in(a.at(ix + 1, iy + 1))};
+                    // (beside a point nobody has measured there is none either: no slope down into it)
+                    const double h = std::any_of(q4, q4 + 4, no_height) ? -32768.0 : (q4[0] * (1 - ax) + q4[1] * ax) * (1 - ay) + (q4[2] * (1 - ax) + q4[3] * ax) * ay;
                     const int v = (std::clamp)(static_cast<int>(std::lround((h + 32768.0) * 256.0)), 0, 0xFFFFFF);
                     auto* q = &im.bgr[(static_cast<std::size_t>(j) * 256 + static_cast<std::size_t>(i)) * 3];
                     q[2] = static_cast<std::uint8_t>(v >> 16), q[1] = static_cast<std::uint8_t>(v >> 8), q[0] = static_cast<std::uint8_t>(v);
@@ -642,8 +683,8 @@ struct Gen {
     Network net;
     Palette pal;
     bool left_hand = false;
-    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool hong_kong = false;  // (british too, but for what route_map_gen_hongkong.inc.cpp has of its own)
+    bool british = false;    // Britain's marks at the crossings, the zebras and the stops
     bool far_lights = false; // the Americas: traffic lights past the crossing too
     std::string land;        // the country it is in, "AR": as the map service says, else the nearest place's we know
     double land_up = std::numeric_limits<double>::quiet_NaN(); // how high it lies, m (NaN: not known)
@@ -652,6 +693,23 @@ struct Gen {
     std::map<TileKey, int> tile_order;
     bool part = false; // a zone of a map there is already (zone.hpp): nobody opens this one
     std::map<TileKey, fs::path> own_photos; // aerials the map has, used instead of fetching them
+    struct HkSheet {
+        std::string id;
+        double south = 0, west = 0, north = 0, east = 0;
+    };
+    struct HkBuilding {
+        std::string sheet_id;
+        fs::path sheet_dir;
+        fs::path obj_path;
+        double lat = 0, lon = 0;
+    };
+    std::vector<HkSheet> hk_sheets;
+    std::vector<HkBuilding> hk_buildings;
+    fs::path hk_cache_root;
+    void load_hk_buildings(const std::vector<Box>& boxes, bool allow_auto_prepare = true);
+    [[nodiscard]] bool prepare_hk_buildings(const std::vector<Box>& boxes);
+    void add_hk_buildings(map::MapTileData& t);
+    [[nodiscard]] bool hk_buildings_cover(V2d p) const;
     std::set<TileKey> ctx; // enlarging a map: its tiles beside the new ones (never written)
     // the map's tile a place belongs to: the one it is on or, just past the map's edge, the one beside it
     [[nodiscard]] bool tile_near(V2d p, TileKey* k = nullptr, double past = 30) const {
@@ -1435,7 +1493,7 @@ struct Gen {
     map::SplineInst inst(const Edge& e, std::size_t i, V2d at, double k) const {
         const Piece& pc = e.pieces[i];
         map::SplineInst s{};
-        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli");
+        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.form()) + ".sli");
         s.id = pc.id;
         s.prev_id = i > 0 ? e.pieces[i - 1].id : 0;
         s.next_id = i + 1 < e.pieces.size() ? e.pieces[i + 1].id : 0;
@@ -1728,7 +1786,10 @@ struct Gen {
     void plan_rail_things();
     void add_rail_things(map::MapTileData& t);
     // (route_map_gen_wires.inc.cpp) the wires of the trams and the trolleybuses, and what they hang from
-    std::once_flag wires_once;
+    std::once_flag wires_once, seafront_once;
+    std::map<TileKey, std::pair<std::string, double>> seafront_things; // (route_map_gen_seafront.inc.cpp) each tile's: its stem, its height
+    void plan_seafront();
+    void add_seafront(map::MapTileData& t);
     std::map<TileKey, std::vector<RailThing>> wire_things;
     void plan_wires();
     void add_wires(map::MapTileData& t); // (after add_houses: they are tied to the fronts)
@@ -1825,6 +1886,7 @@ struct Gen {
     void add_corner_things(map::MapTileData& t);
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
+    void look_at_lanes(const fs::path& map_dir) const; // does every lane laid run on into the next (lane_check.hpp): told in the log
     std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
     void number_all();
     void list_needs();
@@ -2419,6 +2481,16 @@ struct Gen {
     void fit_to_old();
     void meet_ground();
     bool extend(const ExtendRequest& req, const Recipe& rec);
+    // a line more on it (route_map_gen_addline.inc.cpp)
+    bool placed = false;  // the map's origin is its own: no line moves it
+    bool joining = false; // the enlargement is for a line: with its stops, and not the end of the job
+    std::vector<std::vector<V2d>> line_ways; // as they are drawn, one for each of `routes`
+    [[nodiscard]] std::vector<V2d> drawn_way(std::size_t r) const;
+    [[nodiscard]] std::vector<TileKey> line_lacks(const map::GlobalMap& have, int most) const;
+    void line_streets(std::vector<std::vector<std::int64_t>>& lines, const std::function<bool(V2d)>& here);
+    void line_stops();
+    std::string tie_line(const Recipe& rec, std::vector<std::string>& wrote);
+    bool add_line(const ExtendRequest& req, const Recipe& rec);
 };
 
 namespace {
@@ -2472,6 +2544,7 @@ bool under_ground(const Tags& t); // (route_map_gen_metro.inc.cpp)
 #include "routegen/route_map_gen_steps.inc.cpp"
 #include "routegen/route_map_gen_decks.inc.cpp"
 #include "routegen/route_map_gen_wires.inc.cpp"
+#include "routegen/route_map_gen_seafront.inc.cpp"
 #include "routegen/route_map_gen_press.inc.cpp"
 #include "routegen/route_map_gen_isles.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"

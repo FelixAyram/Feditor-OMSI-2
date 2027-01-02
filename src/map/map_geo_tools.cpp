@@ -11,6 +11,7 @@
 #include "omsi/logger.hpp"
 #include "omsi/options.hpp"
 #include "omsi/utf8_win32.hpp"
+#include "routegen/dem_world.hpp"
 
 #include <objbase.h>
 #include <wincodec.h>

@@ -55,6 +55,12 @@ constexpr World kWorld[] = {
     {"tropics", "Caribe, Guayanas y Pacífico", 0.8f, 24.f, 0.f, 2.6f, 0.4f, 0.2f, 0.2f, 11.f, 1, 2, 3, 5, 120, 0.4f, 'r', 0.5f, 0.f,
      "usa:14,63,0,56,55,9,15,16,13,8,39,59,60,54;spain:22,33,38,42,41,32,9,30,31,20;ba_solano:49,31,7,5,1,45,32,13,28,63,48,60;ireland:48,17,41,32,47,34",
      {{176, 208, 208}, {232, 212, 150}, {226, 180, 168}, {232, 230, 224}, {184, 206, 170}, {200, 190, 214}}},
+    // plaster in the yellow of the empire, ochre, pale green; the panel estates of 4, 5 and 10 storeys; tiled roofs less steep
+    // than the Polish ones
+    {"hungary", "Hungría", 0.8f, 36.f, 0.55f, 2.5f, 0.6f, 0.3f, 0.35f, 14.f, 1, 2, 4, 10, 60, 0.15f, 0, 0.35f, 0.f,
+     "poland:0,2,4,5,11,12,13,17,19,22,25,28,29,31,32,33,34,44,45,48,50,1,6,8,14,15,16,18,20,21,54,55,59,60,61,36,39,51,58,62,63,66;"
+     "germany:12,18,21,22,46,47,48,82,2,4,6,7,8,9,1,49,11,34,38,39,41,44,50,62,63,66,73,79,80,85",
+     {{232, 204, 134}, {224, 188, 120}, {236, 226, 200}, {202, 212, 184}, {214, 196, 178}, {226, 208, 168}}},
 };
 void add_world(std::vector<CityLook>& v) {
     for (const World& w : kWorld) {
@@ -81,7 +87,7 @@ constexpr Lands kLands[] = {
     {"africa", "NG GH CI SN ML BF NE TG BJ LR SL GN GW GM MR TD CF CM GA CG CD GQ ST AO ZM ZW MW MZ NA BW LS SZ TZ KE UG RW BI ET ER DJ SO SS MG KM SC MU RE YT SH"},
     {"tropics", "JM HT BS TT BB LC VC GD AG DM KN BZ GY SR GF AW CW SX BQ BM KY TC VG VI AI MS GP MQ BL MF FJ WS TO VU SB KI TV NR CK NU TK PF NC WF PW FM MH GU MP AS NF PN"},
     {"poland", "GE AM AZ KZ KG UZ TJ TM MN XK"}, // (their blocks of panels are the same ones)
-    {"austria", "AT CH LI"},
+    {"austria", "AT CH LI"}, {"hungary", "HU"},
     {"england", "IM JE GG FK"}, {"ireland", "IS FO"}, {"germany", "GL AX SJ"}, {"spain", "GI"}, {"portugal", "CV"}, {"france", "MC PM"}, {"italy", "VA"},
 };
 const char* world_look(const std::string& cc) {
@@ -121,7 +127,7 @@ constexpr Anchor kWorldAnchors[] = {
     {"ZA", -29.85f, 31.0f}, {"ZA", -33.95f, 25.6f}, {"ZA", -29.1f, 26.2f}, {"KZ", 43.25f, 76.9f}, {"KZ", 51.15f, 71.45f}, {"KZ", 47.1f, 51.9f}, {"UZ", 41.3f, 69.25f}, {"UZ", 39.65f, 66.95f}, {"KG", 42.85f, 74.6f}, {"TJ", 38.55f, 68.8f},
     {"TM", 37.95f, 58.4f}, {"GE", 41.7f, 44.8f}, {"AM", 40.2f, 44.5f}, {"AZ", 40.4f, 49.85f}, {"RU", 43.1f, 131.9f}, {"RU", 48.5f, 135.05f}, {"RU", 52.3f, 104.3f}, {"RU", 52.05f, 113.5f}, {"RU", 50.3f, 127.55f}, {"RU", 55.05f, 82.9f},
     {"RU", 56.85f, 60.6f}, {"RU", 62.05f, 129.7f}, {"RU", 55.0f, 73.4f}, {"RU", 43.6f, 39.75f}, {"RU", 48.7f, 44.5f}, {"RU", 55.8f, 49.1f}, {"RU", 69.0f, 33.1f}, {"RU", 43.0f, 47.5f}, {"RU", 46.95f, 142.75f}, {"RU", 53.0f, 158.65f},
-    {"TR", 37.0f, 35.3f}, {"TR", 37.9f, 40.25f}, {"TR", 41.0f, 39.7f}, {"TR", 38.4f, 27.15f}, {"CY", 35.15f, 33.35f}, {"IL", 32.8f, 35.0f}, {"IL", 31.25f, 34.8f}, {"IS", 64.15f, -21.95f}, {"FO", 62.0f, -6.8f}, {"CV", 14.9f, -23.5f},
+    {"HU", 48.1f, 20.78f}, {"HU", 46.25f, 20.15f}, {"HU", 46.07f, 18.23f}, {"HU", 47.68f, 17.63f}, {"HU", 47.95f, 21.72f}, {"HU", 46.9f, 19.69f}, {"TR", 37.0f, 35.3f}, {"TR", 37.9f, 40.25f}, {"TR", 41.0f, 39.7f}, {"TR", 38.4f, 27.15f}, {"CY", 35.15f, 33.35f}, {"IL", 32.8f, 35.0f}, {"IL", 31.25f, 34.8f}, {"IS", 64.15f, -21.95f}, {"FO", 62.0f, -6.8f}, {"CV", 14.9f, -23.5f},
     {"HN", 14.1f, -87.2f}, {"SV", 13.7f, -89.2f}, {"NI", 12.1f, -86.25f}, {"BZ", 17.5f, -88.2f}, {"PR", 18.4f, -66.1f}, {"JM", 18.0f, -76.8f}, {"HT", 18.55f, -72.35f}, {"BS", 25.05f, -77.35f}, {"TT", 10.65f, -61.5f}, {"BB", 13.1f, -59.6f},
     {"GP", 16.25f, -61.55f}, {"MQ", 14.6f, -61.05f}, {"CW", 12.1f, -68.9f}, {"GY", 6.8f, -58.15f}, {"SR", 5.85f, -55.2f}, {"GF", 4.95f, -52.3f}, {"FJ", -18.15f, 178.45f}, {"NC", -22.25f, 166.45f}, {"PF", -17.55f, -149.55f}, {"SB", -9.45f, 159.95f},
     {"VU", -17.75f, 168.3f}, {"WS", -13.85f, -171.75f}, {"GU", 13.45f, 144.75f}, {"AU", -12.45f, 130.85f}, {"AU", -19.25f, 146.8f}, {"AU", -16.9f, 145.75f}, {"AU", -34.95f, 138.6f}, {"AU", -23.7f, 133.9f}, {"US", 21.3f, -157.85f}, {"US", 61.2f, -149.9f},

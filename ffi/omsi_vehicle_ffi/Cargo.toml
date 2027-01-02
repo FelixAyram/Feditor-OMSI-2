@@ -28,6 +28,9 @@ hashbrown = "0.17"
 omsi-weather = { path = "../../third_party/openOMSI/crates/omsi-weather" }
 omsi-input = { path = "../../third_party/openOMSI/crates/omsi-input" }
 glam = "0.30"
+# animations out of files (src/clips); the same readers omsi-o3d has for models
+gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+ufbx = "0.11"
 parking_lot = "0.13"
 log = "0.4"
 cpal = "0.15"

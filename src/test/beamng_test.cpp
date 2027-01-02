@@ -6,6 +6,7 @@
 #include "beamng_convert/cdae.hpp"
 #include "beamng_convert/common.hpp"
 #include "beamng_convert/lanes.hpp"
+#include "beamng_convert/omsi_side.hpp"
 #include "beamng_convert/signals.hpp"
 
 #include "beamng/bng_assets.hpp"
@@ -522,6 +523,23 @@ int self_test() {
     std::error_code ec;
     fs::remove_all(dir, ec); // (its own, from the last time)
     make_level(dir / "mod"), make_game(dir / "game"), make_omsi(dir / "omsi");
+    { // a model its author locked: its points are 100 m apart, and nobody may find out
+        std::string raw("\x84\x19\x07\0\x05\0\0\0\x17\x03\0\0\0", 13);
+        for (const float x : {-50.f, 0.f, 50.f}) {
+            const float v[8]{x, x, x, 0, 1, 0, 0, 0};
+            raw.append(reinterpret_cast<const char*>(v), sizeof v);
+        }
+        raw += std::string("\x49\x01\0\0\0\0\0\x01\0\x02\0\0\0", 13);
+        write(dir / "cerrado" / "model" / "casa.o3d", raw);
+        omsi::sco::SceneryObject sc;
+        sc.sco_path = dir / "cerrado" / "casa.sco";
+        sc.meshes.push_back({.mesh_file = "casa.o3d", .is_o3d = true});
+        Model m = read_model(sc, dir);
+        check(m.locked == 1 && m.parts.empty() && m.hi.x - m.lo.x == 10 && m.hi.z == 9, "a locked model: as big as its name says");
+        sc.has_boundingbox = true, sc.bbox_w = 6, sc.bbox_l = 4, sc.bbox_h = 3, sc.bbox_off_z = 1.5f;
+        m = read_model(sc, dir);
+        check(m.locked == 1 && m.hi.x == 3 && m.lo.y == -2 && m.lo.z == 0 && m.hi.z == 3, "a locked model: as big as its .sco says");
+    }
     { // the ground's textures, one over another: each time the file is written it has to be found again (Windows doubled the \r)
         const fs::path cfg = dir / "suelo.cfg";
         std::ofstream(cfg, std::ios::binary) << "[name]\r\nx\r\n\r\n[groundtex]\r\na.bmp\r\nb.bmp\r\n0\r\n1\r\n1\r\n\r\n[groundtex]\r\nc.bmp\r\nd.bmp\r\n0\r\n1\r\n1\r\n";
@@ -631,7 +649,7 @@ int main(int argc, char** argv) {
         run_import(o, pr);
     } else if (what == "out" && argc > 5) {
         ExportOptions o;
-        o.omsi_root = argv[2], o.map_dir = o.omsi_root / "maps" / argv[3], o.out_dir = argv[4], o.name = argv[5], o.others = argc > 6;
+        o.omsi_root = argv[2], o.map_dir = o.omsi_root / "maps" / argv[3], o.out_dir = argv[4], o.name = argv[5], o.others = argc > 6, o.papers_dir = o.out_dir;
         run_export(o, pr);
     } else return std::printf("levels | in | out\n"), 2;
     report(pr);

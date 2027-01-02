@@ -133,6 +133,8 @@ impl Body {
             m: Mat4::from_rotation_translation(Quat::from_rotation_z((-w.heading).to_radians() as f32), at).to_cols_array(),
             prop: 0,
             moves: !same as i32,
+            rolled: 0.0,
+            spare: 0.0,
         })
     }
 }

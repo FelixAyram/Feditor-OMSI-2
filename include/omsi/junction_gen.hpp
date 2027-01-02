@@ -115,6 +115,7 @@ struct JunctionSignalParams {
     // (a light in the middle of a block has its two roads and such a one).
     std::vector<JunctionAxis> axes;
     std::vector<std::int32_t> no_arrow; // roads (spline ids) whose turn arrow is off
+    std::vector<std::int32_t> unlit;    // roads (spline ids) whose traffic has no light here (one in the middle of a block, for one way only)
     std::vector<JunctionSignalManual> manual; // lights whose times are the user's (the others stay automatic)
     // The posts where they stand in reality (the map generator asks for it; junction_posts.cpp): at the kerb as it runs there,
     // past the stop line, room left to walk by. Not real: as far_side and clear_poles say.
@@ -420,10 +421,11 @@ struct JunctionResult {
     float cx = 0.f, cy = 0.f, cz = 0.f;
     std::vector<JunctionArmInfo> arms;
     int car_links = 0, ped_links = 0, crossings = 0, stop_lines = 0, refuges = 0;
-    int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0, lane_lines = 0, give_ways = 0;
+    int painted_islands = 0, raised_crossings = 0, bike_links = 0, arrows = 0, lane_lines = 0, give_ways = 0, yellow_kerbs = 0;
     bool yellow_box = false;
     int off_road_paths = 0; // car paths whose centre line leaves the road plate (onto a sidewalk)
     std::vector<JunctionWay> off_lines; // those paths' lines
+    std::vector<std::array<float, 3>> kerb_jogs; // where a kerb goes one way and at once back again (x, y from the middle, how far aside)
     // those links: from which lane to which road, and the metres they lack to keep clear of the kerb
     struct TightLink {
         int from_arm = -1, from_sli = -1, to_arm = -1, to_sli = -1;

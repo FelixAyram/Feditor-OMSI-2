@@ -55,6 +55,9 @@
 
 namespace omsi::gfx::dx12 {
 
+
+std::recursive_mutex g_o3d_upload_mutex; // serialize access to the shared texture upload list
+
 // A tree, a bush or a hedge, by the name of its file (or of a folder that holds nothing else).
 static bool plant_named(const std::filesystem::path& file) {
     const auto low = [](std::wstring s) {
@@ -83,9 +86,9 @@ static bool plant_named(const std::filesystem::path& file) {
     return false;
 }
 
-namespace {
-std::mutex g_o3d_upload_mutex; // serialize copy/upload allocator (single list)
 
+
+namespace {
 
 // Terrain tiles carry 50-100 MB of vertices/indices. Their upload ran entirely serial on the main thread (bbox scan,
 // two pick-array copies, staging memcpy): 30-150 ms per tile in the logs. These helpers split the pure-CPU parts
@@ -1038,7 +1041,7 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
 
     // COPY-queue batch (same as append_textured_mesh): graphics Wait GPU-side in flush_proc_uploads.
     // Never wait_gpu_idle here — that froze the UI 5–13 s after SA spawn.
-    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!begin_proc_upload()) return false;
     {
         auto& slot = d.proc_slots[d.proc_slot_i];
@@ -1074,10 +1077,8 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     }
 
     if (needs_tex_upload) {
-        if (!try_reset_upload_allocator()) {
+        if (!reset_upload_command_list("upload cmd reset")) {
             needs_tex_upload = false;
-        } else {
-            throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "upload cmd reset");
         }
     }
 
@@ -1342,7 +1343,11 @@ bool HelloO3dRenderer::upload_mesh_gpu(const MappedO3D& source, const ModelCfgMe
     }
 
     if (needs_tex_upload) {
-        throw_hr(d.upload_command_list->Close(), "upload cmd close");
+        const HRESULT close_hr = d.upload_command_list->Close();
+        if (FAILED(close_hr)) {
+            recover_upload_command_list("upload cmd close");
+            throw_hr(close_hr, "upload cmd close");
+        }
         ID3D12CommandList* lists[] = {d.upload_command_list.Get()};
         d.queue->ExecuteCommandLists(1, lists);
         const UINT64 upload_fence = d.fence_value++;
@@ -1427,6 +1432,7 @@ bool HelloO3dRenderer::begin_proc_upload() {
 void HelloO3dRenderer::flush_batched_mesh_uploads() { flush_proc_uploads(); }
 
 int HelloO3dRenderer::pump_late_textures(int max_n) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!impl_ || max_n <= 0) return 0;
     auto& d = *impl_;
     const auto pump_t0 = std::chrono::steady_clock::now();
@@ -1440,9 +1446,7 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
         scene_dirty_look(d, "late textures' shadows");
     }
     if ((d.late_textures.empty() && d.stand_in_slot != 0) || !d.device || !d.queue || !d.fence || !d.srv_heap) return 0;
-    if (!try_reset_upload_allocator()) return 0;
-    if (!d.upload_command_list || !d.upload_allocator) return 0;
-    if (FAILED(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr))) return 0;
+    if (!reset_upload_command_list("late texture cmd reset")) return 0;
     if (d.stand_in_slot == 0 && d.srv_next + 4u <= kSrvDescriptorCount) {
         const std::uint32_t slot = d.srv_next;
         d.srv_next += 4;
@@ -1593,9 +1597,13 @@ bool HelloO3dRenderer::append_o3d(const MappedO3D& source, const ModelCfgMeshEnt
     try {
         return upload_mesh_gpu(source, cfg_mesh, vertex_override, texture_owner);
     } catch (const std::exception& ex) {
+        std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
+        if (impl_ && impl_->upload_command_list) (void)impl_->upload_command_list->Close();
         omsi::log::error(std::string("append_o3d failed: ") + ex.what());
         return false;
     } catch (...) {
+        std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
+        if (impl_ && impl_->upload_command_list) (void)impl_->upload_command_list->Close();
         omsi::log::error("append_o3d failed: unknown exception");
         return false;
     }
@@ -1611,7 +1619,7 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
         d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount);
     const D3D12_GPU_DESCRIPTOR_HANDLE white_srv_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, 0);
 
-    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     bool upload_open = false;
     auto close_upload = [&]() {
         if (!upload_open) return;
@@ -1633,9 +1641,8 @@ void HelloO3dRenderer::ensure_texture_files_resident(const std::vector<std::file
         if (d.texture_cache.find(key) != d.texture_cache.end()) continue;
         if (d.srv_next + 2u > kSrvDescriptorCount) continue;
         if (bool gone = false; textures_may_wait(d) && !texture_goes_up_now(texture_path, hwnd_, gone)) continue; // (asked for: next time)
-        if (!try_reset_upload_allocator()) continue;
         if (!upload_open) {
-            throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "warm tex reset");
+            if (!reset_upload_command_list("warm tex reset")) continue;
             upload_open = true;
         }
         const std::uint32_t slot = d.srv_next;
@@ -1821,7 +1828,7 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                     if (d.srv_next == slot + 2u) d.srv_next = slot; // (the pair is not used)
                     batch.srv_gpu = white_srv_gpu;
                     batch.has_texture = true;
-                } else if (over_budget || !try_reset_upload_allocator()) {
+                } else if (over_budget || !reset_upload_command_list("proc tex cmd reset")) {
                     // not read yet, or every texture upload list in flight: the stand-in in its own slot for now, the
                     // texture goes into that slot a few frames later (pump_late_textures)
                     omsi_gl_copy_descriptors(d.device, 1, dst_cpu, d.stand_in_slot != 0 ? srv_cpu_of(d, d.stand_in_slot) : white_srv_cpu,
@@ -1837,7 +1844,6 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                     batch.srv_slot = slot;
                     d.texture_cache[key] = dst_gpu; // (the other strips with this texture share the slot)
                 } else {
-                    throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "proc tex cmd reset");
                     const auto tex =
                         load_texture_file(d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, texture_path);
                     tex_budget_spend(tex_t0);
@@ -1915,11 +1921,10 @@ void HelloO3dRenderer::bind_proc_texture(GpuMeshChunk& chunk, MaterialDrawBatch&
                     d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
                 const D3D12_GPU_DESCRIPTOR_HANDLE dst_gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);
                 try {
-                    if (!try_reset_upload_allocator()) {
+                    if (!reset_upload_command_list("solid tex cmd")) {
                         batch.srv_gpu = white_srv_gpu;
                         batch.has_texture = true;
                     } else {
-                        throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "solid tex cmd");
                         const auto tex = texture_detail::upload_rgba_texture(
                             d.device.Get(), d.upload_command_list.Get(), dst_cpu, dst_gpu, px, 1, 1, 4, 1);
                         if (tex.valid) {
@@ -1999,7 +2004,7 @@ bool HelloO3dRenderer::append_textured_mesh_merged(const omsi::o3d::Vertex* vert
 
     using clk_ = std::chrono::steady_clock;
     const auto tm0 = clk_::now();
-    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     const auto tm_lock = clk_::now();
     if (!begin_proc_upload()) return false;
     {
@@ -2172,8 +2177,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         bool ok = false;
         try {
             if (!list_open) {
-                if (!list_free()) throw std::runtime_error("upload allocator busy");
-                throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "pbr tex cmd reset");
+                if (!reset_upload_command_list("pbr tex cmd reset"))
+                    throw std::runtime_error("texture upload list unavailable");
                 list_open = true;
             }
             const std::uint32_t s = slot + 2u + static_cast<std::uint32_t>(i);
@@ -2200,8 +2205,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         bool mask_ok = comes_later(mask_file, slot, 1u);
         if (!mask_ok) try {
             if (!list_open) {
-                if (!list_free()) throw std::runtime_error("upload allocator busy");
-                throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "mask tex cmd reset");
+                if (!reset_upload_command_list("mask tex cmd reset"))
+                    throw std::runtime_error("texture upload list unavailable");
                 list_open = true;
             }
             const auto tex = load_texture_file(d.device.Get(), d.upload_command_list.Get(), cpu_at(slot),
@@ -2224,8 +2229,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         bool om_ok = comes_later(mask_file, slot + 5u, 1u);
         if (!om_ok) try {
             if (!list_open) {
-                if (!list_free()) throw std::runtime_error("upload allocator busy");
-                throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "opacity tex cmd reset");
+                if (!reset_upload_command_list("opacity tex cmd reset"))
+                    throw std::runtime_error("texture upload list unavailable");
                 list_open = true;
             }
             const auto dst = cpu_at(slot + 5u);
@@ -2248,8 +2253,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     bool tint_ok = false;
     try {
         if (!list_open) {
-            if (!list_free()) throw std::runtime_error("upload allocator busy");
-            throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "mat params cmd reset");
+            if (!reset_upload_command_list("mat params cmd reset"))
+                throw std::runtime_error("texture upload list unavailable");
             list_open = true;
         }
         const auto tex = texture_detail::upload_rgba_texture(
@@ -2286,7 +2291,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
 // ring of the batch that is open): begin_proc_upload() goes first. For replace_textured_mesh (chunk.cpp).
 void proc_upload_into_chunk(HelloO3dRenderer::Impl& d, GpuMeshChunk& chunk, const omsi::o3d::Vertex* vertices,
                             std::uint32_t vertex_count, const std::uint32_t* indices, std::uint32_t index_count) {
-    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     upload_vb_ib(d.device.Get(), d.proc_command_list.Get(), d.proc_slots[d.proc_slot_i], vertices,
                  static_cast<UINT>(vertex_count * sizeof(omsi::o3d::Vertex)), indices,
                  static_cast<UINT>(index_count * sizeof(std::uint32_t)), chunk, d.vb_pool);
@@ -2325,7 +2330,7 @@ bool HelloO3dRenderer::append_textured_mesh(const omsi::o3d::Vertex* vertices, s
     const UINT vertex_buffer_size = static_cast<UINT>(vertex_count * sizeof(omsi::o3d::Vertex));
     const UINT index_buffer_size = static_cast<UINT>(index_count * sizeof(std::uint32_t));
 
-    std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     if (!begin_proc_upload()) return false;
     {
         // Buffers stay in COMMON: implicit promotion to VB/IB on the graphics queue; the
@@ -2375,7 +2380,7 @@ bool HelloO3dRenderer::set_chunk_detail_mesh(std::size_t chunk_index, const omsi
 
     Microsoft::WRL::ComPtr<ID3D12Resource> vb, ib, vb_staging, ib_staging;
     {
-        std::lock_guard<std::mutex> upload_lock(g_o3d_upload_mutex);
+        std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
         if (!begin_proc_upload()) return false;
         auto& slot = d.proc_slots[d.proc_slot_i];
         create_default_buffer(d.device.Get(), d.proc_command_list.Get(), vertices, vertex_buffer_size,

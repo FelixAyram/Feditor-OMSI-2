@@ -165,7 +165,7 @@ void Gen::dress_stop(map::MapTileData& t, StopKit& kit, const Stop& s, double to
     if (shed && look.shed != Shed::none) {
         const bool says = facts.tags && tag(*facts.tags, "shelter") == "yes";
         const auto seat_of = [&](Shed what, bool told) {
-            return seat_shed(what, facts.walk, facts.verge, told, [&](double along, double off, double deep, bool strict) { return clear(along, off, look.wide / 2 + 0.15, deep / 2, strict); });
+            return seat_shed(what, facts.walk, facts.verge, told, [&](double along, double off, double deep, bool strict) { return clear(along, off, look.wide / 2 + 0.15, deep / 2, strict); }, kit.forms.free);
         };
         StopSeat seat = seat_of(look.shed, false);
         if (!seat.ok && !facts.verge && look.shed != Shed::bent) // (the slim one fits by the kerb of a usual sidewalk)

@@ -6,6 +6,7 @@
 #include "beamng/bng_vfs.hpp"
 #include "omsi/beamng_map.hpp"
 #include "omsi/ets2_map.hpp"
+#include "omsi/export_papers.hpp"
 #include "omsi/map_create.hpp"
 #include "omsi/options.hpp"
 #include "omsi/path_utf8.hpp"
@@ -126,18 +127,22 @@ void ask_for(int what) {
 
 // The folder picked stays for the next time.
 fs::path kPrefs() { return options::editor_ui_prefs_path().parent_path() / "feditor_proton.txt"; }
+fs::path out_base; // where maps taken to ETS2 and BeamNG go
 void keep_mods() {
     std::ofstream out(kPrefs(), std::ios::trunc);
     out << "mods=" << path_utf8(st().mods) << "\n";
+    if (!out_base.empty()) out << "out=" << path_utf8(out_base) << "\n";
 }
 fs::path kept_mods() {
     std::ifstream in(kPrefs());
     std::string l;
     std::error_code ec;
-    while (std::getline(in, l))
-        if (l.starts_with("mods=") && l.size() > 5)
-            if (const auto p = fs::u8path(l.substr(5)); fs::is_directory(p, ec)) return p;
-    return {};
+    fs::path mods;
+    while (std::getline(in, l)) {
+        if (l.starts_with("mods=") && l.size() > 5 && fs::is_directory(fs::u8path(l.substr(5)), ec)) mods = fs::u8path(l.substr(5));
+        if (l.starts_with("out=") && l.size() > 4) out_base = fs::u8path(l.substr(4));
+    }
+    return mods;
 }
 
 void list_installed() {
@@ -145,7 +150,7 @@ void list_installed() {
     s.installed.clear();
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(maps_folder(), ec))
-        if (e.is_directory(ec) && fs::exists(e.path() / "global.cfg", ec)) s.installed.push_back(e.path());
+        if (std::error_code e2; fs::exists(e.path() / "global.cfg", e2)) s.installed.push_back(e.path());
     std::sort(s.installed.begin(), s.installed.end());
 }
 
@@ -453,6 +458,7 @@ void draw_in(bool busy) {
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(300.f);
     ImGui::InputText(tr_lit("Nombre del mapa nuevo"), s.folder, sizeof(s.folder));
+    draw_map_place(false);
     ImGui::Checkbox(tr_lit("Tráfico"), &s.traffic);
     ImGui::TextDisabled("%s", tr_lit("El mapa sigue siendo de su autor: para publicarlo hace falta su permiso."));
     const auto why = s.folder[0] ? map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder) : std::string();
@@ -470,9 +476,10 @@ void draw_in(bool busy) {
 
 #include "ui/detail/proton_bus_tab.inc.cpp"
 #include "ui/detail/other_games_tab.inc.cpp"
+#include "ui/detail/game_export_tab.inc.cpp"
 
 // The games. One that is not ready is not shown; one end is always OMSI.
-struct Game { const char* name; bool maps, buses, into = true; }; // into: also from OMSI to it
+struct Game { const char* name; bool maps, buses, from = true; }; // from: also from it to OMSI
 constexpr Game kGames[] = {
     {"OMSI 2", true, true},
     {"Proton Bus", true, true},
@@ -480,10 +487,10 @@ constexpr Game kGames[] = {
     {"BeamNG.drive", true, false, false},
 };
 constexpr int kOmsi = 0, kProton = 1, kEts = 2, kBeamng = 3;
-// ETS2 and BeamNG are there but not offered yet: their maps have still to be seen right. FEDITOR_TEST_GAMES shows them.
-bool offered(int game) {
+// From ETS2 and BeamNG is there but not offered yet: their maps have still to be seen right. FEDITOR_TEST_GAMES shows it.
+bool offered_from(int game) {
     static const bool s_all = std::getenv("FEDITOR_TEST_GAMES") != nullptr;
-    return game <= kProton || s_all;
+    return kGames[game].from || s_all;
 }
 
 bool pick_game(const char* id, int& at, float w, bool into) {
@@ -492,7 +499,7 @@ bool pick_game(const char* id, int& at, float w, bool into) {
     ImGui::SetNextItemWidth(w);
     if (ImGui::BeginCombo(id, kGames[at].name)) {
         for (int i = 0; i < static_cast<int>(std::size(kGames)); ++i)
-            if (offered(i) && (s.bus ? kGames[i].buses : kGames[i].maps) && (!into || kGames[i].into) && ImGui::Selectable(kGames[i].name, i == at) && i != at) at = i, changed = true;
+            if ((into || offered_from(i)) && (s.bus ? kGames[i].buses : kGames[i].maps) && ImGui::Selectable(kGames[i].name, i == at) && i != at) at = i, changed = true;
         ImGui::EndCombo();
     }
     return changed;
@@ -519,14 +526,14 @@ void draw_which(bool busy) {
     const int was_of = s.of_game, was_to = s.to_game;
     const bool a = pick_game("##of", s.of_game, w, false);
     ImGui::SameLine();
-    ImGui::BeginDisabled(!kGames[s.of_game].into);
+    ImGui::BeginDisabled(!offered_from(s.to_game));
     const bool turn = ImGui::Button("<->", ImVec2(swap, 0.f));
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Dar vuelta: convertir en el otro sentido"));
     ImGui::SameLine();
     const bool b = pick_game("##to", s.to_game, w, true);
     ImGui::EndDisabled();
-    if (s.bus && !kGames[s.of_game].buses) s.of_game = kProton, s.to_game = kOmsi; // (buses only to and from Proton)
+    if (s.bus && (!kGames[s.of_game].buses || !kGames[s.to_game].buses)) s.of_game = kProton, s.to_game = kOmsi; // (buses only to and from Proton)
     if (turn) std::swap(s.of_game, s.to_game);
     else if (a && s.of_game == was_to) s.to_game = was_of;
     else if (b && s.to_game == was_of) s.of_game = was_to;
@@ -539,6 +546,7 @@ void draw_which(bool busy) {
 void draw_pair(bool busy) {
     auto& s = st();
     const int other = s.of_game == kOmsi ? s.to_game : s.of_game;
+    if (s.of_game == kOmsi && other >= kEts) return draw_game_out(busy, other == kEts);
     if (other == kBeamng) return draw_beamng_in(busy);
     if (other == kEts) return draw_ets_in(busy);
     if (other != kProton) return;

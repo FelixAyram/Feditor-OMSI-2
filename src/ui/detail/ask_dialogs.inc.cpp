@@ -208,15 +208,37 @@ inline int star_window() {
     return r == 0 && !open ? 1 : r;
 }
 
+// The very first start, once: what is worth knowing before the first change. true = read (or closed)
+inline bool hello_window() {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float fs = ImGui::GetFontSize(), w = (std::min)(fs * 30.f, vp->Size.x - 20.f);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.f), ImVec2(w, vp->Size.y));
+    bool open = true, done = false;
+    if (begin((std::string(i18n::tr_lit("Es la primera vez que abrís Feditor")) + "###feditor_ask_hello").c_str(), &open)) {
+        for (const char* t : {i18n::tr_lit("Trabajás sobre una copia: OMSI ve tus cambios recién cuando guardás, y cada guardado deja un punto de restauración para volver atrás."),
+                              i18n::tr_lit("La primera vez que se abre un mapa tarda más, porque se hace esa copia. Las siguientes son más rápidas."),
+                              i18n::tr_lit("Para hacer un mapa nuevo con calles reales, elegí una línea de colectivo de cualquier ciudad: está en el menú Mapas.")})
+            ImGui::Bullet(), ImGui::TextWrapped("%s", t);
+        ImGui::Spacing();
+        const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
+        if (primary_button(i18n::tr_lit("Entendido"), ImVec2(bw, 0.f))) done = true;
+        ImGui::SameLine(0.f, gap);
+        if (ImGui::Button(i18n::tr_lit("Hacer un mapa nuevo"), ImVec2(bw, 0.f))) map_hub::open_route_import(), done = true;
+    }
+    ImGui::End();
+    return done || !open;
+}
+
 inline void draw(const MapEditorImGuiArgs& args) {
     if (!args.panel || !args.editor_ui_settings || args.beamng_mode) return;
     if (speed_test_windows(args)) return;
     const AskFrame& f = g_ask_frame;
     // Tests and measurements are not asked, unless FEDITOR_TEST_ASK: 1 = the graphics question, star = the other one,
-    // bench = the speed test straight away (BENCH_ lines in the log).
+    // bench = the speed test straight away (BENCH_ lines in the log), hello = the first start's notice.
     static const int s_test = [] {
         const char* e = std::getenv("FEDITOR_TEST_ASK");
-        return !e || !*e || *e == '0' ? 0 : std::strcmp(e, "star") == 0 ? 2 : std::strcmp(e, "bench") == 0 ? 3 : 1;
+        return !e || !*e || *e == '0' ? 0 : std::strcmp(e, "star") == 0 ? 2 : std::strcmp(e, "bench") == 0 ? 3 : std::strcmp(e, "hello") == 0 ? 4 : 1;
     }();
     static const bool s_automated = [] {
         for (const char* k : {"OMSI_UI_SCRIPT", "OMSI_PERF_DRIVE", "OMSI_SHOT_CAM", "OMSI_BENCH_FLY", "OMSI_TEST_SPAWN_BUS"})
@@ -273,6 +295,11 @@ inline void draw(const MapEditorImGuiArgs& args) {
         if (s_test == 0) change(s_mem, [](State& s) { s.star_from = s.starts + kStarLaterStarts; });
     }
     if (f.driving || f.notice) return; // (they come back afterwards)
+    static bool s_hello = s_test == 4 || (s_test == 0 && s_mem.starts == 1); // (before the questions, which wait for it)
+    if (s_hello) {
+        if (calm && hello_window()) s_hello = false;
+        return;
+    }
     if (s_gfx) {
         if (graphics_window(args)) {
             s_gfx = false;

@@ -4,7 +4,7 @@
 
 namespace news {
 
-enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson, Zone, Traffic, Convert };
+enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson, Zone, Traffic, Convert, Workshop };
 
 struct Card {
     const char* picture; // assets/ui/news/<picture>.jpg or .png
@@ -33,6 +33,16 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"workshop", tr_lit("Workshop: buses y mapas de otros"),
+         tr_lit("Bajá buses, generá en tu PC las líneas que compartieron otros y publicá la tuya. Está en la barra de arriba, en Workshop."), Try::Workshop},
+        {"android", tr_lit("Feditor para Android"),
+         tr_lit("Abrí, editá, creá y manejá mapas en el celular, con los archivos de OMSI 2 que le copies."), Try::None},
+        {"bridge", tr_lit("Mejores calles y cruces"),
+         tr_lit("Los carriles se unen, los cordones van más parejos y hay muchos menos muros cruzando los carriles. Sumá una línea a un mapa ya hecho."), Try::None},
+        {"people", tr_lit("Calles con vida"),
+         tr_lit("Pájaros, perros, hojas y basura, y mucha menos gente flotando en el aire."), Try::None},
+        {"levels", tr_lit("Hong Kong en 3D"),
+         tr_lit("Los edificios reales de Open3Dhk en los mapas generados, aporte de KF8311."), Try::None},
         {"story_street", tr_lit("Tu historia, desde la vereda"),
          tr_lit("Conducir te deja a pie en el mapa, con el celular para pedir trabajo, vehículos y viajes. Elegís dónde aparecer y qué persona sos."), Try::None},
         {"story_house", tr_lit("Casas en las que se entra"),
@@ -285,6 +295,7 @@ inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
         open_tour();
         break;
     case Try::Convert: map_hub::open_convert_window(true); break;
+    case Try::Workshop: map_hub::open_workshop_window(true); break;
     case Try::Buses: st.buses_window = true; break;
     case Try::Zone: args.panel->queue_imgui_tool_tab(static_cast<int>(EditorTool::Terrain)); break;
     case Try::Suspension:

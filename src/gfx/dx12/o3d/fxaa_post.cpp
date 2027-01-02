@@ -153,6 +153,7 @@ void create_tex2d_rt(ID3D12Device* device, UINT w, UINT h, DXGI_FORMAT fmt, ComP
 
 void upload_r8_texture(HelloO3dRenderer::Impl& d, ComPtr<ID3D12Resource>& tex, UINT w, UINT h, DXGI_FORMAT fmt,
                        const unsigned char* bytes, UINT pitch_src, const char* label) {
+    std::lock_guard<std::recursive_mutex> upload_lock(g_o3d_upload_mutex);
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = w;

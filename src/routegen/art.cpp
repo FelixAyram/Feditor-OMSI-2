@@ -257,14 +257,15 @@ bool save_dds(const fs::path& p, const Image& im) {
     std::uint32_t h[32]{};
     h[0] = 0x20534444, h[1] = 124, h[2] = 0xA1007; // caps, height, width, pixel format, mipmaps, size
     h[3] = static_cast<std::uint32_t>(im.h), h[4] = static_cast<std::uint32_t>(im.w);
-    h[5] = static_cast<std::uint32_t>(im.w / 4 * (im.h / 4) * 8), h[7] = static_cast<std::uint32_t>(levels);
+    const auto blocks = [](int size) { return (std::max)(1, size / 4 + (size % 4 != 0)); };
+    h[5] = static_cast<std::uint32_t>(blocks(im.w) * blocks(im.h) * 8), h[7] = static_cast<std::uint32_t>(levels);
     h[19] = 32, h[20] = 4, h[21] = 0x31545844; // "DXT1"
     h[27] = 0x401008;
     std::vector<std::uint8_t> out;
     std::vector<std::uint8_t> f = im.bgr;
     for (int w = im.w, hh = im.h;;) {
         const auto at = out.size();
-        const int bw = (std::max)(1, w / 4), bh = (std::max)(1, hh / 4);
+        const int bw = blocks(w), bh = blocks(hh);
         out.resize(at + static_cast<std::size_t>(bw) * static_cast<std::size_t>(bh) * 8);
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < bw; ++x) {
@@ -889,13 +890,30 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     return ok;
 }
 
-std::string kind_suffix(int kind) {
+std::string kind_suffix(int form) {
+    if (form >= 1000) { // (no wall on the left, on the right, on neither side: Piece::open)
+        static constexpr const char* kOpen[4] = {"", "_ai", "_ad", "_aid"};
+        return kind_suffix(form % 1000) + kOpen[form / 1000 & 3];
+    }
+    const int kind = form;
     if (kind == 1) return "_puente";
     if (kind == 2) return "_rampa";
     if (kind > 100) return "_tunel" + std::to_string(kind - 100);
     if (kind > 40) return "_bajo" + std::to_string(kind - 40);
     if (kind > 10) return "_zanja" + std::to_string(kind - 10);
     return {};
+}
+
+constexpr Rgb kGravel{122, 116, 106};
+constexpr float kGuide = 1.3f; // m from the middle of a guided lane to its kerbs
+// The gravel between the strips of a guided busway: stones of 3 to 8 px, lighter and darker.
+void gravel(Canvas& t, unsigned seed) {
+    for (int y = 0; y < t.h; ++y)
+        for (int x = 0; x < t.w; ++x) {
+            const float a = vnoise(static_cast<float>(x) / 4.f, static_cast<float>(y) / 4.f, t.w / 4, t.h / 4, seed + 7), b = vnoise(static_cast<float>(x) / 32.f, static_cast<float>(y) / 32.f, t.w / 32, t.h / 32, seed + 8);
+            const float k = (a - 0.5f) * 70.f + (b - 0.5f) * 26.f;
+            for (int i = 0; i < 3; ++i) t.at(x, y)[i] = (std::clamp)(t.at(x, y)[i] + k, 0.f, 255.f);
+        }
 }
 
 constexpr Rgb kBikeGreen{84, 112, 82}, kBikeRed{142, 72, 60};
@@ -914,7 +932,7 @@ bool bike_ink(double u, double v) {
 
 
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
-    const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
+    const bool words = !c.guided && (c.bus_lane || c.bus_f || c.bus_b); // ("SOLO BUS" every 24 m)
     const bool bikes = (c.bike && !c.foot) || c.cyc_l_dm || c.cyc_r_dm; // (and a bicycle)
     const int surf = c.bus_lane ? 0 : c.surf;
     // the place's photographed tiles (a street added to a map with some: the map's own); not on a Metrobus or a bike path
@@ -931,11 +949,12 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const double rh = c.road_half(), w = rh * 2, vlen = longer ? 24.0 : 12.0;
     const int W = w > 9 || (styled && surf == 1) ? 1024 : 512, H = longer || styled ? 2048 : 1024;
     // (a Metrobus is cast in concrete, lighter than the street)
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike && !c.foot ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
+    Canvas t(W, H, c.guided ? kGravel : c.bus_lane ? Rgb{146, 142, 134} : c.bike && !c.foot ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
     const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
     if (lay(t, st, tile, w, vlen, surf == 1 ? kSett : surf == 2 ? kConcrete : c.tone ? pal.road[c.tone] : pal.asphalt, surf ? 0.f : pal.ref > 0 ? 0.65f : 0.3f)) {
         if (surf == 0) surface(t, w, vlen, c.tone, seed, true);
-    } else if (surf == 1) setts(t, w, vlen, seed);
+    } else if (c.guided) gravel(t, seed);
+    else if (surf == 1) setts(t, w, vlen, seed);
     else if (surf == 2) slabs(t, w, vlen, 4, false, seed);
     else if (surf == 3) earth(t, w, vlen, seed);
     else if (c.tone && !c.bike) surface(t, w, vlen, c.tone, seed);
@@ -950,6 +969,15 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     };
     const double lw = c.lane_dm * 0.1;
     const auto lanes = lanes_of(c, left_hand);
+    if (c.guided) // what it runs on: a strip of concrete under the wheels of each side, cast 12 m at a time
+        for (const auto& l : lanes) {
+            if (l.typ != 0) continue;
+            for (const double side : {-1.0, 1.0}) {
+                const int a = X(l.x + side * 0.93 - 0.37), b = X(l.x + side * 0.93 + 0.37);
+                t.rect(a, 0, b, H, {158, 155, 147}, 0.94f);
+                for (double y = 0; y < vlen - 0.01; y += 12) t.rect(a, static_cast<int>(y * py), b, static_cast<int>(y * py) + (std::max)(2, static_cast<int>(0.03 * py)), {84, 82, 78}, 0.7f);
+            }
+        }
     // tyres darken the lanes' tracks, the gutters collect dirt
     for (const auto& l : lanes) {
         if (l.typ != 0) continue;
@@ -959,7 +987,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
                 for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, a * (surf == 1 || surf == 3 ? 0.09f : 0.16f));
             }
     }
-    for (int x = 0; x < X(-rh + 0.35); ++x)
+    for (int x = 0; !c.guided && x < X(-rh + 0.35); ++x)
         for (int y = 0; y < H; ++y) t.mix(x, y, {104, 98, 88}, 0.35f), t.mix(W - 1 - x, y, {104, 98, 88}, 0.35f);
     if (st && surf != 3 && c.rank < 3) { // a cover in the middle of a lane, a drain in each gutter
         for (const auto& l : lanes)
@@ -969,7 +997,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             }
         for (const int side : {-1, 1}) stamp(t, st, st->drain, w, vlen, rh + side * (rh - 0.06 - st->drain.metres * 0.5), side < 0 ? 2.6 : 2.9);
     }
-    if (c.bus_lane) // the joints of its slabs
+    if (c.bus_lane && !c.guided) // the joints of its slabs
         for (int k = 0; k < 6; ++k) t.rect(0, static_cast<int>(k * 4.0 * py), W, static_cast<int>(k * 4.0 * py) + (std::max)(2, static_cast<int>(0.03 * py)), {84, 82, 78}, 0.7f);
     // the words lie the way each lane drives
     const auto word = [&](double cx, bool against, double y0, std::string_view s) {
@@ -982,6 +1010,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             }
     };
     const auto bus_words = [&] {
+        if (c.guided) return;
         const auto own = bus_paths(c, left_hand);
         for (std::size_t q = 0; q < lanes.size(); ++q) {
             const auto& l = lanes[q];
@@ -1034,8 +1063,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     bike_lanes();
     const bool quiet = c.rank == 0 && c.fwd + c.back <= 2 && !c.bus_lane;
     double x = -rh + (c.cyc_l_dm + c.park_l_dm) * 0.1;
-    if (c.bus_lane) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
-    const bool lines = surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
+    if (c.bus_lane && !c.guided) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
+    const bool lines = c.guided ? false : surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
     // a broken line, its marks and gaps as often as they go into the picture
     const auto broken = [&](double a, double b, double mark, double gap, Rgb col) {
         double per = mark + gap;
@@ -1046,9 +1075,9 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         if (!lines || (side < 0 ? c.park_l_dm + c.cyc_l_dm : c.park_r_dm + c.cyc_r_dm) != 0) return;
         const auto along = [&](double a, double b, Rgb col) { side < 0 ? stripe(-rh + a, -rh + b, 0, vlen, col) : stripe(rh - b, rh - a, 0, vlen, col); };
         if (c.rank >= how.edge_rank) along(0.25, 0.37, white);
-        else if (how.kerb_yellow && c.rank >= 2 - how.kerb_yellow && (how.kerb_yellow == 2 || c.side_dm() > 0)) { // no waiting: at any time (two), by day (one)
+        else if (const bool told = (c.yellow & (side < 0 ? 1 : 2)) != 0; how.kerb_yellow && (told || (c.rank >= 2 - how.kerb_yellow && (how.kerb_yellow == 2 || c.side_dm() > 0)))) { // no waiting: at any time (two), by day (one)
             along(0.22, 0.29, yellow);
-            if (c.rank >= 3 - how.kerb_yellow) along(0.36, 0.43, yellow);
+            if (told || c.rank >= 3 - how.kerb_yellow) along(0.36, 0.43, yellow);
         }
     };
     kerb_lines(-1), kerb_lines(1);
@@ -1131,7 +1160,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     // (a picture that stays as it was, open somewhere else, is no reason to go without the street itself)
     bool all_ok = !paint || insist([&] { return dds ? save_dds(dir / "texture" / file, picture_of(t)) : t.save(dir / "texture" / file); });
     if (!all_ok) log::warn("routegen: texture not written, in use by another program? " + file + (fs::exists(dir / "texture" / file, ec) ? " (the one there stays)" : " (missing)"));
-    for (const int kind : kinds) {
+    for (const int form : kinds) {
+    const int kind = form % 1000, open = form / 1000; // (Piece::form)
     spline::SplineDefinition d;
     const float R = static_cast<float>(rh), Sl = static_cast<float>(c.side_l_dm) * 0.1f, Sr = static_cast<float>(c.side_r_dm) * 0.1f;
     const float zr = 0.10f, zs = 0.25f; // (nothing goes down at the sidewalk's outer edge: the ground lies right under it)
@@ -1160,6 +1190,16 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     } else if (kind != 0) {
         strip(0, R, zr, 0.97f, R + 0.6f, -0.35f, 0.98f, vr);
     }
+    if (c.guided) // the kerbs that steer: on both sides of each lane, 2.60 m apart and 18 cm high
+        for (const auto& l : lanes) {
+            if (l.typ != 0) continue;
+            for (const float side : {-1.f, 1.f}) {
+                const float in = static_cast<float>(l.x) + side * kGuide, out = in + side * 0.16f, lo = (std::min)(in, out), hi = (std::max)(in, out);
+                strip(3, lo, zr - 0.02f, 0.f, lo, zr + 0.18f, 0.05f, 0.25f);
+                strip(3, lo, zr + 0.18f, 0.05f, hi, zr + 0.18f, 0.09f, 0.25f);
+                strip(3, hi, zr + 0.18f, 0.09f, hi, zr - 0.02f, 0.14f, 0.25f);
+            }
+        }
     // concrete: parapets, decks, the walls of ramps and cuttings
     const float HL = Sl > 0 ? R + Sl : R + 0.35f, HR = Sr > 0 ? R + Sr : R + 0.35f, zl = Sl > 0 ? zs : zr - 0.2f, zi = Sr > 0 ? zs : zr - 0.2f, vc = 0.25f;
     auto wall = [&](float x0, float z0, float x1, float z1) {
@@ -1168,12 +1208,22 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     };
     if (kind == 1 || kind == 2) {
         const float top = (std::max)(zl, zi) + 0.95f, T = 0.22f, bot = kind == 1 ? -0.9f : -12.f;
-        wall(-HL - T, bot, -HL - T, top);
-        wall(-HL - T, top, -HL, top);
-        wall(-HL, top, -HL, zl);
-        wall(HR, zi, HR, top);
-        wall(HR, top, HR + T, top);
-        wall(HR + T, top, HR + T, bot);
+        if (open & 1) { // another street's lanes there: its slab ends level with the road
+            wall(-HL - T, bot, -HL - T, zl - 0.02f);
+            wall(-HL - T, zl - 0.02f, -HL, zl);
+        } else {
+            wall(-HL - T, bot, -HL - T, top);
+            wall(-HL - T, top, -HL, top);
+            wall(-HL, top, -HL, zl);
+        }
+        if (open & 2) {
+            wall(HR, zi, HR + T, zi - 0.02f);
+            wall(HR + T, zi - 0.02f, HR + T, bot);
+        } else {
+            wall(HR, zi, HR, top);
+            wall(HR, top, HR + T, top);
+            wall(HR + T, top, HR + T, bot);
+        }
         if (kind == 1) wall(HR + T, bot, -HL - T, bot);
     } else if (kind > 100) { // a closed box, and over it the ground that was dug away: paved, as wide as the ground's grid leaves open
         const float g = static_cast<float>(kind - 100) * 0.5f, in = (std::min)(5.4f, g - 0.6f);
@@ -1188,18 +1238,21 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     } else if (kind > 10) {
         const bool roofed = kind > 40;
         const float g = static_cast<float>(roofed ? kind - 40 : kind - 10) * 0.5f, top = roofed ? g : g + 0.9f, T = 0.25f;
-        wall(-HL, top, -HL, zl);
-        wall(HR, zi, HR, top);
-        if (!roofed) { // a parapet above, and paving over the gap the ground leaves behind the wall
+        if (!(open & 1)) wall(-HL, top, -HL, zl);
+        if (!(open & 2)) wall(HR, zi, HR, top);
+        if (!roofed && !(open & 1)) { // a parapet above, and paving over the gap the ground leaves behind the wall
             wall(-HL - T, g - 0.3f, -HL - T, top);
             wall(-HL - T, top, -HL, top);
+            strip(1, -HL - 10.f, g - 0.12f, 0.f, -HL - T, g - 0.02f, 10.f * vs, vs);
+        }
+        if (!roofed && !(open & 2)) {
             wall(HR, top, HR + T, top);
             wall(HR + T, top, HR + T, g - 0.3f);
-            strip(1, -HL - 10.f, g - 0.12f, 0.f, -HL - T, g - 0.02f, 10.f * vs, vs);
             strip(1, HR + T, g - 0.02f, 0.f, HR + 10.f, g - 0.12f, 10.f * vs, vs);
         }
     } else if (c.rank >= 3 && c.side_dm() == 0) { // a motorway: concrete barriers
         for (const float s : {-1.f, 1.f}) {
+            if (open & (s < 0 ? 1 : 2)) continue;
             const float a = s * (R + 0.25f) - 0.25f, b = a + 0.5f;
             wall(a, -0.35f, a + 0.15f, 0.9f);
             wall(a + 0.15f, 0.9f, b - 0.15f, 0.9f);
@@ -1215,7 +1268,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         p.direction = l.dir;
         d.paths.push_back(p);
     }
-    all_ok = insist([&] { return spline::write_sli(d, dir / (stem + kind_suffix(kind) + ".sli")); }) && all_ok;
+    all_ok = insist([&] { return spline::write_sli(d, dir / (stem + kind_suffix(form) + ".sli")); }) && all_ok;
     }
     return all_ok;
 }
@@ -2210,7 +2263,8 @@ void add_house(o3d::WritableMesh& m, const House& h) {
     }
 }
 
-bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height) {
+bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::WritableMesh mesh, bool abs_height,
+                     bool emit_opaque_materials) {
     std::error_code ec;
     fs::create_directories(dir / "model", ec);
     mesh.z_up = true;
@@ -2253,10 +2307,17 @@ bool write_house_sco(const fs::path& dir, const std::string& stem, o3d::Writable
     if (has_walls) o << "[collision_mesh]\n" << stem << "_c.o3d\n\n";
     o << "[mesh]\n"
       << stem << ".o3d\n\n";
-    for (const auto& t : mesh.materials) // (the photographed fronts have their windows lit at night)
-        if (t.texture == kThingsTexture) o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n[matl_nightmap]\n" << kThingsNight << "\n\n";
-        else if (const std::string night = front_night(t.texture); !night.empty()) o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
-        else if (is_cut_out(t.texture)) o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+    for (const auto& t : mesh.materials) { // (the photographed fronts have their windows lit at night)
+        if (emit_opaque_materials && !t.texture.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n0\n\n";
+        } else if (t.texture == kThingsTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n[matl_nightmap]\n" << kThingsNight << "\n\n";
+        } else if (const std::string night = front_night(t.texture); !night.empty()) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_nightmap]\n" << night << "\n\n";
+        } else if (is_cut_out(t.texture) || t.texture == kIronTexture) {
+            o << "[matl]\n" << t.texture << "\n0\n\n[matl_alpha]\n1\n\n";
+        }
+    }
     o << "[fixed]\n\n" << (abs_height ? "[absheight]\n\n" : "");
     return static_cast<bool>(o);
 }

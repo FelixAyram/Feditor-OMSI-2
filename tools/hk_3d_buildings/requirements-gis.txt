@@ -1,0 +1,2 @@
+pyogrio>=0.13,<1
+shapely>=2.0,<3

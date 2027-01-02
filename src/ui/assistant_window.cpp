@@ -1,5 +1,7 @@
 #include "ui/assistant_window.hpp"
 
+#include "ui/ai_link_panel.hpp"
+
 #include "beamng/bng_json.hpp"
 #include "omsi/assistant_model.hpp"
 #include "omsi/map_assistant.hpp"
@@ -169,6 +171,10 @@ void draw_assistant_window(const AssistantView& v) {
     if (v.ai) {
         ImGui::Dummy(ImVec2(kWide, 0.f)); // (the sections as wide as the rest)
         if (ImGui::CollapsingHeader(tr_lit("Conectar con una IA"))) ImGui::PushID("ai"), connection(v), ImGui::PopID();
+        if (v.line) {
+            if (ImGui::CollapsingHeader(tr_lit("Un enlace para ChatGPT, Gemini, Grok, Claude…"))) ImGui::PushID("link"), draw_ai_link(v.line), ImGui::PopID();
+            if (ImGui::CollapsingHeader(tr_lit("Con cualquier IA gratis: copiar y pegar"))) ImGui::PushID("paste"), draw_ai_paste(v.line), ImGui::PopID();
+        }
         if (ImGui::CollapsingHeader(tr_lit("Un modelo propio"))) ImGui::PushID("model"), own_model(v), ImGui::PopID();
     }
     ImGui::PopTextWrapPos();

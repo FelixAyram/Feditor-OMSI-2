@@ -25,10 +25,12 @@ public:
     ~HostTunnel();
     // Starts the WebSocket bridge on 127.0.0.1:ws_port -> 127.0.0.1:room_port and cloudflared in front
     // of it. Blocking (download + start): call it on a worker thread.
+    // room_port 0: no bridge; cloudflared goes straight to the HTTP server that is already at ws_port (ai_link).
     bool start(std::uint16_t ws_port, std::uint16_t room_port);
     void stop();
     [[nodiscard]] std::string url();    // https://<words>.trycloudflare.com once known
     [[nodiscard]] std::string status(); // for the UI
+    [[nodiscard]] bool running();       // cloudflared has not ended (ask on the thread that starts and stops it)
 private:
     struct Impl;
     std::unique_ptr<Impl> d_;

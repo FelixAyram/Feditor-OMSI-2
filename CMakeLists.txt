@@ -37,9 +37,12 @@ add_library(omsi_core
     src/map/dem_geotiff.cpp
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
+    src/map/map_tiles_delete.cpp
     src/map/map_create.cpp
+    src/map/map_elsewhere.cpp
     src/map/map_merge.cpp
     src/ets2/archive.cpp
+    src/ets2/attached.cpp
     src/ets2/cityhash.cpp
     src/ets2/export.cpp
     src/ets2/goods.cpp
@@ -73,6 +76,10 @@ add_library(omsi_core
     src/routegen/own_line.cpp
     src/routegen/smooth.cpp
     src/routegen/levels.cpp
+    src/routegen/lane_check.cpp
+    src/routegen/line_follow.cpp
+    src/routegen/open_sides.cpp
+    src/routegen/even_lanes.cpp
     src/routegen/turns.cpp
     src/routegen/aerial_cross.cpp
     src/routegen/crossing_fit.cpp
@@ -133,6 +140,7 @@ add_library(omsi_core
     src/editor/sco_texture_bake.cpp
     src/ui/sco_texture_window.cpp
     src/ui/assistant_window.cpp
+    src/ui/ai_link_panel.cpp
     src/editor/map_assistant.cpp
     src/editor/own_building.cpp
     src/editor/vehicle_tune.cpp
@@ -219,8 +227,10 @@ add_library(omsi_core
     src/net/online/play.cpp
     src/net/mcp_protocol.cpp
     src/net/mcp_server.cpp
+    src/net/ai_link.cpp
     src/net/assistant_model.cpp
     src/net/coop_tunnel.cpp
+    src/net/workshop.cpp
     src/editor/editor_tree_billboard.cpp
     src/gfx/gfx_factory.cpp
     src/gfx/gfx_backend.cpp
@@ -251,6 +261,8 @@ add_library(omsi_core
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
     src/gfx/dx12/o3d/street_water.cpp
+    src/gfx/dx12/o3d/room_pictures.cpp
+    src/material/surface_kind.cpp
     src/gfx/dx12/o3d/tree_crown.cpp
     src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
@@ -307,7 +319,12 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/map_place.cpp
+    src/ui/cleaner_window.cpp
+    src/editor/omsi_cleaner.cpp
+    src/ui/tiles_delete_window.cpp
     src/ui/send_log_window.cpp
+    src/ui/workshop_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
     src/ui/route_preview_window.cpp
@@ -379,6 +396,7 @@ add_executable(omsi_f4_viewer
     src/app/hello_cube_app.cpp
     src/app/hello_o3d_app.cpp
     src/app/map_editor_app.cpp
+    src/app/start_menu.cpp
     src/app/beamng_main.cpp
     src/app/map_editor_math.cpp
     src/app/spline_creator_app.cpp
@@ -427,12 +445,14 @@ add_custom_command(TARGET omsi_f4_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/smaa"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/smaa/smaa_dx12.hlsl"
             "${CMAKE_SOURCE_DIR}/third_party/smaa/SMAA.hlsl" "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/smaa/"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets"
-            "$<TARGET_FILE_DIR:omsi_f4_viewer>/assets")
+    COMMAND ${CMAKE_COMMAND} "-DFROM=${CMAKE_SOURCE_DIR}/assets"
+            "-DTO=$<TARGET_FILE_DIR:omsi_f4_viewer>/assets"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake")
 # AMD FSR 1 (shader text read at start-up) and FSR 3.1 (its signed DLL beside the .exe), with their licences
 add_custom_command(TARGET omsi_f4_viewer POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/fsr1"
-            "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr1"
+    COMMAND ${CMAKE_COMMAND} "-DFROM=${CMAKE_SOURCE_DIR}/third_party/fsr1"
+            "-DTO=$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr1"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr31"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/third_party/fsr31/LICENSE.txt"
             "$<TARGET_FILE_DIR:omsi_f4_viewer>/third_party/fsr31/"
@@ -440,8 +460,14 @@ add_custom_command(TARGET omsi_f4_viewer POST_BUILD
             "$<TARGET_FILE_DIR:omsi_f4_viewer>/")
 # map dependency scanner (Python) used by Archivo > Empaquetar mapa
 add_custom_command(TARGET omsi_f4_viewer POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/tools/map_dependency_scanner"
-            "$<TARGET_FILE_DIR:omsi_f4_viewer>/tools/map_dependency_scanner")
+    COMMAND ${CMAKE_COMMAND} "-DFROM=${CMAKE_SOURCE_DIR}/tools/map_dependency_scanner"
+            "-DTO=$<TARGET_FILE_DIR:omsi_f4_viewer>/tools/map_dependency_scanner"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake")
+# Hong Kong's 3D buildings: what fetches and prepares them (Python, run from the route window)
+add_custom_command(TARGET omsi_f4_viewer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} "-DFROM=${CMAKE_SOURCE_DIR}/tools/hk_3d_buildings"
+            "-DTO=$<TARGET_FILE_DIR:omsi_f4_viewer>/tools/hk_3d_buildings"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake")
 file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}" OMSI_F4_SRC_DIR_SCAN)
 target_compile_definitions(omsi_f4_viewer PRIVATE OMSI_F4_SOURCE_DIR_W=L"${OMSI_F4_SRC_DIR_SCAN}")
 file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}" OMSI_F4_SRC_DIR)
@@ -457,8 +483,9 @@ if(WIN32)
     target_link_options(omsi_f4_viewer PRIVATE "/DELAYLOAD:d3d12.dll" "/DELAYLOAD:dxgi.dll" "/DELAYLOAD:opengl32.dll")
     if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/vkd3d")
         add_custom_command(TARGET omsi_f4_viewer POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/third_party/vkd3d"
-                    "$<TARGET_FILE_DIR:omsi_f4_viewer>/vkd3d")
+            COMMAND ${CMAKE_COMMAND} "-DFROM=${CMAKE_SOURCE_DIR}/third_party/vkd3d"
+                    "-DTO=$<TARGET_FILE_DIR:omsi_f4_viewer>/vkd3d"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake")
     endif()
 endif()
 
@@ -510,39 +537,46 @@ foreach(_spline_ui_tgt IN ITEMS omsi_f4_viewer omsi_spline_creator)
     endforeach()
     if(EXISTS "${OMSI_ULTRALIGHT_ROOT}/bin/Ultralight.dll")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${OMSI_ULTRALIGHT_ROOT}/bin"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${OMSI_ULTRALIGHT_ROOT}/bin"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy Ultralight runtime for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/assets/ui/map_editor"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_editor"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${CMAKE_SOURCE_DIR}/assets/ui/map_editor"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_editor"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy map editor web UI for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/assets/ui/shared"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/shared"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${CMAKE_SOURCE_DIR}/assets/ui/shared"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/shared"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy shared web UI CSS for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/assets/ui/launcher"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/launcher"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${CMAKE_SOURCE_DIR}/assets/ui/launcher"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/launcher"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy launcher web UI for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/assets/ui/spline_creator"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/spline_creator"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${CMAKE_SOURCE_DIR}/assets/ui/spline_creator"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/spline_creator"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy spline creator web UI for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_SOURCE_DIR}/assets/ui/map_text_editor"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_text_editor"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${CMAKE_SOURCE_DIR}/assets/ui/map_text_editor"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_text_editor"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy .map text editor web UI for ${_spline_ui_tgt}")
         add_custom_command(TARGET ${_spline_ui_tgt} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${OMSI_ULTRALIGHT_ROOT}/resources"
-                "$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_editor/resources"
+            COMMAND ${CMAKE_COMMAND}
+                "-DFROM=${OMSI_ULTRALIGHT_ROOT}/resources"
+                "-DTO=$<TARGET_FILE_DIR:${_spline_ui_tgt}>/assets/ui/map_editor/resources"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_changed.cmake"
             COMMENT "Deploy Ultralight resources for ${_spline_ui_tgt}")
     endif()
 endforeach()
@@ -577,6 +611,9 @@ add_executable(own_building_test EXCLUDE_FROM_ALL src/test/own_building_test.cpp
 target_link_libraries(own_building_test PRIVATE omsi_core)
 add_executable(vehicle_tune_test EXCLUDE_FROM_ALL src/test/vehicle_tune_test.cpp)
 target_link_libraries(vehicle_tune_test PRIVATE omsi_core)
+# What no map uses in the OMSI folder, over one it makes up (also builds on Linux)
+add_executable(omsi_cleaner_test EXCLUDE_FROM_ALL src/test/omsi_cleaner_test.cpp src/editor/omsi_cleaner.cpp)
+target_include_directories(omsi_cleaner_test PRIVATE include)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
@@ -677,3 +714,7 @@ target_include_directories(trip_planner_test PRIVATE include)
 
 add_executable(house_gen_test EXCLUDE_FROM_ALL src/test/house_gen_test.cpp src/editor/house_gen.cpp src/editor/house_save.cpp src/o3d/o3d_writer.cpp)
 target_include_directories(house_gen_test PRIVATE include)
+
+# What is shared of a map in the Workshop, what is not believed of what comes back (and the round over the net, with a server on this PC)
+add_executable(workshop_test EXCLUDE_FROM_ALL src/test/workshop_test.cpp)
+target_link_libraries(workshop_test PRIVATE omsi_core)

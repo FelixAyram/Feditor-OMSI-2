@@ -71,6 +71,14 @@ private:
     std::map<std::pair<int, int>, std::vector<std::pair<int, int>>> at_; // by 20 m: line, piece
 };
 
+// Of a platform that does not say whose it is: only trams halt beside it (all: every track; trains: those of a train).
+[[nodiscard]] bool by_tram_only(const std::vector<V2d>& p, const Tracks& all, const Tracks& trains);
+
+// Does a track run between the two places?
+[[nodiscard]] bool crossed(const Tracks& t, V2d a, V2d b);
+// May the name that stands at a do for b too? Not when a track lies between them: that is the platform of the other way.
+[[nodiscard]] inline bool one_sign(const Tracks& t, V2d a, V2d b) { return len(b - a) < 12 && !crossed(t, a, b); }
+
 // ---- a platform ----
 struct Cut { // across it: from lo to hi along r, on either side of o
     V2d o, r;

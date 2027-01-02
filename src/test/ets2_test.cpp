@@ -775,7 +775,7 @@ void test_goods(const fs::path& dir) { // OMSI's crossing, house and tree to the
     check(write_o3d(sc / "feditor_casas" / "model" / "casa.o3d", house) && write_o3d(sc / "Ajeno" / "model" / "casa.o3d", house), "write");
     check(om::write_bmp(sc / "feditor_casas" / "texture" / "pared.bmp", 4, 4, std::vector<u8>(48, 200)), "write");
     for (const char* d : {"feditor_casas", "Ajeno"}) check(write_disk(sc / d / "casa.sco", "[friendlyname]\r\ncasa\r\n\r\n[mesh]\r\ncasa.o3d\r\n\r\n[fixed]\r\n"), "write");
-    check(write_disk(sc / "Ajeno" / "arbol.sco", "[tree]\r\npino.tga\r\n5\r\n"), "write");
+    check(write_disk(sc / "Ajeno" / "arbol.sco", "[tree]\r\npino.tga\r\n5\r\n\r\n[onlyeditor]\r\n"), "write");
     std::string cross = "[absheight]\r\n\r\n[surface]\r\n\r\n";
     const Crossing x = three_ways();
     for (const auto& c : x.curves) { // (each way as one arc, or straight)
@@ -934,6 +934,7 @@ int main(int argc, char** argv) {
         o.mods_dir = omsi::text_path(v[3]);
         o.name = v[4];
         for (std::size_t i = 5; i < v.size(); ++i) o.scs = o.scs || v[i] == "--scs", o.others = o.others || v[i] == "--others";
+        o.papers_dir = o.mods_dir.parent_path();
         Progress p;
         run_export(o, p);
         return report(p);

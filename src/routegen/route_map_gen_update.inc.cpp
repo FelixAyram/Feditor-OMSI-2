@@ -21,13 +21,7 @@ fs::path previous_dir(const fs::path& live) { return map::feditor_data_dir(live.
 std::uintmax_t bytes_in(const fs::path& p) {
     std::error_code ec;
     if (fs::is_regular_file(p, ec)) return fs::file_size(p, ec);
-    std::uintmax_t n = 0;
-    for (fs::recursive_directory_iterator it(p, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        if (it->is_regular_file(e2))
-            if (const auto s = it->file_size(e2); !e2) n += s;
-    }
-    return n;
+    return map::elsewhere::bytes_of(p); // (a map on another disk too)
 }
 bool library_name(const std::string& s) { return s.rfind("feditor_", 0) == 0 && s.size() > 8 && s.find_first_of("\\/:") == std::string::npos && s.find("..") == std::string::npos; }
 void remove_library(const fs::path& root, const std::string& lib) {
@@ -70,18 +64,22 @@ fs::file_time_type made_at(const fs::path& root, const std::string& lib) {
         }
     return t == fs::file_time_type::max() ? fs::file_time_type::min() : t - std::chrono::hours(24);
 }
-// ... all the maps, and the ones kept to go back to.
-std::set<std::string> libraries_in_use(const fs::path& root, std::atomic<float>* progress, const std::atomic<bool>* stop, fs::file_time_type since, std::set<std::string>* of_maps = nullptr) {
+// ... all the maps, and the ones kept to go back to. unsure: one is on a disk that is not there, and nobody knows what it uses.
+std::set<std::string> libraries_in_use(const fs::path& root, std::atomic<float>* progress, const std::atomic<bool>* stop, fs::file_time_type since, std::set<std::string>* of_maps = nullptr, bool* unsure = nullptr) {
     std::vector<fs::path> files;
     std::error_code ec;
     const auto folder = [&](const fs::path& dir) {
-        std::error_code e;
-        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, e), end; !e && it != end; it.increment(e)) {
-            std::error_code e2;
-            if (const auto w = it->last_write_time(e2); !e2 && w < since) continue;
-            const auto x = it->path().extension();
-            if (_wcsicmp(x.c_str(), L".map") == 0 || _wcsicmp(it->path().filename().c_str(), L"global.cfg") == 0 || it->path().filename() == kRecipe) files.push_back(it->path());
-        }
+        map::elsewhere::each_file(
+            dir,
+            [&](const fs::directory_entry& f) {
+                std::error_code e2;
+                if (const auto w = f.last_write_time(e2); !e2 && w < since) return;
+                const auto x = f.path().extension();
+                if (_wcsicmp(x.c_str(), L".map") == 0 || _wcsicmp(f.path().filename().c_str(), L"global.cfg") == 0 || f.path().filename() == kRecipe) files.push_back(f.path());
+            },
+            [&](const fs::path& lost) {
+                if (unsure && map::elsewhere::is_link(lost)) *unsure = true;
+            });
     };
     folder(root / "maps");
     const std::size_t in_maps = files.size();
@@ -135,6 +133,7 @@ void remove_update(const Update& u) {
     std::error_code ec;
     if (!u.stage.empty() && fs::exists(u.stage / kUpdateMark, ec)) fs::remove_all(u.stage, ec);
     // (closed right after the maps were exchanged: the library is the one of the map in use by now)
+    if (!map::elsewhere::missing(u.root).empty()) return; // (it may be of one whose disk is not there)
     for (const auto& d : fs::directory_iterator(u.root / "maps", ec)) {
         Recipe r;
         std::error_code e;
@@ -575,7 +574,7 @@ std::string swap_folders(const Update& u) {
     // the one before the last: no more needed
     const std::string stale = info_of(prev, "lib");
     if (fs::exists(prev, ec)) {
-        fs::remove_all(prev, ec);
+        for (const auto& l : map::elsewhere::remove_tree(u.root, prev, ec)) log::warn("routegen: the version before stays in " + path_utf8(l));
         if (fs::exists(prev / "mapa", ec)) return tr_lit("No se pudo borrar la versión anterior del mapa: cerrá lo que la esté usando");
     }
     fs::create_directories(prev, ec);
@@ -594,7 +593,9 @@ std::string swap_folders(const Update& u) {
     if (library_name(stale) && _stricmp(stale.c_str(), u.old_lib.c_str()) != 0 && _stricmp(stale.c_str(), u.lib.c_str()) != 0) {
         std::string low = stale;
         for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (!libraries_in_use(u.root, nullptr, nullptr, made_at(u.root, stale)).count(low)) remove_library(u.root, stale);
+        bool unsure = false;
+        const auto used = libraries_in_use(u.root, nullptr, nullptr, made_at(u.root, stale), nullptr, &unsure);
+        if (!unsure && !used.count(low)) remove_library(u.root, stale);
     }
     return {};
 }
@@ -617,6 +618,15 @@ bool put_now(Job& job, Update u) {
     }
     std::error_code ec;
     fs::remove_all(u.stage, ec);
+    // one that was on another disk goes back there (the version before is a link by now, to the folder it was in)
+    if (const auto was = map::elsewhere::target_of(previous_dir(u.live) / "mapa")) {
+        job.set(tr_lit("Llevando el mapa a su disco"));
+        map::elsewhere::Progress p;
+        if (const auto no = map::elsewhere::move_out(u.root, u.live, was->parent_path(), p); !no.empty()) {
+            log::warn("routegen: update: the map stays on OMSI's disk: " + no);
+            job.note(std::string(tr_lit("El mapa nuevo quedó en el disco de OMSI:")) + " " + no);
+        }
+    }
     map::invalidate_map_tile_cache({});
     (void)tt::write_map_hof(u.live, u.live / (u.live.filename().wstring() + L".hof"));
     char b[300];
@@ -659,6 +669,10 @@ bool made_with(const fs::path& map_dir, Options& out) {
 }
 
 bool start_update(Job& job, Options opt) {
+    struct KeyWiper {
+        std::string& value;
+        ~KeyWiper() { clear_hk_api_key(value); }
+    } key_wiper{opt.hk_3d_api_key};
     if (job.running()) return false;
     {
         std::lock_guard<std::mutex> lk(g_upd_mu);
@@ -709,6 +723,12 @@ static bool run_update(Job& job) {
         std::lock_guard<std::mutex> lk(g_upd_mu);
         opt.swap(g_upd);
     }
+    struct KeyWiper {
+        std::optional<Options>& value;
+        ~KeyWiper() {
+            if (value) clear_hk_api_key(value->hk_3d_api_key);
+        }
+    } key_wiper{opt};
     g_upd_last = opt.has_value();
     if (!opt) return false;
     const auto fail = [&](const std::string& e) {
@@ -756,6 +776,7 @@ static bool run_update(Job& job) {
     bool ok = false;
     {
         Gen g(*opt, job);
+        clear_hk_api_key(opt->hk_3d_api_key);
         g.aside_root = u.stage;
         g.aside_lib = u.lib;
         g.next_id = u.first;
@@ -853,11 +874,21 @@ std::vector<Leftover> find_leftovers(const fs::path& root, std::atomic<float>& p
         l.paths = {d.path()};
         v.push_back(std::move(l));
     }
+    for (const auto& d : fs::directory_iterator(data / "mudanza", ec)) { // (moved to another disk, and the PC went off before the original was deleted)
+        std::error_code e;
+        if (!fs::exists(root / "maps" / d.path().filename() / "global.cfg", e)) continue;
+        Leftover l;
+        l.kind = Leftover::unfinished;
+        l.name = path_utf8(d.path().filename());
+        l.paths = {d.path()};
+        v.push_back(std::move(l));
+    }
     std::set<std::string> of_maps;
     auto since = fs::file_time_type::max();
     for (const auto& d : fs::directory_iterator(root / "Splines", ec))
         if (library_name(low(path_utf8(d.path().filename())))) since = (std::min)(since, made_at(root, path_utf8(d.path().filename())));
-    const auto used = libraries_in_use(root, &progress, &stop, since, &of_maps);
+    bool unsure = false;
+    const auto used = libraries_in_use(root, &progress, &stop, since, &of_maps, &unsure);
     if (stop) return {};
     std::map<std::string, Leftover> libs;
     for (const char* in : {"Splines", "Sceneryobjects"})
@@ -865,7 +896,7 @@ std::vector<Leftover> find_leftovers(const fs::path& root, std::atomic<float>& p
             std::error_code e;
             const auto n = path_utf8(d.path().filename());
             const auto k = low(n);
-            if (!d.is_directory(e) || !library_name(k) || used.count(k) || waiting.count(k)) continue;
+            if (!d.is_directory(e) || !library_name(k) || unsure || used.count(k) || waiting.count(k)) continue;
             // (as the generator makes them: nothing else that has such a name)
             if (!fs::exists(root / "Splines" / fs::u8path(n) / "texture", e) || !fs::exists(root / "Sceneryobjects" / fs::u8path(n), e)) continue;
             auto& l = libs[k];
@@ -881,13 +912,13 @@ std::vector<Leftover> find_leftovers(const fs::path& root, std::atomic<float>& p
         l.paths = {d.path()};
         if (const auto lib = info_of(d.path(), "lib"); library_name(lib)) {
             // (its library goes too, unless the map itself or another one uses it)
-            if (!of_maps.count(low(lib))) l.paths.push_back(root / "Splines" / lib), l.paths.push_back(root / "Sceneryobjects" / lib);
+            if (!unsure && !of_maps.count(low(lib))) l.paths.push_back(root / "Splines" / lib), l.paths.push_back(root / "Sceneryobjects" / lib);
         }
         v.push_back(std::move(l));
     }
     for (const auto& d : fs::directory_iterator(data / "restore", ec)) {
         std::error_code e;
-        if (fs::exists(root / "maps" / d.path().filename() / "global.cfg", e)) continue;
+        if (fs::exists(root / "maps" / d.path().filename() / "global.cfg", e) || map::elsewhere::is_link(root / "maps" / d.path().filename())) continue; // (or its disk is not there)
         Leftover l;
         l.kind = Leftover::restore;
         l.name = path_utf8(d.path().filename());
@@ -928,7 +959,7 @@ std::uintmax_t delete_leftover(const fs::path& root, const Leftover& l) {
         if (!lib && !own) continue;
         const auto n = bytes_in(p);
         std::error_code ec;
-        fs::remove_all(p, ec);
+        for (const auto& left : map::elsewhere::remove_tree(root, p, ec)) log::info("disk: only its link goes, it is not Feditor's or its disk is not there: " + path_utf8(left));
         freed += n - (std::min)(n, bytes_in(p));
     }
     log::info("disk: deleted " + l.name + ", " + std::to_string(freed / 1048576) + " MB");

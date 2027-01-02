@@ -9,6 +9,7 @@
 #include "omsi/cfg_document.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/utf8_win32.hpp"
@@ -732,6 +733,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         ws.actual_dir = feditor_data_dir(omsi_root) / (live.filename().wstring() + L"_actual");
         (void)stash_crashed_workspace(live); // (before the copy is made anew over it)
         workspace_hold(ws.actual_dir);
+        elsewhere::beside(omsi_root, live, ws.actual_dir); // (a map on another disk: hard links only work within one)
         copy_dir_recursive(live, ws.actual_dir, true, progress, 0.05f, 0.52f,
                            omsi::ui::i18n::tr_lit("Preparando copia de trabajo"), true);
         restore_editor_cfg_from_live(ws.actual_dir, live);
@@ -1494,48 +1496,6 @@ CatalogScanResult scan_catalog_files(const std::filesystem::path& root, const ch
     return result;
 }
 
-bool delete_map_tile(GlobalMap& global, const std::int32_t grid_x, const std::int32_t grid_y) {
-    auto it = std::find_if(global.tiles.begin(), global.tiles.end(), [&](const MapTileRef& t) {
-        return t.grid_x == grid_x && t.grid_y == grid_y;
-    });
-    if (it == global.tiles.end()) return false;
-    const auto tile_path = it->tile_path;
-    const auto stem = omsi::path_text(tile_path.filename());
-    // Rewrite global.cfg without this [map] block.
-    {
-        auto lines = cfg::read_cfg_lines(global.global_cfg_path);
-        std::vector<std::string> out;
-        out.reserve(lines.size());
-        std::string section;
-        for (std::size_t i = 0; i < lines.size(); ++i) {
-            const auto& line = lines[i];
-            if (!line.empty() && line.front() == '[' && line.back() == ']') {
-                section = line;
-                out.push_back(line);
-                continue;
-            }
-            if (section == "[map]" && i + 2 < lines.size() && line == std::to_string(grid_x) &&
-                lines[i + 1] == std::to_string(grid_y)) {
-                // Skip gx, gy, filename (+ blank)
-                i += 2;
-                if (i + 1 < lines.size() && lines[i + 1].empty()) ++i;
-                continue;
-            }
-            out.push_back(line);
-        }
-        const bool cfg_utf16 = map_file_is_utf16_le(global.global_cfg_path) ||
-                               global_cfg_prefers_utf16(global.global_cfg_path.parent_path());
-        out = ensure_map_file_version_14(std::move(out));
-        if (!write_text_lines(global.global_cfg_path, out, cfg_utf16)) return false;
-    }
-    global.tiles.erase(it);
-    std::error_code ec;
-    std::filesystem::remove(tile_path, ec);
-    std::filesystem::remove(std::filesystem::path(tile_path).concat(L".terrain"), ec);
-    log::info("deleted tile " + stem);
-    return true;
-}
-
 namespace {
 
 std::string strip_edit_suffix(std::string s) {
@@ -1655,18 +1615,21 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     std::error_code ec;
     std::filesystem::remove(session_mark(ws.actual_dir), ec); // (first: what is left of a removal cut short is no crash)
     ec.clear();
-    auto n = std::filesystem::remove_all(ws.actual_dir, ec);
+    // (the copy of a map on another disk is there too, by a link: remove_all would only take the link away)
+    const auto real = elsewhere::target_of(ws.actual_dir).value_or(ws.actual_dir);
+    const auto data = ws.actual_dir.parent_path().parent_path();
+    (void)elsewhere::remove_tree(data, ws.actual_dir, ec);
     // A file still being read (a worker that is ending, an antivirus) stopped it there and the rest of the copy stayed:
     // tried again for a second, then all but that file goes.
     for (int tries = 0; ec && tries < 10; ++tries) {
         Sleep(100);
         ec.clear();
-        n = std::filesystem::remove_all(ws.actual_dir, ec);
+        (void)elsewhere::remove_tree(data, ws.actual_dir, ec);
     }
     if (ec) {
         std::vector<std::filesystem::path> files;
         std::error_code walk;
-        for (std::filesystem::recursive_directory_iterator it(ws.actual_dir, walk), end; !walk && it != end; it.increment(walk)) {
+        for (std::filesystem::recursive_directory_iterator it(real, walk), end; !walk && it != end; it.increment(walk)) {
             const DWORD at = GetFileAttributesW(it->path().c_str());
             if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_REPARSE_POINT)) { // (a link leads out of the copy: let be)
                 it.disable_recursion_pending();
@@ -1684,8 +1647,7 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
         log::warn("discard_editor_workspace failed: " + ec.message());
         return false;
     }
-    log::info("discard editor workspace removed=" + omsi::path_text(ws.actual_dir) + " entries=" +
-              std::to_string(static_cast<std::uint64_t>(n)));
+    log::info("discard editor workspace removed=" + omsi::path_text(ws.actual_dir) + (real == ws.actual_dir ? "" : " and " + ws_u8(real)));
     return true;
 }
 #endif // _WIN32

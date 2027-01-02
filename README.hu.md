@@ -47,9 +47,19 @@ A Feditor egy ingyenes, nyílt forráskódú térképszerkesztő az OMSI 2-höz.
 
 Nincsenek hirdetések, nincsenek fiókok, nincs fizetős kiadás. Windows 10 vagy 11 rendszerre és az OMSI 2 saját példányára van szükséged. Az egyetlen hivatalos letöltési lehetőség a [Kiadások](https://github.com/FelixAyram/Feditor-OMSI-2/releases) oldal.
 
-**Ezen az oldalon:** [Újdonságok az 1.49-as verzióban](#new-in-149) · [Mit tehetsz](#what-you-can-do) · [Telepítés](#download-and-install) · [Követelmények](#system-requirements) · [Vezérlők](#controls) · [Teljesítmény](#performance-reaching-60-fps) · [GYIK](#faq) · [Fordítás forráskódból](#building-from-source)
+**Ezen az oldalon:** [Újdonságok az 1.50-as verzióban](#new-in-150) · [Mit tehetsz](#what-you-can-do) · [Telepítés](#download-and-install) · [Követelmények](#system-requirements) · [Vezérlők](#controls) · [Teljesítmény](#performance-reaching-60-fps) · [GYIK](#faq) · [Fordítás forráskódból](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Újdonságok az 1.50-es verzióban
+
+- **Műhely.** Tölts le buszokat és oszd meg a generált vonalaidat közvetlenül a Feditorból. Az első busz ajándék: a földgázos King Long XMQ6127G.
+- **Feditor Androidra.** Nyiss meg, szerkessz és készíts térképeket, és vezess rajtuk a telefonodon, a rámásolt OMSI 2 fájlokkal.
+- **Jobb utcák és kereszteződések.** A sávok összeérnek, a szegélyek egyenletesebbek, és és sokkal kevesebb fal áll keresztben a sávokon. Adj vonalat egy kész térképhez.
+- **Élő utcák.** Madarak, kutyák, levelek és szemét, és sokkal kevesebb levegőben lebegő ember.
+- **Hongkong 3D-ben.** Az Open3Dhk valódi épületei a generált térképeken, KF8311 hozzájárulása.
 
 <a id="new-in-149"></a>
 

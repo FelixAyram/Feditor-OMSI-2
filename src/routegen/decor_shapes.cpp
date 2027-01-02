@@ -328,6 +328,23 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         const double w = k.size > 0 ? k.size / 2 : h * 0.22;
         round(m, P(0, 0, -1), w, w, at.z + h * 0.92, 16, col(k.kind == "tank" ? kWhite : kConcrete), false);
         round(m, P(0, 0, h * 0.92), w, 0.2, at.z + h, 16, kSteel);
+    } else if (k.kind == "cooling") { // the waist of a hyperboloid: on slanting legs, the air comes in between them
+        const double w = k.size > 0 ? k.size / 2 : h * 0.4, top = w * (k.size2 > 0 ? (std::clamp)(k.size2 / 100, 0.4, 1.0) : 0.64), waist = (std::min)(top * 0.95, w * 0.6);
+        const double legs = h * 0.06, zw = h * 0.76, bend = (zw - legs) / std::sqrt(w * w / (waist * waist) - 1);
+        const double lift = (std::max)(1.0, std::sqrt(top * top / (waist * waist) - 1) * bend / (h - zw)); // (the mouth as wide as it is said)
+        const auto at_ = [&](double z) { const double q = (z - zw) * (z > zw ? lift : 1.0) / bend; return waist * std::sqrt(1 + q * q); };
+        constexpr int kRings = 12, kLegs = 24;
+        const Paint p = col(kConcrete);
+        for (int i = 0; i < kRings; ++i) {
+            const double a = legs + (h - legs) * i / kRings, b = legs + (h - legs) * (i + 1) / kRings;
+            round(m, P(0, 0, a), at_(a), at_(b), at.z + b, 24, p, false);
+        }
+        round(m, P(0, 0, h * 0.97), at_(h * 0.97) - 0.3, at_(h * 0.97) - 0.3, at.z + h * 0.98, 24, kDark); // (looked into from above)
+        round(m, P(0, 0, -1), w * 0.9, w * 0.9, at.z + legs, 24, kDark, false);
+        for (int i = 0; i < kLegs; ++i) {
+            const double a = 2 * kPi * i / kLegs, b = a + (i % 2 ? -1 : 1) * 2 * kPi / kLegs;
+            bar(m, P(w * 1.03 * std::cos(a), w * 1.03 * std::sin(a), -1), P(w * std::cos(b), w * std::sin(b), legs + 0.2), 0.7, p);
+        }
     } else if (k.kind == "crane") { // a building site's
         lattice(m, P(0, 0, 0), 0.9, 0.9, at.z + h, 0.22, kYellow, 3);
         bar(m, P(0, 0, h), P(0, 0, h + 6), 0.5, kYellow);

@@ -754,6 +754,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         }
     }
     else if (key == "vsync") s.vsync = parse_cfg_bool(val, s.vsync);
+    else if (key == "reach_500") s.reach_500_set = parse_cfg_bool(val, s.reach_500_set); // (no gfx_ in its name: not below, where it was never read)
     else if (key == "laptop_defaults") s.laptop_defaults = parse_cfg_bool(val, s.laptop_defaults);
     else if (key == "world_sound_enabled") s.world_sound_enabled = parse_cfg_bool(val, s.world_sound_enabled);
     else if (key == "world_sound_volume") {
@@ -806,6 +807,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_pbr") g.material_maps = i != 0;
         else if (key == "gfx_window_rooms") g.window_rooms = i != 0;
         else if (key == "gfx_wall_shapes") g.wall_shapes = i != 0;
+        else if (key == "gfx_surface_detect") g.surface_detect = i != 0;
         // (a second chain: the compiler takes no more than 128 of them in one)
         if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
@@ -833,9 +835,11 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "bus_susp_cm") g.bus_susp_cm = in(2.f, 25.f);
         else if (key == "bus_tyre_fine") g.bus_tyre_fine = i != 0;
         else if (key == "bus_precise") g.bus_precise = i != 0;
+        else if (key == "bus_labels") g.bus_labels = i != 0;
         else if (key == "bus_damage") g.bus_damage = i != 0;
         else if (key == "gfx_bus_full_tex") g.bus_full_tex = i != 0;
         else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
+        else if (key == "gfx_tree_shapes") g.tree_shapes = i != 0;
         else if (key == "gfx_street_water") g.street_water = (std::clamp)(i, 0, 2);
         else if (key == "gfx_street_water_quality") g.street_water_quality = (std::clamp)(i, 0, 2);
         else if (key == "gfx_street_water_drive") g.street_water_drive = i != 0;
@@ -952,12 +956,14 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_ao=" << ui.gfx.ao << "\r\n";
     out << "gfx_bloom=" << ui.gfx.bloom << "\r\n";
     out << "gfx_relief=" << ui.gfx.relief << "\r\n";
+    out << "reach_500=" << (ui.reach_500_set ? 1 : 0) << "\r\n";
     out << "gfx_relief_def=" << (ui.relief_default_set ? 1 : 0) << "\r\n";
     out << "gfx_simple_shading=" << (ui.gfx.simple_shading ? 1 : 0) << "\r\n";
     out << "gfx_fixed_reflections=" << (ui.gfx.fixed_reflections ? 1 : 0) << "\r\n";
     out << "gfx_pbr=" << (ui.gfx.material_maps ? 1 : 0) << "\r\n";
     out << "gfx_window_rooms=" << (ui.gfx.window_rooms ? 1 : 0) << "\r\n";
     out << "gfx_wall_shapes=" << (ui.gfx.wall_shapes ? 1 : 0) << "\r\n";
+    out << "gfx_surface_detect=" << (ui.gfx.surface_detect ? 1 : 0) << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";
@@ -982,9 +988,11 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "bus_susp_cm=" << ui.gfx.bus_susp_cm << "\r\n";
     out << "bus_tyre_fine=" << (ui.gfx.bus_tyre_fine ? 1 : 0) << "\r\n";
     out << "bus_precise=" << (ui.gfx.bus_precise ? 1 : 0) << "\r\n";
+    out << "bus_labels=" << (ui.gfx.bus_labels ? 1 : 0) << "\r\n";
     out << "bus_damage=" << (ui.gfx.bus_damage ? 1 : 0) << "\r\n";
     out << "gfx_bus_full_tex=" << (ui.gfx.bus_full_tex ? 1 : 0) << "\r\n";
     out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";
+    out << "gfx_tree_shapes=" << (ui.gfx.tree_shapes ? 1 : 0) << "\r\n";
     out << "gfx_street_water=" << ui.gfx.street_water << "\r\n";
     out << "gfx_street_water_quality=" << ui.gfx.street_water_quality << "\r\n";
     out << "gfx_street_water_drive=" << (ui.gfx.street_water_drive ? 1 : 0) << "\r\n";
@@ -1785,6 +1793,25 @@ GeoJobResult download_tile_dtm_terrarium(const TileWgs84Bounds& bounds, const in
             out_heights[static_cast<std::size_t>(y) * static_cast<std::size_t>(dim) +
                         static_cast<std::size_t>(x)] = R * 256.f + G + B / 256.f - 32768.f;
         }
+    }
+    // (points nobody has measured are -32768 m in it, and so is a picture that did not come: Mapterhorn's then, else the
+    //  height beside them)
+    if (std::any_of(out_heights.begin(), out_heights.end(), [](float h) { return routegen::no_height(h); })) {
+        std::vector<float> theirs;
+        auto other = download_tile_dtm_mapterhorn(bounds, dim, theirs);
+        if (other.ok && std::none_of(theirs.begin(), theirs.end(), [](float h) { return routegen::no_height(h); })) {
+            out_heights = std::move(theirs);
+            return other;
+        }
+        std::map<std::pair<int, int>, routegen::HeightGrid> m;
+        auto& g = m[{0, 0}];
+        g.n = dim, g.z = out_heights;
+        if (std::all_of(g.z.begin(), g.z.end(), [](float h) { return routegen::no_height(h); })) {
+            r.message = omsi::ui::i18n::tr_lit("Terrarium: sin tiles (red / S3)");
+            return r;
+        }
+        (void)routegen::fill_nothing(m);
+        out_heights = std::move(g.z);
     }
     r.ok = true;
     r.message = "Terrarium z=" + std::to_string(z) + " tiles=" + std::to_string(got) +

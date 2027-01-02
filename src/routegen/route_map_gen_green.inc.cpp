@@ -76,13 +76,15 @@ int Gen::kind_of(const Tags& t, Use& use) {
     return -1;
 }
 
-// Areas drawn as relations: their outer ways joined into rings, the inner ones their holes. (Not the buildings.)
+// Areas drawn as relations: their outer ways joined into rings, the inner ones their holes. A building around a courtyard comes in
+// two halves that leave it open (the blocks of a Hungarian town are drawn so, and were all missing).
 void Gen::load_multi_areas() {
     for (const auto& [id, rel] : osm.rels) {
         if (const auto& ty = tag(rel.tags, "type"); ty != "multipolygon" && ty != "boundary") continue;
         Use use{};
         const int kind = kind_of(rel.tags, use);
-        if (kind < 0 || (kind == 0 && tag(rel.tags, "building") != "train_station")) continue; // (Budapest-Keleti is one)
+        if (kind < 0) continue;
+        const bool house = kind == 0 && tag(rel.tags, "building") != "train_station"; // (Budapest-Keleti is one, and stays whole)
         std::vector<std::vector<std::int64_t>> outer, inner;
         for (const auto& m : rel.members) {
             if (m.type != 'w') continue;
@@ -120,6 +122,18 @@ void Gen::load_multi_areas() {
         const auto holes = rings(std::move(inner));
         int part = 0;
         for (auto& r : rings(std::move(outer))) {
+            if (house) {
+                for (auto& h : ground::around_courts(std::move(r), holes)) {
+                    Area a;
+                    a.kind = kind, a.use = use, a.tags = &rel.tags;
+                    a.id = -(id * 64 + (part++ & 63));
+                    a.lo = a.hi = h.front();
+                    for (const auto& p : h) a.lo = {(std::min)(a.lo.x, p.x), (std::min)(a.lo.y, p.y)}, a.hi = {(std::max)(a.hi.x, p.x), (std::max)(a.hi.y, p.y)};
+                    a.p = std::move(h);
+                    areas.push_back(std::move(a));
+                }
+                continue;
+            }
             Area a;
             a.kind = kind;
             a.use = use;

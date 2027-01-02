@@ -373,6 +373,33 @@ static bool crosses_itself(const std::vector<P>& v) {
     return false;
 }
 
+void plate_even(std::vector<PlatePt>& v) {
+    const std::vector<PlatePt> was = v;
+    const auto far_off = [&](P q) { // from the kerb as it was
+        float d = 1e9f;
+        for (std::size_t j = 1; j < was.size(); ++j) d = (std::min)(d, seg(q, was[j - 1], was[j]));
+        return d;
+    };
+    for (std::size_t round = 0; round < was.size() && v.size() > 4; ++round) {
+        // the worst one first
+        std::size_t at = 0;
+        float worst = 0.06f;
+        for (std::size_t j = 2; j + 1 < v.size(); ++j) {
+            const P a = v[j - 1] - v[j - 2], b = v[j] - v[j - 1], c = v[j + 1] - v[j];
+            const float l = len(b);
+            if (l > 3.f || len(a) < 0.02f || l < 0.02f || len(c) < 0.02f) continue;
+            const float t0 = std::atan2(cross(a, b), dot(a, b)), t1 = std::atan2(cross(b, c), dot(b, c));
+            const float least = (std::min)(std::fabs(t0), std::fabs(t1)), off = l * std::sin((std::min)(least, 1.5f));
+            if (t0 * t1 >= 0.f || least < 0.2f || off <= worst || off > 0.6f) continue;
+            if (far_off((v[j - 1] + v[j]) * 0.5f) > 0.3f) continue;
+            worst = off, at = j;
+        }
+        if (!at) break;
+        v[at - 1] = (v[at - 1] + v[at]) * 0.5f;
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(at));
+    }
+}
+
 float PlateShape::at(float x, float y) const {
     if (fw < 2 || fh < 2) return 1.f;
     const float gx = (x - fx) / step, gy = (y - fy) / step;
@@ -623,6 +650,16 @@ PlateShape plate_shape(const std::vector<PlateMouth>& mouths, const std::vector<
         }
     }
     res.order = K.order, res.corner = std::move(K.corner), res.open = std::move(K.open), res.off_a = std::move(K.off_a), res.off_b = std::move(K.off_b);
+    for (std::size_t i = 0; i < n; ++i) { // (not the stretch that is a road's own edge)
+        auto& c = res.corner[i];
+        const std::size_t a = res.off_a[i] ? 1 : 0, b = c.size() - (res.off_b[i] ? 1 : 0);
+        if (b < a + 5) continue;
+        std::vector<P> part(c.begin() + static_cast<std::ptrdiff_t>(a), c.begin() + static_cast<std::ptrdiff_t>(b));
+        plate_even(part);
+        part.insert(part.begin(), c.begin(), c.begin() + static_cast<std::ptrdiff_t>(a));
+        part.insert(part.end(), c.begin() + static_cast<std::ptrdiff_t>(b), c.end());
+        c = std::move(part);
+    }
     Grid& g = best.g;
     auto& loops = best.loops;
     std::size_t big = best.big;

@@ -452,7 +452,7 @@ void HelloO3dRenderer::set_graphics_settings(const omsi::GraphicsSettings& g) {
     if (old.upscale != g.upscale) d.temporal.failed = false; // (chosen again: tried again)
     const int was_way = d.temporal.on ? static_cast<int>(d.temporal.kind) : -1, way = temporal_way(d);
     const bool was_temporal = was_way >= 0, temporal = way >= 0;
-    const bool samplers = old.aniso != g.aniso || old.simple_shading != g.simple_shading || omsi::upscale_mip_bias(old, was_temporal) != omsi::upscale_mip_bias(g, temporal);
+    const bool samplers = old.aniso != g.aniso || old.simple_shading != g.simple_shading || old.window_rooms != g.window_rooms || omsi::upscale_mip_bias(old, was_temporal) != omsi::upscale_mip_bias(g, temporal);
     const bool pipes = old.msaa != g.msaa || samplers || was_way != way;
     const bool targets = old.render_scale != g.render_scale || enlarges(old) != enlarges(g);
     const bool shadows = old.shadow_size != g.shadow_size && d.csm_depth;

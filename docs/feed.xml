@@ -5,13 +5,20 @@
   <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/"/>
   <link rel="self" href="https://felixayram.github.io/Feditor-OMSI-2/feed.xml"/>
   <id>https://felixayram.github.io/Feditor-OMSI-2/</id>
-  <updated>2027-01-02T00:00:00Z</updated>
+  <updated>2027-01-02T12:16:00Z</updated>
   <author><name>Felix Ayram</name><uri>https://github.com/FelixAyram</uri></author>
   <rights>AGPL-3.0</rights>
   <icon>https://felixayram.github.io/Feditor-OMSI-2/assets/og-image.jpg</icon>
   <entry>
-    <title>Feditor 1.49: tu historia en el mapa</title>
+    <title>Feditor 1.50: Workshop, Android y mejores calles</title>
     <link rel="alternate" href="https://felixayram.github.io/Feditor-OMSI-2/#new"/>
+    <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.50</id>
+    <updated>2027-01-02T12:16:00Z</updated>
+    <summary>Workshop para bajar buses y compartir líneas, Feditor para Android, calles y cruces que se unen mejor, pájaros y hojas en la calle, Hong Kong en 3D y exportar a ETS2 y BeamNG.</summary>
+  </entry>
+  <entry>
+    <title>Feditor 1.49: tu historia en el mapa</title>
+    <link rel="alternate" href="https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.49"/>
     <id>https://github.com/FelixAyram/Feditor-OMSI-2/releases/tag/v1.49</id>
     <updated>2027-01-02T00:00:00Z</updated>
     <summary>Modo Historia a pie con celular, viajes y casas en las que se entra, dársenas sugeridas, mejores calles generadas, 45 herramientas para conectar una IA, juego en línea experimental y conversión entre Proton Bus y OMSI 2.</summary>

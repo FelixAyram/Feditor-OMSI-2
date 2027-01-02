@@ -94,6 +94,35 @@ static void checks_estacion(const std::function<void(const char*, bool)>& check)
         check("estacion: las terminales y las casas de los vecinos quedan como estaban", as("train_station", 9000, 900, 0) == B::as_ever && as("house", 120, 0, 6) == B::as_ever && as("yes", 160, 0, 12) == B::as_ever && as("apartments", 400, 30, 0, 8) == B::as_ever);
         check("estacion: en el terreno de la estacion, lo que pisa el anden es de ella aunque le cuenten tres pisos", as("yes", 929, 234, 0, 3, true) == B::both && as("yes", 929, 234, 0) == B::both && as("yes", 400, 30, 0, 8) == B::as_ever);
     }
+    { // Burlington Road West, Blackpool: the platforms of a tramway that do not say so, and a railway station 300 m away
+        st::Tracks all, trains;
+        all.add({{0, -80}, {0, 80}}), all.add({{300, -80}, {300, 80}}), trains.add({{300, -80}, {300, 80}});
+        check("estacion: un anden junto al tranvia es del tranvia", st::by_tram_only({{3, -20}, {3, 20}}, all, trains));
+        check("estacion: uno junto al tren, o sin via cerca, no", !st::by_tram_only({{304, -20}, {304, 20}}, all, trains) && !st::by_tram_only({{100, -20}, {100, 20}}, all, trains));
+        all.add({{9, -80}, {9, 80}}), trains.add({{9, -80}, {9, 80}});
+        check("estacion: uno entre el tranvia y el tren sigue siendo de tren", !st::by_tram_only({{4, -20}, {4, 20}}, all, trains));
+    }
+    { // Pleasure Beach, Blackpool: the end of the siding half a metre beside the line, 5 degrees across it
+        std::vector<Edge> e(3);
+        for (auto& q : e) q.tags.emplace_back("railway", "tram");
+        e[0].pts = {{0, -100}, {0, 100}};
+        e[1].pts = {{-9.1, -60}, {-4.2, -40}, {-1.6, -20}, {-0.5, 0}};
+        e[2].pts = {{60, 0}, {30, 1}, {0.4, 1}}; // (one that meets it square is left alone)
+        join_switches(e, 1);
+        const auto& p = e[1].pts;
+        const V2d d = norm(p.back() - p[p.size() - 2]);
+        check("desvio: la via que termina en otra llega hasta ella y siguiendola", std::fabs(p.back().x) < 0.02 && std::fabs(d.x) < 0.02 && len(p.front() - V2d{-9.1, -60}) < 1e-9);
+        check("desvio: la principal y la que la corta de traves no se mueven", e[0].pts.size() == 2 && e[2].pts.size() == 3 && std::fabs(e[2].pts.back().x - 0.4) < 1e-9);
+    }
+    { // the loop there: one track that ends on itself
+        std::vector<Edge> e(1);
+        e[0].tags.emplace_back("railway", "tram");
+        e[0].pts = {{0.1, 0}, {-4, -20}, {-20, -60}, {-50, -60}, {-50, 60}, {-20, 60}, {0, 40}, {0, -100}};
+        join_switches(e, 0);
+        const auto& p = e[0].pts;
+        const V2d d = norm(p[1] - p[0]);
+        check("desvio: la que vuelve sobre si misma tambien", std::fabs(p[0].x) < 0.02 && std::fabs(d.x) < 0.05 && len(p.back() - V2d{0, -100}) < 1e-9);
+    }
     { // Adrogue: two tracks with a slight curve, a platform on either side, an outline that is roof and station in one
         st::Tracks t;
         t.add({{31.8, -281.1}, {18.2, -115.4}, {4.3, 38.9}, {-27.8, 383.5}}), t.add({{-21.2, 387.7}, {8.3, 39.2}, {22.4, -112.5}, {37.2, -281.8}});

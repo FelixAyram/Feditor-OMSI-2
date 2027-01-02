@@ -88,7 +88,7 @@ int32_t oo_wheel_flank(OoBus* bus, int32_t i, float* out8);
    frame (right, ahead, up, from the hub); returns 1 when any moved */
 int32_t oo_wheel_bend(OoBus* bus, int32_t i, float drawn, float* points, size_t n);
 /* the tyres' own sounds (ffi tyre_sound.rs), before every oo_tick: on, how loud 0..1, the ear inside the bus 0..1 and how open that is.
-   A wheel's ground when known: OMSI's [surface] number (8 metal, 9 wood), how coarse and how pitted 0..1 */
+   A wheel's ground when known: OMSI's [surface] number (8 metal, 9 wood, 10 paving slabs, 11 a grate or a lid), how coarse and how pitted 0..1 */
 void oo_tyre_sound(OoBus* bus, int32_t on, float volume, float cabin, float open);
 void oo_tyre_surface(OoBus* bus, int32_t i, int32_t kind, float coarse, float holes);
 int32_t oo_tyre_state(OoBus* bus, int32_t i, float* temperature, int32_t* sounds); /* 0: no such wheel */
@@ -102,6 +102,8 @@ void oo_physics_hold(OoBus* bus, int32_t on);
 float oo_physics_cost(OoBus* bus); /* us a step on its thread, 0 = stepped with the picture */
 
 void oo_key(OoBus* bus, const char* action, int32_t pressed);
+/* what the switch of a [mouseevent] is, in words (lang: "es", "en"...); the length, 0: none */
+size_t oo_control_name(const char* event, const char* lang, char* out, size_t cap);
 void oo_autostart(OoBus* bus);
 /* the player's bus on the map of map_dir: its depot file (.hof) and a destination on its signs (line / terminus
  * texture id when given, else the depot's first terminus); 1 when a depot file was found */
@@ -231,6 +233,9 @@ int32_t oo_traffic_car_driver(OoTraffic* t, uint64_t id, float* out6);
 int32_t oo_traffic_car_errand(OoTraffic* t, uint64_t id, int32_t* out2);
 /* how hard it rains (0..1; snow counts as 1): the cars go slower and keep further apart */
 void oo_traffic_set_rain(OoTraffic* t, float rain);
+/* The drivers' manners towards your bus: 1 they back up only when the horn asks them, 2 they flash their headlights
+   when they wait for it, 4 whoever is across its way drives on out of it instead of braking there. */
+void oo_traffic_set_manners(OoTraffic* t, int32_t bits);
 /* where deep water lies on the streets, n times x, y, height of its surface, depth (m), instead of the last call's: the
    cars slow down for it */
 void oo_traffic_set_deep(OoTraffic* t, const float* spots, size_t n);
@@ -547,13 +552,15 @@ typedef struct OoPerson {
     float lo[3];     /* what the floats of the place leave out (m) */
     float interior;
     float m[16];     /* DirectXMath row-vector, row-major */
-    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella */
+    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella; + 16 a dog's lead in the right hand */
     int32_t moves;   /* their own skin is not that of the frame before */
+    float rolled;    /* how far their wheelchair has gone (m, round and round up to 1000) */
+    float spare;
 } OoPerson;
 /* what happened to somebody. kind: 1 asks the driver `what` (1 goes to `text`?, 2 may I get off at the front?, 3 ramp in,
    4 ramp out, 5 which line?, 6 push my wheelchair?), 2 fell (what 1: off the seat), 3 complains, 4 run over (value km/h),
    5 thanks (what 9: for being let across the street), 6 the question is over, 7 was given a seat, 8 angry, 9 says `what` (1 I am fine
-   again, 2 are you all right?, 3 all right, all right!, 4 good day, 5 help me, 6 was run down by the traffic). The value of 5
+   again, 2 are you all right?, 3 all right, all right!, 4 good day, 5 help me, 6 was run down by the traffic, 7 who helps me in with the wheelchair?, 8 I do). The value of 5
    and 8: how much */
 typedef struct OoFolkEvent {
     int32_t kind;
@@ -607,7 +614,13 @@ int32_t oo_people_crew_at(OoPeople* p, int32_t k, uint32_t* who);
 #define OO_BODY_ID 0x7FFFFFFEu
 void oo_people_body(OoPeople* p, int32_t on, int32_t human, double x, double y, double z, double heading, float speed, int32_t sit);
 int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, each figure in each of its clothes */
-void oo_people_set_folk(OoPeople* p, float share, int32_t questions); /* while no step runs */
+/* while no step runs. questions: 0 none, 1 they ask the player who drives, 2 the editor drives the bus: nobody asks, and
+   after a minute with its doors open at a stop nobody else gets on */
+void oo_people_set_feel(OoPeople* p, float feel); /* how much of the bus's push its riders feel, 1: all of it */
+void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
+void oo_people_set_stop_most(OoPeople* p, int32_t most); /* while no step runs: never more than so many wait at one stop (0: no limit) */
+void oo_people_set_dogs(OoPeople* p, float share); /* while no step runs: which share of those who stroll has a dog */
+void oo_people_set_arms(OoPeople* p, const uint64_t* ids, size_t n); /* while no step runs: whose arm is out (oo_wild_arms) */
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
    ordinary street at noon, more or fewer by the place, the hour and the weather */
 void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, int32_t by_town);
@@ -616,6 +629,55 @@ void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, i
 void oo_people_answer(OoPeople* p, uint32_t id, int32_t answer);
 void oo_people_me(OoPeople* p, int32_t on, double x, double y, double z, double heading);
 int32_t oo_people_event(OoPeople* p, OoFolkEvent* out);
+
+/* ---- what else lives in the streets round the view (wild/): one thread, the editor's ---- */
+typedef struct OoWild OoWild;
+typedef struct OoWildView {
+    float x, y, z, dt, hour;
+    float rain;           /* 0..1 */
+    float wind_x, wind_y; /* m/s */
+    int32_t month;
+    int32_t what;         /* the sum of 1 birds, 2 dogs, 4 rats, 8 litter, 16 leaves */
+    int32_t most_birds, most_leaves, most_litter; /* at a time; the leaves in the air */
+    float leaves, litter; /* how much lies on the ground, 1 as usual */
+} OoWildView;
+typedef struct OoWildMover {
+    uint64_t id;
+    float x, y, z, heading;  /* degrees */
+    float wide, lon, speed;  /* half across, half along (m), m/s */
+    int32_t kind;            /* 0 somebody on foot, 1 a vehicle, 2 somebody with a dog (where they are in this picture) */
+} OoWildMover;
+/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car, 5 a bin,
+   6 a tree that sheds its leaves, 7 a bus stop, 8 the edge of a pavement */
+typedef struct OoWildPlace {
+    int64_t id;
+    int32_t kind;
+    float x, y, z, heading; /* of a tree: how wide its crown is */
+    float size;             /* ... and how high it is */
+} OoWildPlace;
+typedef struct OoWildThing {
+    int32_t mesh;
+    float m[16]; /* row-vector, row-major */
+} OoWildThing;
+typedef struct OoWildPart {
+    uint32_t first, count;
+    float rgba[4];
+    int32_t holes; /* 1: the picture (assets/wild/wild.png) is seen through in places */
+} OoWildPart;
+typedef int32_t (*OoWildGroundFn)(void* user, float x, float y, float z, float* out_z);
+OoWild* oo_wild_create(void);
+void oo_wild_destroy(OoWild* w);
+void oo_wild_places(OoWild* w, const OoWildPlace* p, size_t n); /* all of them near the view, each time */
+size_t oo_wild_frame(OoWild* w, const OoWildView* view, const OoWildMover* movers, size_t n, OoWildGroundFn ground, void* user, OoWildThing* out, size_t cap);
+size_t oo_wild_arms(OoWild* w, uint64_t* out, size_t cap); /* who lets go of something just now: for oo_people_set_arms */
+/* mesh k, 8 floats a vertex; sizes: vertices, indices, parts, written when `caps` are enough. 0: there is none */
+int32_t oo_wild_mesh(int32_t k, float* v, uint32_t* i, OoWildPart* parts, const size_t* caps, size_t* sizes);
+
+/* Animations out of files (.glb .gltf .fbx .bvh) for the people, whatever people there are. What they do: 0 walk 1 run 2 stand
+   3 sit 4 talk 5 phone 6 wave 7 change a wheel 8 carry 9 wheelchair. Any thread. */
+int32_t oo_clips_read(const char* path, char* out, size_t cap); /* a line each: "what|seconds|name"; 0: none, `out` says why */
+int32_t oo_clips_set(int32_t act, const char* path, const char* name); /* no path: as the game has it */
+void oo_clips_on(int32_t on);
 
 #ifdef __cplusplus
 }

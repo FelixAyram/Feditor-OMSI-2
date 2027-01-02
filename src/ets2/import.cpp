@@ -7,6 +7,7 @@
 #include "ets2/sector.hpp"
 #include "ets2/sii.hpp"
 #include "ets2/things.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/path_utf8.hpp"
 
 #include <algorithm>
@@ -689,6 +690,7 @@ struct In {
         job.stage("Escribiendo el mapa", 0.85f);
         put_objects();
         made_map = true;
+        if (std::string why; !map::elsewhere::prepare(opt.omsi_root, map_dir, why)) throw std::runtime_error(why);
         om::write_map(opt.omsi_root, map_dir, m, "Imported with Feditor from the Euro Truck Simulator 2 map " + opt.map + ". Its author's rights are the author's.");
         traffic();
         job.check();
@@ -711,7 +713,7 @@ struct In {
     }
     void undo() const { // only what this run made
         std::error_code ec;
-        if (made_map) fs::remove_all(map_dir, ec);
+        if (made_map) (void)map::elsewhere::remove_tree(opt.omsi_root, map_dir, ec);
         if (made_sli) fs::remove_all(sli_dir, ec);
         if (things) things->undo();
     }

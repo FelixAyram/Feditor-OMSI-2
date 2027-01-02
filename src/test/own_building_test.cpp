@@ -10,6 +10,7 @@
 #include <random>
 #include <string>
 
+#include "o3d/o3d_loader.hpp"
 #include "omsi/own_building.hpp"
 
 using namespace omsi;
@@ -176,6 +177,30 @@ int main(int argc, char** argv) {
             if (ob::make(b, m).empty()) sound(m, "pedido al azar");
         }
         is(built > 50, "pedidos al azar", std::to_string(built));
+    }
+    // An .o3d of each version, a small shape of our own: the counts have 16 bits up to version 2 and 32 from 3 on
+    {
+        const fs::path dir = fs::temp_directory_path() / "feditor_o3d_versions";
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        for (int version = 1; version <= 7; ++version)
+            for (const bool wide : {false, true}) {
+                if (wide && version < 3) continue;
+                std::string b = "\x84\x19";
+                const auto num = [&b](std::uint32_t v, int n) { for (int k = 0; k < n; ++k) b += static_cast<char>(v >> (8 * k)); };
+                num(static_cast<std::uint32_t>(version), 1);
+                if (version >= 3) num(wide ? 1 : 0, 1);
+                if (version >= 4) num(0xFFFFFFFFu, 4);
+                num(0x17, 1), num(5, version >= 3 ? 4 : 2), b.append(5 * 32, '\0');
+                num(0x49, 1), num(3, version >= 3 ? 4 : 2), b.append(3 * (wide ? 14 : 8), '\0');
+                num(0x26, 1), num(2, 2);
+                for (int k = 0; k < 2; ++k) b.append(44, '\0'), num(5, 1), b += "a.bmp";
+                const fs::path p = dir / ("v" + std::to_string(version) + (wide ? "w" : "") + ".o3d");
+                std::ofstream(p, std::ios::binary).write(b.data(), static_cast<std::streamsize>(b.size()));
+                const auto m = o3d::load_mapped(p);
+                is(m && m->mesh().vertex_count == 5 && m->mesh().triangle_count == 3 && m->mesh().material_count == 2, ".o3d de la version", p.filename().string());
+            }
+        fs::remove_all(dir, ec);
     }
     std::printf("%d pruebas, %d mal\n", s_done, s_bad);
     return s_bad ? 1 : 0;

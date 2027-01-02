@@ -1,4 +1,5 @@
 #include "routegen/route_preview.hpp"
+#include "routegen/bus_bays.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +38,7 @@ double ms_since(std::chrono::steady_clock::time_point t) { return std::chrono::d
 std::string street_kind(const Tags& t) {
     const std::string& h = tag(t, "highway");
     const auto bus = [&](const char* k) { return tag(t, k) == "designated" || tag(t, k) == "yes"; };
+    if (h == "bus_guideway") return h;
     if (h == "service") {
         const bool shut = tag(t, "access") == "no" || tag(t, "motor_vehicle") == "no";
         if (tag(t, "bus") == "designated" || tag(t, "psv") == "designated" || (shut && (bus("bus") || bus("psv")))) return "busway";
@@ -163,10 +165,10 @@ void fetch(Session& s, Got& g) {
         static const std::string kKinds = "way[highway~\"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|"
                                           "tertiary_link|unclassified|residential|living_street|busway|road|bus_guideway";
         if (g.b.rels) body += kKinds + "|service)$\"]" + x + ";";
-        else body += kKinds + "|cycleway)$\"]" + x + ";way[highway=service][!service]" + x + ";way[highway=service][~\"^(bus|psv)$\"~\".\"]" + x + ";";
+        else body += kKinds + "|cycleway)$\"]" + x + ";way[highway=service][!service]" + x + ";way[highway=service][~\"^(bus|psv)$\"~\".\"]" + x + ";node[bus_bay]" + x + ";";
     }
     char fn[64];
-    std::snprintf(fn, sizeof(fn), "preview_%016zx.json", std::hash<std::string>{}(at_all + (g.b.rels ? "r1" : "s1")));
+    std::snprintf(fn, sizeof(fn), "preview_%016zx.json", std::hash<std::string>{}(at_all + (g.b.rels ? "r1" : "s2")));
     std::error_code ec;
     const fs::path file = s.cache.empty() ? fs::path{} : s.cache / fn;
     const bool stale = !file.empty() && osm_stale(file);
@@ -215,7 +217,7 @@ void fetch(Session& s, Got& g) {
     std::erase_if(g.d.rels, [](const auto& r) { return !bus_route(r.second.tags); });
     std::unordered_set<std::int64_t> used;
     for (const auto& [id, w] : g.d.ways) used.insert(w.nodes.begin(), w.nodes.end());
-    std::erase_if(g.d.nodes, [&](const auto& n) { return !used.count(n.first); });
+    std::erase_if(g.d.nodes, [&](const auto& n) { return !used.count(n.first) && tag(n.second.tags, "bus_bay").empty(); });
     g.ok = true;
 }
 
@@ -585,6 +587,12 @@ std::shared_ptr<const Preview> Work::make(int radius, const RouteEdits& e, std::
     p.edits_no = no;
     p.tiles.insert(e.add_tiles.begin(), e.add_tiles.end());
     for (const auto& k : e.drop_tiles) p.tiles.erase(k);
+    {
+        std::vector<std::vector<V2d>> ways;
+        for (const auto& l : lines)
+            if (!l.v.rail && !is_place(l.v)) ways.push_back(l.pts);
+        p.stop_bays = mapped_stop_bays(osm, fr, ways, left_hand);
+    }
 
     OsmData all; // (the ways alone: apply_edits needs no nodes)
     for (const auto& [id, w] : osm.ways)

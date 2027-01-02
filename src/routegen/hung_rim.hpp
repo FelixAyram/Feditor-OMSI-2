@@ -24,6 +24,16 @@ namespace omsi::routegen::hung {
     return false;
 }
 
+// Does the edge a-b run through a street's carriageway? p, d: a place of its middle line and its way there; road: half as wide;
+// far_: how far the next such place is. (A street that only passes beside the crossing, or comes in at a flat angle.)
+[[nodiscard]] inline bool in_lane(V2d a, V2d b, V2d p, V2d d, double road, double far_ = 2.2) {
+    for (int i = 0; i <= 4; ++i) {
+        const V2d v = a + (b - a) * (0.25 * i) - p;
+        if (std::fabs(dot(v, d)) <= far_ && std::fabs(cross(d, v)) < road) return true;
+    }
+    return false;
+}
+
 } // namespace omsi::routegen::hung
 
 namespace omsi::routegen {

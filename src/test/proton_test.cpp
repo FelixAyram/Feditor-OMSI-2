@@ -19,6 +19,10 @@ int main(int argc, char** argv) {
     const std::string what = argv[1];
     const std::filesystem::path omsi = argv[2];
     pb::Progress pr;
+    if (what == "buses") { // the ones offered to take to Proton
+        for (const auto& b : pb::list_omsi_buses(omsi)) std::printf("%s\n", b.name.c_str());
+        return 0;
+    }
     if (what == "routes") {
         for (const auto& r : pb::list_routes(omsi / "maps" / argv[3])) std::printf("%s %-28s %-8s %-30s %d stops %.1f km\n", r.own ? "*" : " ", r.trip.c_str(), r.line.c_str(), r.terminus.c_str(), r.stops, r.km);
         return 0;

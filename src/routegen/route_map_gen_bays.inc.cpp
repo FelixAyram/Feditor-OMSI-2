@@ -12,7 +12,7 @@ void Gen::cut_street_bays(std::vector<std::vector<std::int64_t>>& lines) {
     for (const auto& b : opt.edits.stop_bays) {
         std::int32_t gx = 0, gy = 0;
         fr.tile_of(fr.to_plane(b.lat, b.lon), gx, gy);
-        here += b.is == 1 && std::any_of(tiles.begin(), tiles.end(), [&](const auto& t) { return t.first == gx && t.second == gy; });
+        here += (b.is == 1 || b.is == 3) && std::any_of(tiles.begin(), tiles.end(), [&](const auto& t) { return t.first == gx && t.second == gy; });
     }
     if (here = (std::min)(here, made); here > 0) job.note(std::string(tr_lit("Dársenas en la calle")) + ": " + std::to_string(here));
 }

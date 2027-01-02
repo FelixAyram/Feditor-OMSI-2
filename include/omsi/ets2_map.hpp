@@ -72,6 +72,7 @@ struct ExportOptions {
     bool scs = false;               // also as one .scs file, to hand on (without the models: they are converted after)
     bool objects = true;            // crossings with their lanes and lights, houses, trees and other objects
     bool others = false;            // also models Feditor did not make (their authors have to agree); else a plain shape as big
+    std::filesystem::path papers_dir; // where the LEEME, the list of what was replaced and the bus stops go; empty: not written
     std::filesystem::path models_dir; // where the models to convert go, in a folder <name>; empty: feditor_modelos beside mods_dir
     // The game's street put in place of OMSI's. These are the ones known to exist in the game; another can be given.
     std::string road_look = "ger1", road_variant = "broken_de", road_color = "ger_1", road_edge = "ger_sh_15";

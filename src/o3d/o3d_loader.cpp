@@ -199,7 +199,7 @@ bool MappedO3D::parse() {
 
     mesh_ = {};
     mesh_.version = hdr->version;
-    const bool long_header = hdr->version > 3;
+    const bool long_header = hdr->version >= 3; // (the counts have 32 bits from version 3 on)
 
     if (hdr->version >= 3) {
         const auto options = *read_pod<std::uint8_t>(data_, size_, offset);

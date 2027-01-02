@@ -313,6 +313,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
     auto& panel = *args.panel;
     auto& st = panel.imgui_state();
     auto& ui = *args.editor_ui_settings;
+    if (map_hub::take_settings_request()) st.options_editor_open = true;
+    map_hub::keep_browser_behind(st.options_editor_open);
     if (!st.options_editor_open) {
         st.options_editor_seeded = false;
         return;
@@ -395,7 +397,9 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             }
             guide_mark("quality_auto");
             ImGui::SameLine();
+            ImGui::BeginDisabled(args.start_menu); // (it goes over a map)
             if (ImGui::Button(i18n::tr_lit("Probar velocidad"))) g_speed_test.request = true;
+            ImGui::EndDisabled();
             guide_mark("speed_test");
             help(i18n::tr_lit("Recorre el mapa unos 25 segundos con tráfico, lluvia y noche, mide los FPS y te dice qué calidad anda bien en tu PC.\nNo cambia nada hasta que lo aceptes."));
             ImGui::PushStyleColor(ImGuiCol_Text, theme::rgb(theme::muted));
@@ -486,8 +490,14 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         changed |= check(i18n::tr_lit("Profundidad de paredes y calles"), &g.wall_shapes,
                          i18n::tr_lit("De cerca, las ventanas se ven hundidas y los ladrillos, adoquines, baldosas y molduras tienen volumen y sombra.\n"
                                       "Sale de la textura misma; los carteles y la pintura quedan planos."));
+        ImGui::BeginDisabled(!g.wall_shapes && !g.material_maps);
+        changed |= check(i18n::tr_lit("Detección realista del material"), &g.surface_detect,
+                         i18n::tr_lit("Reconoce qué es cada textura (adoquín, ladrillo, teja, ripio, baldosa, cordón...) por su nombre y su dibujo y le da "
+                                      "la profundidad real de ese material.\nCarteles, vidrios, árboles, personas y pintura quedan planos. Apagado: todas igual, como antes.\n"
+                                      "Para corregir una textura: Herramientas > Relieve, nivel 0."));
+        ImGui::EndDisabled();
         changed |= check(i18n::tr_lit("Interiores en las ventanas"), &g.window_rooms,
-                         i18n::tr_lit("Detrás de cada ventana se ve una habitación distinta, y cada una prende y apaga su luz.\n"
+                         i18n::tr_lit("Detrás de cada ventana se ve una habitación distinta, con el sol que entra, y cada una prende y apaga su luz.\n"
                                       "Las ventanas se detectan por la textura de noche del edificio."));
         ImGui::EndDisabled();
 
@@ -644,6 +654,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
             changed |= segmented(i18n::tr_lit("Copas de los árboles"), &g.tree_density, v, n, 3,
                                  i18n::tr_lit("Tupidos: los árboles cercanos tienen tronco redondo y hojas en todo el volumen de la copa. Muy tupidos: también los que están más lejos."));
             guide_mark("dense_trees");
+            ImGui::BeginDisabled(g.tree_density < 1);
+            changed |= check(i18n::tr_lit("Cada árbol con su forma"), &g.tree_shapes,
+                             i18n::tr_lit("Copas irregulares, con ramas que salen y huecos, distintas de un árbol a otro. Cada árbol es siempre el mismo. No cambia el mapa. Necesita los árboles tupidos."));
+            ImGui::EndDisabled();
         }
         section(i18n::tr_lit("Espejos del bus"));
         changed |= check(i18n::tr_lit("Espejos con imagen"), &g.mirrors,
@@ -931,7 +945,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         }
         section(i18n::tr_lit("Teclado"));
 
-        if (ImGui::Button(i18n::tr_lit("Atajos…"))) {
+        ImGui::BeginDisabled(args.start_menu); // (the editor's own window)
+        const bool keys = ImGui::Button(i18n::tr_lit("Atajos…"));
+        ImGui::EndDisabled();
+        if (keys) {
             EditorSidePanelState ev{};
             ev.show_shortcuts_dialog = true;
             fire(panel, ev);
@@ -984,6 +1001,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
               i18n::tr_lit("Dibuja cada rueda simulada, cuánto está comprimida, dónde quedaría en el tope (naranja) y el suelo que siente."));
         changed |= check(i18n::tr_lit("Contacto fino de las ruedas"), &st.gfx.bus_tyre_fine,
                          i18n::tr_lit("A velocidad de ciudad las ruedas leen el suelo cada 12 cm: se sienten cordones y relieves chicos."));
+        changed |= check(i18n::tr_lit("Nombre de los botones"), &st.gfx.bus_labels,
+                         i18n::tr_lit("Con el manejo con mouse apagado (O), pasar el mouse por un botón del bus o de un objeto dice qué es."));
         section(i18n::tr_lit("Colisiones"));
         check(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects,
               i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
@@ -997,6 +1016,10 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
                            "en vez de frenar el bus como una pared."));
         check(i18n::tr_lit("Peaton con objetos (F7)"), &st.col_walk,
               i18n::tr_lit("Caminando (modo peaton) no se atraviesan paredes ni objetos."));
+    }
+    if (args.start_menu && s_page >= 4) {
+        ImGui::Spacing();
+        ImGui::TextDisabled("%s", i18n::tr_lit("El resto de esta página aparece con un mapa abierto."));
     }
 
     ImGui::EndChild();

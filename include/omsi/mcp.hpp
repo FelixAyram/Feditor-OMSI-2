@@ -6,6 +6,7 @@
 //   mcp_server.cpp    the local address (only 127.0.0.1, with a key) and "Feditor.exe --mcp", which a program starts and talks
 //                     to by its standard input and output.
 //   What each tool does to the map is in app/detail/modules/mod_assistant_mcp.inc.cpp: it runs in the editor's own thread.
+//   An AI that is not on this PC comes by ai_link.hpp, with fewer tools.
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -114,12 +115,16 @@ struct Job { // a tool asked for, until the editor's thread has done it
     std::condition_variable cv;
     std::optional<Answer> answer;
     std::atomic<bool> left{false}; // nobody waits for it any more
+    bool linked = false;           // it came from the internet, by ai_link.hpp: it has its own say about asking
 };
 bool start(Settings& s, std::string& error); // s.port: the one it got
 void expect(std::chrono::seconds s); // a map is about to be opened: whoever asks meanwhile waits for it, up to that
 void attend(bool on); // is there a map open to work on? (off: whoever asks, and whoever waits, is told so)
 void stop();
 [[nodiscard]] bool running();
+// For ai_link.hpp: the way to the editor as it is now (none if it is not running). What takes long is answered before a
+// minute has gone by, as it is then: the lines of the internet do not wait for more.
+[[nodiscard]] LongCall linked_line();
 [[nodiscard]] std::shared_ptr<Job> next_job(); // null: none
 void finish(const std::shared_ptr<Job>& j, Answer a);
 // Is something being asked for, or was a moment ago? The editor does not go to sleep behind other windows then.

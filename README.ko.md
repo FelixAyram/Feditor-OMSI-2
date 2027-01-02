@@ -47,9 +47,19 @@ Feditor는 OMSI 2용 무료 오픈 소스 맵 편집기입니다. 맵을 있는 
 
 광고도 없고, 계정도 필요 없고, 유료 버전도 없습니다. Windows 10 또는 11과 OMSI 2 사본이 필요합니다. 공식 다운로드는 [릴리스](https://github.com/FelixAyram/Feditor-OMSI-2/releases) 페이지에서만 가능합니다.
 
-**이 페이지 내용:** [1.49 버전의 새로운 기능](#new-in-149) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
+**이 페이지 내용:** [1.50 버전의 새로운 기능](#new-in-150) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## 1.50 버전의 새로운 기능
+
+- **창작마당.** Feditor 안에서 버스를 내려받고 생성한 노선을 공유하세요. 첫 버스는 선물입니다: 천연가스 King Long XMQ6127G.
+- **안드로이드용 Feditor.** 휴대폰에 복사한 OMSI 2 파일로 맵을 열고, 편집하고, 만들고, 운전하세요.
+- **더 나은 도로와 교차로.** 차선이 이어지고 연석이 매끄러워졌으며 차선을 가로막는 벽이 크게 줄었습니다. 이미 만든 맵에 노선을 추가할 수 있습니다.
+- **살아 있는 거리.** 새, 개, 낙엽과 쓰레기가 생겼고 공중에 뜬 사람은 훨씬 줄었습니다.
+- **3D 홍콩.** 생성된 맵에 Open3Dhk의 실제 건물을 쓸 수 있습니다. KF8311 님의 기여입니다.
 
 <a id="new-in-149"></a>
 

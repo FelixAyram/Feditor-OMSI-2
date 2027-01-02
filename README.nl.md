@@ -47,9 +47,19 @@ Feditor is een gratis, open-source kaarteditor voor OMSI 2. Het opent je kaarten
 
 Geen advertenties, geen accounts, geen betaalde versie. Je hebt Windows 10 of 11 en je eigen exemplaar van OMSI 2 nodig. De enige officiële download is te vinden op de [Releases-](https://github.com/FelixAyram/Feditor-OMSI-2/releases) pagina.
 
-**Op deze pagina:** [Nieuw in 1.49](#new-in-149) · [Wat u kunt doen](#what-you-can-do) · [Installeren](#download-and-install) · [Vereisten](#system-requirements) · [Bedieningselementen](#controls) · [Prestaties](#performance-reaching-60-fps) · [Veelgestelde vragen](#faq) · [Compileren vanuit broncode](#building-from-source)
+**Op deze pagina:** [Nieuw in 1.50](#new-in-150) · [Wat u kunt doen](#what-you-can-do) · [Installeren](#download-and-install) · [Vereisten](#system-requirements) · [Bedieningselementen](#controls) · [Prestaties](#performance-reaching-60-fps) · [Veelgestelde vragen](#faq) · [Compileren vanuit broncode](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Nieuw in 1.50
+
+- **Workshop.** Download bussen en deel de lijnen die je genereert, gewoon in Feditor. De eerste bus is een cadeau: de King Long XMQ6127G op aardgas.
+- **Feditor voor Android.** Open, bewerk, maak en berijd kaarten op je telefoon, met de OMSI 2-bestanden die je erop zet.
+- **Betere straten en kruispunten.** Rijstroken sluiten aan, stoepranden lopen gelijkmatiger en er staan veel minder muren dwars op de rijstroken. Voeg een lijn toe aan een kaart die al klaar is.
+- **Levendige straten.** Vogels, honden, bladeren en afval, en veel minder zwevende mensen.
+- **Hongkong in 3D.** De echte gebouwen van Open3Dhk in gegenereerde kaarten, een bijdrage van KF8311.
 
 <a id="new-in-149"></a>
 

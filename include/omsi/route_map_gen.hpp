@@ -47,6 +47,7 @@ struct LineVariant {
     // turned: the same track the other way
     bool rail = false, turned = false;
     std::string cut_from, cut_to;
+    double end_lat = 0, end_lon = 0; // where its last stop is (0 not known)
 };
 [[nodiscard]] inline bool same_way(const LineVariant& a, const LineVariant& b) {
     return a.osm_id == b.osm_id && a.gtfs_shape == b.gtfs_shape && a.gtfs_zip == b.gtfs_zip && a.turned == b.turned && a.cut_from == b.cut_from && a.cut_to == b.cut_to;
@@ -63,6 +64,9 @@ struct Options {
     bool only_route = true;              // only the streets the bus runs along, and the first metres of the ones that meet them
     int max_tiles = 0;                   // 0 = all
     bool buildings = true;
+    bool hk_3d_buildings = true;         // use prepared Lands Department models on covered Hong Kong sheets
+    bool hk_3d_auto_prepare = false;     // run the local Python preparer for missing sheets during map generation
+    std::string hk_3d_api_key;           // transient; never saved in a route recipe or command line
     bool fill_houses = true;             // streets with no buildings mapped: houses along them where it is built up
     bool slim_houses = false;            // of the generated houses only the walls that can be seen from a street
     bool keep_roofs = true;              // (with slim_houses) their roofs too: seen from above, and whole shadows
@@ -115,6 +119,9 @@ struct Snapshot {
     std::string error;
     std::vector<std::string> notes;
     int tiles_done = 0, tiles_total = 0;
+    int hk_import_total = 0;
+    float hk_import_progress = 0.f;
+    std::string hk_import_stage;
     int streets = 0, crossings = 0, houses = 0, trees = 0, stops = 0, lines = 0;
     float route_km = 0.f;
     std::filesystem::path global_cfg;

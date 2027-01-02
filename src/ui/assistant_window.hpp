@@ -6,9 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace omsi::mcp {
-struct Settings;
-}
+#include "omsi/mcp.hpp"
 
 namespace omsi::ui {
 
@@ -29,6 +27,7 @@ struct AssistantView {
     std::string sent;                 // what a model is told of the map
     std::function<void(bool connection)> ai_changed;
     std::function<void()> new_key;
+    std::function<mcp::LongCall()> line; // to the editor, for the link and the pasted plans (ai_link_panel.hpp)
 };
 void draw_assistant_window(const AssistantView& v);
 

@@ -36,7 +36,7 @@ bool run_startup_update();
 // Once after an update (never on a first install, never twice): the window of ui/news_window.hpp says what is new in
 // kNewsVersion, the version its cards belong to (a build older than that says nothing).
 // The version seen last is kept beside the .exe (feditor_version.txt).
-inline constexpr const char* kNewsVersion = "1.49";
+inline constexpr const char* kNewsVersion = "1.50";
 [[nodiscard]] bool news_pending();
 void news_seen();                   // it is on the screen: not again for this version
 // The thank-you after the first map made, updated or extended from a line, once for each version (feditor_gracias.txt, beside the .exe).

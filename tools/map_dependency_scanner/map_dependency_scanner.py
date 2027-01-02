@@ -938,7 +938,7 @@ def parse_o3d_material_textures(o3d_path: Path) -> list[str]:
     if magic != _O3D_MAGIC or ver > 7:
         return []
     off = 3
-    long_header = ver > 3
+    long_header = ver >= 3  # the counts have 32 bits from version 3 on
     long_tris = False
     if ver >= 3:
         options = data[off]

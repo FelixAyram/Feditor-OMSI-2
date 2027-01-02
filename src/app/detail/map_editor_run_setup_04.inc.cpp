@@ -358,6 +358,7 @@
                     ok = true;
                 }
                 if (ok) {
+                    renderer.set_chunk_tree_seed(chunk, o.id);
                     ScenePlace sp{};
                     sp.object_id = o.id;
                     sp.chunk = chunk;

@@ -55,6 +55,7 @@ struct Preview { // never changed once shown
     std::set<TileXY> route_tiles;   // the ones the lines' streets lie on
     std::set<TileXY> tiles;         // the map's: route_tiles + add_tiles - drop_tiles
     std::set<TileXY> loaded;        // where the streets are known (the radius asked for)
+    std::vector<StopBay> stop_bays; // what OpenStreetMap says on the stops themselves (mapped_stop_bays)
     bool left_hand = false;
     int radius = 0;                 // metres round the lines the streets reach
     double street_km = 0;           // of what is generated

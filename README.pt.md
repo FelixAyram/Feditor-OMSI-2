@@ -47,9 +47,19 @@ O Feditor é um editor de mapas gratuito e de código aberto para OMSI 2. Ele ab
 
 Sem anúncios, sem contas, sem versão paga. Você precisa do Windows 10 ou 11 e de uma cópia do OMSI 2. O único download oficial está na página [de Releases.](https://github.com/FelixAyram/Feditor-OMSI-2/releases)
 
-**Nesta página:** [Novidades na versão 1.49](#new-in-149) · [O que você pode fazer](#what-you-can-do) · [Instalar](#download-and-install) · [Requisitos](#system-requirements) · [Controles](#controls) · [Desempenho](#performance-reaching-60-fps) · [Perguntas frequentes](#faq) · [Compilar a partir do código-fonte](#building-from-source)
+**Nesta página:** [Novidades na versão 1.50](#new-in-150) · [O que você pode fazer](#what-you-can-do) · [Instalar](#download-and-install) · [Requisitos](#system-requirements) · [Controles](#controls) · [Desempenho](#performance-reaching-60-fps) · [Perguntas frequentes](#faq) · [Compilar a partir do código-fonte](#building-from-source)
 
 ---
+
+<a id="new-in-150"></a>
+
+## Novidades da versão 1.50
+
+- **Workshop.** Baixe ônibus e compartilhe as linhas que você gera, sem sair do Feditor. O primeiro ônibus é um presente: o King Long XMQ6127G a gás.
+- **Feditor para Android.** Abra, edite, crie e dirija em mapas no celular, com os arquivos do OMSI 2 que você copiar.
+- **Ruas e cruzamentos melhores.** As faixas se unem, os meios-fios ficam mais regulares e há muito menos muros atravessando as faixas. Adicione uma linha a um mapa já pronto.
+- **Ruas com vida.** Pássaros, cães, folhas e lixo, e muito menos gente flutuando.
+- **Hong Kong em 3D.** Os prédios reais do Open3Dhk nos mapas gerados, contribuição de KF8311.
 
 <a id="new-in-149"></a>
 

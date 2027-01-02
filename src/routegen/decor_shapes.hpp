@@ -27,8 +27,12 @@ void ground(o3d::WritableMesh& m, V3 a, V3 b, V3 c, V3 d, Picture what);
 void house(o3d::WritableMesh& m, V3 c, V2d d, double hl, double hw, double high, bool pitched, unsigned seed); // seen from far
 void wood(o3d::WritableMesh& m, V3 c, double r, double high, unsigned seed); // a crown, or a clump of them
 
+// A power station's cooling tower; one of fewer m2 than that is a box of fans on the ground or a roof
+constexpr double kCoolingLeast = 300;
+inline bool cooling_tower(const Tags& t) { return tag(t, "man_made") == "cooling_tower" || tag(t, "tower:type") == "cooling" || tag(t, "building") == "cooling_tower"; }
+
 struct Mark { // a landmark, on the ground at its own middle
-    std::string kind; // turbine lighthouse chimney watertower silo tank crane portcrane pylon wheel obelisk column floodlight arch
+    std::string kind; // turbine lighthouse chimney watertower silo tank cooling (size2: its top, in percent of its foot) crane portcrane pylon wheel obelisk column floodlight arch
                       // spire dome minaret (these three: a tower of its own, `size` wide) canopy (size x size2) postbox phonebox
                       // truck (size2: 0 with its trailer, 1 a cooled one, 2 the trailer alone) ambulance tollbooth ship (on its blocks)
     double high = 0, size = 0, size2 = 0;

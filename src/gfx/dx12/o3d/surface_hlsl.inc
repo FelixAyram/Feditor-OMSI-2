@@ -2,7 +2,7 @@
 // between two of their string literals, so both copies use the very same code.
 // ---- Material maps beside the texture: _nn, _height, _orm ... ------------------------------------------------------
 // gPointSample below zero = -(flags): 1 maps bound, 2 height, bits 2-6 strength of the normals x 12, 7-10 depth of the
-// relief in 1/1024 of the texture, 11-13 its level (0..7). t6 = normal xy, height, roughness; t7 = occlusion, metal.
+// relief in 1/1024 of the texture, 11-13 its level (0..7), 15-18 how deep it may be (MapDeepest). t6 = normal xy, height, roughness; t7 = occlusion, metal.
 R"(
 struct MapSurf {
     float3 N;  // with the relief
@@ -29,6 +29,8 @@ void UvFrame(float3 N, float3 dp1, float3 dp2, float2 dx, float2 dy, out float3 
     B = (r1 * dx.y + r2 * dy.y) * k;
 }
 //@windows
+// Metres the relief goes down at most: as deep as that kind of surface is (bits 15-18, in 4 mm, at level 3), else 3 mm a level
+float MapDeepest(int bits, float lv) { return (bits >> 15) != 0 ? (float)((bits >> 15) & 15) * 0.00133 * lv : 0.003 * lv; }
 // Parallax occlusion over the height map: the sight line goes down through the relief until it meets it. Near only.
 float2 MapParallax(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T, float3 B, float3 rel, float viewZ) {
     const float lv = (float)((bits >> 11) & 7);
@@ -36,9 +38,9 @@ float2 MapParallax(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T
     float2 outUv = uv;
     [branch] if (fade > 0.0 && lv > 0.5) {
         const float3 V = normalize(-rel);
-        // as deep as the normals say (a share of the texture's width in metres), 3 mm a level at most
+        // as deep as the normals say (a share of the texture's width in metres), MapDeepest at most
         const float rep = sqrt(max(max(dot(T, T), dot(B, B)), 1e-8));
-        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), 0.003 * lv) * fade * smoothstep(0.10, 0.45, abs(dot(N, V)));
+        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), MapDeepest(bits, lv)) * fade * smoothstep(0.10, 0.45, abs(dot(N, V)));
         const float2 total = float2(dot(V, T), dot(V, B)) * (deep / max(abs(dot(N, V)), 0.25));
         float tw, th, tl;
         gDetailNormal.GetDimensions(0, tw, th, tl);
@@ -73,7 +75,7 @@ float MapShadow(int bits, float2 uv, float2 dx, float2 dy, float3 N, float3 T, f
     float open_ = 1.0;
     [branch] if (fade > 0.0 && lv > 0.5 && nl > 0.02) {
         const float rep = sqrt(max(max(dot(T, T), dot(B, B)), 1e-8));
-        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), 0.003 * lv);
+        const float deep = min((float)((bits >> 7) & 15) / (1024.0 * rep), MapDeepest(bits, lv));
         const float2 total = float2(dot(L, T), dot(L, B)) * (deep / max(nl, 0.18)); // from the bottom to the top
         float tw, th, tl;
         gDetailNormal.GetDimensions(0, tw, th, tl);

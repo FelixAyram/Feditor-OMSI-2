@@ -1,7 +1,7 @@
 // Part of route_map_gen.cpp: the generator's steps.
 
 bool Gen::load_routes() {
-    bool origin = false;
+    bool origin = placed;
     for (const auto& v : opt.lines) {
         if (job.cancelled()) return false;
         Route r;
@@ -112,6 +112,12 @@ void Gen::find_country() {
         if (at != std::string::npos) cc = t.substr(at + 16, 2);
     }
     cc = place_code(la, lo, cc);
+    const bool hk_line = std::any_of(routes.begin(), routes.end(), [](const Route& route) {
+        return route.v.cc == "HK" || route.v.cc == "hk";
+    });
+    const bool hk = cc == "hk" || hk_line;
+    hong_kong = hk;
+    if (hk) cc = "hk";
     left_hand = left_side(cc, opt.side);
     static const std::set<std::string> kFar = {"ar", "uy", "py", "bo", "br", "cl", "pe", "ec", "co", "ve", "gy", "sr", "pa", "cr", "ni", "hn", "sv",
                                                "gt", "bz", "mx", "us", "ca", "cu", "do", "ht", "pr", "jm", "tt"};
@@ -498,7 +504,7 @@ void Gen::write_library() {
     std::map<RoadClass, std::set<int>> cls;
     for (const auto& e : net.edges)
         if (!e.inner)
-            for (const auto& pc : e.pieces) cls[e.cls].insert(pc.kind);
+            for (const auto& pc : e.pieces) cls[e.cls].insert(pc.form());
     std::vector<std::pair<RoadClass, std::set<int>>> v(cls.begin(), cls.end());
     std::set<std::string> drawn;
     std::vector<char> paint;
@@ -569,10 +575,20 @@ void Gen::read_listed() {
     }
 }
 
+void Gen::look_at_lanes(const fs::path& map_dir) const {
+    const auto t0 = std::chrono::steady_clock::now();
+    bool whole = true; // (a very large map: no more than half a minute of it)
+    const auto seen = check_map(opt.omsi_root, map_dir, [&] { return job.cancelled() || (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(30) && !(whole = false)); });
+    if (seen.lanes.empty()) return;
+    const std::string s = "routegen: " + omsi::routegen::told(seen) + (whole ? "" : "\n  (not all of the map was looked at)");
+    if (seen.gaps.empty() && seen.walls.empty()) log::info(s);
+    else log::warn(s);
+}
+
 std::vector<fs::path> Gen::check_splines() const {
     std::map<fs::path, std::pair<const RoadClass*, int>> named; // (no class: the railway's)
     const auto add = [&](const Edge& e) {
-        for (const auto& pc : e.pieces) named.try_emplace(lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli"), &e.cls, pc.kind);
+        for (const auto& pc : e.pieces) named.try_emplace(lib_dir / (e.cls.stem() + kind_suffix(pc.form()) + ".sli"), &e.cls, pc.form());
     };
     for (const auto& e : net.edges)
         if (!e.old) add(e);
@@ -1395,6 +1411,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     if (pal.style) p.bike_red = pal.style->paint.bike_red;
     p.yellow_box = yellow_box(ci);
     p.british = british, p.hong_kong = hong_kong;
+    if (british && rank >= 1 && rank < 3) p.edge_lines = p.edge_yellow = true; // (the busier streets' yellow lines go on round the corners)
     if (p.crossings && !c.signals) { // (a table under its zebras, where the map has a hump there)
         load_notes();
         for (const auto& z : road_notes) {
@@ -1478,6 +1495,19 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         p.signals.turn_arrows = false; // (turning across waits for a gap: two stages leave each street a long green)
         p.signals.bus_own = true; // (the metrobus: its own light, and who turns over it waits for the buses to stop)
         ask_signals(signals_here(), p.signals); // (where their posts stand, and how long the changes last there)
+        if (c.mid == 3 && len(c.mid_to) > 0.5) // (who comes the other way has none, nor a line to stop at)
+            for (const int ei : c.edges) {
+                const auto& e = net.edges[static_cast<std::size_t>(ei)];
+                if (e.pieces.empty() || e.pts.size() < 2) continue;
+                const bool b = e.b == ci;
+                const V2d in = b ? e.pts.back() - e.pts[e.pts.size() - 2] : e.pts[0] - e.pts[1];
+                if (dot(in, c.mid_to) > 0) continue;
+                const auto id = b ? e.pieces.back().id : e.pieces.front().id;
+                p.signals.unlit.push_back(id);
+                editor::JunctionArmOpt o{};
+                o.spline_id = id, o.stop_dep = -1.f;
+                p.arm_opts.push_back(o);
+            }
     }
     int off_max = -1;
     CrossCase kc; // (tests)
@@ -1575,6 +1605,8 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         log::info("routegen crossing " + std::to_string(ci) + ": " + std::to_string(r.off_road_paths) + " lanes over a kerb, " + std::to_string(c.nodes.size()) +
                       " nodes, " + std::to_string(arms.size()) + " streets at " + std::to_string(static_cast<int>(c.c.x)) + "," + std::to_string(static_cast<int>(c.c.y)));
     }
+    if (!r.kerb_jogs.empty())
+        log::info("routegen crossing " + std::to_string(ci) + ": kerb to and fro at " + std::to_string(r.kerb_jogs.size()) + " places, first " + std::to_string(r.kerb_jogs[0][0]) + "," + std::to_string(r.kerb_jogs[0][1]) + " by " + std::to_string(r.kerb_jogs[0][2]) + " m");
     if (!r.error.empty()) {
         log::warn("routegen crossing " + std::to_string(ci) + ": " + r.error);
         ++bad_crossings;
@@ -1780,6 +1812,23 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
                     const Spot s = spot(e, q);
                     mouth |= std::fabs(dot(mid - s.p, s.d)) < 0.5 && std::fabs(cross(s.d, mid - s.p)) < e.cls.half() + 0.4;
                 }
+            }
+            if (!mouth) { // (nor across another street's lanes, one beside it on the same bridge)
+                const V2d A{at.x + a[0], at.y + a[1]}, B{at.x + b[0], at.y + b[1]};
+                const double z = r.cz + (a[2] + b[2]) * 0.5;
+                const auto k0 = cell(mid);
+                for (int i = -1; i <= 1 && !mouth; ++i)
+                    for (int j = -1; j <= 1 && !mouth; ++j)
+                        if (const auto it = rs_grid.find({k0.first + i, k0.second + j}); it != rs_grid.end())
+                            for (const int q : it->second) {
+                                const Rs& o = rs[static_cast<std::size_t>(q)];
+                                if (o.edge < 0 || o.z < z - 1.2 || o.z > z + 0.9) continue;
+                                const bool mine_ = std::find(c.edges.begin(), c.edges.end(), o.edge) != c.edges.end();
+                                if (hung::in_lane(A, B, o.p, o.d, mine_ ? o.road - 0.1 : o.road + 0.5)) {
+                                    mouth = true;
+                                    break;
+                                }
+                            }
             }
             quad(a, b, -deep, mouth ? 0.f : 0.95f, false);
             if (!mouth) quad(a, b, 0.f, 0.95f, true);
@@ -2283,7 +2332,8 @@ void Gen::add_stops(map::MapTileData& t) {
     const auto sign = !red.first.empty() ? red.first : own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
     std::error_code ec;
     // (who chose signs of a country and no shelter wants no German one beside them)
-    const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
+    // (nor a cabin beside the red poles: the pole alone)
+    const bool have_sign = fs::exists(sign, ec), have_shelter = red.first.empty() && fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
     const double kerb = left_hand ? -1.0 : 1.0;
     const auto kit = stop_kit(t, !own_sign.empty() || !red.first.empty()); // the country's own (null: the ones above)
     for (auto& s : stops) try {
@@ -3238,6 +3288,7 @@ bool Gen::run() {
         fr.to_latlon({o.x + fr.tile_span(), o.y + fr.tile_span()}, b.n, b.e);
         boxes.push_back(b);
     }
+    if (hong_kong && opt.buildings && opt.hk_3d_buildings) load_hk_buildings(boxes);
     std::string err;
     // streets, heights and aerials come from different servers: all three at once
     dem = std::make_unique<Dem>(cache / "dem", opt.own_ground, opt.world_ground);
@@ -3321,6 +3372,14 @@ bool Gen::run() {
     {
         std::vector<std::vector<std::int64_t>> lines;
         for (auto& r : routes) lines.push_back(r.rail ? std::vector<std::int64_t>{} : std::move(r.nodes));
+        std::vector<std::vector<V2d>> ways;
+        for (const auto& l : lines) {
+            ways.emplace_back();
+            for (const auto n : l)
+                if (const auto q = osm.nodes.find(n); q != osm.nodes.end()) ways.back().push_back(fr.to_plane(q->second.lat, q->second.lon));
+        }
+        // (kept with the map: one made before is not given them when it is enlarged)
+        if (const int k = add_stop_bays(opt.edits, mapped_stop_bays(osm, fr, ways, left_hand)); k > 0) log::info("routegen: bus bays: " + std::to_string(k) + " mapped on their stops");
         cut_street_bays(lines);
         for (std::size_t i = 0; i < routes.size(); ++i)
             if (!routes[i].rail) routes[i].nodes = std::move(lines[i]);
@@ -3334,10 +3393,12 @@ bool Gen::run() {
         o.folder = opt.folder;
         o.friendly = opt.friendly;
         if (aside) o.into = map_dir.parent_path();
+        o.here = part;
         o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri, GlobalBuildingAtlas (CC BY-NC 4.0)." : "") + (opt.buildings && opt.decor > 0 ? " Places: Overture Maps Foundation (Meta, Microsoft, Foursquare, AllThePlaces)." : "") + (dem->fine() ? " Mapterhorn (mapterhorn.com/attribution)." : "") + (leaves.empty() ? "" : " Canopy heights: CHMv2, Meta and World Resources Institute (CC BY 4.0).") + "\n" + routes[0].v.name;
         o.world_coordinates = true;
         if (const auto at = o.description.find('\n'); dem->world() || opt.decor > 0) // (heights and land cover of the whole world: dem_world.hpp, land_cover.hpp)
             o.description.insert(at, std::string(dem->world() ? " Mapterhorn (mapterhorn.com/attribution)." : "") + (opt.decor > 0 ? " ESA WorldCover 2021 (CC BY 4.0)." : ""));
+        if (!hk_buildings.empty()) o.description.insert((std::min)(o.description.find('\n'), o.description.size()), " Hong Kong 3D buildings: Government of the HKSAR, Lands Department, Open3Dhk (3d.map.gov.hk).");
         const V2d c = fr.tile_origin(tiles[0].first, tiles[0].second) + V2d{fr.tile_span() * 0.5, fr.tile_span() * 0.5};
         fr.to_latlon(c, o.lat, o.lon);
         std::string e;
@@ -3636,7 +3697,10 @@ bool Gen::run() {
             const double ez = spot(e, s.fwd ? s.s : e.length - s.s).z + 0.2; // (over the asphalt: the ground is pressed down under it)
             enter(p, ez, hd, (r.v.ref.empty() ? "" : r.v.ref + " ") + s.name);
         }
-        if (opt.buildings) alone("houses", [&] { add_houses(t); });
+        if (opt.buildings) {
+            alone("houses", [&] { add_houses(t); });
+            if (hong_kong && opt.hk_3d_buildings) alone("HK buildings", [&] { add_hk_buildings(t); });
+        }
         alone("wires", [&] { add_wires(t); });
         lap(t_house);
         if (opt.lamps) alone("lamps", [&] { add_lamps(t); });
@@ -3649,7 +3713,7 @@ bool Gen::run() {
         if (opt.buildings) alone("towers", [&] { add_towers(t); });
         alone("illuminations", [&] { add_illuminations(t); });
         if (opt.buildings) alone("great places", [&] { add_great_places(t); });
-        if (opt.decor > 0) alone("promenade", [&] { add_promenade(t); });
+        if (opt.decor > 0) alone("promenade", [&] { add_promenade(t), add_seafront(t); });
         alone("decor", [&] { add_decor(t); });
         alone("zebras", [&] { add_zebras(t); });
         alone("marks", [&] { add_marks(t); });
@@ -3732,6 +3796,7 @@ bool Gen::run() {
     log::info("routegen: crossings put with another one's object: " + std::to_string(n_reused.load()));
     log::info("routegen: turns: " + std::to_string(n_cut) + " links not allowed taken out, " + std::to_string(n_added) + " ways put in, " + std::to_string(n_lost) +
               " not possible; corners read off the aerial " + std::to_string(n_seen) + " of " + std::to_string(n_corner) + "; " + std::to_string(n_taper) + " lane changes, " + std::to_string(n_round) + " roundabouts; lanes over a kerb left at " + std::to_string(n_off) + " crossings");
+    look_at_lanes(map_dir);
     if (!write_recipe()) log::warn("routegen: the recipe was not written: the map cannot be made larger later");
     note_bus_roads();
     log::info("routegen: done " 
@@ -3757,6 +3822,7 @@ bool Gen::run() {
 #include "routegen/route_map_gen_zone.inc.cpp"
 #include "routegen/route_map_gen_update.inc.cpp"
 #include "routegen/route_map_gen_resume.inc.cpp"
+#include "routegen/route_map_gen_share_text.inc.cpp"
 
 bool set_depot_bus(const fs::path& cfg, const std::string& bus) {
     std::ifstream in(cfg, std::ios::binary);
