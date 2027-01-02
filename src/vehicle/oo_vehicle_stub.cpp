@@ -221,4 +221,11 @@ void oo_ctl_sim(const char*) {}
 int32_t oo_audio_probe(float, const char*) { return 0; }
 void oo_sound_report(OoBus*) {}
 void oo_debug_wheels(OoBus*) {}
+void oo_set_wear(OoBus*, float, float, float, int32_t) {}
+void oo_people_fare(OoPeople*, int32_t, double, double, double, double) {}
+int32_t oo_people_fare_at(OoPeople*) { return 0; }
+void oo_people_set_folk(OoPeople*, float, int32_t) {}
+void oo_people_answer(OoPeople*, uint32_t, int32_t) {}
+void oo_people_me(OoPeople*, int32_t, double, double, double, double) {}
+int32_t oo_people_event(OoPeople*, OoFolkEvent*) { return 0; }
 }
