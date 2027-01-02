@@ -38,6 +38,7 @@ add_library(omsi_core
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
+    src/map/map_elsewhere.cpp
     src/map/map_merge.cpp
     src/ets2/archive.cpp
     src/ets2/cityhash.cpp
