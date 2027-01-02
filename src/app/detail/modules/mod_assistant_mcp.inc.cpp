@@ -38,6 +38,8 @@
             std::string why; // it did not work
         } riding;
         std::string rides; // the vehicle that it, and not the person, put there
+        bool alone = false; // the request in hand may change things without asking
+        bool lent = false;  // listening for the link or a pasted plan (omsi/ai_link.hpp), though the box is off
         ~ConnectedAi() { mcp::attend(false); } // (the map is being closed: whoever waits is told)
     } ia_;
     enum IaStep { ia_new, ia_person, ia_doing, ia_picture, ia_looking, ia_riding };
@@ -52,14 +54,15 @@
     std::function<void()> ia_more_tick = [] {}, ia_more_left = [] {}; // every frame; whoever asked is gone
     auto ia_switch = [&]() { // as the boxes say
         ia_.problem.clear();
-        if (std::string why; ia_.set.on && !mcp::start(ia_.set, why)) {
-            ia_.set.on = false;
+        ia_.lent = !ia_.set.on && omsi::ai_link::busy();
+        if (std::string why; (ia_.set.on || ia_.lent) && !mcp::start(ia_.set, why)) {
+            ia_.set.on = ia_.lent = false;
             ia_.problem = std::string(omsi::ui::i18n::tr_lit("No se pudo abrir la conexión: los puertos están ocupados")) + " (" + why + ")";
         }
-        if (!ia_.set.on) mcp::stop();
-        mcp::attend(ia_.set.on);
+        if (!ia_.set.on && !ia_.lent) mcp::stop();
+        mcp::attend(ia_.set.on || ia_.lent);
     };
-    if (ia_.set.on) {
+    if (ia_.set.on || omsi::ai_link::busy()) {
         const int port = ia_.set.port;
         ia_switch();
         if (ia_.set.on && ia_.set.port != port) mcp::save_settings(ia_.set);
@@ -187,7 +190,7 @@
             j.set("vehicle", std::move(c));
         }
         if (!ia_.riding.why.empty()) j.set("vehicle_problem", ia_str(ia_.riding.why));
-        j.set("changes_without_asking", ia_yes(ia_.set.alone));
+        j.set("changes_without_asking", ia_yes(ia_.alone));
         if (as_.foreign) {
             auto w = mcp::Json::make_array();
             for (const auto& s : as_.lines) w.push_back(ia_str(s));
@@ -909,7 +912,7 @@
             if (as_has_plan() || as_.thinking) return ia_not("The person has a change of their own waiting in the Assistant (Asistente). Ask them to apply or cancel it.");
             as_forget();
             as_.note.clear(), as_.examples = false, as_.decided = 0;
-            bool ask = !ia_.set.alone;
+            bool ask = !ia_.alone;
             bool stops = false;
             if (const auto why = ride ? ia_plan_ride(j.tool, a, ask) : ia_plan(j.tool, a, stops); !why.empty() || !as_has_plan()) {
                 as_forget();
@@ -999,8 +1002,10 @@
         as_model_tick();
         ia_ride_tick();
         ia_more_tick();
+        if (ia_.lent && !omsi::ai_link::busy()) ia_switch(); // (the link is over)
         const auto j = mcp::next_job();
         if (!j) return;
+        ia_.alone = j->linked ? omsi::ai_link::alone() : ia_.set.alone;
         if (j->left) { // (it was told that it was not done)
             if (as_.foreign) as_forget();
             ia_more_left();
@@ -1043,7 +1048,17 @@
         return true;
     };
 
+    auto ia_line = [&]() { // the way to the editor for what comes from outside this PC
+        if (!mcp::running()) {
+            std::string why;
+            if (!mcp::start(ia_.set, why)) return ia_.problem = std::string(omsi::ui::i18n::tr_lit("No se pudo abrir la conexión: los puertos están ocupados")) + " (" + why + ")", mcp::LongCall{};
+            ia_.lent = true;
+            mcp::attend(true);
+        }
+        return mcp::linked_line();
+    };
     auto assistant_frame = [&]() {
+        omsi::ui::ai_link_frame(panel.imgui_state().assistant_open); // (its notice, also with the window closed)
         auto& open = panel.imgui_state().assistant_open;
         if (!open) {
             if (!as_.placing && as_has_plan() && !(as_.foreign && !as_.ask)) as_forget(); // (closed: as Cancelar)
@@ -1065,11 +1080,13 @@
         v.ai_problem = &ia_.problem;
         v.exe = &ia_.exe;
         v.sent = ia_chosen();
+        v.line = ia_line;
         v.ai_changed = [&](bool connection) {
             if (connection) ia_switch();
             if (!mcp::save_settings(ia_.set)) ia_.problem = omsi::ui::i18n::tr_lit("No se pudo guardar el ajuste junto al programa.");
         };
         v.new_key = [&]() {
+            omsi::ai_link::stop(); // (it went by the old one)
             mcp::stop();
             ia_.set.key = mcp::new_key();
             ia_switch();

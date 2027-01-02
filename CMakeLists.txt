@@ -133,6 +133,7 @@ add_library(omsi_core
     src/editor/sco_texture_bake.cpp
     src/ui/sco_texture_window.cpp
     src/ui/assistant_window.cpp
+    src/ui/ai_link_panel.cpp
     src/editor/map_assistant.cpp
     src/editor/own_building.cpp
     src/editor/vehicle_tune.cpp
@@ -219,6 +220,7 @@ add_library(omsi_core
     src/net/online/play.cpp
     src/net/mcp_protocol.cpp
     src/net/mcp_server.cpp
+    src/net/ai_link.cpp
     src/net/assistant_model.cpp
     src/net/coop_tunnel.cpp
     src/editor/editor_tree_billboard.cpp
