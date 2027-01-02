@@ -259,16 +259,25 @@ final class Places {
             }
             if (ready && !drawn) {
                 drawn = true;
-                MainActivity.eyes.execute(() -> {
-                    Chart.Streets s = new Chart.Streets(Native.cmd(Native.b("plan"), Native.b("")));
-                    a.ui.post(() -> {
-                        chart.streets = s;
-                        if (now == null || tab == 1) chart.whole();
-                        chart.invalidate();
-                    });
-                });
+                streets(-1, 0);
             }
             if (!ready) a.ui.postDelayed(() -> { if (d.isShowing()) ask(); }, 400);
+        });
+    }
+    /** The streets under it; they are read little by little: again until they stay as they are. */
+    private void streets(int was, int same) {
+        MainActivity.eyes.execute(() -> {
+            Chart.Streets s = new Chart.Streets(Native.cmd(Native.b("plan"), Native.b("")));
+            a.ui.post(() -> {
+                if (!d.isShowing()) return;
+                if (s.version != was) {
+                    chart.streets = s;
+                    if (now == null) chart.whole();
+                    chart.invalidate();
+                }
+                int k = s.version == was ? same + 1 : 0;
+                if (k < 4) a.ui.postDelayed(() -> streets(s.version, k), 1200);
+            });
         });
     }
     private static int number(String s) {

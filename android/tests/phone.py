@@ -282,10 +282,10 @@ def extra():
     time.sleep(2)
     shot("chart")
     adb("shell", "input", "keyevent", "4")
-    for n, w in (("trip", ("Trip", "Viaje")), ("controls", ("Controls", "Manejo")), ("picture", ("Picture", "Imagen")), ("bus", ("Bus",))):
+    for n, words in (("trip", ("Trip", "Viaje")), ("controls", ("Controls", "Manejo")), ("picture", ("Picture", "Imagen")), ("bus", ("Bus",))):
         if n == "trip":
             tap("More", "Más", whole=True)
-        tap(*w, whole=True)
+        tap(*words, whole=True)
         shot("settings-" + n)
     adb("shell", "input", "keyevent", "4")
     tap("More", "Más", whole=True)

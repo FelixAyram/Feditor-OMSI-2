@@ -359,7 +359,7 @@ final class DriveScreen implements MainActivity.Screen {
         note.setMaxLines(wide ? 1 : 2);
         note.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if (!noTop) t.addView(note);
-        LinearLayout fold = Ui.tool(a, noTop ? R.drawable.ic_right : R.drawable.ic_left, null, () -> { p.edit().putBoolean("mini_top", !noTop).apply(); lay(); });
+        LinearLayout fold = Ui.tool(a, noTop ? R.drawable.ic_down : R.drawable.ic_up, null, () -> { p.edit().putBoolean("mini_top", !noTop).apply(); lay(); });
         fold.setContentDescription(a.getString(noTop ? R.string.unfold : R.string.fold));
         fold.setMinimumWidth(Ui.dp(a, 36));
         Ui.pad(fold, 2, 6);

@@ -85,12 +85,24 @@ final class Ui {
     /** A picture with its word under it. */
     /** One line, in smaller letters where it does not fit. */
     static void shrink(TextView t, int least, int most) {
-        t.setMaxLines(1); // (a "single line" scrolls instead of shrinking)
+        t.setSingleLine(false); // (a "single line" scrolls instead of shrinking)
+        t.setHorizontallyScrolling(false);
+        t.setMaxLines(1);
         if (android.os.Build.VERSION.SDK_INT >= 26) t.setAutoSizeTextTypeUniformWithConfiguration(least, most, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         else {
             t.setSingleLine();
-            t.setTextSize(Math.max(least, most - 2));
-            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setTextSize(most);
+            t.addOnLayoutChangeListener((v, l, a, r, b, l0, a0, r0, b0) -> {
+                float w = r - l - t.getPaddingLeft() - t.getPaddingRight(), one = t.getResources().getDisplayMetrics().scaledDensity;
+                android.text.TextPaint p = new android.text.TextPaint(t.getPaint());
+                int s = most;
+                for (; s > least; --s) {
+                    p.setTextSize(s * one);
+                    if (p.measureText(t.getText().toString()) <= w) break;
+                }
+                final int fits = s;
+                if (w > 0 && Math.abs(t.getTextSize() - fits * one) > 0.5f) t.post(() -> t.setTextSize(fits));
+            });
         }
     }
     static LinearLayout tool(Context c, int icon, CharSequence s, Runnable r) {

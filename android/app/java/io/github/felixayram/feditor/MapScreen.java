@@ -269,7 +269,7 @@ final class MapScreen implements MainActivity.Screen {
             if (r.getChildCount() > 1) Ui.gap(b, 6, 0);
         }
         if (round) {
-            slider(R.string.radius, Math.round(o.containsKey("ring") ? o.get("ring") : 16), 8, 45, " m", v -> option(o, "ring", v));
+            slider(R.string.size, Math.round(o.containsKey("ring") ? o.get("ring") : 16), 8, 45, " m", v -> option(o, "ring", v));
             slider(R.string.cross_lanes, Math.round(o.containsKey("lanes") ? o.get("lanes") : 1), 1, 3, "", v -> option(o, "lanes", v));
         } else slider(R.string.cross_corner, Math.round(o.containsKey("corner") ? o.get("corner") : 8), 1, 25, " m", v -> option(o, "corner", v));
     }
