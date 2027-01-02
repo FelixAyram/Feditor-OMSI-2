@@ -4019,6 +4019,7 @@
         float held = 0.f;          // seconds stood there so far
         bool doors = false;        // it opened them there: closed again before it leaves
         bool to_open = false;      // the doors are still to be opened (the stop brake takes a moment)
+        int shuts = 0;             // how often it has told them to close again
         bool brake = false;        // it put the stop brake on: off again before it leaves
         int moved = 0;             // riders on and off when last looked at (bus_riders_moved)
         float side = 0.f;          // metres to the right of the lane where the stop has the bus stand
@@ -4053,6 +4054,7 @@
         ai_trip.moved = bus_riders_moved;
         ai_trip.doors = true;
         ai_trip.to_open = ai_trip.brake = false;
+        ai_trip.shuts = 0;
         if (trip_door_open(b)) return; // (open already)
         ai_trip.to_open = true;
         // (many buses keep their doors shut until the stop brake is on)
@@ -4288,6 +4290,16 @@
                     ai_trip.hold = 4.f; // (the time they take to close)
                     if (trip_door_open(b))
                         for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+                }
+                // (somebody was in the doorway: a door that is still wide open is told again. With one open many buses do not move)
+                if (ai_trip.hold <= 0.f && !ai_trip.place && !ai_trip.doors && ai_trip.shuts < 4) {
+                    bool wide = false;
+                    for (const char* v : {"door_0", "door_1", "door_2", "door_3"}) wide = wide || oo_var(b.oo, v, 0.f) > 0.9f;
+                    if (wide) {
+                        ++ai_trip.shuts;
+                        ai_trip.hold = 4.f;
+                        for (const int down : {1, 0}) oo_ctl_action(b.oo, "doors_all", down, 0);
+                    }
                 }
                 if (ai_trip.hold <= 0.f) {
                     if (ai_trip.brake && oo_var(b.oo, "bremse_halte_sw", 0.f) > 0.5f)

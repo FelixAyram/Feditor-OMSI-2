@@ -1770,13 +1770,14 @@ pub extern "C" fn oo_people_fare_at(p: *mut OoPeople) -> i32 {
 }
 
 /// `share` (0..1) of the people have a wheelchair, a pram, a baby, a white cane or are broad; `questions`: they speak to
-/// the driver. While no step runs.
+/// the driver (1), or the editor drives the bus (2) and nobody asks it anything. While no step runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_people_set_folk(p: *mut OoPeople, share: f32, questions: i32) {
     with_p(p, (), |p| {
         let s = &mut *lock(&p.step);
         s.folk.share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
-        s.folk.questions = questions != 0;
+        s.folk.questions = questions == 1;
+        s.folk.driven = questions == 2;
     })
 }
 

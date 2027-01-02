@@ -46,6 +46,7 @@
         bool leaving = false;    // switched off: it goes with the next moment no step runs
         bool fresh = false;      // a new picture since the last frame
         bool limits_sent = false;
+        int asks_sent = -1;      // what oo_people_set_folk was last told of who drives
         OoPeopleView view{};     // (written while no step runs, read by the step)
         double day_s = 0.0;
         float owed = 0.f;        // time not stepped yet, without traffic
@@ -367,7 +368,12 @@
             p.limits_sent = true;
             oo_people_set_limits(p.sim, people_opt.most, people_opt.skins, people_opt.density * 0.01f);
             oo_people_set_crowd(p.sim, people_opt.stops * 0.01f, static_cast<float>(people_opt.each), people_opt.walking);
-            oo_people_set_folk(p.sim, people_opt.needs * 0.01f, people_opt.questions ? 1 : 0);
+            p.asks_sent = -1;
+        }
+        // (the questions are for the player: the editor at the wheel cannot answer, and its bus stood at the stop for good)
+        if (const int asks = autopilot.on ? 2 : people_opt.questions ? 1 : 0; asks != p.asks_sent) {
+            p.asks_sent = asks;
+            oo_people_set_folk(p.sim, people_opt.needs * 0.01f, asks);
         }
         {
             const auto& wp = omsi::sky::weather_preset(panel.imgui_state().weather_id);

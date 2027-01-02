@@ -600,7 +600,9 @@ int32_t oo_people_crew_at(OoPeople* p, int32_t k, uint32_t* who);
 #define OO_BODY_ID 0x7FFFFFFEu
 void oo_people_body(OoPeople* p, int32_t on, int32_t human, double x, double y, double z, double heading, float speed, int32_t sit);
 int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, each figure in each of its clothes */
-void oo_people_set_folk(OoPeople* p, float share, int32_t questions); /* while no step runs */
+/* while no step runs. questions: 0 none, 1 they ask the player who drives, 2 the editor drives the bus: nobody asks, and
+   after a minute with its doors open at a stop nobody else gets on */
+void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
    ordinary street at noon, more or fewer by the place, the hour and the weather */
 void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, int32_t by_town);

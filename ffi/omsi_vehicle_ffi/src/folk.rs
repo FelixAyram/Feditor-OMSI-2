@@ -287,6 +287,12 @@ pub struct Folk {
     /// The customer was knocked down: nobody's customer any more.
     pub own_hit: bool,
     pub questions: bool,
+    /// The editor drives the bus, not the player: nobody asks it anything (it cannot answer), and nobody keeps it at a stop
+    /// for longer than `STOP_MOST`.
+    pub driven: bool,
+    /// How long it has stood with a door open (s), and who was left behind there (they wait for the next one).
+    stop_t: f32,
+    left: Vec<u32>,
     /// The falls, the helpers, the chats and the families (`folk_life.rs`).
     more: life::More,
     /// The hour, the weather and the police (`folk_city.rs`).
@@ -305,6 +311,10 @@ pub struct Folk {
 }
 
 const G: f32 = 9.81;
+/// The bus the editor drives takes nobody more on once it has stood at a stop with its doors open for so long (s).
+const STOP_MOST: f32 = 60.0;
+/// The ramp down and somebody over it, when nobody has to be asked (s).
+const RAMP_TAKES: f64 = 5.0;
 /// `OoPerson::prop`: an umbrella over them.
 const UMBRELLA: i32 = 5;
 /// How far from the player's eyes anybody's own things are gone into (m).
@@ -344,6 +354,7 @@ impl Folk {
         for &(id, answer) in answers {
             self.answer(sim, world, &buses, &ix, id, answer, me);
         }
+        self.no_answer(sim, world, mine, me, dt);
         for i in 0..sim.people.len() {
             let (id, age) = (sim.people[i].id, sim.people[i].age);
             if sim.people[i].puppet.is_some() || sim.people[i].remote || matches!(sim.people[i].state, State::Boarding(_)) {
@@ -395,7 +406,7 @@ impl Folk {
             self.lives.insert(id, l);
         }
         self.pushing(sim, world, me);
-        self.asks_for_help(sim, me, bus);
+        self.asks_for_help(sim, me, bus.filter(|_| !self.driven), t.as_deref().map(|t| &t.sim.net));
         self.together(sim, world, t.as_deref());
         self.town(sim, t.as_deref().map(|t| &t.sim.net));
         if let Some(t) = t.as_deref_mut() {
@@ -469,8 +480,69 @@ impl Folk {
         }
     }
 
-    /// `what` put to the driver by person `i` (false: somebody else is talking).
+    /// The editor at the wheel of the bus: whoever has a question open drops it, and after `STOP_MOST` at a stop whoever is
+    /// not in yet stays there, for the next bus.
+    fn no_answer(&mut self, sim: &mut PeopleSim, world: &dyn World, mine: Option<&BusNow>, me: Me, dt: f32) {
+        let open = mine.is_some_and(|b| b.speed.abs() < 0.5 && b.entry_open.iter().chain(&b.exit_open).any(|o| *o));
+        self.stop_t = if open { self.stop_t + dt } else { 0.0 };
+        if !self.driven || mine.is_none_or(|b| b.speed.abs() > 3.0) {
+            // (it is gone, or the player has the wheel: they take it again when it comes back)
+            for id in std::mem::take(&mut self.left) {
+                if let Some(State::Pax(p)) = sim.people.iter_mut().find(|q| q.id == id).map(|q| &mut q.state) {
+                    p.transfer_from = None;
+                }
+            }
+        }
+        if !self.driven {
+            return;
+        }
+        if let Some((id, _)) = self.open {
+            self.close(id);
+        }
+        if let Some((id, _)) = self.help.filter(|_| !me.on) {
+            self.help = None;
+            if let Some(q) = sim.people.iter_mut().find(|q| q.id == id) {
+                (q.state, q.t_state) = (State::Standing, 0.0);
+            }
+            self.say(DROPPED, id, PUSH_ME, 0.0, "");
+        }
+        let (now, late) = (sim.time, self.stop_t > STOP_MOST);
+        for l in self.lives.values_mut() {
+            l.wait = match l.wait {
+                _ if late => Wait::No,
+                Wait::Asked { what: RAMP_IN | RAMP_OUT, at, .. } | Wait::Helps { at, .. } => Wait::Works { at, until: now + RAMP_TAKES },
+                Wait::Asked { .. } => Wait::No,
+                w => w,
+            };
+        }
+        for i in 0..if late { sim.people.len() } else { 0 } {
+            let id = sim.people[i].id;
+            let Some(p) = sim.pax_mut(i).filter(|p| p.inside.is_none() && p.bus == Some(BusId::Player) && matches!(p.task, Task::WaitingForBus | Task::ToBus | Task::WalkingToBus)) else { continue };
+            if p.transfer_from.is_none() {
+                p.transfer_from = Some(BusId::Player);
+                self.left.push(id);
+            }
+            p.bus = None;
+            let (walks, seat) = (p.task != Task::WaitingForBus, p.seat.take());
+            if let Some(k) = seat {
+                sim.free_seat(BusId::Player, k);
+            }
+            if walks {
+                sim.set_task(i, Task::WalkingToBusstop, &[], &Default::default(), world);
+            }
+        }
+    }
+
+    /// `what` put to the driver by person `i` (false: somebody else is talking, or the editor drives and nobody would answer).
     fn ask(&mut self, sim: &PeopleSim, l: &mut Life, i: usize, what: i32, text: &str) -> bool {
+        if self.driven {
+            l.asked[what as usize] = true;
+            if matches!(what, RAMP_IN | RAMP_OUT) && self.stop_t < STOP_MOST {
+                let at = sim.pax(i).map_or(sim.people[i].position, |p| p.pos);
+                l.wait = Wait::Works { at, until: sim.time + RAMP_TAKES };
+            }
+            return false;
+        }
         if self.open.is_some() || !self.questions {
             return false;
         }
@@ -584,7 +656,9 @@ impl Folk {
             Wait::Works { at, until } => {
                 if now > until {
                     l.wait = Wait::No;
-                    self.say(THANKS, id, RAMP_IN, 1.0, "");
+                    if !self.driven {
+                        self.say(THANKS, id, RAMP_IN, 1.0, "");
+                    }
                 }
                 at
             }
@@ -700,6 +774,9 @@ impl Folk {
         if task == Task::InBusToExit && !l.asked[FRONT_DOOR as usize] && old > 0.2 && l.kind != Kind::Chair && bn.cabin.exits.len() > 1 && moving && d(510) < 0.35 {
             self.ask(sim, l, i, FRONT_DOOR, "");
             l.wait = Wait::No; // (asked from where they are)
+            if let Some(p) = sim.pax_mut(i).filter(|_| self.driven) {
+                p.front_door = true;
+            }
             if self.open == Some((id, FRONT_DOOR)) {
                 l.since = now;
             }
@@ -870,7 +947,7 @@ impl Folk {
     }
 
     /// Now and then somebody in a wheelchair cannot get down the kerb and asks whoever is near.
-    fn asks_for_help(&mut self, sim: &mut PeopleSim, me: Me, bus: Option<&PlayerBusView>) {
+    fn asks_for_help(&mut self, sim: &mut PeopleSim, me: Me, bus: Option<&PlayerBusView>, net: Option<&omsi_sim::traffic::Network>) {
         let now = sim.time;
         if let Some((id, until)) = self.help {
             let Some(i) = sim.people.iter().position(|q| q.id == id) else {
@@ -899,7 +976,8 @@ impl Folk {
         self.next_help = now + 2.0;
         let who = (0..sim.people.len()).find(|&i| {
             let q = &sim.people[i];
-            sim.at_leisure(i) && (q.position - at).length() < 22.0 && self.lives.get(&q.id).is_some_and(|l| l.kind == Kind::Chair && !l.asked[PUSH_ME as usize])
+            // (never in the middle of the road: the traffic stood before them until somebody came)
+            sim.at_leisure(i) && !net.is_some_and(|n| omsi_sim::people::pednet::mid_road(n, q.position.truncate(), q.position.z)) && (q.position - at).length() < 22.0 && self.lives.get(&q.id).is_some_and(|l| l.kind == Kind::Chair && !l.asked[PUSH_ME as usize])
         });
         let Some(i) = who else { return };
         let id = sim.people[i].id;
@@ -1421,6 +1499,10 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
         forearm(rig, bones, side, Vec3::new(0.1 * out, 0.2, -1.0).lerp(fore, f.into));
     }
 }
+
+#[cfg(test)]
+#[path = "folk_stop_tests.rs"]
+mod stop_tests;
 
 #[cfg(test)]
 mod tests {
