@@ -119,7 +119,12 @@ final class Ui {
         ((ImageView) tool.getChildAt(0)).setColorFilter(on ? ON_ACCENT : TEXT);
         if (tool.getChildCount() > 1) ((TextView) tool.getChildAt(1)).setTextColor(on ? ON_ACCENT : TEXT);
     }
+    /** Only what changed: each setting of a text lays the screen out again. */
+    static void say(TextView t, CharSequence s) {
+        if (!s.toString().contentEquals(t.getText())) t.setText(s);
+    }
     static void enable(View v, boolean on) {
+        if (v.isEnabled() == on && v.getAlpha() == (on ? 1f : 0.35f)) return;
         v.setEnabled(on);
         v.setAlpha(on ? 1f : 0.35f);
     }

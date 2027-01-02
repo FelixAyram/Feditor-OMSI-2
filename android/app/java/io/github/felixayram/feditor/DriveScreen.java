@@ -349,6 +349,7 @@ final class DriveScreen implements MainActivity.Screen {
         back.setMinimumWidth(Ui.dp(a, 44));
         LinearLayout t = new LinearLayout(a) { // (several times a second: what reads the screen aloud, or tests it, would never see it at rest)
             @Override public void notifySubtreeAccessibilityStateChanged(View child, View source, int type) {}
+            @Override public boolean requestSendAccessibilityEvent(View child, android.view.accessibility.AccessibilityEvent e) { return false; }
         };
         t.setOrientation(LinearLayout.VERTICAL);
         speed = Ui.text(a, "", noTop ? 16 : 19, Ui.TEXT);
@@ -555,12 +556,12 @@ final class DriveScreen implements MainActivity.Screen {
         if (speed == null) return;
         if (asked && has.containsValue(true)) for (Key k : keys) k.update();
         if (!drives) {
-            speed.setText(now.equals("bus") ? R.string.getting_bus : R.string.getting_roads);
-            note.setText(st.optInt("percent", 100) < 100 ? a.getString(R.string.map_read, st.optInt("percent")) : "");
+            Ui.say(speed, a.getString(now.equals("bus") ? R.string.getting_bus : R.string.getting_roads));
+            Ui.say(note, st.optInt("percent", 100) < 100 ? a.getString(R.string.map_read, st.optInt("percent")) : "");
             return;
         }
         int at = (int) (st.optDouble("hour") * 60);
-        speed.setText(String.format(Locale.ROOT, "%d km/h  ·  %s", Math.round(Math.abs(st.optDouble("kmh"))), Calendar.clock(at)));
+        Ui.say(speed, String.format(Locale.ROOT, "%d km/h  ·  %s", Math.round(Math.abs(st.optDouble("kmh"))), Calendar.clock(at)));
         StringBuilder b = new StringBuilder();
         if (st.optBoolean("starting")) b.append(a.getString(R.string.starting));
         else if (!st.optBoolean("engine")) b.append(a.getString(R.string.press_engine));
@@ -577,7 +578,7 @@ final class DriveScreen implements MainActivity.Screen {
             }
             if (st.optInt("riders") > 0) part(b, a.getString(R.string.riders, st.optInt("riders")));
         }
-        note.setText(b);
+        Ui.say(note, b);
     }
     private static void part(StringBuilder b, String s) { b.append(b.length() > 0 ? "  ·  " : "").append(s); }
 

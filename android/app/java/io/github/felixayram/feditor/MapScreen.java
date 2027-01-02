@@ -200,7 +200,7 @@ final class MapScreen implements MainActivity.Screen {
         Ui.enable(undo, st.optBoolean("undo"));
         Ui.enable(redo, st.optBoolean("redo"));
         Ui.enable(save, st.optInt("changed") > 0);
-        status.setText(String.format(Locale.ROOT, "%d, %d%s", st.optInt("tx"), st.optInt("ty"), st.optBoolean("ready", true) ? "" : " …"));
+        Ui.say(status, String.format(Locale.ROOT, "%d, %d%s", st.optInt("tx"), st.optInt("ty"), st.optBoolean("ready", true) ? "" : " …"));
         JSONObject sel = st.optJSONObject("sel");
         JSONObject x = tool.equals("cross") ? st.optJSONObject("cross") : null;
         JSONObject join = tool.equals("join") ? st.optJSONObject("join") : null;
