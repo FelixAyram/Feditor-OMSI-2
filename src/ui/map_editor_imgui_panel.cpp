@@ -6506,6 +6506,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Puntos de restauración…"))) map_hub::open_restore_points();
                 if (ImGui::MenuItem(i18n::tr_lit("Liberar espacio en el disco…"))) map_hub::open_disk_window();
+                if (ImGui::MenuItem(i18n::tr_lit("Limpiar la carpeta de OMSI…"))) map_hub::open_cleaner_window();
                 ImGui::EndMenu();
             }
             if (panel.imgui_state().open_menu_req == 1) {

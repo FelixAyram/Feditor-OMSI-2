@@ -181,7 +181,7 @@ void draw_browser() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, theme::rgb(theme::crust, 0.985f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(40.f, 28.f));
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                (proton_window_open() || s.behind ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below those)
+                                (proton_window_open() || cleaner_window_open() || s.behind ? ImGuiWindowFlags_NoBringToFrontOnFocus : 0); // (it stays below those)
     if (ImGui::Begin("##feditor_map_browser", nullptr, fl)) {
         if (ImFont* tf = ui_font_title()) ImGui::PushFont(tf);
         ImGui::SetWindowFontScale(1.7f);
@@ -198,10 +198,13 @@ void draw_browser() {
         ImGui::SameLine();
         if (ImGui::Button(tr_lit("Actualizar"))) refresh_maps();
         ImGui::SameLine();
-        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !s.behind && !proton_window_open()))
+        if (ImGui::Button(tr_lit("Cerrar (Esc)")) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !s.new_map && !s.behind && !cleaner_window_open() && !proton_window_open()))
             s.browser = false;
         if (ImGui::Button(tr_lit("Ajustes"))) s.ask_settings = true;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Gráficos, distancia, sonido, tráfico y controles, sin abrir un mapa."));
+        ImGui::SameLine();
+        if (ImGui::Button(tr_lit("Limpiar OMSI…"))) open_cleaner_window();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Objetos, splines y texturas que ningún mapa usa, con lo que ocupan, para liberar espacio."));
         ImGui::SameLine();
         // (what the old start window had besides the list)
         if (ImGui::Button(tr_lit("Cambiar carpeta de OMSI 2..."))) {
@@ -796,6 +799,7 @@ void draw() {
     if (s.restore) draw_restore();
     draw_hof_window();
     draw_disk_window();
+    draw_cleaner_window();
     draw_proton_window();
     draw_send_log_window();
 }

@@ -41,6 +41,10 @@ void draw_hof_window();
 // What Feditor left on the disk (disk_window.cpp)
 void open_disk_window();
 void draw_disk_window();
+// What no map uses in the OMSI folder (cleaner_window.cpp)
+void open_cleaner_window();
+void draw_cleaner_window();
+[[nodiscard]] bool cleaner_window_open();
 // Maps to and from Proton Bus Simulator (proton_window.cpp)
 void open_proton_window(bool import);
 // The same window by what is converted: maps or buses, into OMSI or out of it

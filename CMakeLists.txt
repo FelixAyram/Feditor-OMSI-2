@@ -307,6 +307,8 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/cleaner_window.cpp
+    src/editor/omsi_cleaner.cpp
     src/ui/send_log_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
@@ -578,6 +580,9 @@ add_executable(own_building_test EXCLUDE_FROM_ALL src/test/own_building_test.cpp
 target_link_libraries(own_building_test PRIVATE omsi_core)
 add_executable(vehicle_tune_test EXCLUDE_FROM_ALL src/test/vehicle_tune_test.cpp)
 target_link_libraries(vehicle_tune_test PRIVATE omsi_core)
+# What no map uses in the OMSI folder, over one it makes up (also builds on Linux)
+add_executable(omsi_cleaner_test EXCLUDE_FROM_ALL src/test/omsi_cleaner_test.cpp src/editor/omsi_cleaner.cpp)
+target_include_directories(omsi_cleaner_test PRIVATE include)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
