@@ -889,7 +889,12 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     return ok;
 }
 
-std::string kind_suffix(int kind) {
+std::string kind_suffix(int form) {
+    if (form >= 1000) { // (no wall on the left, on the right, on neither side: Piece::open)
+        static constexpr const char* kOpen[4] = {"", "_ai", "_ad", "_aid"};
+        return kind_suffix(form % 1000) + kOpen[form / 1000 & 3];
+    }
+    const int kind = form;
     if (kind == 1) return "_puente";
     if (kind == 2) return "_rampa";
     if (kind > 100) return "_tunel" + std::to_string(kind - 100);
@@ -1046,9 +1051,9 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         if (!lines || (side < 0 ? c.park_l_dm + c.cyc_l_dm : c.park_r_dm + c.cyc_r_dm) != 0) return;
         const auto along = [&](double a, double b, Rgb col) { side < 0 ? stripe(-rh + a, -rh + b, 0, vlen, col) : stripe(rh - b, rh - a, 0, vlen, col); };
         if (c.rank >= how.edge_rank) along(0.25, 0.37, white);
-        else if (how.kerb_yellow && c.rank >= 2 - how.kerb_yellow && (how.kerb_yellow == 2 || c.side_dm() > 0)) { // no waiting: at any time (two), by day (one)
+        else if (const bool told = (c.yellow & (side < 0 ? 1 : 2)) != 0; how.kerb_yellow && (told || (c.rank >= 2 - how.kerb_yellow && (how.kerb_yellow == 2 || c.side_dm() > 0)))) { // no waiting: at any time (two), by day (one)
             along(0.22, 0.29, yellow);
-            if (c.rank >= 3 - how.kerb_yellow) along(0.36, 0.43, yellow);
+            if (told || c.rank >= 3 - how.kerb_yellow) along(0.36, 0.43, yellow);
         }
     };
     kerb_lines(-1), kerb_lines(1);
@@ -1131,7 +1136,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     // (a picture that stays as it was, open somewhere else, is no reason to go without the street itself)
     bool all_ok = !paint || insist([&] { return dds ? save_dds(dir / "texture" / file, picture_of(t)) : t.save(dir / "texture" / file); });
     if (!all_ok) log::warn("routegen: texture not written, in use by another program? " + file + (fs::exists(dir / "texture" / file, ec) ? " (the one there stays)" : " (missing)"));
-    for (const int kind : kinds) {
+    for (const int form : kinds) {
+    const int kind = form % 1000, open = form / 1000; // (Piece::form)
     spline::SplineDefinition d;
     const float R = static_cast<float>(rh), Sl = static_cast<float>(c.side_l_dm) * 0.1f, Sr = static_cast<float>(c.side_r_dm) * 0.1f;
     const float zr = 0.10f, zs = 0.25f; // (nothing goes down at the sidewalk's outer edge: the ground lies right under it)
@@ -1168,12 +1174,22 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     };
     if (kind == 1 || kind == 2) {
         const float top = (std::max)(zl, zi) + 0.95f, T = 0.22f, bot = kind == 1 ? -0.9f : -12.f;
-        wall(-HL - T, bot, -HL - T, top);
-        wall(-HL - T, top, -HL, top);
-        wall(-HL, top, -HL, zl);
-        wall(HR, zi, HR, top);
-        wall(HR, top, HR + T, top);
-        wall(HR + T, top, HR + T, bot);
+        if (open & 1) { // another street's lanes there: its slab ends level with the road
+            wall(-HL - T, bot, -HL - T, zl - 0.02f);
+            wall(-HL - T, zl - 0.02f, -HL, zl);
+        } else {
+            wall(-HL - T, bot, -HL - T, top);
+            wall(-HL - T, top, -HL, top);
+            wall(-HL, top, -HL, zl);
+        }
+        if (open & 2) {
+            wall(HR, zi, HR + T, zi - 0.02f);
+            wall(HR + T, zi - 0.02f, HR + T, bot);
+        } else {
+            wall(HR, zi, HR, top);
+            wall(HR, top, HR + T, top);
+            wall(HR + T, top, HR + T, bot);
+        }
         if (kind == 1) wall(HR + T, bot, -HL - T, bot);
     } else if (kind > 100) { // a closed box, and over it the ground that was dug away: paved, as wide as the ground's grid leaves open
         const float g = static_cast<float>(kind - 100) * 0.5f, in = (std::min)(5.4f, g - 0.6f);
@@ -1188,18 +1204,21 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     } else if (kind > 10) {
         const bool roofed = kind > 40;
         const float g = static_cast<float>(roofed ? kind - 40 : kind - 10) * 0.5f, top = roofed ? g : g + 0.9f, T = 0.25f;
-        wall(-HL, top, -HL, zl);
-        wall(HR, zi, HR, top);
-        if (!roofed) { // a parapet above, and paving over the gap the ground leaves behind the wall
+        if (!(open & 1)) wall(-HL, top, -HL, zl);
+        if (!(open & 2)) wall(HR, zi, HR, top);
+        if (!roofed && !(open & 1)) { // a parapet above, and paving over the gap the ground leaves behind the wall
             wall(-HL - T, g - 0.3f, -HL - T, top);
             wall(-HL - T, top, -HL, top);
+            strip(1, -HL - 10.f, g - 0.12f, 0.f, -HL - T, g - 0.02f, 10.f * vs, vs);
+        }
+        if (!roofed && !(open & 2)) {
             wall(HR, top, HR + T, top);
             wall(HR + T, top, HR + T, g - 0.3f);
-            strip(1, -HL - 10.f, g - 0.12f, 0.f, -HL - T, g - 0.02f, 10.f * vs, vs);
             strip(1, HR + T, g - 0.02f, 0.f, HR + 10.f, g - 0.12f, 10.f * vs, vs);
         }
     } else if (c.rank >= 3 && c.side_dm() == 0) { // a motorway: concrete barriers
         for (const float s : {-1.f, 1.f}) {
+            if (open & (s < 0 ? 1 : 2)) continue;
             const float a = s * (R + 0.25f) - 0.25f, b = a + 0.5f;
             wall(a, -0.35f, a + 0.15f, 0.9f);
             wall(a + 0.15f, 0.9f, b - 0.15f, 0.9f);
@@ -1215,7 +1234,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
         p.direction = l.dir;
         d.paths.push_back(p);
     }
-    all_ok = insist([&] { return spline::write_sli(d, dir / (stem + kind_suffix(kind) + ".sli")); }) && all_ok;
+    all_ok = insist([&] { return spline::write_sli(d, dir / (stem + kind_suffix(form) + ".sli")); }) && all_ok;
     }
     return all_ok;
 }

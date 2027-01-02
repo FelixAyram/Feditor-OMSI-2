@@ -66,6 +66,7 @@ struct RoadClass {
     int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
     int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
     int tone = 0, walk = 0;    // which asphalt and which sidewalk, as the photo has them (art.hpp; 0 the plain ones)
+    int yellow = 0;            // (left-hand traffic) nobody may stop there, as mapped: 1 at the left kerb, 2 at the right one
     bool bike = false;         // a bike path of its own: nothing else on it (it is never part of a Network of streets)
     bool foot = false;         // (with bike) a promenade: people on foot, paved
     bool operator<(const RoadClass& o) const;
@@ -86,6 +87,8 @@ struct Piece { // one spline of an edge
     int kind = 0;  // 0 on the ground, 1 a deck in the air, 2 a ramp between walls, 10 + n: a cutting with walls n/2 m high,
                    // 100 + n: a tunnel, the ground over it n/2 m above the road
     double lift = 0;
+    int open = 0;  // where its wall or parapet would stand across another street's lanes, and is left out: 1 on the left, 2 on the right (open_sides.cpp)
+    [[nodiscard]] int form() const { return kind + 1000 * open; } // both in one: what its .sli is named after (kind_suffix)
 };
 
 struct Edge {
@@ -135,7 +138,8 @@ struct Cluster { // a crossing: one or more OSM nodes close together
     int ring_lanes = 1;
     bool round = false;                 // a true circle round c, nothing but its own roads in it: built as a roundabout
     bool mini = false;                  // a painted dot in the middle of a crossing
-    int mid = 0;                        // a light in the middle of a block: 1 where people cross, 2 where a tramway does
+    int mid = 0;                        // a light in the middle of a block: 1 where people cross, 2 where a tramway does, 3 a light alone (a bus lane's gate, a narrow place)
+    V2d mid_to;                         // (3) whom it is for: who drives that way; 0, 0: everybody
     double mid_cut = 0;                 // how far from its middle the vehicles stop
     double lift = 0;
     bool old = false;                   // it is in the map already (enlarging one)
@@ -234,6 +238,8 @@ LevelReport level_report(const Network& n);
 double ring_clear(const Network& n, const Edge& e, bool b);
 // Trims the edges at the crossings and lays lines and arcs along them. height: the ground (smoothed).
 void lay_pieces(Network& n, const std::function<double(V2d)>& height);
+// (its last step) No street walled in against another one's lanes: which pieces have no wall on a side, cut where that begins and ends.
+void open_sides(Network& n);
 std::vector<Step> steps_of(const Network& n, const std::vector<std::int64_t>& route);
 // The way nodes of a relation in driving order.
 std::vector<std::int64_t> route_nodes(const OsmData& d, const ORelation& r, bool rail = false);
@@ -252,6 +258,13 @@ std::vector<std::int64_t> street_by(const OsmData& d, const Frame& fr, double la
 // The tiles with a part less than r from p, the nearest first.
 std::vector<std::pair<int, int>> tiles_round(const Frame& fr, V2d p, double r);
 bool drivable(const Tags& t);
+// (even_lanes.cpp) Streets in several ways: one nobody counted the lanes of, or a few metres with other ones than before and
+// after, get those of the ways they run on from. How many.
+int even_lanes(OsmData& d);
+double lane_drawn(const Tags& t, int lanes); // (as well) a one-way street's line, in lanes from its left kerb: its middle, or as its placement=* says
+bool country_road(const Tags& t);    // (as well) between two towns, by its limit or its number, and nobody says a word of a sidewalk
+int bare_country_roads(OsmData& d); // those have none: sidewalk=no. How many
+int ring_widths(OsmData& d, bool left_hand); // (as well) roundabouts as wide as the island somebody drew leaves them. How many
 bool side_way(const Tags& t); // (a service road, a passage: only where the bus uses it)
 // The cross-section of a plain way with these tags (after apply_edits). As build_network draws it: along its nodes, or
 // against them where oneway=-1.

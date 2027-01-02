@@ -73,6 +73,9 @@ add_library(omsi_core
     src/routegen/own_line.cpp
     src/routegen/smooth.cpp
     src/routegen/levels.cpp
+    src/routegen/lane_check.cpp
+    src/routegen/open_sides.cpp
+    src/routegen/even_lanes.cpp
     src/routegen/turns.cpp
     src/routegen/aerial_cross.cpp
     src/routegen/crossing_fit.cpp

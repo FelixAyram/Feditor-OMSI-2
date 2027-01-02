@@ -279,11 +279,20 @@ RoadClass classify(const Edge& e, bool left_hand) {
         };
         told("left", c.park_l_dm);
         told("right", c.park_r_dm);
+        // (a rule, not a strip: Britain's yellow lines. parking:both:restriction=no_stopping, parking:condition:both=no_parking...)
+        if (left_hand && c.rank < 3)
+            for (const auto& [bit, side] : {std::pair{1, "left"}, std::pair{2, "right"}})
+                for (const std::string& k : {std::string("parking:") + side + ":restriction", std::string("parking:both:restriction"), std::string("parking:condition:") + side, std::string("parking:condition:both"),
+                                             std::string("parking:lane:") + side, std::string("parking:lane:both")})
+                    if (const std::string& v = tag(e.tags, k.c_str()); !v.empty()) {
+                        if (v == "no_stopping" || v == "no_parking" || v == "no_standing") c.yellow |= bit, (bit == 1 ? c.park_l_dm : c.park_r_dm) = 0;
+                        break;
+                    }
         if (cyc && width > 0) // (the bike lane takes the strip of its side where there is no room for both)
             for (const auto& [on, park] : {std::pair{c.cyc_l_dm, &c.park_l_dm}, std::pair{c.cyc_r_dm, &c.park_r_dm}})
                 if (on && *park && lane_sum + 0.1 * (c.park_l_dm + c.park_r_dm) > width + 0.5) *park = 0;
     }
-    if (c.rank == 3 && !link && e.oneway) { // a hard shoulder on the slow side, a narrow one on the other
+    if (c.rank == 3 && !link && e.oneway && !e.roundabout) { // a hard shoulder on the slow side, a narrow one on the other (a trunk road's roundabout has none)
         c.park_l_dm = left_hand ? 25 : 8;
         c.park_r_dm = left_hand ? 8 : 25;
     }
@@ -389,8 +398,8 @@ V2d Frame::from_file(V2d f, std::int32_t gx, std::int32_t gy) const {
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
 bool RoadClass::operator<(const RoadClass& o) const {
-    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, foot, tone, walk) <
-           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.foot, o.tone, o.walk);
+    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, foot, tone, walk, yellow) <
+           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.foot, o.tone, o.walk, o.yellow);
 }
 static std::string bus_mark(int at, char way) { return at <= 0 ? std::string() : std::string(1, way) + (at > 1 ? std::to_string(at) : std::string()); }
 std::string RoadClass::stem() const {
@@ -401,7 +410,7 @@ std::string RoadClass::stem() const {
            (side_l_dm != side_r_dm ? "-" + std::to_string(side_r_dm) : "") + "_t" + std::to_string(rank) + (bus_f || bus_b ? std::string("_bus") + bus_mark(bus_f, 'i') + bus_mark(bus_b, 'v') : "") +
            (surf == 1 ? "_adoquin" : surf == 2 ? "_hormigon" : surf == 3 ? "_tierra" : "") +
            (cyc_l_dm || cyc_r_dm ? "_bici" + std::to_string(cyc_l_dm) + "_" + std::to_string(cyc_r_dm) : std::string()) +
-           (tone ? "_a" + std::to_string(tone) : std::string()) + (walk ? "_p" + std::to_string(walk) : std::string());
+           (yellow ? "_y" + std::to_string(yellow) : std::string()) + (tone ? "_a" + std::to_string(tone) : std::string()) + (walk ? "_p" + std::to_string(walk) : std::string());
 }
 std::string RoadClass::road_stem() const {
     RoadClass c = *this;
@@ -1490,6 +1499,27 @@ static std::vector<Ring> find_rings(std::vector<Edge>& edges, bool left_hand) {
         // the circle through its points
         V2d m{};
         double w = 0;
+        // (drawn along one of its lanes - placement=middle_of:1, the one outside - it is not where its carriageway's middle is:
+        // moved in or out by as much, or its island came out two metres too wide all round)
+        double aside = 0, whole = 0;
+        for (const auto k : g.edges) {
+            const RoadClass rc = classify(edges[k], left_hand);
+            const double l = line_len(edges[k].pts), right = (rc.fwd * 0.5 - lane_drawn(edges[k].tags, rc.fwd)) * 0.1 * rc.lane_dm;
+            aside += l * (left_hand ? right : -right), whole += l;
+            for (const auto& p : edges[k].pts) m = m + p, w += 1;
+        }
+        m = m * (1.0 / w);
+        if (aside = whole > 0 ? aside / whole : 0; std::fabs(aside) > 0.05) {
+            const auto in = [&](V2d p) { return len(p - m) > 2 * std::fabs(aside) + 1 ? p - norm(p - m) * aside : p; };
+            for (const auto k : g.edges)
+                for (auto& p : edges[k].pts) p = in(p);
+            for (auto& e : edges) {
+                if (e.roundabout || e.pts.size() < 2) continue;
+                if (g.nodes.count(e.osm.front())) e.pts.front() = in(e.pts.front());
+                if (g.nodes.count(e.osm.back())) e.pts.back() = in(e.pts.back());
+            }
+        }
+        m = {}, w = 0;
         for (const auto k : g.edges)
             for (const auto& p : edges[k].pts) m = m + p, w += 1;
         m = m * (1.0 / w);
@@ -1739,8 +1769,15 @@ static std::map<std::int64_t, std::pair<int, double>> split_at_lights(Network& n
             };
             nearest(2, 14);
             if (!c) nearest(4, 22);
-            if (!c) continue;
-            Cut q{c->s, 3.6, c->k, c->what & 2 ? 1 : 2};
+            bool lone = false;
+            if (!c) { // (nothing crosses there, and still they stop: no fire station's, no blinking one, and the first of two)
+                const auto& kind = tag(d.nodes.at(e.osm[l.k]).tags, "traffic_signals");
+                lone = kind != "emergency" && kind != "blinker" && kind != "blink_mode" && kind != "ramp_meter" && kind != "tram_priority" && kind != "no";
+                for (const auto& o : v) lone = lone && (&o == &l || !(o.what & 1) || std::fabs(o.s - l.s) > 30 || o.s > l.s);
+                if (!lone) continue;
+                c = &l;
+            }
+            Cut q{c->s, lone ? 3.0 : 3.6, c->k, lone ? 3 : c->what & 2 ? 1 : 2};
             if (q.what == 2) { // (all the tracks there, and 3 m before the first)
                 double a = c->s, b = c->s;
                 for (const auto& o : v)
@@ -3057,6 +3094,13 @@ Network build_network(const OsmData& d,
                     if (i && s < 32 && lit(it->second.tags)) lamps.push_back({s, light_for(d, e, on[side ? on.size() - 1 - i : i], side == 1), tag(it->second.tags, "highway") != "traffic_signals"});
                 }
                 // (they stop where the map has their light)
+                if (c.mid == 3) { // (for those of one direction only)
+                    const auto& nd = e.osm[side ? e.osm.size() - 1 : 0];
+                    if (const int to = light_for(d, e, nd, side == 1); to != 0) {
+                        const V2d in = norm(p[0] - p[1]); // towards it along this street
+                        c.mid_to = to > 0 ? in : in * -1.0;
+                    }
+                }
                 if (!lamps.empty() && !taper && !c.mid && !c.roundabout && c.edges.size() > 2 && (side ? e.cls.fwd : e.cls.back) > 0)
                     (side ? e.cut_b : e.cut_a) = (std::min)(stop_cut(cut, lamps, e.oneway), line_len(e.pts));
             }
@@ -3309,6 +3353,7 @@ void lay_pieces(Network& n, const std::function<double(V2d)>& height) {
             pc.g1 = slope(pc.s0 + pc.length);
         }
     }
+    open_sides(n);
 }
 
 void bend_sheets(std::vector<double>& z, const std::vector<char>& fixed, const std::vector<SheetPoint>& pts) {
@@ -3408,7 +3453,7 @@ std::vector<std::vector<SignalAxis>> signal_axes(const Network& n) {
     for (std::size_t i = 0; i < N; ++i)
         if (lit(static_cast<int>(i))) groups[root(i)].push_back(i);
     for (const auto& [r0, in] : groups) {
-        if (in.size() < 2 && !n.clusters[in[0]].mid) continue;
+        const bool own = in.size() < 2 && !n.clusters[in[0]].mid; // (one by itself: its own two stages do, unless it has but one)
         std::vector<Arm> arms;
         bool ok = in.size() <= 8;
         for (const auto c : in)
@@ -3425,6 +3470,8 @@ std::vector<std::vector<SignalAxis>> signal_axes(const Network& n) {
                 if (const int k = b ? e.cls.fwd : e.cls.back; k > 0) arms.push_back({d, k, c, -1});
             }
         std::stable_sort(arms.begin(), arms.end(), [](const Arm& a, const Arm& b) { return a.in > b.in; });
+        // (all who come in do so along one line, as where two one-way streets become one: a single stage is no light at all)
+        if (own && (arms.empty() || std::any_of(arms.begin(), arms.end(), [&](const Arm& a) { return std::fabs(dot(a.d, arms[0].d)) < 0.82; }))) continue;
         std::vector<SignalAxis> ax;
         std::vector<int> most;
         for (auto& a : arms) {
@@ -3457,7 +3504,7 @@ std::vector<std::vector<SignalAxis>> signal_axes(const Network& n) {
     for (const auto& [r0, in] : groups)
         for (const auto c : in) {
             auto& m = least[r0];
-            if (!n.clusters[c].mid || out[c].empty()) continue;
+            if ((!n.clusters[c].mid && in.size() > 1) || out[c].empty()) continue;
             const auto& e = n.edges[static_cast<std::size_t>(n.clusters[c].edges[0])];
             const V2d d = e.b == static_cast<int>(c) ? norm(e.pts.back() - e.pts[e.pts.size() - 2]) : norm(e.pts[1] - e.pts[0]);
             m.resize(out[c].size(), 15.0);

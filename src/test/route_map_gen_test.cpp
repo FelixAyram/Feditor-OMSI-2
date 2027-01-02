@@ -33,6 +33,7 @@
 #include "miniz.h"
 #include "omsi/tt_hof.hpp"
 #include "routegen/gtfs_times.hpp"
+#include "routegen/lane_check.hpp"
 #include "routegen/local_region.hpp"
 #include "routegen/line_index.hpp"
 #include "routegen/art.hpp"
@@ -399,9 +400,13 @@ static void write_gtfs(const std::filesystem::path& f, const std::vector<std::pa
 
 #include "gen10.inc.cpp"
 
-static int self_test() {
+static int self_test(const char* only = "") {
     int bad = 0;
     const auto check = [&](const char* what, bool ok) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what), bad += !ok; };
+    if (!std::strcmp(only, "carriles")) { // (that part on its own)
+        checks_carriles(check);
+        return bad ? 1 : 0;
+    }
 
     { // what was cut by closing the program: the maps stay whole, and it is offered again
         namespace fs = std::filesystem;
@@ -1463,12 +1468,12 @@ static int self_test() {
         check("picture: rubbish is none", !load_image(std::vector<std::uint8_t>{1, 2, 3}).ok());
     }
     std::printf("%d failed\n", bad);
-    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check);
+    checks_torres(check), checks_volumenes(check), checks_paises(check), checks_carteles(check), checks_arboles(check), checks_azoteas(check), checks_paradas_mapa(check), checks_pared(check), checks_estacion(check), checks_pasos(check), checks_semaforos(check), checks_paradas(check), checks_faroles(check), checks_comercios(check), checks_esquinas(check), checks_vias(check), checks_bordes(check), checks_suelo(check), checks_nafta(check), checks_anchos(check), checks_carriles(check);
     return bad ? 1 : 0;
 }
 
 int main(int argc, char** argv) {
-    if (argc >= 2 && !std::strcmp(argv[1], "selftest")) return self_test();
+    if (argc >= 2 && !std::strcmp(argv[1], "selftest")) return self_test(argc > 2 ? argv[2] : "");
     if (argc >= 4 && !std::strcmp(argv[1], "times")) { // <zip> <line>: the departures of each of its ways
         std::string err;
         const auto v = search_gtfs(argv[2], argv[3], err);
@@ -1837,6 +1842,11 @@ int main(int argc, char** argv) {
         const auto p = previous_map(live);
         std::printf("back: %s; before: %s %.1f MB\n", e.c_str(), p ? p->when.c_str() : "-", p ? static_cast<double>(p->bytes) / 1048576 : 0.0);
         return e.empty() ? 0 : 1;
+    }
+    if (argc >= 4 && !std::strcmp(argv[1], "lanes")) { // <omsi root> <map folder> [<how many>]: do its lanes join, does a wall cross one
+        const auto c = check_map(argv[2], std::filesystem::path(argv[2]) / "maps" / argv[3]);
+        std::printf("%s\n", told(c, argc > 4 ? static_cast<std::size_t>(std::atoi(argv[4])) : 12).c_str());
+        return 0;
     }
     if (argc >= 3 && !std::strcmp(argv[1], "junk")) { // only looks
         std::atomic<float> at{0};

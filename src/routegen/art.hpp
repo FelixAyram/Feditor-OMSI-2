@@ -80,7 +80,7 @@ struct SliLane {
 // Per path of lanes_of(): 2 a Metrobus' own lane, 1 the bus lane at the kerb of a street, 0 any other.
 [[nodiscard]] std::vector<int> bus_paths(const RoadClass& c, bool left_hand);
 // What Piece::kind adds to the .sli's name.
-[[nodiscard]] std::string kind_suffix(int kind);
+[[nodiscard]] std::string kind_suffix(int form); // (Piece::form)
 // <dir>\<stem><suffix>.sli of every kind, and their texture (texture\<stem>.bmp). False when one could not be written.
 bool write_road(const std::filesystem::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand,
                 bool paint = true); // paint: its asphalt's texture too (one for all that differ only in their sidewalks)

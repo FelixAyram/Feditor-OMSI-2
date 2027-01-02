@@ -33,6 +33,7 @@
 #include "routegen/place_data.hpp"
 #include "routegen/webp_lossless.hpp"
 #include "routegen/spline_pack.hpp"
+#include "routegen/lane_check.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
 #include "routegen/bus_bays.hpp"
@@ -1435,7 +1436,7 @@ struct Gen {
     map::SplineInst inst(const Edge& e, std::size_t i, V2d at, double k) const {
         const Piece& pc = e.pieces[i];
         map::SplineInst s{};
-        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli");
+        s.sli_path = lib_dir / (e.cls.stem() + kind_suffix(pc.form()) + ".sli");
         s.id = pc.id;
         s.prev_id = i > 0 ? e.pieces[i - 1].id : 0;
         s.next_id = i + 1 < e.pieces.size() ? e.pieces[i + 1].id : 0;
@@ -1825,6 +1826,7 @@ struct Gen {
     void add_corner_things(map::MapTileData& t);
     void find_squares(); // (route_map_gen_green.inc.cpp) the green blocks nobody has mapped
     void write_library();
+    void look_at_lanes(const fs::path& map_dir) const; // does every lane laid run on into the next (lane_check.hpp): told in the log
     std::vector<fs::path> check_splines() const; // every .sli the streets name is there: the missing ones made, the log told
     void number_all();
     void list_needs();

@@ -42,8 +42,8 @@ void put_edge(std::ostream& o, const Edge& e, int first_cluster) {
       << ' ' << k.bus_f << ' ' << k.bus_b << ' ' << e.osm.size();
     for (const auto n : e.osm) o << ' ' << n;
     o << ' ' << e.pieces.size();
-    for (const auto& p : e.pieces) o << ' ' << p.id << ' ' << p.kind;
-    o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm << ' ' << k.tone << ' ' << k.walk; // (last: maps made before them do not have them)
+    for (const auto& p : e.pieces) o << ' ' << p.id << ' ' << p.form();
+    o << ' ' << k.surf << ' ' << k.cyc_l_dm << ' ' << k.cyc_r_dm << ' ' << k.tone << ' ' << k.walk << ' ' << k.yellow; // (last: maps made before them do not have them)
     o << '\n';
 }
 
@@ -185,10 +185,11 @@ bool read_recipe(const fs::path& f, Recipe& r) {
                 c.side_r_dm >> c.rank >> c.bus_lane >> c.bus_f >> c.bus_b >> n;
             for (std::int64_t v; n > 0 && s >> v; --n) e.osm.push_back(v);
             s >> m;
-            for (Piece p; m > 0 && s >> p.id >> p.kind; --m) e.pieces.push_back(p);
+            for (Piece p; m > 0 && s >> p.id >> p.kind; --m) p.open = p.kind / 1000, p.kind %= 1000, e.pieces.push_back(p);
             if (int v = 0; s >> v && v >= 0 && v <= 3) c.surf = v;
             if (int l = 0, q = 0; s >> l >> q && l >= 0 && l <= 60 && q >= 0 && q <= 60) c.cyc_l_dm = l, c.cyc_r_dm = q, bike_lanes = true;
             if (int a = 0, w = 0; s >> a >> w && a >= 0 && a < kTones && w >= 0 && w < kWalks) c.tone = a, c.walk = w;
+            if (int y = 0; s >> y && y >= 0 && y <= 3) c.yellow = y;
             if (!e.pieces.empty()) r.edges.push_back(std::move(e));
         }
     }
@@ -1339,6 +1340,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         map::invalidate_map_tile_cache(map_dir / file_of(k));
         job.push_ready({k.first, k.second, file_of(k)});
     }
+    look_at_lanes(map_dir);
     log::info("routegen: enlarging: done " + secs() + ", ids up to " + std::to_string(next_id));
     job.set(tr_lit("Listo"));
     job.edit([&](Snapshot& s) { s.done = true; s.openable = true; });

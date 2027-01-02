@@ -498,7 +498,7 @@ void Gen::write_library() {
     std::map<RoadClass, std::set<int>> cls;
     for (const auto& e : net.edges)
         if (!e.inner)
-            for (const auto& pc : e.pieces) cls[e.cls].insert(pc.kind);
+            for (const auto& pc : e.pieces) cls[e.cls].insert(pc.form());
     std::vector<std::pair<RoadClass, std::set<int>>> v(cls.begin(), cls.end());
     std::set<std::string> drawn;
     std::vector<char> paint;
@@ -569,10 +569,20 @@ void Gen::read_listed() {
     }
 }
 
+void Gen::look_at_lanes(const fs::path& map_dir) const {
+    const auto t0 = std::chrono::steady_clock::now();
+    bool whole = true; // (a very large map: no more than half a minute of it)
+    const auto seen = check_map(opt.omsi_root, map_dir, [&] { return job.cancelled() || (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(30) && !(whole = false)); });
+    if (seen.lanes.empty()) return;
+    const std::string s = "routegen: " + omsi::routegen::told(seen) + (whole ? "" : "\n  (not all of the map was looked at)");
+    if (seen.gaps.empty() && seen.walls.empty()) log::info(s);
+    else log::warn(s);
+}
+
 std::vector<fs::path> Gen::check_splines() const {
     std::map<fs::path, std::pair<const RoadClass*, int>> named; // (no class: the railway's)
     const auto add = [&](const Edge& e) {
-        for (const auto& pc : e.pieces) named.try_emplace(lib_dir / (e.cls.stem() + kind_suffix(pc.kind) + ".sli"), &e.cls, pc.kind);
+        for (const auto& pc : e.pieces) named.try_emplace(lib_dir / (e.cls.stem() + kind_suffix(pc.form()) + ".sli"), &e.cls, pc.form());
     };
     for (const auto& e : net.edges)
         if (!e.old) add(e);
@@ -1395,6 +1405,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     if (pal.style) p.bike_red = pal.style->paint.bike_red;
     p.yellow_box = yellow_box(ci);
     p.british = british, p.hong_kong = hong_kong;
+    if (british && rank >= 1 && rank < 3) p.edge_lines = p.edge_yellow = true; // (the busier streets' yellow lines go on round the corners)
     if (p.crossings && !c.signals) { // (a table under its zebras, where the map has a hump there)
         load_notes();
         for (const auto& z : road_notes) {
@@ -1478,6 +1489,19 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         p.signals.turn_arrows = false; // (turning across waits for a gap: two stages leave each street a long green)
         p.signals.bus_own = true; // (the metrobus: its own light, and who turns over it waits for the buses to stop)
         ask_signals(signals_here(), p.signals); // (where their posts stand, and how long the changes last there)
+        if (c.mid == 3 && len(c.mid_to) > 0.5) // (who comes the other way has none, nor a line to stop at)
+            for (const int ei : c.edges) {
+                const auto& e = net.edges[static_cast<std::size_t>(ei)];
+                if (e.pieces.empty() || e.pts.size() < 2) continue;
+                const bool b = e.b == ci;
+                const V2d in = b ? e.pts.back() - e.pts[e.pts.size() - 2] : e.pts[0] - e.pts[1];
+                if (dot(in, c.mid_to) > 0) continue;
+                const auto id = b ? e.pieces.back().id : e.pieces.front().id;
+                p.signals.unlit.push_back(id);
+                editor::JunctionArmOpt o{};
+                o.spline_id = id, o.stop_dep = -1.f;
+                p.arm_opts.push_back(o);
+            }
     }
     int off_max = -1;
     CrossCase kc; // (tests)
@@ -1575,6 +1599,8 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         log::info("routegen crossing " + std::to_string(ci) + ": " + std::to_string(r.off_road_paths) + " lanes over a kerb, " + std::to_string(c.nodes.size()) +
                       " nodes, " + std::to_string(arms.size()) + " streets at " + std::to_string(static_cast<int>(c.c.x)) + "," + std::to_string(static_cast<int>(c.c.y)));
     }
+    if (!r.kerb_jogs.empty())
+        log::info("routegen crossing " + std::to_string(ci) + ": kerb to and fro at " + std::to_string(r.kerb_jogs.size()) + " places, first " + std::to_string(r.kerb_jogs[0][0]) + "," + std::to_string(r.kerb_jogs[0][1]) + " by " + std::to_string(r.kerb_jogs[0][2]) + " m");
     if (!r.error.empty()) {
         log::warn("routegen crossing " + std::to_string(ci) + ": " + r.error);
         ++bad_crossings;
@@ -1780,6 +1806,23 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
                     const Spot s = spot(e, q);
                     mouth |= std::fabs(dot(mid - s.p, s.d)) < 0.5 && std::fabs(cross(s.d, mid - s.p)) < e.cls.half() + 0.4;
                 }
+            }
+            if (!mouth) { // (nor across another street's lanes, one beside it on the same bridge)
+                const V2d A{at.x + a[0], at.y + a[1]}, B{at.x + b[0], at.y + b[1]};
+                const double z = r.cz + (a[2] + b[2]) * 0.5;
+                const auto k0 = cell(mid);
+                for (int i = -1; i <= 1 && !mouth; ++i)
+                    for (int j = -1; j <= 1 && !mouth; ++j)
+                        if (const auto it = rs_grid.find({k0.first + i, k0.second + j}); it != rs_grid.end())
+                            for (const int q : it->second) {
+                                const Rs& o = rs[static_cast<std::size_t>(q)];
+                                if (o.edge < 0 || o.z < z - 1.2 || o.z > z + 0.9) continue;
+                                const bool mine_ = std::find(c.edges.begin(), c.edges.end(), o.edge) != c.edges.end();
+                                if (hung::in_lane(A, B, o.p, o.d, mine_ ? o.road - 0.1 : o.road + 0.5)) {
+                                    mouth = true;
+                                    break;
+                                }
+                            }
             }
             quad(a, b, -deep, mouth ? 0.f : 0.95f, false);
             if (!mouth) quad(a, b, 0.f, 0.95f, true);
@@ -3723,6 +3766,7 @@ bool Gen::run() {
     log::info("routegen: crossings put with another one's object: " + std::to_string(n_reused.load()));
     log::info("routegen: turns: " + std::to_string(n_cut) + " links not allowed taken out, " + std::to_string(n_added) + " ways put in, " + std::to_string(n_lost) +
               " not possible; corners read off the aerial " + std::to_string(n_seen) + " of " + std::to_string(n_corner) + "; " + std::to_string(n_taper) + " lane changes, " + std::to_string(n_round) + " roundabouts; lanes over a kerb left at " + std::to_string(n_off) + " crossings");
+    look_at_lanes(map_dir);
     if (!write_recipe()) log::warn("routegen: the recipe was not written: the map cannot be made larger later");
     note_bus_roads();
     log::info("routegen: done " 
