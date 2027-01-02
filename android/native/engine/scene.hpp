@@ -8,7 +8,7 @@
 #include "omsi/sco_types.hpp"
 #include "omsi/spline_types.hpp"
 
-#include <atomic>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -16,6 +16,9 @@
 #include <optional>
 #include <vector>
 
+namespace omsi::editor {
+struct TerrainHoleRing;
+}
 namespace feditor {
 namespace fs = std::filesystem;
 namespace om = omsi::map;
@@ -132,7 +135,11 @@ public:
 
     std::uint32_t version(TileKey k);
     void touch(TileKey k); // its picture is out of date
-    void drop_models(std::uint64_t); // models nobody uses
+    // Models nobody holds any more; free_gl runs for each (drawing thread). all: also those of things out of sight.
+    void drop_models(const std::function<void(Model&)>& free_gl);
+    void each_model(const std::function<void(Model&)>& f);
+    void forget_models(); // the card lost them: read again when drawn
+    void drop_kept(); // everything read, but what was edited
     std::size_t model_count();
     // The .terrain is read by other threads too: a tile's drawn heights, once built
     void keep_drawn(TileKey k, std::shared_ptr<const std::vector<float>> h);
@@ -168,4 +175,6 @@ struct ModelMaker {
     void finish(); // bounds, and the parts with the same look put together
 };
 std::vector<float> flat_heights(float z);
+// ground_cut.cpp: g is the whole ground (dim x dim points, in rows); what lies inside the outlines is taken out
+void cut_ground(Mesh& g, int dim, float size, const std::vector<omsi::editor::TerrainHoleRing>& outlines);
 } // namespace feditor

@@ -2,6 +2,7 @@
 
 #include "editor/editor_ground.hpp"
 #include "editor/terrain_polycut.hpp"
+#include "gfx/common/texture_files.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_attachment.hpp"
 #include "omsi/path_utf8.hpp"
@@ -135,9 +136,30 @@ void Scene::forget_far(const std::vector<TileKey>& keep) {
         ++it;
     }
 }
-void Scene::drop_models(std::uint64_t) {
+void Scene::drop_models(const std::function<void(Model&)>& free_gl) {
     std::lock_guard lk(model_mu_);
-    for (auto it = models_.begin(); it != models_.end();) it = it->second && it->second.use_count() == 1 && !it->second->vao ? models_.erase(it) : std::next(it);
+    for (auto it = models_.begin(); it != models_.end();) {
+        if (!it->second || it->second.use_count() > 1) {
+            ++it;
+            continue;
+        }
+        free_gl(*it->second);
+        it = models_.erase(it);
+    }
+}
+void Scene::each_model(const std::function<void(Model&)>& f) {
+    std::lock_guard lk(model_mu_);
+    for (auto& [k, m] : models_)
+        if (m) f(*m);
+}
+void Scene::forget_models() {
+    std::lock_guard lk(model_mu_);
+    models_.clear();
+}
+void Scene::drop_kept() {
+    std::lock_guard lk(mu_);
+    for (auto& [k, q] : kept_)
+        if (!q.edited) q.data = nullptr, q.heights = nullptr, q.drawn = nullptr;
 }
 std::size_t Scene::model_count() {
     std::lock_guard lk(model_mu_);
@@ -164,7 +186,8 @@ bool Scene::spline_faces(const om::SplineInst& sp, float x, float y, TileBuild& 
     span.id = sp.id, span.first = static_cast<std::uint32_t>(out.roads.i.size());
     for (const auto& m : ospl::build_spline_meshes(at, *def, omsi_)) {
         if (m.indices.empty()) continue;
-        Texture* t = m.texture_path.empty() ? nullptr : tex_.get(m.texture_path, m.alpha_mode != 0);
+        const auto pic = m.texture_path.empty() ? std::nullopt : omsi::gfx::dx12::resolve_texture_path(sp.sli_path, omsi::path_utf8(m.texture_path), omsi_);
+        Texture* t = pic ? tex_.get(*pic, m.alpha_mode != 0) : nullptr;
         const auto base = static_cast<std::uint32_t>(out.roads.v.size()), first = static_cast<std::uint32_t>(out.roads.i.size());
         for (const auto& v : m.vertices)
             out.roads.v.push_back({{v.position[0], v.position[1], v.position[2]}, {v.uv[0], v.uv[1]}, {n8(v.normal[0]), n8(v.normal[1]), n8(v.normal[2]), 0}});
@@ -239,8 +262,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
                 for (const auto i : {a, a + 1, b + 1, a, b + 1, b}) g.indices.push_back(i);
             }
         ed::apply_heightfield_to_terrain_mesh(g, out->heights, size);
-        if (!stamped.polycut_rings.empty()) ed::apply_terrain_polycut_to_mesh(g, out->heights, size, stamped.polycut_rings, k_dim);
-        else if (!stamped.hole_mask.empty()) ed::apply_terrain_hole_mask_to_mesh(g, stamped.hole_mask, k_dim);
+        if (stamped.polycut_rings.empty() && !stamped.hole_mask.empty()) ed::apply_terrain_hole_mask_to_mesh(g, stamped.hole_mask, k_dim);
         out->z_lo = 1e9f, out->z_hi = -1e9f;
         out->ground.v.reserve(g.vertices.size());
         for (const auto& v : g.vertices) {
@@ -248,6 +270,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
             out->z_lo = std::min(out->z_lo, v.position[2]), out->z_hi = std::max(out->z_hi, v.position[2]);
         }
         out->ground.i = std::move(g.indices);
+        if (!stamped.polycut_rings.empty()) cut_ground(out->ground, k_dim, size, stamped.polycut_rings);
     }
     for (std::size_t i = 0; i < global_.ground_textures.size(); ++i) {
         const auto& t = global_.ground_textures[i];

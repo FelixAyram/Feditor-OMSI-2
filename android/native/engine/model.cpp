@@ -93,7 +93,11 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
         }
         return !x->parts.empty();
     }
-    const auto o = omsi::o3d::load_mapped(file);
+    std::optional<omsi::o3d::MappedO3D> o;
+    try {
+        o = omsi::o3d::load_mapped(file);
+    } catch (const std::exception&) { // (a file cut short)
+    }
     if (!o || !o->valid()) return false;
     const auto& nm = o->mesh();
     std::vector<omsi::o3d::Vertex> v;

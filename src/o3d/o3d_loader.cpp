@@ -15,6 +15,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <fstream>
+#include <iterator>
 #endif
 
 namespace omsi::o3d {
@@ -129,7 +132,15 @@ MappedO3D::MappedO3D(std::filesystem::path path) : path_(std::move(path)) {
         return;
     }
 #else
-    (void)path_;
+    // (no mapping outside Windows: the file may come from Android's folder picker; read whole, let go with the mesh)
+    std::ifstream in(path_, std::ios::binary);
+    if (!in) return;
+    std::string all{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    if (all.empty()) return;
+    ram_ = std::make_shared<const std::string>(std::move(all));
+    data_ = reinterpret_cast<const std::uint8_t*>(ram_->data());
+    size_ = ram_->size();
+    if (!parse()) unmap();
 #endif
 }
 
