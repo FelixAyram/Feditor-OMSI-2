@@ -14,7 +14,7 @@ namespace feditor {
 struct Texture {
     enum class State { none, asked, ready, failed };
     std::string key;
-    std::filesystem::path file;
+    std::filesystem::path file, mask;
     bool alpha = false;
     State state = State::none;
     GLuint gl = 0;
@@ -28,8 +28,12 @@ public:
     Textures(Jobs& jobs, std::filesystem::path cache_dir) : jobs_(jobs), cache_(std::move(cache_dir)) {}
     void set_limits(int max_edge, std::size_t max_bytes) { max_edge_ = max_edge, max_bytes_ = max_bytes; }
     // From any thread. alpha: its transparency matters (else it is left out, and half the memory with it).
-    Texture* get(const std::filesystem::path& file, bool alpha);
+    // mask: a picture whose transparency takes the place of its own ([matl_transmap])
+    Texture* get(const std::filesystem::path& file, bool alpha, const std::filesystem::path& mask = {});
     Texture* get_own(const std::string& key, std::shared_ptr<std::vector<std::uint8_t>> rgba, int w, int h);
+    // A picture the app draws anew now and then, on the drawing thread. False: not now, try again with the next one.
+    Texture* slot(const std::string& key);
+    bool renew(Texture* t, std::vector<std::uint8_t> rgba, int w, int h);
     // On the drawing thread, once a picture: binds it, or the stand-in while it is not there. False: nothing to show yet.
     bool bind(Texture* t, float urgency = 1.f);
     void upload(std::size_t budget_bytes); // what the workers finished

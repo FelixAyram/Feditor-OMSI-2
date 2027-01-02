@@ -494,6 +494,12 @@ int32_t oo_ctl_frame(OoBus* bus, const OoCtlFrame* frame, OoCtlOut* out);
    5 device set up by itself, 6 device not set up, 7 direction test done (pressed = it worked) */
 int32_t oo_ctl_event(char* buf, size_t cap, int32_t* pressed);
 void oo_ctl_action(OoBus* bus, const char* action, int32_t pressed, int32_t repeat);
+/* for a screen of buttons (ffi phone.rs): whether the bus does something with an action; every key its scripts answer, a
+   line each; the destinations of its depot file, a line each, and the one on its signs */
+int32_t oo_bus_has_key(OoBus* bus, const char* action);
+size_t oo_bus_keys(OoBus* bus, char* buf, size_t cap);
+size_t oo_bus_termini(OoBus* bus, char* buf, size_t cap);
+int32_t oo_bus_set_terminus(OoBus* bus, int32_t i, const char* line);
 size_t oo_ctl_devices(char* buf, size_t cap); /* text, see list_text in controllers.rs; returns the length it needs */
 void oo_ctl_set(const char* device, const char* what, int32_t index, const char* value);
 void oo_ctl_test(const char* device);

@@ -235,7 +235,7 @@ void MapSceneryScriptHost::sync_part(const std::vector<map::MapObjectInst>& all,
     vars_by_sco.reserve((std::min)(objects.size(), static_cast<std::size_t>(2048)));
     // Keyed by the native path string: lexically_normal + UTF-8 per object (3 lookups for each of
     // ~50k objects) made a sync on every streamed tile cost 30-160 ms on the main thread.
-    std::unordered_map<std::wstring, const sco::SceneryObject*> sco_by_path;
+    std::unordered_map<std::filesystem::path::string_type, const sco::SceneryObject*> sco_by_path;
     sco_by_path.reserve((std::min)(objects.size(), static_cast<std::size_t>(4096)));
     auto load_sync_sco = [&](const std::filesystem::path& path) -> const sco::SceneryObject* {
         if (const auto it = sco_by_path.find(path.native()); it != sco_by_path.end()) return it->second;
@@ -627,6 +627,7 @@ void MapSceneryScriptHost::tick(float dt_sec) {
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    if (day_sec_ >= 0.f) sys.get_time = day_sec_;
     now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);
@@ -867,6 +868,7 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     localtime_r(&now, &local);
 #endif
     sys.get_time = static_cast<float>(local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec);
+    if (day_sec_ >= 0.f) sys.get_time = day_sec_;
     now_sec_ = sys.get_time;
     sys.time = sys.get_time; // (L.S.Time): seconds of the day - left at 0, the street clocks stood still
     sys.day = static_cast<float>(local.tm_mday);

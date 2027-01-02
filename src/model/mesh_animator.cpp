@@ -12,7 +12,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -301,19 +303,27 @@ std::filesystem::path g_door_vert_path;
 bool g_door_vert_opened = false;
 
 std::filesystem::path default_xform_log_path() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH]{};
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
     auto p = std::filesystem::path(buf);
     p.replace_filename(L"omsi_f4_anim_xform.log");
     return p;
+#else
+    return "omsi_f4_anim_xform.log";
+#endif
 }
 
 std::filesystem::path default_door_vert_log_path() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH]{};
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
     auto p = std::filesystem::path(buf);
     p.replace_filename(L"omsi_f4_door_verts.log");
     return p;
+#else
+    return "omsi_f4_door_verts.log";
+#endif
 }
 
 void ensure_xform_file() {

@@ -1,6 +1,7 @@
 #pragma once
 // The map on the screen: what is read and when, the camera and the fingers that move it. One thread draws (frame());
 // the rest of the app speaks to it between two pictures.
+#include "engine/scripts.hpp"
 #include "engine/renderer.hpp"
 
 #include <deque>
@@ -51,6 +52,10 @@ public:
     Profile& tuning() { return prof_; }
     void free_memory(bool all); // the system asks
 
+    Scripts* scripts() { return scripts_.get(); } // (null: no map)
+    float hour = -1;      // what the clocks of the map show; < 0: the phone's
+    bool scripts_on = true;
+
     Camera camera;
     Orbit orbit;
     bool free_camera = false; // camera is set by somebody else (driving)
@@ -71,6 +76,8 @@ private:
     std::unique_ptr<Textures> tex_;
     std::unique_ptr<Renderer> draw_;
     std::unique_ptr<Scene> scene_;
+    std::unique_ptr<Scripts> scripts_;
+    bool tiles_new_ = false;
     Profile prof_ = k_profiles[1];
     int prof_i_ = 1;
     bool gl_ = false;

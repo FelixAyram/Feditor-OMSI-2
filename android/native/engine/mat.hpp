@@ -32,6 +32,10 @@ inline V3 turn(const V3& v, const Mat& m) {
     return {v.x * m.m[0][0] + v.y * m.m[1][0] + v.z * m.m[2][0], v.x * m.m[0][1] + v.y * m.m[1][1] + v.z * m.m[2][1], v.x * m.m[0][2] + v.y * m.m[1][2] + v.z * m.m[2][2]};
 }
 inline V3 move(const V3& v, const Mat& m) { return turn(v, m) + origin_of(m); }
+inline V3 move_back(const V3& v, const Mat& m) { // (a turned and moved thing's own frame)
+    const V3 d = v - origin_of(m);
+    return {d.x * m.m[0][0] + d.y * m.m[0][1] + d.z * m.m[0][2], d.x * m.m[1][0] + d.y * m.m[1][1] + d.z * m.m[1][2], d.x * m.m[2][0] + d.y * m.m[2][1] + d.z * m.m[2][2]};
+}
 inline void angles_of(const Mat& m, float& yaw, float& pitch, float& bank) {
     const float b = std::asin(std::fmax(-1.f, std::fmin(1.f, m.m[1][2])));
     yaw = std::atan2(-m.m[1][0], m.m[1][1]) / -k_deg;

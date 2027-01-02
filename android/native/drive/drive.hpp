@@ -25,6 +25,19 @@ public:
     void key(const std::string& action, bool down);
 
     void camera(int step);   // 0: the next kind; else the next / the one before of this kind
+    void look_ahead();       // the camera as it was before it was turned
+    struct Sight {           // how the camera behaves
+        float wide = 1, speed = 1; // the driver's angle of view over the bus's own; how far it turns with a finger
+        bool home = true;          // inside, it looks ahead again by itself when nobody holds it
+    };
+    void sight(const Sight& s) { sight_ = s; }
+    void bump(bool on) { bump_ = on; } // whether the bus and the cars run into each other
+    // what this bus has, once it drives: "" else
+    bool has_key(const std::string& action);
+    std::vector<std::string> keys(), signs(), paints(std::string& now);
+    bool sign(int i, const std::string& line);
+    bool paint(const std::string& name);
+    void repair();
     void set_paused(bool p); // (silent too)
     void set_hour(float h) { day_s_ = h * 3600.0; }
     void set_traffic(int cars, bool people) { want_cars_ = cars, want_people_ = people; }
@@ -38,6 +51,11 @@ public:
         float step_ms = 0, x = 0, y = 0, z = 0, heading = 0, hour = 0;
         std::string stop; // the nearest one ahead
         float stop_m = -1;
+        // of its switches: indicators -1 left, 1 right, 2 both; 'D', 'N', 'R' or 0 when it does not say
+        int blink = 0;
+        char gear = 0;
+        bool hand_brake = false, dipped = false, high = false, side = false, cabin = false;
+        std::uint32_t doors = 0; // a bit each
     };
     Report report() const { return r_; }
     bool touch(const Touch& t) override;
@@ -53,11 +71,20 @@ private:
             std::string field, now;
         };
         std::vector<Words> words;
-        std::vector<Texture*> texts;
+        int scripts = -1;        // where the pictures its script draws begin in `texts` (-1: it draws none)
+        std::set<int> drawn;     // which of them it shows
         std::uint64_t used = 0;
         bool asked = false;
     };
+    struct Signs { // what one vehicle shows now of its texts, its script's pictures and its variables
+        std::vector<Texture*> texts;
+        std::vector<std::string> now;
+        std::vector<float> vals;
+        int place = -1; // whose pictures on the card it uses
+        bool whole = true;
+    };
     struct Shown {
+        Signs signs;
         std::shared_ptr<Look> look;
         Mat at;
         std::vector<Mat> meshes;
@@ -79,6 +106,10 @@ private:
     void show_traffic();
     void show_people(float dt);
     void place_camera(float dt);
+    void read_switches();
+    template <class Str, class Var, class Pic> void write_signs(const Look& l, Signs& s, bool words, Str&& str, Var&& var, Pic&& pic);
+    void feed_lights();
+    void clear_way(); // the cars standing where the bus was just put
     void settle(); // waits for the step under way
     void run(std::function<void()> f);
     static int32_t ground_bus(void* self, double x, double y, double* z);
@@ -111,6 +142,8 @@ private:
     double waited_ = 0;
 
     std::shared_ptr<Look> mine_;
+    Signs my_signs_;
+    std::set<int> places_; // taken by the cars
     std::vector<Mat> my_meshes_;
     std::vector<std::uint8_t> my_shown_;
     Mat body_ = DirectX::XMMatrixIdentity();
@@ -127,6 +160,9 @@ private:
     std::mutex key_mu_;
     std::vector<std::pair<std::string, bool>> keys_;
     std::atomic<double> day_s_{36000.0};
+    Sight sight_;
+    bool bump_ = true, clear_due_ = false;
+    float let_go_ = 0, zoom_ = 1;
     int want_cars_ = 12;
     bool want_people_ = true, paused_ = false, hushed_ = false;
     std::atomic<float> step_ms_{0};

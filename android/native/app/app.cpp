@@ -333,7 +333,8 @@ void App::key(const std::string& action, bool down) {
     (void)action, (void)down;
 #endif
 }
-// start|<.bus>, stop, state, camera|0 (the next kind) or 1 / -1, pause|0 / 1, hour|h, traffic|cars|people, road
+// start|<.bus>, stop, state, camera|0 (the next kind) or 1 / -1, ahead, sight|angle %|speed %|home, pause|0 / 1, hour|h, traffic|cars|people, bump|0 / 1,
+// road, repair, has|action..., keys, signs, sign|i|line, paints, paint|name
 std::string App::drive(const std::vector<std::string>& v) {
 #ifdef FEDITOR_SIM
     const std::string what = v.empty() ? "state" : v[0];
@@ -347,7 +348,28 @@ std::string App::drive(const std::vector<std::string>& v) {
         drive_.stop();
         e_.fingers = &ed_;
     } else if (what == "camera") drive_.camera(static_cast<int>(num(v, 1)));
-    else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
+    else if (what == "ahead") drive_.look_ahead();
+    else if (what == "sight") drive_.sight({std::clamp(num(v, 1, 100), 60.f, 150.f) / 100.f, std::clamp(num(v, 2, 100), 20.f, 300.f) / 100.f, num(v, 3, 1) != 0});
+    else if (what == "bump") drive_.bump(num(v, 1, 1) != 0);
+    else if (what == "repair") drive_.repair();
+    else if (what == "sign") {
+        if (!drive_.sign(static_cast<int>(num(v, 1)), v.size() > 2 ? v[2] : std::string())) return fail("sign");
+    } else if (what == "paint") {
+        if (v.size() < 2 || !drive_.paint(v[1])) return fail("paint");
+    } else if (what == "has") { // has|action|action...: those of them that this bus answers
+        Json j;
+        j.obj().put("ok", true).arr("has");
+        for (std::size_t k = 1; k < v.size(); ++k)
+            if (drive_.has_key(v[k])) j.put(nullptr, v[k]);
+        return j.end(']').end().str();
+    } else if (what == "keys" || what == "signs" || what == "paints") {
+        std::string now;
+        const auto list = what == "keys" ? drive_.keys() : what == "signs" ? drive_.signs() : drive_.paints(now);
+        Json j;
+        j.obj().put("ok", true).put("now", now).arr("list");
+        for (const auto& s : list) j.put(nullptr, s);
+        return j.end(']').end().str();
+    } else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
     else if (what == "hour") drive_.set_hour(std::clamp(num(v, 1, 10), 0.f, 23.99f));
     else if (what == "traffic") drive_.set_traffic(std::clamp(static_cast<int>(num(v, 1)), 0, 60), num(v, 2, 1) != 0);
     else if (what == "road") drive_.back_on_road();
@@ -358,6 +380,8 @@ std::string App::drive(const std::vector<std::string>& v) {
     j.obj().put("ok", true).put("state", k[static_cast<int>(drive_.state())]).put("kmh", r.kmh).put("rpm", r.rpm).put("engine", r.engine).put("power", r.power).put("starting", r.starting);
     j.put("sound", r.sound).put("cars", r.cars).put("people", r.people).put("riders", r.riders).put("getting_off", r.getting_off).put("lanes", r.lanes).put("view", r.view);
     j.put("step_ms", r.step_ms).put("fps", fps_).put("ms", ms_).put("x", r.x).put("y", r.y).put("z", r.z).put("heading", r.heading).put("hour", r.hour).put("stop", r.stop).put("stop_m", r.stop_m);
+    j.put("blink", r.blink).put("gear", r.gear ? std::string(1, r.gear) : std::string()).put("hand_brake", r.hand_brake).put("side", r.side).put("dipped", r.dipped).put("high", r.high);
+    j.put("cabin", r.cabin).put("doors", static_cast<int>(r.doors));
     return j.end().str();
 #else
     (void)v;

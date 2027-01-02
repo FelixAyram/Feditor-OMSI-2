@@ -29,9 +29,18 @@ struct Actor {
     const std::vector<Mat>* meshes = nullptr;          // a vehicle: where each of its meshes is now
     const std::vector<std::uint8_t>* shown = nullptr;  // and which are seen
     const std::vector<Texture*>* texts = nullptr;
+    const std::vector<float>* vals = nullptr; // of Model::vars
     std::int32_t id = 0;
     bool marked = false;
 };
+// What the script of an object of the map shows of it now
+struct Live {
+    std::vector<float> vals;          // of Model::vars
+    std::vector<std::uint8_t> shown;  // by mesh
+    std::vector<Mat> meshes;          // where each is, in the object; empty: none moves
+    std::vector<Texture*> texts;      // of its [texttexture]s, and from 1000 on of Model::named
+};
+using LiveMap = std::unordered_map<std::int32_t, Live>;
 struct Hit {
     Kind kind = Kind::none;
     std::int32_t id = 0;
@@ -81,6 +90,7 @@ public:
     std::int32_t marked_object = 0, marked_spline = 0;
     TileKey marked_tile;
     bool helpers = true;
+    std::shared_ptr<const LiveMap> live;
     Lighting light;
     struct Line {
         V3 a, b;
@@ -100,12 +110,12 @@ private:
         Model* model = nullptr;
         const Part* part = nullptr;
         std::uint32_t first = 0, count = 0;
-        float near = 0;
+        float near = 0, slide_x = 0, slide_y = 0, fade = 1;
         bool marked = false;
     };
     struct Prog {
         GLuint id = 0;
-        GLint vp = -1, off = -1, color = -1, cut = -1, sun = -1, fog = -1, repeat = -1, size = -1, who = -1, use_mask = -1;
+        GLint vp = -1, off = -1, color = -1, cut = -1, sun = -1, fog = -1, repeat = -1, size = -1, who = -1, use_mask = -1, slide = -1;
     };
     bool upload(Model& m);
     void gather(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors);

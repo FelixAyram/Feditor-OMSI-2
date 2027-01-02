@@ -327,7 +327,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
         const osco::SceneryObject* sco;
     };
     std::unordered_map<std::int32_t, Parent> placed;
-    const auto put = [&](const fs::path& file, Mat at, std::int32_t id, Kind kind, const om::MapObjectInst* o) {
+    const auto put = [&](const fs::path& file, Mat at, std::int32_t id, Kind kind, const om::MapObjectInst* o, const std::vector<std::string>& texts, std::int32_t parent) {
         const auto* sco = osco::load_sco(file);
         if (!sco) return ++out->missing, void();
         auto p = origin_of(at);
@@ -346,6 +346,12 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
             for (int c = 0; c < 3; ++c) in.at.m[0][c] *= w, in.at.m[1][c] *= w, in.at.m[2][c] *= h;
             in.scale = std::max(w, h);
         } else in.model = model(file);
+        if (!sco->script_files.empty() || sco->traffic_lights_group || (in.model && in.model->live)) {
+            om::MapObjectInst q;
+            q.id = id, q.sco_path = file, q.strings = texts, q.varparent_id = parent;
+            q.position.x = p.x + out->ox, q.position.y = p.y + out->oy, q.position.z = p.z;
+            out->scripted.push_back(std::move(q)), out->scripted_models.push_back(in.model && in.model->live ? in.model : nullptr);
+        }
         if (in.model && !in.model->parts.empty()) {
             const auto c = move(in.model->centre, in.at);
             out->z_hi = std::max(out->z_hi, c.z + in.model->radius * in.scale);
@@ -355,7 +361,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
     for (const auto& o : d->objects) {
         auto m = object_rotation(o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z);
         set_origin(m, {o.position.x, o.position.y, o.position.z});
-        put(o.sco_path, m, o.id, Kind::object, &o);
+        put(o.sco_path, m, o.id, Kind::object, &o, o.strings, o.varparent_id);
     }
     for (const auto& a : d->spline_attachments) {
         const auto* sp = parent_spline(a.spline_index);
@@ -366,7 +372,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
             const auto q = om::compute_spline_attachment_pose(on, a, hit.along, std::nullopt, a.tangential);
             auto m = object_rotation(q.yaw_deg, q.pitch_deg, q.bank_deg);
             set_origin(m, {q.x, q.y, q.z});
-            put(a.sco_path, m, a.instance_id, Kind::on_spline, nullptr);
+            put(a.sco_path, m, a.instance_id, Kind::on_spline, nullptr, a.object_text_lines, a.varparent_id);
         }
     }
     std::vector<const om::MapAttachObjectInst*> left;
@@ -391,7 +397,7 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
             set_origin(pr, {}), set_origin(point, {});
             Mat m = pr * point * object_rotation(a->extra_rot_x, a->extra_rot_y2, a->extra_rot_z);
             set_origin(m, at);
-            put(a->sco_path, m, a->child_id, Kind::attached, nullptr);
+            put(a->sco_path, m, a->child_id, Kind::attached, nullptr, a->object_text_lines, a->varparent_id);
         }
         left.swap(later);
     }

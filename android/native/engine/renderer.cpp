@@ -10,7 +10,7 @@ constexpr const char* k_vs = R"(#version 300 es
 precision highp float;
 layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 n;
 layout(location=3) in vec4 r0; layout(location=4) in vec4 r1; layout(location=5) in vec4 r2; layout(location=6) in highp ivec2 who;
-uniform mat4 u_vp; uniform vec3 u_off; uniform vec4 u_sun; uniform vec4 u_fog;
+uniform mat4 u_vp; uniform vec3 u_off; uniform vec4 u_sun; uniform vec4 u_fog; uniform highp vec2 u_slide;
 out highp vec2 v_uv; out mediump vec3 v_light; out mediump float v_fog; out highp vec3 v_rel; flat out highp ivec2 v_who;
 void main(){
   vec4 q=vec4(p,1.0);
@@ -20,7 +20,7 @@ void main(){
   float k=u_fog.w+u_sun.w*max(d,0.0)+0.10*m.z;
   v_light=vec3(k*1.02,k,k*0.97)+vec3(0.0,0.01,0.03)*(1.0-max(d,0.0));
   float f=clamp((length(w)-u_fog.x)*u_fog.y,0.0,1.0);
-  v_fog=f*f; v_rel=w; v_uv=uv; v_who=who;
+  v_fog=f*f; v_rel=w; v_uv=uv+u_slide; v_who=who;
   gl_Position=u_vp*vec4(w,1.0);
 })";
 constexpr const char* k_fs = R"(#version 300 es
@@ -137,7 +137,7 @@ bool Renderer::start(std::string& error) {
         glUseProgram(p.id);
         const auto at = [&](const char* n) { return glGetUniformLocation(p.id, n); };
         p.vp = at("u_vp"), p.off = at("u_off"), p.color = at("u_color"), p.cut = at("u_cut"), p.sun = at("u_sun"), p.fog = at("u_fog");
-        p.repeat = at("u_repeat"), p.size = at("u_size"), p.who = at("u_who"), p.use_mask = at("u_use_mask");
+        p.repeat = at("u_repeat"), p.size = at("u_size"), p.who = at("u_who"), p.use_mask = at("u_use_mask"), p.slide = at("u_slide");
         glUniform1i(at("u_tex"), 0), glUniform1i(at("u_mask"), 1);
         return p;
     };
@@ -270,18 +270,31 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
     const float per = 2.f / cam.fov;
     std::vector<std::vector<Inst>> by_level;
     std::vector<float> nearest;
-    const auto emit = [&](Model& m, const std::vector<Inst>& v, std::size_t lod, float near, bool marked, int only_mesh, const std::vector<Texture*>* texts) {
+    const auto emit = [&](Model& m, const std::vector<Inst>& v, std::size_t lod, float near, bool marked, int only_mesh, const std::vector<Texture*>* texts, const std::vector<float>* vals = nullptr, const Live* live = nullptr) {
         if (v.empty()) return;
+        const auto val = [&](std::int16_t k) { return vals && static_cast<std::size_t>(k) < vals->size() ? (*vals)[static_cast<std::size_t>(k)] : 0.f; };
         const auto first = static_cast<std::uint32_t>(inst_.size());
         inst_.insert(inst_.end(), v.begin(), v.end());
         for (const auto& p : m.parts) {
-            if (p.lod != lod || (only_mesh >= 0 && p.mesh != only_mesh)) continue;
+            if (p.lod != lod) continue;
+            if (live) { // (only_mesh: one that moves; -1: all the others)
+                const auto k = static_cast<std::size_t>(p.mesh);
+                if (p.mesh >= 0 && k < live->shown.size() && !live->shown[k]) continue;
+                if (only_mesh >= 0 ? p.mesh != only_mesh : p.mesh >= 0 && !live->meshes.empty()) continue;
+            } else if (p.hidden || (only_mesh >= 0 && p.mesh != only_mesh)) continue;
             Item it;
             it.tex = p.text >= 0 && texts && static_cast<std::size_t>(p.text) < texts->size() ? (*texts)[static_cast<std::size_t>(p.text)] : p.tex;
-            if (p.text >= 0 && !texts) continue; // (a board without its words: nothing of its own to show)
+            if (p.text >= 0 && !it.tex && !p.own) it.tex = p.tex;
+            if (p.text >= 0 && p.own && (!texts || !it.tex || it.tex->state == Texture::State::failed)) continue; // (a board without its words: nothing of its own to show)
+            if (p.fade >= 0 && (it.fade = std::clamp(val(p.fade), 0.f, 1.f)) < 0.01f) continue;
+            if (p.slide_x >= 0) it.slide_x = val(p.slide_x);
+            if (p.slide_y >= 0) it.slide_y = val(p.slide_y);
+            const bool on = p.change >= 0 && val(p.change) > 0.5f;
+            if (on && !p.add) it.tex = p.on;
             it.pass = p.alpha == 2 ? (m.layer == Layer::normal ? 4 : 3) : m.layer == Layer::normal ? (p.alpha ? 1 : 0) : 2;
             it.model = &m, it.part = &p, it.first = first, it.count = static_cast<std::uint32_t>(v.size()), it.near = near, it.marked = marked;
             items_.push_back(it);
+            if (on && p.add) it.pass = 5, it.tex = p.on, items_.push_back(it);
         }
     };
     std::uint32_t ti = 0;
@@ -323,6 +336,22 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
                 o.m[3] = in.at.m[3][0] + off.x, o.m[7] = in.at.m[3][1] + off.y, o.m[11] = in.at.m[3][2] + off.z;
                 o.id = in.id, o.who = static_cast<std::uint32_t>(in.kind) | tile << 8;
                 any = true;
+                if (m.live && live && d < 200.f)
+                    if (const auto f = live->find(in.id); f != live->end()) {
+                        const auto& l = f->second;
+                        const bool mark = marked_object && in.id == marked_object && key == marked_tile;
+                        emit(m, {o}, lod, d, mark, -1, &l.texts, &l.vals, &l);
+                        for (std::size_t k = 0; k < l.meshes.size(); ++k) {
+                            const Mat at = l.meshes[k] * in.at;
+                            Inst q = o;
+                            for (int a = 0; a < 3; ++a)
+                                for (int j = 0; j < 3; ++j) q.m[a * 4 + j] = at.m[j][a];
+                            q.m[3] = at.m[3][0] + off.x, q.m[7] = at.m[3][1] + off.y, q.m[11] = at.m[3][2] + off.z;
+                            if (k >= l.shown.size() || l.shown[k]) emit(m, {q}, lod, d, mark, static_cast<int>(k), &l.texts, &l.vals, &l);
+                        }
+                        m.used = frame_;
+                        continue;
+                    }
                 if (marked_object && in.id == marked_object && key == marked_tile) {
                     emit(m, {o}, lod, d, true, -1, nullptr);
                     m.used = frame_;
@@ -354,13 +383,13 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
             o.id = a.id, o.who = static_cast<std::uint32_t>(Kind::none) | 0xFFFFu << 8;
             return o;
         };
-        if (!a.meshes) emit(m, {place(a.at)}, lod, d, a.marked, -1, a.texts);
+        if (!a.meshes) emit(m, {place(a.at)}, lod, d, a.marked, -1, a.texts, a.vals);
         else
             for (std::size_t k = 0; k < a.meshes->size(); ++k)
-                if (!a.shown || (*a.shown)[k]) emit(m, {place((*a.meshes)[k] * a.at)}, lod, d, a.marked, static_cast<int>(k), a.texts);
+                if (!a.shown || (*a.shown)[k]) emit(m, {place((*a.meshes)[k] * a.at)}, lod, d, a.marked, static_cast<int>(k), a.texts, a.vals);
     }
     // by pass; the solid things by picture, the see-through ones from far to near
-    std::sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) {
+    std::stable_sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) {
         if (a.pass != b.pass) return a.pass < b.pass;
         if (a.pass >= 3) return a.near > b.near;
         if (a.tex != b.tex) return a.tex < b.tex;
@@ -445,33 +474,39 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
     glFrontFace(GL_CCW), glCullFace(GL_BACK);
     glActiveTexture(GL_TEXTURE0);
 
-    const auto items = [&](int from, int to) {
+    // solid: of the see-through things what is not (the frame round a window), which does hide what is behind it
+    const auto items = [&](int from, int to, bool solid = false) {
         const Model* bound = nullptr;
         std::uint32_t at = 0xFFFFFFFFu;
         const Texture* tex = reinterpret_cast<const Texture*>(1);
         bool there = true;
         int culling = -1;
+        float sx = 0, sy = 0;
         for (const auto& it : items_) {
             if (it.pass < from || it.pass > to) continue;
             if (!upload(*it.model)) continue;
             if (it.tex != tex) there = tex_.bind(it.tex, it.near / prof.view), tex = it.tex;
             const auto& p = *it.part;
-            if (!there && p.alpha) continue;
+            if (!there && (p.alpha || it.pass == 5)) continue;
+            if (solid && (p.no_depth || p.text >= 0)) continue;
             if (it.model != bound) glBindVertexArray(it.model->vao), bound = it.model, at = 0xFFFFFFFFu;
             if (it.first != at) bind_instances(it.first), at = it.first;
             const int cull = p.two_sided || p.text >= 0 ? 0 : 1; // (glass too: it is modelled once for each side)
             if (cull != culling) (cull ? glEnable : glDisable)(GL_CULL_FACE), culling = cull;
-            glUniform2f(lit_.cut, p.alpha == 1 ? 0.4f : p.alpha == 2 ? 0.02f : 0.f, p.glow ? 1.f : 0.f);
+            glUniform2f(lit_.cut, solid ? 0.97f : p.alpha == 1 ? 0.4f : p.alpha == 2 ? 0.02f : 0.f, p.glow || it.pass == 5 ? 1.f : 0.f);
+            if (it.slide_x != sx || it.slide_y != sy) glUniform2f(lit_.slide, sx = it.slide_x, sy = it.slide_y);
             const float k = there && it.tex ? 1.f : 0.8f;
             if (it.marked) glUniform4f(lit_.color, p.color[0] * 1.25f + 0.25f, p.color[1] * 0.85f + 0.1f, p.color[2] * 0.45f, 1);
-            else glUniform4f(lit_.color, p.color[0] * k, p.color[1] * k, p.color[2] * k, 1);
+            else glUniform4f(lit_.color, p.color[0] * k, p.color[1] * k, p.color[2] * k, it.fade);
             draw_range(it.model->wide, p.first, p.count, it.count);
             ++stats_.draws, stats_.triangles += static_cast<int>(p.count / 3 * it.count);
         }
+        if (sx != 0 || sy != 0) glUniform2f(lit_.slide, 0, 0);
         glDisable(GL_CULL_FACE);
     };
     use(lit_, cam.eye, far);
     items(0, 1);
+    items(4, 4, true);
     static_place();
     // what lies on the ground comes forward a little, or it would flicker with it
     glEnable(GL_POLYGON_OFFSET_FILL);
@@ -530,6 +565,9 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
     items(3, 3);
     glDisable(GL_POLYGON_OFFSET_FILL);
     items(4, 4);
+    glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE); // what glows
+    items(5, 5);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     if (marked_spline)
         if (const auto it = tiles_.find(marked_tile); it != tiles_.end() && it->second.road_vao) {
             static_place();

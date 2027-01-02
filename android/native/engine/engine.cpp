@@ -25,6 +25,7 @@ bool Engine::open(const fs::path& omsi, const fs::path& cfg, std::string& error)
     auto s = std::make_unique<Scene>(*tex_, omsi);
     if (!s->open(cfg, error)) return false;
     scene_ = std::move(s);
+    scripts_ = std::make_unique<Scripts>(*tex_, omsi);
     // where its author left the camera, if a tile is there; else the middle of the map
     const auto& c = scene_->global().mapcam;
     const auto keys = scene_->tiles();
@@ -43,6 +44,8 @@ bool Engine::open(const fs::path& omsi, const fs::path& cfg, std::string& error)
     return true;
 }
 void Engine::close() {
+    scripts_ = nullptr;
+    draw_->live = nullptr;
     jobs_->clear();
     jobs_->wait();
     actors.clear();
@@ -135,7 +138,7 @@ void Engine::stream() {
     std::vector<TileKey> gone;
     for (const auto& [k, g] : draw_->tiles())
         if (dist(k) > prof_.view + 120.f) gone.push_back(k);
-    for (const auto k : gone) draw_->drop_tile(k);
+    for (const auto k : gone) draw_->drop_tile(k), tiles_new_ = true;
     if (!gone.empty()) {
         std::vector<TileKey> have;
         for (const auto& w : want) have.push_back(w.k);
@@ -150,6 +153,7 @@ void Engine::stream() {
         const TileKey k{b->gx, b->gy};
         asked_.erase(k);
         draw_->put_tile(std::move(b));
+        tiles_new_ = true;
     }
     for (const auto& w : want) {
         if (asked_.size() >= 2) break;
@@ -285,6 +289,15 @@ void Engine::frame(float dt, GLuint target) {
     move_camera(dt);
     if (fingers) fingers->before_draw(dt);
     stream();
+    if (scripts_on) {
+        if (std::exchange(tiles_new_, false)) {
+            std::vector<std::shared_ptr<TileBuild>> v;
+            for (const auto& [k, g] : draw_->tiles()) v.push_back(g.b);
+            scripts_->tiles(std::move(v));
+        }
+        scripts_->step(camera.eye, hour);
+        draw_->live = scripts_->live();
+    } else draw_->live = nullptr;
     tex_->upload(1500u << 10);
     draw_->draw(camera, prof_, actors, target);
     if (tex_->bytes() > prof_.texture_bytes) tex_->trim(prof_.texture_bytes * 9 / 10);

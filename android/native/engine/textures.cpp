@@ -35,8 +35,9 @@ void halve(const std::vector<std::uint8_t>& a, int w, int h, std::vector<std::ui
 }
 } // namespace
 
-Texture* Textures::get(const fs::path& file, bool alpha) {
+Texture* Textures::get(const fs::path& file, bool alpha, const fs::path& mask) {
     std::string key = omsi::path_utf8(file) + (alpha ? "|a" : "|o");
+    if (alpha && !mask.empty()) key += omsi::path_utf8(mask);
     for (char& c : key)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
     std::lock_guard lk(mu_);
@@ -44,6 +45,7 @@ Texture* Textures::get(const fs::path& file, bool alpha) {
     if (!t) {
         t = std::make_unique<Texture>();
         t->key = key, t->file = file, t->alpha = alpha;
+        if (alpha) t->mask = mask;
     }
     return t.get();
 }
@@ -55,6 +57,27 @@ Texture* Textures::get_own(const std::string& key, std::shared_ptr<std::vector<s
         t->key = key, t->alpha = true, t->own = std::move(rgba), t->own_w = w, t->own_h = h;
     }
     return t.get();
+}
+
+Texture* Textures::slot(const std::string& key) {
+    std::lock_guard lk(mu_);
+    auto& t = all_["##" + key];
+    if (!t) t = std::make_unique<Texture>(), t->key = key, t->alpha = true, t->state = Texture::State::failed;
+    return t.get();
+}
+bool Textures::renew(Texture* t, std::vector<std::uint8_t> px, int w, int h) {
+    if (!t || t->state == Texture::State::asked || w < 1 || h < 1 || px.size() < static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4) return false;
+    if (t->gl) bytes_ -= t->bytes;
+    else glGenTextures(1, &t->gl), ++live_;
+    glBindTexture(GL_TEXTURE_2D, t->gl);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    t->bytes = static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4, bytes_ += t->bytes;
+    t->state = Texture::State::ready, t->used = frame_;
+    t->own = std::make_shared<std::vector<std::uint8_t>>(std::move(px)), t->own_w = w, t->own_h = h;
+    return true;
 }
 
 void Textures::make(Texture* t, int edge) {
@@ -91,6 +114,13 @@ void Textures::make(Texture* t, int edge) {
             px = std::move(im->rgba), w = static_cast<int>(im->width), h = static_cast<int>(im->height);
         } else omsi::log::warn("picture not readable: " + omsi::path_utf8(t->file));
         if (w > 0) {
+            if (!t->mask.empty())
+                if (const auto k = omsi::gfx::dx12::load_image_cpu_rgba_max(t->mask, static_cast<std::uint32_t>(edge)); k && k->width && k->height)
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x) {
+                            const auto kx = static_cast<std::size_t>(x) * k->width / static_cast<std::size_t>(w), ky = static_cast<std::size_t>(y) * k->height / static_cast<std::size_t>(h);
+                            px[(static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)) * 4 + 3] = k->rgba[(ky * k->width + kx) * 4 + 3];
+                        }
             d.alpha = false;
             if (t->alpha)
                 for (std::size_t i = 3; i < px.size() && !d.alpha; i += 4) d.alpha = px[i] < 250;

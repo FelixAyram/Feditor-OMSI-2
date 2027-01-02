@@ -319,6 +319,7 @@ mod wheels;
 mod duty;
 mod controllers;
 mod street_water;
+mod phone;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else
@@ -656,6 +657,18 @@ fn with_bus<T>(bus: *mut OoBus, fallback: T, f: impl FnOnce(&mut OoBus) -> T) ->
     guard(fallback, || f(unsafe { &mut *bus }))
 }
 
+/// The triggers a name of Inputs/keyboard.cfg stands for where no script has it (see `oo_key`).
+pub(crate) fn key_aliases(name: &str) -> &'static [&'static str] {
+    const ALIASES: &[(&str, &[&str])] = &[
+        ("blinker_left_set", &["kw_blinker_links", "blinker_links", "cp_blinker_links"]),
+        ("blinker_right_set", &["kw_blinker_rechts", "blinker_rechts", "cp_blinker_rechts"]),
+        ("blinker_off", &["kw_blinker_aus", "blinker_aus", "cp_blinker_aus"]),
+        ("blinker_warn_toggle", &["kw_blinker_warn", "blinker_warn", "cp_warnblinker_toggle"]),
+        ("parking_brake_toggle", &["parking_brake_mouse", "cp_feststellbremse_toggle"]),
+    ];
+    ALIASES.iter().find(|(a, _)| a.eq_ignore_ascii_case(name)).map(|(_, l)| *l).unwrap_or(&[])
+}
+
 /// Ground height under (x, y) from the editor (terrain, roads, surface objects).
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_set_ground(bus: *mut OoBus, f: Option<OoGroundFn>, user: *mut c_void) {
@@ -807,15 +820,8 @@ pub extern "C" fn oo_key(bus: *mut OoBus, action: *const c_char, pressed: i32) {
         // indicators are `kw_blinker_*` in every stock bus while the key file says `blinker_left_set`; the
         // original tries these triggers in turn. Without, the indicators, the hazards and the parking brake
         // key did nothing.
-        const ALIASES: &[(&str, &[&str])] = &[
-            ("blinker_left_set", &["kw_blinker_links", "blinker_links", "cp_blinker_links"]),
-            ("blinker_right_set", &["kw_blinker_rechts", "blinker_rechts", "cp_blinker_rechts"]),
-            ("blinker_off", &["kw_blinker_aus", "blinker_aus", "cp_blinker_aus"]),
-            ("blinker_warn_toggle", &["kw_blinker_warn", "blinker_warn", "cp_warnblinker_toggle"]),
-            ("parking_brake_toggle", &["parking_brake_mouse", "cp_feststellbremse_toggle"]),
-        ];
         let own = b.v.ty.program.trigger(name).is_some();
-        let aliases = ALIASES.iter().find(|(a, _)| a.eq_ignore_ascii_case(name)).map(|(_, l)| *l).unwrap_or(&[]);
+        let aliases = key_aliases(name);
         if pressed {
             if !b.held.iter().any(|h| h.eq_ignore_ascii_case(name)) {
                 b.held.push(name.to_string());

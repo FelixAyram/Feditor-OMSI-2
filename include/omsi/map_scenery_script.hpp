@@ -79,6 +79,8 @@ public:
 
     // Editor: speed up traffic light cycles (e.g. 5x for preview).
     void set_traffic_time_scale(float scale) { traffic_time_scale_ = (scale > 0.f) ? scale : 1.f; }
+    // The time of day the scripts see, in seconds (the phone's game has an hour of its own); < 0: the computer's clock
+    void set_time_of_day(float seconds) { day_sec_ = seconds; }
     [[nodiscard]] float traffic_time_scale() const { return traffic_time_scale_; }
 
     [[nodiscard]] bool mesh_visible(const map::MapObjectInst& obj, int sco_mesh_index,
@@ -113,10 +115,11 @@ private:
         script::OscVM vm;
         bool loaded = false;
         std::int32_t stop_id = 0; // the busstop its departure board shows (0: none)
-        std::unordered_set<std::wstring> merged_from; // .sco of its [varparent] children whose variables it has already
+        std::unordered_set<std::filesystem::path::string_type> merged_from; // .sco of its [varparent] children whose variables it has already
     };
     std::unordered_map<std::int32_t, std::vector<StopArrival>> schedule_; // by stop, sorted by time
     float now_sec_ = 0.f;
+    float day_sec_ = -1.f;
     bool wants_arrivals_ = false;
     void handle_callback(std::int32_t object_id, std::string_view name, script::OscVM& vm);
 

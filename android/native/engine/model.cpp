@@ -45,15 +45,35 @@ const cfg::ModelCfgMaterial* material_of(const std::vector<cfg::ModelCfgMaterial
     }
     return by_stem ? by_stem : no_name;
 }
+// The [matl_change] of a slot: by the picture and its turn, or by the number where the shape has no such picture
+const cfg::ModelCfgMaterial* change_of(const std::vector<cfg::ModelCfgMaterial>& mats, const std::vector<std::string>& slots, std::size_t slot) {
+    const auto turn = std::count(slots.begin(), slots.begin() + static_cast<std::ptrdiff_t>(slot), slots[slot]);
+    for (const auto& m : mats) {
+        if (!m.is_matl_change || m.change_var.empty()) continue;
+        const auto k = tex_key(m.diffuse_texture);
+        const bool named = std::find(slots.begin(), slots.end(), k) != slots.end();
+        if (named ? k == slots[slot] && m.mat_id == turn : m.mat_id == static_cast<int>(slot)) return &m;
+    }
+    return nullptr;
+}
 } // namespace
 
-Texture* ModelMaker::picture(const fs::path& mesh, const fs::path& owner, const std::string& name, bool alpha) {
+Texture* ModelMaker::picture(const fs::path& mesh, const fs::path& owner, const std::string& name, bool alpha, const std::string& mask) {
     if (name.empty()) return nullptr;
-    const std::string key = tex_key(name) + (alpha ? "|a" : "|o") + "|" + omsi::path_utf8(mesh.parent_path());
+    const std::string key = tex_key(name) + (alpha ? "|a" : "|o") + "|" + mask + "|" + omsi::path_utf8(mesh.parent_path());
     if (const auto it = found.find(key); it != found.end()) return it->second;
-    if (const auto it = paint.find(tex_key(name)); it != paint.end()) return found[key] = tex.get(it->second, alpha);
+    fs::path cut;
+    if (alpha && !mask.empty())
+        if (const auto f = omsi::gfx::dx12::resolve_object_texture(mesh, owner, mask)) cut = *f;
+    if (const auto it = paint.find(tex_key(name)); it != paint.end()) return found[key] = tex.get(it->second, alpha, cut);
     const auto file = omsi::gfx::dx12::resolve_object_texture(mesh, owner, name);
-    return found[key] = file ? tex.get(*file, alpha) : nullptr;
+    return found[key] = file ? tex.get(*file, alpha, cut) : nullptr;
+}
+
+std::int16_t ModelMaker::var(const std::string& name) {
+    auto it = std::find(m.vars.begin(), m.vars.end(), name);
+    if (it == m.vars.end()) it = m.vars.insert(it, name);
+    return static_cast<std::int16_t>(it - m.vars.begin());
 }
 
 bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vector<cfg::ModelCfgMaterial>& mats, int lod, int mesh_no, const V3& offset,
@@ -61,16 +81,49 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
     const auto push = [&](const omsi::o3d::Vertex& v, const V3& move) {
         m.mesh.v.push_back({{v.position[0] + move.x, v.position[1] + move.y, v.position[2] + move.z}, {v.uv[0], v.uv[1]}, {n8(v.normal[0]), n8(v.normal[1]), n8(v.normal[2]), 0}});
     };
-    const auto look = [&](Part& p, const cfg::ModelCfgMaterial* mat, const std::string& name) {
+    const auto look = [&](Part& p, const std::vector<std::string>& slots, std::size_t slot, const std::string& name) {
+        const auto* change = change_of(mats, slots, slot);
+        const auto* mat = material_of(mats, slots, slot);
+        if (!mat) mat = change;
+        const std::string mask = mat && mat->transmap_texture ? *mat->transmap_texture : std::string();
         if (mat) {
-            p.alpha = static_cast<std::uint8_t>(mat->alpha_mode);
-            if (mat->transmap_texture && !p.alpha) p.alpha = 2;
+            // A picture's alpha is how see-through it is only with [matl_alpha]. Without, it is how much the thing mirrors,
+            // with or without a [matl_transmap]: nearly nothing on the paint of a body, that must not vanish for it.
+            p.alpha = static_cast<std::uint8_t>(mat->alpha_mode), p.no_depth = mat->no_zwrite;
+            for (const auto& o : mats) // (the same one written twice: both count)
+                if (!o.is_matl_change && o.mat_id == mat->mat_id && tex_key(o.diffuse_texture) == tex_key(mat->diffuse_texture))
+                    p.alpha = std::max(p.alpha, static_cast<std::uint8_t>(o.alpha_mode)), p.no_depth |= o.no_zwrite;
             if (mat->use_text_texture) p.text = static_cast<std::int16_t>(text_base + *mat->use_text_texture), p.alpha = 2;
+            else if (script_base >= 0 && (mat->use_script_texture || mat->script_transmap))
+                p.text = static_cast<std::int16_t>(script_base + (mat->use_script_texture ? *mat->use_script_texture : *mat->script_transmap)), p.alpha = 2;
+            else if (mat->freetex_label) {
+                p.text = static_cast<std::int16_t>(1000 + m.named.size()), p.own = false;
+                m.named.emplace_back(*mat->freetex_label, omsi::path_utf8(owner));
+            }
+            if (mat->texcoord_trans_x_var) p.slide_x = var(*mat->texcoord_trans_x_var);
+            if (mat->texcoord_trans_y_var) p.slide_y = var(*mat->texcoord_trans_y_var);
+            if (mat->alpha_scale_var && p.alpha) p.fade = var(*mat->alpha_scale_var);
         }
         std::string use = name;
         if (use.empty() && mat) use = mat->diffuse_texture;
-        p.tex = picture(file, owner, use, p.alpha != 0);
+        if (ctc && p.text < 0)
+            for (const auto& [called, usual] : *ctc)
+                if (tex_key(usual) == tex_key(use)) {
+                    p.text = static_cast<std::int16_t>(1000 + m.named.size()), p.own = false;
+                    m.named.emplace_back("\n" + called, p.alpha ? "a" : "");
+                    break;
+                }
+        p.tex = picture(file, owner, use, p.alpha != 0, mask);
         if (!p.tex && defaults && !defaults->empty()) p.tex = picture(file, owner, defaults->front(), p.alpha != 0);
+    };
+    const auto lamp = [&](Part& p, const std::vector<std::string>& slots, std::size_t slot) {
+        const auto* c = change_of(mats, slots, slot);
+        if (!c) return;
+        const auto& glow = c->item_nightmap_texture ? c->item_nightmap_texture : c->item_lightmap_texture;
+        p.add = glow && !glow->empty();
+        p.on = p.add ? picture(file, owner, *glow, false) : picture(file, owner, c->diffuse_texture, p.alpha != 0);
+        if (p.on && p.on != p.tex) p.change = var(c->change_var);
+        else p.on = nullptr;
     };
     auto ext = omsi::path_utf8(file.extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -82,7 +135,7 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
         for (std::size_t k = 0; k < x->parts.size(); ++k) {
             const auto& q = x->parts[k];
             Part p;
-            look(p, material_of(mats, slots, k), q.texture_filename);
+            look(p, slots, k, q.texture_filename), lamp(p, slots, k);
             if (!p.tex && q.has_diffuse) std::copy_n(q.diffuse_rgba, 3, p.color);
             p.glow = q.emissive_rgb[0] + q.emissive_rgb[1] + q.emissive_rgb[2] > 1.5f;
             p.lod = static_cast<std::uint8_t>(lod), p.mesh = static_cast<std::int16_t>(mesh_no);
@@ -117,7 +170,7 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
     for (const auto& r : tris.runs) {
         Part p;
         const bool named = r.material < materials.size();
-        look(p, named ? material_of(mats, slots, r.material) : nullptr, named ? materials[r.material].texture : std::string());
+        if (named) look(p, slots, r.material, materials[r.material].texture), lamp(p, slots, r.material);
         if (named && !p.tex)
             for (int c = 0; c < 3; ++c) p.color[c] = std::clamp(materials[r.material].fixed.diffuse[c], 0.f, 1.f);
         if (named && materials[r.material].fixed.emission[0] > 0.7f) p.glow = true;
@@ -145,7 +198,7 @@ void ModelMaker::finish() {
     m.centre = (lo + hi) * 0.5f;
     m.radius = std::max(0.05f, (hi - lo).len() * 0.5f);
     // one draw for all the parts with the same look
-    const auto look = [](const Part& p) { return std::tie(p.lod, p.mesh, p.alpha, p.tex, p.two_sided, p.glow, p.text, p.color[0], p.color[1], p.color[2]); };
+    const auto look = [](const Part& p) { return std::tie(p.lod, p.mesh, p.alpha, p.no_depth, p.tex, p.two_sided, p.glow, p.text, p.change, p.slide_x, p.slide_y, p.fade, p.hidden, p.on, p.color[0], p.color[1], p.color[2]); };
     std::stable_sort(m.parts.begin(), m.parts.end(), [&](const Part& a, const Part& b) { return look(a) < look(b); });
     std::vector<std::uint32_t> idx;
     idx.reserve(m.mesh.i.size());
@@ -174,6 +227,7 @@ std::shared_ptr<Model> Scene::make_model(const fs::path& path, const std::string
     out->lods.clear();
     std::map<int, int> level; // the .sco's own numbers -> 0, 1...
     ModelMaker mk{tex_, *out, {}};
+    if (!sco->ctc.empty()) mk.ctc = &sco->ctc_textures;
     std::vector<std::string> defaults;
     for (const auto& t : sco->ctc_textures) defaults.push_back(t.second);
     for (std::size_t i = 0; i < sco->meshes.size(); ++i) {
@@ -200,7 +254,17 @@ std::shared_ptr<Model> Scene::make_model(const fs::path& path, const std::string
             omsi::log::warn("mesh not readable: " + omsi::path_utf8(ref.mesh_file) + " of " + omsi::path_utf8(path));
     }
     if (out->lods.empty()) out->lods.push_back(0.f);
-    for (auto& p : out->parts) p.mesh = -1; // (an object is drawn whole)
+    // (an object is drawn whole, but for the meshes its script moves or hides)
+    std::vector<std::uint8_t> apart(sco->meshes.size(), 0), dark(sco->meshes.size(), 0);
+    for (std::size_t i = 0; i < apart.size(); ++i) apart[i] = !sco->meshes[i].animations.empty();
+    for (const auto& v : sco->visible_links)
+        if (v.mesh_index >= 0 && static_cast<std::size_t>(v.mesh_index) < apart.size()) apart[static_cast<std::size_t>(v.mesh_index)] = 1, dark[static_cast<std::size_t>(v.mesh_index)] = v.value != 0.f;
+    for (auto& p : out->parts) {
+        const auto k = static_cast<std::size_t>(p.mesh);
+        if (!apart[k]) p.mesh = -1;
+        p.hidden = dark[k] != 0;
+        out->live = out->live || apart[k] || p.text >= 0 || p.change >= 0 || p.slide_x >= 0 || p.slide_y >= 0 || p.fade >= 0;
+    }
     if (sco->surface || (!sco->paths.empty() && out->layer != Layer::normal) || sco->has_path)
         for (const auto& p : out->parts)
             for (std::uint32_t i = p.first; p.lod == 0 && i < p.first + p.count; ++i) {

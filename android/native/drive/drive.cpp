@@ -1,5 +1,8 @@
 #include "drive/drive.hpp"
 
+#include "engine/words.hpp"
+#include "gfx/common/texture_files.hpp"
+
 #include "omsi/bus.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/model_cfg.hpp"
@@ -16,19 +19,29 @@ std::string folded(std::string s) {
     return s;
 }
 template <class F> std::string text_of(F&& f) { // (the C functions write into a buffer and say how long it is)
-    std::string s(1024, '\0');
-    std::size_t n = f(s.data(), s.size());
-    if (n == SIZE_MAX) return {};
-    if (n >= s.size()) s.resize(n + 1), n = f(s.data(), s.size());
-    s.resize(std::min(n, s.size()));
-    while (!s.empty() && !s.back()) s.pop_back();
-    return s;
+    // (some say how much was written, not how much there is: full means there may be more)
+    for (std::size_t room = 1024;; room *= 4) {
+        std::string s(room, '\0');
+        const std::size_t n = f(s.data(), s.size());
+        if (n == SIZE_MAX) return {};
+        if (n + 1 >= room && room < (1u << 22)) continue;
+        s.resize(std::min(n, s.size()));
+        while (!s.empty() && !s.back()) s.pop_back();
+        return s;
+    }
+}
+std::vector<std::string> lines_of(const std::string& s) {
+    std::vector<std::string> v;
+    std::stringstream in(s);
+    for (std::string l; std::getline(in, l);) v.push_back(l);
+    return v;
 }
 Mat mat_of(const float* f) {
     Mat m;
     std::memcpy(&m, f, sizeof(float) * 16);
     return m;
 }
+constexpr int k_script = 500; // the first number of a script's picture among a vehicle's texts
 void log_line(std::int32_t level, const char* s) {
     if (level >= 2) omsi::log::error(s);
     else if (level == 1) omsi::log::warn(s);
@@ -129,7 +142,7 @@ void Drive::gl_lost() {
     for (auto& [k, l] : looks_) off(l->model);
     for (auto& [k, f] : figures_) off(f.model);
     for (auto& m : old_) off(m);
-    mine_ = nullptr, looks_.clear(), cars_.clear(), figures_.clear(), old_.clear();
+    mine_ = nullptr, my_signs_ = {}, places_.clear(), looks_.clear(), cars_.clear(), figures_.clear(), old_.clear();
 }
 void Drive::key(const std::string& action, bool down) {
     std::lock_guard lk(key_mu_);
@@ -238,7 +251,7 @@ void Drive::put(float x, float y, float h) {
     set_origin(body_, {x, y, static_cast<float>(z)});
     step_world_ = world_;
     oo_teleport(bus_, x, y, z, h);
-    camera_new_ = true;
+    camera_new_ = clear_due_ = true;
 }
 void Drive::back_on_road() {
     if (!bus_ || state_ != State::driving) return;
@@ -251,7 +264,79 @@ void Drive::back_on_road() {
     set_origin(body_, at);
     step_world_ = world_;
     oo_teleport(bus_, at.x, at.y, at.z, h);
-    camera_new_ = true;
+    camera_new_ = clear_due_ = true;
+}
+void Drive::clear_way() {
+    std::vector<std::uint64_t> there;
+    float f[16];
+    for (int i = 0, n = oo_traffic_car_count(traffic_); i < n; ++i) {
+        std::uint64_t id = 0;
+        std::int32_t meshes = 0;
+        if (!oo_traffic_car(traffic_, i, &id, &meshes) || !oo_traffic_car_body(traffic_, i, f)) continue;
+        const V3 p = move_back(origin_of(mat_of(f)), body_);
+        if (std::fabs(p.x) < doc_.bbox_half_x + 1.8f && std::fabs(p.y) < doc_.bbox_half_y + 4.f && std::fabs(p.z) < 4.f) there.push_back(id);
+    }
+    for (const auto id : there) oo_traffic_remove_car(traffic_, id);
+}
+
+// ---- its switches ----
+void Drive::read_switches() {
+    const auto var = [&](const char* name) { return oo_var(bus_, name, std::nanf("")); };
+    const auto on = [&](std::initializer_list<const char*> names) {
+        return std::any_of(names.begin(), names.end(), [&](const char* n) { return var(n) > 0.5f; });
+    };
+    const float b = var("lights_sw_blinker");
+    r_.blink = on({"lights_sw_warnblinker"}) ? 2 : b > 1.5f ? 1 : b > 0.5f ? -1 : 0;
+    r_.hand_brake = on({"bremse_feststell"});
+    r_.side = on({"lights_stand"}), r_.dipped = on({"lights_abbl"}), r_.high = on({"lights_fern"}), r_.cabin = on({"cp_licht_unterdeck_sw"});
+    const float gear = var("antrieb_getr_aktugang"), want = var("antrieb_getr_gangvorwahl");
+    r_.gear = gear < -0.5f ? 'R' : want >= 3.5f || gear > 0.5f ? 'D' : std::isnan(gear) && std::isnan(want) ? 0 : 'N';
+    r_.doors = 0;
+    for (std::uint32_t k = 0; k < 4; ++k)
+        if (var(("door_" + std::to_string(k * 2)).c_str()) > 0.3f) r_.doors |= 1u << k;
+}
+bool Drive::has_key(const std::string& action) {
+    if (state_ != State::driving) return false;
+    settle();
+    return oo_bus_has_key(bus_, action.c_str()) != 0;
+}
+std::vector<std::string> Drive::keys() {
+    if (state_ != State::driving) return {};
+    settle();
+    return lines_of(text_of([&](char* b, std::size_t c) { return oo_bus_keys(bus_, b, c); }));
+}
+std::vector<std::string> Drive::signs() {
+    if (state_ != State::driving) return {};
+    settle();
+    return lines_of(text_of([&](char* b, std::size_t c) { return oo_bus_termini(bus_, b, c); }));
+}
+std::vector<std::string> Drive::paints(std::string& now) {
+    if (state_ != State::driving) return {};
+    settle();
+    std::vector<std::string> v;
+    for (int k = 0, n = oo_paint_count(bus_); k < n; ++k) v.push_back(text_of([&](char* b, std::size_t c) { return oo_paint_name(bus_, k, b, c); }));
+    now = text_of([&](char* b, std::size_t c) { return oo_paint_name(bus_, -1, b, c); });
+    return v;
+}
+bool Drive::sign(int i, const std::string& line) {
+    if (state_ != State::driving) return false;
+    settle();
+    return oo_bus_set_terminus(bus_, i, line.c_str()) != 0;
+}
+bool Drive::paint(const std::string& name) {
+    if (state_ != State::driving) return false;
+    settle();
+    if (oo_set_paint(bus_, name.c_str()) < 0) return false;
+    e_.actors.clear();
+    if (mine_ && mine_->model) old_.push_back(mine_->model);
+    my_signs_ = {};
+    mine_ = nullptr; // (its shape is made anew with the next picture)
+    return true;
+}
+void Drive::repair() {
+    if (state_ != State::driving) return;
+    settle();
+    (void)oo_repair(bus_);
 }
 
 // ---- shapes ----
@@ -277,12 +362,12 @@ std::shared_ptr<Drive::Look> Drive::make_look(const std::vector<std::string>& me
             doc = d ? cfg::load_model_cfg(omsi::bus::resolve_model_cfg_path(*d)) : std::nullopt;
             lod = doc ? cfg::primary_lod(*doc) : nullptr;
             taken.assign(lod ? lod->meshes.size() : 0, false);
-            if (doc && mine)
+            if (doc)
                 for (const auto& t : doc->text_textures) {
                     Look::Words w;
                     w.field = t.field, w.how.font_name = t.font_name, w.how.width = t.width, w.how.height = t.height, w.how.color_mode = t.color_mode;
                     w.how.r = t.r, w.how.g = t.g, w.how.b = t.b, w.how.align = t.align, w.how.letter_spacing = t.letter_spacing;
-                    out->words.push_back(std::move(w)), out->texts.push_back(nullptr);
+                    out->words.push_back(std::move(w));
                 }
         }
         const auto file = omsi::text_path(meshes[i]);
@@ -299,7 +384,7 @@ std::shared_ptr<Drive::Look> Drive::make_look(const std::vector<std::string>& me
             if (mine ? false : !out->outside[i]) continue;
         }
         ModelMaker mk{e_.textures(), *m, {}};
-        mk.vehicle = true, mk.text_base = base;
+        mk.vehicle = true, mk.text_base = base, mk.script_base = k_script;
         std::stringstream in(i < paint.size() ? paint[i] : std::string());
         for (std::string line; std::getline(in, line);) {
             const auto tab = line.find('\t');
@@ -319,6 +404,8 @@ std::shared_ptr<Drive::Look> Drive::make_look(const std::vector<std::string>& me
         }
     }
     ModelMaker{e_.textures(), *m, {}}.finish();
+    for (const auto& p : m->parts)
+        if (p.text >= k_script && p.text < 1000) out->drawn.insert(p.text - k_script), out->scripts = k_script;
     m->centre = {0, 0, 0}, m->radius = mine ? 30.f : std::max(8.f, m->radius * 1.5f); // (its meshes move about)
     out->model = std::move(m);
     return out;
@@ -353,6 +440,53 @@ std::shared_ptr<Model> Drive::make_figure(int look, int pose) {
 }
 
 // ---- what is seen ----
+template <class Str, class Var, class Pic> void Drive::write_signs(const Look& l, Signs& s, bool words, Str&& str, Var&& var, Pic&& pic) {
+    s.vals.resize(l.model->vars.size());
+    for (std::size_t k = 0; k < s.vals.size(); ++k) s.vals[k] = var(l.model->vars[k].c_str());
+    if (!words) return;
+    const auto& named = l.model->named;
+    s.texts.resize(!named.empty() ? 1000 + named.size() : l.scripts >= 0 ? static_cast<std::size_t>(l.scripts + *l.drawn.rbegin() + 1) : l.words.size(), nullptr);
+    const std::string place = "sign|" + std::to_string(s.place) + "|";
+    s.now.resize(l.words.size() + named.size());
+    for (std::size_t k = 0; k < l.words.size(); ++k) {
+        const auto text = str(l.words[k].field.c_str());
+        if (text == s.now[k] && (s.texts[k] || text.empty())) continue;
+        if (text.empty()) {
+            s.texts[k] = nullptr, s.now[k].clear();
+            continue;
+        }
+        auto im = draw_words(l.words[k].how, text, e_.scene().omsi());
+        if (!im) continue; // (its font is being read)
+        auto* t = e_.textures().slot(place + std::to_string(k));
+        if (e_.textures().renew(t, std::move(im->rgba), static_cast<int>(im->width), static_cast<int>(im->height))) s.texts[k] = t, s.now[k] = text;
+    }
+    for (const int i : l.drawn) {
+        auto& t = s.texts[static_cast<std::size_t>(l.scripts + i)];
+        std::uint32_t w = 0, h = 0;
+        static std::vector<std::uint8_t> room(1024 * 1024 * 4);
+        const auto size = pic(i, s.whole || !t, room.data(), room.size(), &w, &h); // (0: nothing new)
+        if (!size) continue;
+        std::vector<std::uint8_t> px(room.begin(), room.begin() + static_cast<std::ptrdiff_t>(size));
+        auto* to = e_.textures().slot(place + "s" + std::to_string(i));
+        if (e_.textures().renew(to, std::move(px), static_cast<int>(w), static_cast<int>(h))) t = to;
+    }
+    s.whole = false;
+    for (std::size_t k = 0; k < named.size(); ++k) { // (a picture by its name: side signs)
+        const auto text = str(named[k].first.c_str());
+        auto& now = s.now[l.words.size() + k];
+        if (text == now) continue;
+        now = text;
+        const auto owner = omsi::text_path(named[k].second);
+        const auto f = text.empty() ? std::nullopt : omsi::gfx::dx12::resolve_object_texture(owner, owner, text);
+        s.texts[1000 + k] = f ? e_.textures().get(*f, true) : nullptr;
+    }
+}
+// The lights the drivers see are those of the map's scripts
+void Drive::feed_lights() {
+    const auto l = e_.scripts() ? e_.scripts()->lights() : nullptr;
+    if (!l) return;
+    for (std::size_t k = 0; k < l->size(); ++k) (void)oo_traffic_light_set(traffic_, (*l)[k].object, (*l)[k].light, (*l)[k].phase);
+}
 void Drive::show_bus() {
     float f[16];
     const int n = oo_mesh_count(bus_);
@@ -367,20 +501,14 @@ void Drive::show_bus() {
         my_shown_[k] = 1;
     }
     if (!mine_ || !mine_->model) return;
-    if (n_ % 15 == 1)
-        for (std::size_t k = 0; k < mine_->words.size(); ++k) {
-            auto& w = mine_->words[k];
-            const auto s = text_of([&](char* b, std::size_t c) { return oo_bus_texttex_string(bus_, w.field.c_str(), b, c); });
-            if (mine_->texts[k] && s == w.now) continue;
-            if (const auto im = osco::rasterize_text_texture(w.how, s, e_.scene().omsi()); im && im->width && im->height) {
-                w.now = s;
-                mine_->texts[k] = e_.textures().get_own("words|" + w.how.font_name + "|" + std::to_string(k) + "|" + s, std::make_shared<std::vector<std::uint8_t>>(im->rgba), static_cast<int>(im->width), static_cast<int>(im->height));
-            }
-        }
+    if (n_ % 3 == 1)
+        write_signs(*mine_, my_signs_, n_ % 15 == 1, [&](const char* f) { return text_of([&](char* b, std::size_t c) { return oo_bus_texttex_string(bus_, f, b, c); }); },
+                    [&](const char* v) { return oo_var(bus_, v, 0.f); },
+                    [&](int i, bool whole, std::uint8_t* to, std::size_t cap, std::uint32_t* w, std::uint32_t* h) { return oo_bus_script_texture(bus_, i, whole, to, cap, w, h); });
     Mat at = DirectX::XMMatrixIdentity();
     set_origin(at, eye);
     Actor a;
-    a.model = mine_->model, a.at = at, a.meshes = &my_meshes_, a.shown = &my_shown_, a.texts = &mine_->texts, a.id = -1;
+    a.model = mine_->model, a.at = at, a.meshes = &my_meshes_, a.shown = &my_shown_, a.texts = &my_signs_.texts, a.vals = &my_signs_.vals, a.id = -1;
     e_.actors.push_back(a);
 }
 void Drive::show_traffic() {
@@ -420,6 +548,7 @@ void Drive::show_traffic() {
                 e_.jobs().add(0.05f + d / 2000.f, [this, l, files, owner, paint] {
                     auto made = make_look(files, owner, paint, false);
                     std::lock_guard lk(looks_mu_);
+                    l->words = std::move(made->words), l->scripts = made->scripts, l->drawn = std::move(made->drawn);
                     l->radius = std::move(made->radius), l->inside = std::move(made->inside), l->outside = std::move(made->outside), l->model = std::move(made->model);
                 });
             }
@@ -441,13 +570,23 @@ void Drive::show_traffic() {
             set_origin(c.meshes[k], origin_of(c.meshes[k]) - at);
         }
         if (!any) continue;
+        if (c.signs.place < 0) // (a free place among the pictures)
+            for (c.signs.place = 0; places_.count(c.signs.place); ++c.signs.place) {}
+        places_.insert(c.signs.place);
+        if ((n_ + id) % 4 == 0 || c.signs.vals.empty())
+            write_signs(*c.look, c.signs, d < 90.f && (n_ + id) % 32 == 0, [&](const char* v) { return text_of([&](char* b, std::size_t cap) { return oo_traffic_car_texttex_string(traffic_, i, v, b, cap); }); },
+                        [&](const char* v) { return oo_traffic_car_var(traffic_, i, v, 0.f); },
+                        [&](int k, bool whole, std::uint8_t* to, std::size_t cap, std::uint32_t* w, std::uint32_t* h) { return oo_traffic_car_script_texture(traffic_, i, k, whole, to, cap, w, h); });
         c.at = DirectX::XMMatrixIdentity();
         set_origin(c.at, at);
         Actor a;
-        a.model = c.look->model, a.at = c.at, a.meshes = &c.meshes, a.shown = &c.shown, a.id = -2;
+        a.model = c.look->model, a.at = c.at, a.meshes = &c.meshes, a.shown = &c.shown, a.texts = &c.signs.texts, a.vals = &c.signs.vals, a.id = -2;
         e_.actors.push_back(a);
     }
-    for (auto it = cars_.begin(); it != cars_.end();) it = it->second.seen == n_ ? std::next(it) : cars_.erase(it);
+    for (auto it = cars_.begin(); it != cars_.end();) {
+        if (it->second.seen == n_) ++it;
+        else places_.erase(it->second.signs.place), it = cars_.erase(it);
+    }
     if (n_ % 120 == 0) {
         std::lock_guard lk(looks_mu_);
         for (auto it = looks_.begin(); it != looks_.end();) { // (not come by for a minute: off the card)
@@ -505,8 +644,9 @@ void Drive::camera(int step) {
         if (view_ == 2 && doc_.passenger_cameras.empty()) view_ = 0;
         if (view_ == 0 && doc_.driver_cameras.empty()) view_ = 1;
     } else which_ += step;
-    look_yaw_ = look_pitch_ = 0, camera_new_ = true;
+    look_yaw_ = look_pitch_ = 0, zoom_ = 1, camera_new_ = true;
 }
+void Drive::look_ahead() { look_yaw_ = look_pitch_ = 0, zoom_ = 1, round_yaw_ = 0, round_tilt_ = 14, round_far_ = 17; }
 void Drive::place_camera(float dt) {
     e_.free_camera = true;
     const V3 p = origin_of(body_), ahead = turn({0, 1, 0}, body_);
@@ -530,6 +670,11 @@ void Drive::place_camera(float dt) {
         c.fov = (tall ? 70.f : 50.f) * k_deg, c.roll = 0;
         return;
     }
+    let_go_ = f_.empty() ? let_go_ + dt : 0;
+    if (sight_.home && view_ == 0 && let_go_ > 1.2f && std::fabs(r_.kmh) > 6.f) {
+        const float k = std::exp(-dt / 0.35f);
+        look_yaw_ *= k, look_pitch_ *= k;
+    }
     const auto& list = view_ == 0 ? doc_.driver_cameras : doc_.passenger_cameras;
     if (list.empty()) return void(view_ = 1);
     const int n = static_cast<int>(list.size());
@@ -538,10 +683,10 @@ void Drive::place_camera(float dt) {
     const float yaw = (q.yaw_deg + look_yaw_) * k_deg, pitch = std::clamp(q.pitch_deg + look_pitch_, -80.f, 80.f) * k_deg;
     c.dir = turn({std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), std::sin(pitch)}, body_).unit();
     c.eye = move({q.pos_x, q.pos_y, q.pos_z}, body_) - c.dir * q.rotation_centre_offset;
-    c.fov = std::clamp(q.fov_deg, 35.f, 75.f) * (tall ? 1.25f : 1.f) * k_deg, c.roll = 0;
+    c.fov = std::clamp(std::clamp(q.fov_deg, 35.f, 75.f) * (tall ? 1.25f : 1.f) * sight_.wide * zoom_, 15.f, 110.f) * k_deg, c.roll = 0;
 }
 bool Drive::touch(const Touch& t) {
-    const float per = 1.f / static_cast<float>(std::max(1, std::min(e_.renderer().width(), e_.renderer().height())));
+    const float per = sight_.speed / static_cast<float>(std::max(1, std::min(e_.renderer().width(), e_.renderer().height())));
     auto it = std::find_if(f_.begin(), f_.end(), [&](const F& f) { return f.id == t.id; });
     if (t.action == Touch::down) {
         if (it == f_.end()) f_.push_back({t.id, t.x, t.y});
@@ -553,7 +698,10 @@ bool Drive::touch(const Touch& t) {
     if (f_.size() == 2) {
         const auto& o = f_[0].id == t.id ? f_[1] : f_[0];
         const float a = std::hypot(it->x - o.x, it->y - o.y), b = std::hypot(t.x - o.x, t.y - o.y);
-        if (a > 10 && b > 10) round_far_ = std::clamp(round_far_ * a / b, 6.f, 60.f);
+        if (a > 10 && b > 10) {
+            if (view_ == 1) round_far_ = std::clamp(round_far_ * a / b, 6.f, 60.f);
+            else zoom_ = std::clamp(zoom_ * a / b, 0.35f, 1.6f);
+        }
     } else if (view_ == 1) round_yaw_ += dx * 120.f, round_tilt_ = std::clamp(round_tilt_ + dy * 70.f, -2.f, 80.f);
     else look_yaw_ = std::clamp(look_yaw_ - dx * 80.f, -170.f, 170.f), look_pitch_ = std::clamp(look_pitch_ + dy * 60.f, -60.f, 60.f);
     it->x = t.x, it->y = t.y;
@@ -565,6 +713,7 @@ void Drive::before_draw(float dt) {
     if (state_ == State::off || state_ == State::failed) return;
     ++n_;
     dt = std::clamp(dt, 0.f, 0.1f);
+    e_.hour = static_cast<float>(day_s_ / 3600.0);
     gather_world();
     if (state_ == State::roads) {
         // the place to start at, once the streets round it are there
@@ -614,6 +763,7 @@ void Drive::before_draw(float dt) {
             return;
         }
         state_ = State::driving;
+        clear_due_ = true;
         obstacles();
     }
     settle();
@@ -653,7 +803,7 @@ void Drive::before_draw(float dt) {
     if (want_cars_ > 0 && !traffic_) {
         traffic_ = oo_traffic_create(map_.c_str(), want_cars_, std::min(300.f, e_.tuning().view * 0.7f), 0);
         fed_.clear(), half_fed_.clear();
-        if (traffic_) oo_traffic_set_ground(traffic_, &Drive::ground_street, this), oo_traffic_set_bus(traffic_, bus_);
+        if (traffic_) oo_traffic_set_ground(traffic_, &Drive::ground_street, this);
         else want_cars_ = 0;
     }
     if (traffic_) {
@@ -666,7 +816,12 @@ void Drive::before_draw(float dt) {
             if (all) fed_.insert(k);
             if (--most == 0 && all) break;
         }
-        oo_meet_traffic(bus_, traffic_, 1);
+        // (where the bus is now, for them to keep clear of: a picture of it, not the bus itself)
+        oo_traffic_set_bus(traffic_, bus_);
+        feed_lights();
+        if (clear_due_) clear_way();
+        clear_due_ = false;
+        oo_meet_traffic(bus_, traffic_, bump_ ? 1 : 0);
         r_.lanes = oo_traffic_lane_count(traffic_);
     }
     if (want_people_ && !people_asked_) {
@@ -680,6 +835,7 @@ void Drive::before_draw(float dt) {
         people_map_due_ = true;
     }
     if (people_ && people_map_due_ && world_->size() > 0) feed_people();
+    if (n_ % 4 == 0) read_switches();
     if (n_ % 8 == 0) {
         obstacles();
         r_.stop.clear(), r_.stop_m = -1;
