@@ -54,8 +54,8 @@ Medida en Linux, con dibujo por software; **en un celular todavía no se midió*
 ## Qué se probó y dónde
 
 - **Linux:** 122 comprobaciones de mapas y edición, 23 de scripts, horarios y gente, 16 de conducción y 45 de imán, AA y cruces, sin fallos. Mapas creados con datos reales de Mar del Plata (línea 562 y una zona de la costa).
-- **Emulador (Android 14):** elegir carpeta, detectar, «Ver qué le falta», abrir, mover, editar y guardar un mapa. Conducir arranca, pero todavía no hay un resultado completo de esa prueba ni de la de crear mapas.
-- **Celular real:** la primera versión abrió y dibujó un mapa de OMSI, con las caras al revés (corregido después). También se condujo; aparecieron partes transparentes y tránsito que no veía al bus (corregidos). Lo nuevo (pantalla de manejo, minimapa, recorridos, noche, 60 imágenes por segundo) no se probó todavía en un celular, ni se midieron ahí memoria y velocidad.
+- **Emulador, Android 14 (4 GB) y Android 5.1 (1,5 GB, 720x1280, OpenGL ES 2, como un J3 de 2016):** elegir carpeta, abrir, buscar con miniaturas, poner objetos, dibujar calles, cruce y rotonda, guardar, elegir ruta, conducir, girar la vista, mover los botones, pausar y volver. Crear un mapa (Miramar, 1 zona): probado en Android 14. El emulador es x86 de 64 bits: **la versión de 32 bits que usa el J3 se compiló y se revisó que no le falte nada, pero no se ejecutó**.
+- **Celular real:** la primera versión abrió y dibujó un mapa de OMSI, con las caras al revés (corregido después). También se condujo; aparecieron partes transparentes y tránsito que no veía al bus (corregidos). Lo nuevo (cruces, AA, controles a gusto, sombras, reflejos, celulares viejos) no se probó todavía en un celular, ni se midieron ahí memoria y velocidad.
 - **PC:** dos archivos compartidos cambiaron (`src/map/map_create.cpp` y `src/routegen/route_map_gen_build.inc.cpp`), solo en la parte que no es de Windows. La versión de Windows no se compiló acá, y falta abrir en la PC un mapa guardado o creado en el celular.
 
 ## Probar en el celular

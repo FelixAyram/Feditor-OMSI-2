@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
             Tune.send(this);
         }
         folder = new Folder(this);
+        Net.start(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BACK);
         setContentView(root);
