@@ -53,6 +53,12 @@ void draw_proton_window();
 // The error logs, ready to be sent (send_log_window.cpp)
 void open_send_log_window();
 void draw_send_log_window();
+// The Workshop: buses to download and lines people share (workshop_window.cpp)
+void open_workshop_window(bool on = true);
+[[nodiscard]] bool workshop_open();
+void draw_workshop_window();
+// A line somebody shared, made here as a map of that name (route_import_window.cpp). False: another one is being made.
+bool start_shared_map(omsi::routegen::Options opt, const std::string& title);
 // The preview for a map of a place, without a line: its streets that many metres round.
 void open_place_preview(const std::string& folder, const std::string& friendly, double lat, double lon, int around);
 // The full-screen preview of what a line's map will have (route_preview_window.cpp). start: called with the options and

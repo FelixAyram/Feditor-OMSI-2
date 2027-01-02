@@ -1,4 +1,5 @@
 #include "routegen/osm_data.hpp"
+#include "omsi/map_share.hpp"
 #include "routegen/graph.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
@@ -3118,5 +3119,26 @@ bool gtfs_trip(const fs::path& zip, const std::string& trip_id, GtfsTrip& out, s
 #include "gtfs_times.inc.cpp"
 #include "line_index.inc.cpp"
 #include "old_lines.inc.cpp"
+
+// (a map somebody shared says only what its files are called here)
+fs::path feed_by_file(const std::string& name, const std::string& cc, double lat, double lon, const fs::path& cache, std::string& err, std::atomic<std::uint64_t>& progress,
+                      const std::atomic<bool>& stop) {
+    std::error_code ec;
+    if (fs::exists(cache / fs::u8path(name), ec)) return cache / fs::u8path(name);
+    const auto in = [&](const std::vector<Feed>& v) -> std::optional<Feed> {
+        for (const auto& f : v)
+            if (path_utf8(feed_file(f, cache).filename()) == name) return f;
+        return {};
+    };
+    std::optional<Feed> f;
+    if (!cc.empty()) f = in(country_files(cache, cc, err));
+    CityHit at;
+    at.lat = lat, at.lon = lon, at.cc = cc;
+    for (const bool gone : {false, true})
+        if (!f && !stop) f = in(find_feeds(at, cache, err, gone));
+    if (!f) return {};
+    err.clear();
+    return download_feed(*f, cache, err, progress, stop);
+}
 
 } // namespace omsi::routegen

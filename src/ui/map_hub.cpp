@@ -774,6 +774,7 @@ void draw() {
     draw_disk_window();
     draw_proton_window();
     draw_send_log_window();
+    draw_workshop_window();
 }
 
 Request take_request() {

@@ -1763,6 +1763,29 @@ void open_route_import_line(const std::string& line) {
     s.zone.clear(), s.link_said.clear();
 }
 
+bool start_shared_map(rg::Options o, const std::string& title) {
+    if (rg::global_job().running()) return false;
+    const auto& own = is().opt; // (what runs on its rails and where the cars of the kerbs come from: as the user has it)
+    o.train = own.train, o.tram = own.tram, o.metro_train = own.metro_train, o.vehicle_pack = own.vehicle_pack;
+    std::string name;
+    for (const char c : title) name += static_cast<unsigned char>(c) < 32 || std::strchr("<>:\"/\\|?*", c) ? ' ' : c;
+    while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+    if (const auto b = name.find_first_not_of(' '); b) name.erase(0, b);
+    if (name.size() > 60) { // (long paths: the game opens no file past 259 characters)
+        std::size_t n = 60;
+        while (n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;
+        name.resize(n);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
+    }
+    if (name.empty()) name = "Workshop";
+    const std::string base = "Workshop - " + name; // (never the folder of a map of one's own)
+    o.folder = base;
+    for (int k = 2; fs::exists(omsi_root_for_merge() / "maps" / omsi::utf8_to_wide(o.folder)); ++k) o.folder = base + " (" + std::to_string(k) + ")";
+    o.friendly = title;
+    start_job(o);
+    return rg::global_job().running();
+}
+
 void draw_route_import() {
     auto& s = is();
     // a map was made, updated or extended (not a zone of the terrain tab): the thank-you of news_window.inc.cpp

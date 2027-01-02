@@ -6821,6 +6821,9 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 omsi::duty::story_open() = !omsi::duty::story_open();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", i18n::tr_lit("Trabajar llevando gente, comida o paquetes, cobrar por los viajes de línea y comprar vehículos."));
+            if (ImGui::MenuItem("Workshop", nullptr, map_hub::workshop_open())) map_hub::open_workshop_window(!map_hub::workshop_open());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::tr_lit("Bajar buses, generar líneas que compartieron otros y compartir la tuya."));
             if (ImGui::MenuItem(i18n::tr_lit("Ajustes"))) panel.imgui_state().options_editor_open = true;
             // Help: suggestions and contact (the author's email and socials), official site, bug reports
             static bool s_contact_open = false;

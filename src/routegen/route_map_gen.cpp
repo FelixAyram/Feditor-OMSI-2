@@ -20,6 +20,7 @@
 #include "omsi/tt_loader.hpp"
 #include "routegen/ai_source.hpp"
 #include "routegen/aerial_cross.hpp"
+#include "omsi/map_share.hpp"
 #include "omsi/map_update.hpp"
 #include "routegen/crossing_fit.hpp"
 #include "routegen/cross_case.hpp"
