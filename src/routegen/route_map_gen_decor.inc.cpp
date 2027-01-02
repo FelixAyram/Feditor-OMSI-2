@@ -55,6 +55,7 @@ void Gen::fetch_decor() {
                               ";nw[man_made~\"^(lighthouse|chimney|water_tower|obelisk)$\"][height]" + y + ";node[highway=street_lamp][lamp_type=floodlight]" + x + ";";
             ask += "node[railway~\"^(level_crossing|subway_entrance|train_station_entrance)$\"]" + x + ";"; // (route_map_gen_steps.inc.cpp)
             ask += "nw[amenity=fuel]" + x + ";"; // (route_map_gen_fuel.inc.cpp)
+            ask += "way[amenity=hospital]" + x + ";way[industrial~\"^(logistics|warehouse|distribution|shipyard)$\"]" + x + ";node[barrier=toll_booth]" + x + ";"; // (what stands in their yards)
             if (whole)
                 ask += "way[natural~\"^(wood|water|scrub|coastline|beach|sand|heath)$\"]" + x + ";way[landuse~\"^(forest|farmland|meadow|orchard|vineyard|reservoir|residential|industrial|commercial|retail)$\"]" + x +
                        ";rel[type=multipolygon][natural~\"^(water|wood)$\"]" + x + "(if:count_members()<120);rel[type=multipolygon][landuse=forest]" + x + "(if:count_members()<80);";
@@ -72,7 +73,7 @@ void Gen::fetch_decor() {
             if (have && !osm_stale(file)) kept();
             if (t.empty()) {
                 std::string err;
-                t = overpass("[out:json][timeout:90];(" + ask + ")->.a;.a out body;.a >;out skel qt;", err, &job, 2);
+                t = overpass_raced("[out:json][timeout:90];(" + ask + ")->.a;.a out body;.a >;out skel qt;", err, &job, 2);
                 if (!t.empty() && parse_osm_json(t, d)) std::ofstream(file, std::ios::binary | std::ios::trunc).write(t.data(), static_cast<std::streamsize>(t.size()));
                 else if (t.clear(), d = {}; have) kept();
                 if (t.empty()) f->lacking = true, log::warn("routegen: decoration: " + err);
@@ -484,6 +485,68 @@ void Gen::plan_decor() {
             if (free) add("canopy", (std::min)(h, 14.0), b.l * k, b.w * k, b.c, b.d, -1, false);
         }
     }
+    // what stands in a yard, where the map says what yard it is (luck99A's idea): trucks at a haulier's, an ambulance at the
+    // hospital, a ship being built. Only on free ground: off the streets, the houses and the trees' areas.
+    for (const OWay* o : ways) {
+        const auto& ind = tag(o->tags, "industrial");
+        const bool sick = tag(o->tags, "amenity") == "hospital", ships = ind == "shipyard", trucks = ind == "logistics" || ind == "warehouse" || ind == "distribution";
+        if ((!sick && !ships && !trucks) || !closed(*o) || !opt.buildings) continue;
+        auto p = points(*o);
+        if (p.size() < 4) continue;
+        p.pop_back();
+        const Turned b = box_of(p);
+        if (!tile_order.count(tile_at(b.c))) continue;
+        const double k = scale_at(tile_at(b.c)), l = b.l * k, wd = b.w * k;
+        const V2d r = right_of(b.d);
+        const double L = ships ? (std::clamp)(std::round(l * 0.35), 24.0, 60.0) : sick ? 6 : 16, W = ships ? 15 : 3.4;
+        const auto open = [&](V2d c) { // all of its place: in the yard, and nothing else there
+            for (int i = -2; i <= 2; ++i)
+                for (int j = -1; j <= 1; ++j) {
+                    const V2d q = c + b.d * (i * L / 4 / k) + r * (j * W / 2 / k);
+                    if (!in_ring(p, q) || road_gap(q) < 1.5 || area_at(q, 0xFFFFFFFFu) >= 0) return false;
+                    if (!ships && has_aerial(q) && green(color(q))) return false; // (under the trees)
+                }
+            return true;
+        };
+        const unsigned seed = hash_of(o->id);
+        const int most = ships ? 1 : sick ? 2 : (std::clamp)(static_cast<int>(l * wd / 2500), 1, 8);
+        int n = 0, tried = 0;
+        for (double y = -l / 2 + L / 2 + 2; y <= l / 2 - L / 2 - 2 && n < most && tried < 3000; y += L + (ships ? 10 : 3))
+            for (double x = -wd / 2 + W / 2 + 2; x <= wd / 2 - W / 2 - 2 && n < most && tried < 3000; x += ships ? 6 : 4.2) {
+                ++tried;
+                const V2d c = b.c + b.d * (y / k) + r * (x / k);
+                if (!open(c)) continue;
+                if (ships) add("ship", (std::clamp)(L * 0.3, 8.0, 16.0), L, 0, c, b.d, -1, false);
+                else if (sick) add("ambulance", 3, L, 0, c, n % 2 ? b.d * -1.0 : b.d, -1, false);
+                else {
+                    static constexpr int kCabs[5] = {decor::kBlue, decor::kRed, decor::kWhite, decor::kGreen, decor::kOrange};
+                    add("truck", 4, L, static_cast<double>((seed + static_cast<unsigned>(n)) % 3), c, b.d, kCabs[(seed / 3 + static_cast<unsigned>(n)) % 5], false);
+                }
+                ++n;
+            }
+        if (n) log::info("routegen: yard of " + (sick ? std::string("a hospital") : ind) + " " + tag(o->tags, "name") + ": " + std::to_string(n) + " put there");
+    }
+    // a toll's cabins: beside the lane that has one
+    for (const auto& [id, n] : dots) {
+        if (tag(n->tags, "barrier") != "toll_booth") continue;
+        const V2d at = fr.to_plane(n->lat, n->lon);
+        if (!tile_order.count(tile_at(at))) continue;
+        for (const auto& e : net.edges) {
+            if (e.pieces.empty() || std::find(e.osm.begin(), e.osm.end(), id) == e.osm.end()) continue;
+            const double k = scale_at(tile_at(at));
+            double best = 1e18, where = 0;
+            for (double s = 0; s <= e.length; s += 1)
+                if (const double g = len(spot(e, s).p - at); g < best) best = g, where = s;
+            const Spot m = spot(e, where);
+            for (const double side : {-1.0, 1.0}) { // (the driver's window first)
+                const V2d p = m.p + right_of(m.d) * ((left_hand ? -side : side) * (e.cls.road_half() + 1.0) / k);
+                if (road_gap(p) < 0.8 || area_at(p, 0x1u) >= 0) continue;
+                add("tollbooth", 2.5, 1.5, 0, p, m.d, -1, false);
+                break;
+            }
+            break;
+        }
+    }
     // the churches' towers: at one end of the building that stands there
     const std::string cc = pal.style ? pal.style->cc : std::string();
     const bool south = cc == "IT" || cc == "ES" || cc == "PT" || cc == "AR" || cc == "BR" || cc == "MX" || cc == "FR";
@@ -510,7 +573,8 @@ void Gen::plan_decor() {
     }
     std::map<TileKey, std::vector<Seen>> far_marks;
     const auto free_for = [&](const Seen& s) {
-        if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch") return true;
+        if (s.m.kind == "spire" || s.m.kind == "dome" || s.m.kind == "minaret" || s.m.kind == "canopy" || s.m.kind == "arch" ||
+            s.m.kind == "truck" || s.m.kind == "ambulance" || s.m.kind == "ship" || s.m.kind == "tollbooth") return true; // (these: looked at where they were put)
         const double foot = s.m.kind == "portcrane" ? 13 : s.m.kind == "pylon" ? s.m.high * 0.09 : s.m.kind == "wheel" ? 5 : s.m.size > 0 ? s.m.size / 2 : (std::max)(0.8, s.m.high * 0.07);
         return road_gap(s.p) > foot + 0.4 && area_at(s.p, s.m.kind == "chimney" || s.m.kind == "silo" || s.m.kind == "tank" || s.m.kind == "watertower" || s.m.kind == "lighthouse" || s.m.kind == "obelisk" ? 0u : 0x1u) < 0;
     };
@@ -857,6 +921,7 @@ void Gen::plan_decor() {
     for (const auto& [k, v] : decor_marks)
         for (const auto& s : v) ++n_marks, kinds.insert(s.m);
     for (const auto& q : kinds) {
+        if (!own_truck(q).empty()) continue;
         o3d::WritableMesh m;
         decor::draw(m, q, {}, {0, 1});
         (void)decor::write(sco_dir, q.stem(), std::move(m), false);
@@ -864,6 +929,39 @@ void Gen::plan_decor() {
     log::info("routegen: decoration: " + std::to_string(n_bridges) + " bridges, " + std::to_string(n_marks) + " landmarks; past the edge " + std::to_string(n_far) +
               " pieces, " + std::to_string(n_town) + " buildings, " + std::to_string(n_wood) + " trees; " + std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) + " s");
     far_got.reset();
+}
+
+// A yard's lorry as a model of its own (assets/camion, copied beside the map's objects); empty: not there, the plain one stays
+fs::path Gen::own_truck(const decor::Mark& m) {
+    if (m.kind != "truck" || sco_dir.empty()) return {};
+    std::call_once(truck_once, [&] {
+        wchar_t b[MAX_PATH * 4];
+        const DWORD n = GetModuleFileNameW(nullptr, b, static_cast<DWORD>(std::size(b)));
+        if (n == 0 || n >= std::size(b)) return;
+        std::error_code ec;
+        fs::path from;
+        for (fs::path d = fs::path(b).parent_path(); from.empty(); d = d.parent_path()) { // (beside the program, or the source's own)
+            if (fs::exists(d / "assets" / "camion" / "Feditor_camion_azul.sco", ec)) from = d / "assets" / "camion";
+            if (d == d.parent_path()) break;
+        }
+        if (from.empty()) return;
+        bool ok = true;
+        const auto copy = [&](const fs::path& what) {
+            const auto to = sco_dir / what;
+            std::error_code e;
+            fs::create_directories(to.parent_path(), e);
+            ok = fs::copy_file(from / what, to, fs::copy_options::overwrite_existing, e) && ok;
+        };
+        for (const char* sub : {"", "model", "texture"})
+            for (fs::directory_iterator it(from / sub, ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_regular_file(ec)) copy(fs::path(sub) / it->path().filename());
+        ok = ok && fs::exists(sco_dir / "Feditor_camion_azul.sco", ec);
+        truck_there = ok;
+        if (!ok) log::warn("routegen: the lorries could not be copied to " + path_utf8(sco_dir));
+    });
+    if (!truck_there) return {};
+    const char* c = static_cast<int>(m.size2) == 2 ? "acoplado" : m.paint == decor::kRed || m.paint == decor::kOrange ? "rojo" : m.paint == decor::kBlue ? "azul" : "blanco";
+    return sco_dir / (std::string("Feditor_camion_") + c + ".sco");
 }
 
 void Gen::add_decor(map::MapTileData& t) {
@@ -883,7 +981,8 @@ void Gen::add_decor(map::MapTileData& t) {
             if (s.area >= 0 && static_cast<std::size_t>(s.area) < area_out.size() && area_out[static_cast<std::size_t>(s.area)]) continue; // (known since add_houses)
             if (s.area >= 0 && static_cast<std::size_t>(s.area) < area_spired.size() && area_spired[static_cast<std::size_t>(s.area)]) continue; // (a church has its own)
             const Beside by = beside(s.p);
-            const auto f = sco_dir / (s.m.stem() + ".sco");
+            auto f = own_truck(s.m);
+            if (f.empty()) f = sco_dir / (s.m.stem() + ".sco");
             if (by.gap < 0 && by.walk) put(t, f, s.p, by.z + (by.side > 0 ? 0.25 : 0.1), s.heading, {}, 0, true);
             else put(t, f, s.p, 0, s.heading);
         }

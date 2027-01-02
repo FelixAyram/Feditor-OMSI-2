@@ -1758,7 +1758,8 @@ pub extern "C" fn oo_traffic_service_bus_stations(
                 for &tg in &targets {
                     let path = if f == tg { Some(vec![f]) } else { net.shortest_path(f, tg) };
                     if let Some(path) = path {
-                        if best.as_ref().is_none_or(|b| path.len() < b.len()) {
+                        // (by how far it is, not by how many pieces the road is cut into)
+                        if best.as_ref().is_none_or(|b| service::way_length(net, &path) < service::way_length(net, b)) {
                             best = Some(path);
                         }
                     }
@@ -1783,7 +1784,11 @@ pub extern "C" fn oo_traffic_service_bus_stations(
             while n >= 2 {
                 let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
                 if let Ok(r) = omsi_sim::timetable_run::transit::route(net, omsi_cfg::transport::TransportMode::Bus, &names, &places[..n]) {
-                    if r.lanes.len() > route.len() {
+                    // (the one that comes by more of the stations on their own side of the road, and of two as good the
+                    // shorter: the one of more lanes had the 118 of X10 drive round and past the stops it had served)
+                    let worth = |w: &[usize]| service::served(net, &t.stop_sides, w, st);
+                    let (a, b) = (worth(&r.lanes), worth(&route));
+                    if a > b || (a == b && service::way_length(net, &r.lanes) < service::way_length(net, &route)) {
                         route = r.lanes;
                     }
                     break;

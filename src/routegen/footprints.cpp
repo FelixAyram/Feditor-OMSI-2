@@ -44,6 +44,8 @@ constexpr double kPi_ = 3.14159265358979323846;
 Bytes fetch(const std::string& url, const Stop& stop, std::uint64_t from = 0, std::uint64_t size = 0) {
     const std::wstring u(url.begin(), url.end());
     const std::wstring range = size ? L"Range: bytes=" + std::to_wstring(from) + L"-" + std::to_wstring(from + size - 1) + L"\r\n" : std::wstring();
+    if (size > 1500000) // (the answer of one connection to another continent is slow: several at once)
+        if (auto b = http::http_get_part(u, from, size, stop); !b.empty() || stop()) return b;
     for (int n = 0; n < 3 && !stop(); ++n) {
         if (n) Sleep(400 * n);
         auto r = size ? http::http_get(u, range) : http::http_get(u);

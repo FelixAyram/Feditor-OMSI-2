@@ -35,6 +35,7 @@
 #include "routegen/spline_pack.hpp"
 #include "routegen/hong_kong.hpp"
 #include "routegen/stop_bays.hpp"
+#include "routegen/bus_bays.hpp"
 #include "routegen/stop_models.hpp"
 #include "routegen/bents.hpp"
 #include "routegen/rail_decks.hpp"
@@ -64,6 +65,10 @@
 #include "routegen/route_arrows.hpp"
 #include "routegen/route_edits.hpp"
 #include "routegen/ground_press.hpp"
+#include "routegen/hung_rim.hpp"
+#include "routegen/isles.hpp"
+#include "routegen/rail_level.hpp"
+#include "routegen/yard_stops.hpp"
 #include "routegen/route_map_gen_wires.hpp"
 #include "routegen/crossing_gear.hpp"
 #include "routegen/footways.hpp"
@@ -679,7 +684,7 @@ struct Gen {
             if (mine) v.first = made.get_future().share();
             v.second = ++photo_use;
             f = v.first;
-            while (photo_kept.size() > static_cast<std::size_t>(workers()) + 6) {
+            while (photo_kept.size() > static_cast<std::size_t>((std::min)(workers(), 8)) + 6) { // byte budget, not just count: each can be ~12 MB
                 auto old = photo_kept.begin();
                 for (auto q = photo_kept.begin(); q != photo_kept.end(); ++q)
                     if (q->second.second < old->second.second) old = q;
@@ -705,6 +710,14 @@ struct Gen {
     std::atomic<std::int32_t> next_id{1};
     std::vector<Made> made; // by cluster
     std::vector<Stop> stops;
+    struct YardStop { // a bus station's, on no street of its own (yard_stops.hpp)
+        yards::Stand at;
+        std::string name;
+        const Tags* tags = nullptr;
+        TileKey tile;
+        std::int32_t id = 0;
+    };
+    std::vector<YardStop> yard_stops;
     fs::path lib_dir, map_dir; // Splines\feditor_<map>, maps\<map>
     fs::path sco_dir;          // Sceneryobjects\feditor_<map>
     std::map<std::string, bool> sco_abs; // .sco -> its height is absolute
@@ -1083,7 +1096,13 @@ struct Gen {
     }
 
     static std::pair<int, int> cell(V2d p, double s = 40) {
-        return {static_cast<int>(std::floor(p.x / s)), static_cast<int>(std::floor(p.y / s))};
+        // NaN/inf/huge coordinates cast to int are UB; clamp to a far cell
+        // that simply finds nothing, like the DEM tile keys already do.
+        const auto one = [s](double v) {
+            if (!std::isfinite(v) || !(s > 0)) return 1 << 28;
+            return static_cast<int>(std::clamp(std::floor(v / s), -268435456.0, 268435456.0));
+        };
+        return {one(p.x), one(p.y)};
     }
     // nearest street edge: how far outside its sidewalk (negative: on it)
     // level: only the streets the ground follows. sunk: the gap to one in a cutting, and its height
@@ -1251,7 +1270,14 @@ struct Gen {
         const double st = fr.tile_span() / 60.0;
         for (int pass = 0; pass < 6; ++pass) {
             int hit = 0;
-            for (const auto& r : rs) {
+            for (std::size_t i = 0; i < rs.size() * 2; ++i) { // (each, and halfway to the next of its street: the ground's ridges pass between two)
+                Rs r = rs[i / 2];
+                if (i & 1) {
+                    if (i / 2 + 1 >= rs.size() || r.edge < 0) continue;
+                    const auto& q = rs[i / 2 + 1];
+                    if (const double l = len(q.p - r.p); q.edge != r.edge || q.lv != r.lv || l < 1.5 || l > 6) continue;
+                    r.p = (r.p + q.p) * 0.5, r.z = (r.z + q.z) * 0.5, r.d = norm(r.d + q.d);
+                }
                 const V2d side = right_of(r.d);
                 const double lo = -r.road - r.wl, wide = 2 * r.road + r.wl + r.wr;
                 const int n = (std::max)(2, static_cast<int>(std::ceil(wide / 2.5)));
@@ -1479,6 +1505,7 @@ struct Gen {
     };
     std::vector<Under> unders;
     void find_under();
+    [[nodiscard]] std::function<double(V2d)> at_the_rails(const std::vector<std::vector<V2d>>& rails) const;
     [[nodiscard]] std::vector<std::vector<V2d>> to_pass_over(const std::vector<std::vector<V2d>>& rails) const;
     Network bikes; // the bike paths of their own: only edges, their pieces on the map's tiles
     void lay_bikes();
@@ -1548,7 +1575,7 @@ struct Gen {
     std::map<TileKey, std::array<double, 4>> water; // by tile: its corners' heights, SW SE NW NE
     void sink_water();
     bool bend_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
-    bool lower_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
+    bool lower_water(std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs);
     struct Shore { // a place on the water's edge
         V2d p, in;          // in: towards the water
         float wide = 0;     // how wide the water is there, up to 16 m
@@ -1769,6 +1796,11 @@ struct Gen {
     std::map<std::pair<int, int>, std::vector<V2d>> malls;           // by 20 m: the streets without cars, every 3 m
     void plan_steps();
     void add_steps(map::MapTileData& t);
+    std::vector<std::vector<std::array<V2d, 3>>> plate_tri; // each crossing as it will be, from above
+    std::once_flag isles_once;
+    std::map<TileKey, std::vector<isles::Plate>> isles_on;
+    void plan_isles();
+    void add_isles(map::MapTileData& t);
     [[nodiscard]] double track_off(V2d p) const;
     [[nodiscard]] double cars_gap(V2d p, bool asphalt = false) const;
     [[nodiscard]] bool on_promenade(V2d p, double within);
@@ -1904,7 +1936,7 @@ struct Gen {
     bool move_end(Edge& e, bool b, V2d p, V2d dir, double z, double slope);
     void share_crossings();
     [[nodiscard]] editor::JunctionResult as_member(const Group& g, const Share& s) const;
-    [[nodiscard]] std::vector<editor::JunctionWay> streets_beside(int ci, bool own = false) const;
+    [[nodiscard]] std::vector<editor::JunctionWay> streets_beside(int ci, bool own = false, bool inside = false) const; // inside: and through the crossings next to it
     fs::path case_dir;       // (tests: OMSI_CROSS_DUMP, where each crossing's case goes)
     bool cross_only = false; // (tests: OMSI_CROSS_ONLY, the crossings and nothing else, no map written)
     void add_houses(map::MapTileData& t);
@@ -2049,6 +2081,10 @@ struct Gen {
     void add_lamps(map::MapTileData& t);
     std::atomic<bool> lamps_told{false};
     void add_parked(map::MapTileData& t);
+    // (route_map_gen_decor.inc.cpp) the lorries of the yards
+    std::once_flag truck_once;
+    bool truck_there = false;
+    fs::path own_truck(const decor::Mark& m);
     // (route_map_gen_bins.inc.cpp) containers and wheelie bins
     std::once_flag bins_once, real_bins_once;
     bool bins_there = false;
@@ -2227,6 +2263,10 @@ struct Gen {
     void mapped_stops(); // (route_map_gen_mapped_stops.inc.cpp) those of the map no line of ours calls at
     [[nodiscard]] std::string line_bay(const Route& r, std::size_t i, bool& own) const;
     void part_bays();
+    // (bus_bays.hpp) the bays in the street: `road` is what the streets are made with from cut_street_bays() on, opt.edits
+    // stays what was asked for
+    RouteEdits road;
+    void cut_street_bays(std::vector<std::vector<std::int64_t>>& lines);
     // from p to the nearest other street: its asphalt, or its sidewalk where that is one (the strip of a metre at most
     // that an avenue has beside a bus road is the ground its platforms stand on)
     [[nodiscard]] double asphalt_gap(V2d p, int skip) const {
@@ -2433,5 +2473,6 @@ bool under_ground(const Tags& t); // (route_map_gen_metro.inc.cpp)
 #include "routegen/route_map_gen_decks.inc.cpp"
 #include "routegen/route_map_gen_wires.inc.cpp"
 #include "routegen/route_map_gen_press.inc.cpp"
+#include "routegen/route_map_gen_isles.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"
 

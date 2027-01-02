@@ -615,12 +615,13 @@
                 terrain_dirty_tiles.insert(tile_key(done->grid_x, done->grid_y));
                 mark_tile_dirty(done->grid_x, done->grid_y);
                 refresh_terrain_gpu_from_memory(*dtm_tf);
+                ground_moving.insert(tile_key(done->grid_x, done->grid_y));
                 panel.set_status(done->result.message);
-                log::info("editor DTM applied " + done->map_path.filename().string());
+                log::info("editor DTM applied " + omsi::path_utf8(done->map_path.filename()));
             } else if (done->result.ok && map::write_terrain_heights(done->map_path, done->heights)) {
                 reload_terrain_gpu_tile(done->grid_x, done->grid_y);
                 panel.set_status(done->result.message);
-                log::info("editor DTM applied " + done->map_path.filename().string());
+                log::info("editor DTM applied " + omsi::path_utf8(done->map_path.filename()));
             } else if (done->result.message == omsi::ui::i18n::tr_lit("no key")) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Google DTM: ingresa API key"));
             } else {
@@ -642,8 +643,8 @@
                 invalidate_aerial_thumb(done->grid_x, done->grid_y);
                 renderer.invalidate_texture_path(done->out_jpg); // (a re-download keeps the path: the old picture stayed)
                 reload_terrain_gpu_tile(done->grid_x, done->grid_y);
-                panel.set_status(done->result.message + " → " + done->out_jpg.filename().string());
-                log::info("editor aerial " + done->out_jpg.string());
+                panel.set_status(done->result.message + " → " + omsi::path_utf8(done->out_jpg.filename()));
+                log::info("editor aerial " + omsi::path_utf8(done->out_jpg));
             } else if (!done->result.message.empty()) {
                 const std::wstring msg = omsi::ui::i18n::tr_litw(L"Satellite download failed:\n") + omsi::utf8_to_wide(done->result.message);
                 omsi::ui::dark::message_box(glfwGetWin32Window(window), msg.c_str(), omsi::ui::i18n::tr_litw(L"Warning"), MB_OK | MB_ICONWARNING);
@@ -1030,7 +1031,7 @@
         auto refresh_ground_layer_ui = [&]() {
             std::vector<std::string> labels;
             for (std::size_t i = 0; i < cfg.global.ground_textures.size(); ++i)
-                labels.push_back(std::to_string(i) + ": " + cfg.global.ground_textures[i].diffuse.filename().string());
+                labels.push_back(std::to_string(i) + ": " + omsi::path_utf8(cfg.global.ground_textures[i].diffuse.filename()));
             const int sel = panel.ground_layer_sel() >= 0 ? panel.ground_layer_sel() : editor_ui_settings.terrain_ground_layer;
             panel.set_ground_layers(labels, sel);
         };
@@ -1049,7 +1050,7 @@
             const auto chrono_dir = cfg.global.root / "Chrono";
             if (std::filesystem::exists(chrono_dir)) {
                 for (const auto& e : std::filesystem::directory_iterator(chrono_dir)) {
-                    if (e.is_directory()) chronos.push_back(e.path().filename().string());
+                    if (e.is_directory()) chronos.push_back(omsi::path_utf8(e.path().filename()));
                 }
             }
             std::sort(chronos.begin(), chronos.end());
@@ -1267,7 +1268,7 @@
         }
         if (ev.open_tt_file && !ev.tt_file_to_open.empty()) {
             ShellExecuteW(glfw_hwnd, L"open", ev.tt_file_to_open.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            panel.set_status(omsi::ui::i18n::tr_lit("Opened ") + ev.tt_file_to_open.filename().string());
+            panel.set_status(omsi::ui::i18n::tr_lit("Opened ") + omsi::path_utf8(ev.tt_file_to_open.filename()));
         }
         auto prompt_name = [&](const wchar_t* title) -> std::string {
             wchar_t buf[128] = L"New";
@@ -1380,7 +1381,7 @@
                 omsi::tt::save_line_ttl(ln);
             }
             ShellExecuteW(glfw_hwnd, L"open", line_path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            panel.set_status(omsi::ui::i18n::tr_lit("Edit Timetable: ") + line_path.filename().string() + " ([newtour]/[addtrip])");
+            panel.set_status(omsi::ui::i18n::tr_lit("Edit Timetable: ") + omsi::path_utf8(line_path.filename()) + " ([newtour]/[addtrip])");
         }
         if (ev.tt_add_from_list) {
             const auto sel = panel.tt_selected_path();
@@ -2120,7 +2121,7 @@
             }
             path_rails_detect_now = true;
             if (n) refresh_editor_lists(); // (the lists and the title name the new one)
-            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" seleccionados por ") + np.filename().string() +
+            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" seleccionados por ") + omsi::path_utf8(np.filename()) +
                              omsi::ui::i18n::tr_lit(" (Ctrl+Z deshace)"));
         }
         if (ev.group_replace_apply && !ev.group_replace_path.empty()) {
@@ -2179,7 +2180,7 @@
             }
             path_rails_detect_now = true;
             if (n) refresh_editor_lists(); // (the lists and the title name the new one)
-            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" por ") + np.filename().string() +
+            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazados ") + std::to_string(n) + omsi::ui::i18n::tr_lit(" por ") + omsi::path_utf8(np.filename()) +
                              omsi::ui::i18n::tr_lit(" (en memoria; se guarda con Save, Ctrl+Z deshace)"));
         }
         main_watchdog.mark("M.L01_1549");
@@ -2664,7 +2665,7 @@
         if (!ev.fav_place_path.empty() && edit_mode == EditMode::None && marquee.phase == MarqueePhase::None) {
             std::error_code fec;
             if (!std::filesystem::exists(ev.fav_place_path, fec)) {
-                panel.set_status(omsi::ui::i18n::tr_lit("Favorito: no existe ") + ev.fav_place_path.filename().string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Favorito: no existe ") + omsi::path_utf8(ev.fav_place_path.filename()));
             } else {
                 panel.queue_imgui_tool_tab(static_cast<int>(ev.fav_place_spline ? ui::EditorTool::Spline : ui::EditorTool::Object));
                 panel.remember_catalog_path(ev.fav_place_path);
@@ -2711,7 +2712,7 @@
                 refresh_editor_lists();
                 if (!ev.fav_place_spline) scenery_scripts.sync(edit_objects, cfg.omsi_root);
                 marquee.phase = MarqueePhase::Placing;
-                panel.set_status(omsi::ui::i18n::tr_lit("Favorito ") + ev.fav_place_path.filename().string() +
+                panel.set_status(omsi::ui::i18n::tr_lit("Favorito ") + omsi::path_utf8(ev.fav_place_path.filename()) +
                                  omsi::ui::i18n::tr_lit(": move el mouse, LMB = colocar, Esc = cancelar"));
             }
         }
@@ -2804,8 +2805,8 @@
                     sli_bake_ids.clear();
                     for (const auto& p : pack) sli_bake_ids.push_back(p.id);
                     panel.remember_catalog_path(baked.sco_path);
-                    panel.set_status("Bake OK " + baked.sco_path.string() + omsi::ui::i18n::tr_lit(" (queda en OMSI, no en el mapa)"));
-                    log::info("sli bake sco=" + baked.sco_path.string() + " o3d=" + baked.o3d_path.string());
+                    panel.set_status("Bake OK " + omsi::path_utf8(baked.sco_path) + omsi::ui::i18n::tr_lit(" (queda en OMSI, no en el mapa)"));
+                    log::info("sli bake sco=" + omsi::path_utf8(baked.sco_path) + " o3d=" + omsi::path_utf8(baked.o3d_path));
                 }
                     },
                     [&]() { panel.set_status(omsi::ui::i18n::tr_lit("Bake: cancelado")); });
@@ -2868,7 +2869,7 @@
             persist_all_loaded_tiles();
             sli_bake_pick = false;
             sli_bake_ready = false;
-            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazado por ") + sli_bake_sco.filename().string() + " id=" +
+            panel.set_status(omsi::ui::i18n::tr_lit("Reemplazado por ") + omsi::path_utf8(sli_bake_sco.filename()) + " id=" +
                              std::to_string(o.id));
             log::info("sli bake replace id=" + std::to_string(o.id));
         }
@@ -2885,14 +2886,14 @@
                 std::string n;
                 if (cfg.workspace) {
                     // prefer actual map folder name
-                    n = cfg.workspace->actual_dir.filename().string();
+                    n = omsi::path_utf8(cfg.workspace->actual_dir.filename());
                     // strip _actual suffix if present
                     const std::string suf = "_actual";
                     if (n.size() > suf.size() && n.substr(n.size() - suf.size()) == suf)
                         n = n.substr(0, n.size() - suf.size());
                 }
                 if (n.empty() && !cfg.global.root.empty())
-                    n = cfg.global.root.filename().string();
+                    n = omsi::path_utf8(cfg.global.root.filename());
                 if (n.empty()) n = "map";
                 // sanitize
                 for (char& c : n) {
@@ -2961,7 +2962,7 @@
                                     }
                                 };
                                 const auto of_tile = [&](const std::filesystem::path& p) {
-                                    return p.filename().string().rfind(look->stem, 0) == 0;
+                                    return omsi::path_utf8(p.filename()).rfind(look->stem, 0) == 0;
                                 };
                                 each(look->dir / "model", [&](const auto& p) { look->has_o3d |= p.extension() == ".o3d" && of_tile(p); });
                                 each(look->dir, [&](const auto& p) {
@@ -2995,7 +2996,7 @@
                     panel.imgui_state().busy_progress = -1.f;
                     if (tb_last.ok) {
                         panel.set_status("Tile bake OK parts=" + std::to_string(tb_last.parts.size()) +
-                                         " → " + tb_last.out_dir.string());
+                                         " → " + omsi::path_utf8(tb_last.out_dir));
                         log::info("tile bake finished ok parts=" + std::to_string(tb_last.parts.size()));
                     } else {
                         panel.set_status(omsi::ui::i18n::tr_lit("Tile bake error: ") + tb_last.error);
@@ -3115,7 +3116,7 @@
                     panel.imgui_state().busy_detail = "Partes=" + std::to_string(parts);
                     panel.set_status(omsi::ui::i18n::tr_lit("Tile bake partes=") + std::to_string(parts) + omsi::ui::i18n::tr_lit(" (background)…"));
                     log::info("tile bake started parts=" + std::to_string(parts) +
-                              " dir=" + req.out_parent.string());
+                              " dir=" + omsi::path_utf8(req.out_parent));
                     tb_fut = std::async(std::launch::async, [req, prog = tb_prog]() {
                         return editor::bake_tile(req, prog.get());
                     });
@@ -3134,7 +3135,7 @@
                         ofs << "FBX export folder for tile " << resolve_tile_stem() << "\n";
                         ofs << "Place exported .fbx here (or enable full FBX writer).\n";
                         for (const auto& p : tb_last.parts) {
-                            if (!p.o3d_path.empty()) ofs << "source o3d: " << p.o3d_path.string() << "\n";
+                            if (!p.o3d_path.empty()) ofs << "source o3d: " << omsi::path_utf8(p.o3d_path) << "\n";
                         }
                     }
                 }
@@ -3147,8 +3148,8 @@
                         // minimal ASCII marker (not a valid FBX — will be replaced by real exporter)
                         ofs << "; OMSI F4 tile bake FBX placeholder — re-export with full writer\n";
                     }
-                    panel.set_status(omsi::ui::i18n::tr_lit("FBX folder ready: ") + fbx_dir.string() + " (placeholder)");
-                    log::info("tile bake fbx folder=" + fbx_dir.string());
+                    panel.set_status(omsi::ui::i18n::tr_lit("FBX folder ready: ") + omsi::path_utf8(fbx_dir) + " (placeholder)");
+                    log::info("tile bake fbx folder=" + omsi::path_utf8(fbx_dir));
                 } else {
                     panel.set_status(omsi::ui::i18n::tr_lit("Bake O3D primero (o export FBX directo TBD)"));
                 }
@@ -3177,12 +3178,12 @@
                               std::to_string(x1) + "," + std::to_string(y1) + ") stem=" +
                               resolve_tile_stem());
                     auto is_bake_product = [](const std::filesystem::path& p) {
-                        const auto s = p.string();
+                        const auto s = omsi::path_utf8(p);
                         return s.find("bake_tiles") != std::string::npos ||
-                               editor::is_tile_bake_product_name(p.filename().string());
+                               editor::is_tile_bake_product_name(omsi::path_utf8(p.filename()));
                     };
                     auto lower_name = [](const std::filesystem::path& p) {
-                        std::string s = p.filename().string();
+                        std::string s = omsi::path_utf8(p.filename());
                         for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                         return s;
                     };
@@ -3283,7 +3284,7 @@
                     if (!helper_ok)
                         log::warn("Helper_Blue.sli no encontrado (keep-splines no convertirán a helper)");
                     else
-                        log::info("Helper_Blue path=" + helper_blue.string());
+                        log::info("Helper_Blue path=" + omsi::path_utf8(helper_blue));
 
                     // Convert keep splines → Helper_Blue (same pose/len/heading), drop other tile splines
                     std::vector<map::SplineInst> kept_splines;
@@ -3303,7 +3304,7 @@
                                           " → Helper_Blue.sli");
                             } else {
                                 log::info("tile bake: keep spline id=" + std::to_string(s.id) + " " +
-                                          s.sli_path.filename().string());
+                                          omsi::path_utf8(s.sli_path.filename()));
                             }
                             kept_splines.push_back(s);
                         }
@@ -3445,7 +3446,7 @@
                         log::info("tile bake place SCO id=" + std::to_string(o.id) + " at=(" +
                                   std::to_string(o.position.x) + "," + std::to_string(o.position.y) +
                                   "," + std::to_string(o.position.z) + ") " +
-                                  p.sco_path.filename().string() + " focus=(" +
+                                  omsi::path_utf8(p.sco_path.filename()) + " focus=(" +
                                   std::to_string(centerkachel.gx) + "," + std::to_string(centerkachel.gy) +
                                   ")");
                         fill_sco_map_extras(o);
@@ -3472,7 +3473,7 @@
                 // remove matching sco at root
                 for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
                     if (!e.is_regular_file()) continue;
-                    const auto name = e.path().stem().string();
+                    const auto name = omsi::path_utf8(e.path().stem());
                     if (name.rfind(stem, 0) == 0 && e.path().extension() == ".sco") {
                         std::filesystem::remove(e.path(), ec);
                         ++n;
@@ -3481,7 +3482,7 @@
                 if (std::filesystem::exists(dir / "model", ec)) {
                     for (const auto& e : std::filesystem::directory_iterator(dir / "model", ec)) {
                         if (!e.is_regular_file()) continue;
-                        const auto name = e.path().stem().string();
+                        const auto name = omsi::path_utf8(e.path().stem());
                         if (name.rfind(stem, 0) == 0) {
                             std::filesystem::remove(e.path(), ec);
                             ++n;
@@ -3498,8 +3499,8 @@
                 std::error_code ec;
                 const auto fbx_tile = bake_map_dir() / "fbx" / resolve_tile_stem();
                 const auto removed = std::filesystem::remove_all(fbx_tile, ec);
-                panel.set_status(omsi::ui::i18n::tr_lit("Clean FBX: ") + fbx_tile.string() + " (" + std::to_string(removed) + ")");
-                log::info("tile bake clean fbx " + fbx_tile.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Clean FBX: ") + omsi::path_utf8(fbx_tile) + " (" + std::to_string(removed) + ")");
+                log::info("tile bake clean fbx " + omsi::path_utf8(fbx_tile));
                 refresh_bake_flags();
             }
             if (ev.tile_bake_open_folder) {
@@ -3508,7 +3509,7 @@
                 std::filesystem::create_directories(dir, ec);
                 // ShellExecute open folder
                 ShellExecuteW(nullptr, L"open", dir.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                panel.set_status(omsi::ui::i18n::tr_lit("Open: ") + dir.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Open: ") + omsi::path_utf8(dir));
             }
         }
 
@@ -3519,7 +3520,7 @@
             auto heights = editor::load_terrain_heights(map_path);
             if (!heights) heights = editor::make_flat_terrain_heights(0.f);
             if (!map_path.empty() && map::refresh_tile_lightmap(map_path, cfg.omsi_root))
-                panel.set_status("Lightmap: " + map_path.filename().string() + ".LM.bmp");
+                panel.set_status("Lightmap: " + omsi::path_utf8(map_path.filename()) + ".LM.bmp");
             else
                 panel.set_status(omsi::ui::i18n::tr_lit("Lightmap failed"));
         }
@@ -3579,7 +3580,7 @@
                 std::vector<std::string> chronos;
                 if (std::filesystem::exists(chrono_dir)) {
                     for (const auto& e : std::filesystem::directory_iterator(chrono_dir))
-                        if (e.is_directory()) chronos.push_back(e.path().filename().string());
+                        if (e.is_directory()) chronos.push_back(omsi::path_utf8(e.path().filename()));
                 }
                 std::sort(chronos.begin(), chronos.end());
                 if (csel >= 0 && csel < static_cast<int>(chronos.size())) name = chronos[static_cast<std::size_t>(csel)];
@@ -3636,7 +3637,7 @@
                     if (auto g = map::load_global_map(cfg.global.global_cfg_path))
                         cfg.global.ground_textures = g->ground_textures;
                     refresh_ground_layer_ui();
-                    panel.set_status(omsi::ui::i18n::tr_lit("Ground layer added: ") + rel.string());
+                    panel.set_status(omsi::ui::i18n::tr_lit("Ground layer added: ") + omsi::path_utf8(rel));
                 }
             }
         }
@@ -3700,7 +3701,7 @@
                         cfg.global.ground_textures = g->ground_textures;
                     refresh_ground_layer_ui();
                     if (!cfg.global.ground_textures.empty()) groundtex = cfg.global.ground_textures.front();
-                    panel.set_status("Edited groundtex[0]=" + rel.string());
+                    panel.set_status("Edited groundtex[0]=" + omsi::path_utf8(rel));
                 }
             } else if (sel != 0) {
                 panel.set_status(omsi::ui::i18n::tr_lit("Edit Act. Layer: currently rewrites [groundtex] #0 only — delete+create for others"));
@@ -3735,7 +3736,7 @@
                     log::info("editor aerial deleted tile (" + std::to_string(active.grid_x) + "," +
                               std::to_string(active.grid_y) + ")" +
                               (existing ? " jpg=" + existing->string() : "") +
-                              (had_bmp ? " bmp=" + bmp_path.string() : ""));
+                              (had_bmp ? " bmp=" + omsi::path_utf8(bmp_path) : ""));
                 }
             }
         }
@@ -3829,7 +3830,7 @@
                         aerial_job = std::move(job);
                         panel.set_status(omsi::ui::i18n::tr_lit("Aerial: descargando ") + std::to_string(out_px) +
                                          omsi::ui::i18n::tr_lit("px en segundo plano..."));
-                        log::info("editor aerial started " + out_jpg.filename().string() + " px=" +
+                        log::info("editor aerial started " + omsi::path_utf8(out_jpg.filename()) + " px=" +
                                   std::to_string(out_px) + " res_pos=" +
                                   std::to_string(geo_settings.aerial_resolution_pos) + " prov=" +
                                   std::to_string(static_cast<int>(provider)));
@@ -3880,7 +3881,7 @@
                     });
                     dtm_job = std::move(job);
                     panel.set_status(omsi::ui::i18n::tr_lit("DTM: descargando en segundo plano (~40 s)..."));
-                    log::info("editor DTM started " + map_path.filename().string());
+                    log::info("editor DTM started " + omsi::path_utf8(map_path.filename()));
                 }
             }
         }
@@ -3913,7 +3914,7 @@
                         raw->finished.store(true);
                     });
                     dtm_job = std::move(job);
-                    panel.set_status(omsi::ui::i18n::tr_lit("DEM: importando ") + dem_path.filename().string() + "...");
+                    panel.set_status(omsi::ui::i18n::tr_lit("DEM: importando ") + omsi::path_utf8(dem_path.filename()) + "...");
                 }
             }
         }

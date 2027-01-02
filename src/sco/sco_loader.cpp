@@ -357,9 +357,8 @@ const char* sco_rendertype_tag(ScoRenderPriority p) {
     }
 }
 
-bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string& friendly_name, int complexity,
-                        ScoRenderPriority rendertype, bool absheight, bool onlyeditor, bool nocollision, bool fixed,
-                        bool lightmap) {
+// The file's lines in two: the header props (tags and values) and the rest. False when there is no file.
+static bool split_sco_header(const std::filesystem::path& sco_path, std::vector<std::string>& header, std::vector<std::string>& out) {
     auto trim3 = [](std::string s) {
         const auto a = s.find_first_not_of(" \t\r\n");
         if (a == std::string::npos) return std::string{};
@@ -376,25 +375,36 @@ bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string
     auto lines = cfg::read_cfg_lines(sco_path);
     if (lines.empty() && !omsi::vfs::exists(sco_path)) return false;
     if (!lines.empty() && lines.back().empty()) lines.pop_back(); // (what is after the last line break: every save added an empty line)
-    std::vector<std::string> out;
     out.reserve(lines.size() + 12);
     for (std::size_t i = 0; i < lines.size();) {
         const auto t = trim3(lines[i]);
         if (is_header_flag(t)) {
-            ++i;
+            header.push_back(lines[i++]);
             continue;
         }
         if (is_header_kv(t)) {
-            ++i;
+            header.push_back(lines[i++]);
             if (i < lines.size()) {
                 const auto v = trim3(lines[i]);
-                if (!v.empty() && v.front() != '[') ++i; // skip value line
+                if (!v.empty() && v.front() != '[') header.push_back(lines[i++]); // its value
             }
             continue;
         }
         out.push_back(lines[i]);
         ++i;
     }
+    return true;
+}
+
+std::optional<std::vector<std::string>> read_sco_header(const std::filesystem::path& sco_path) {
+    std::vector<std::string> header, rest;
+    if (!split_sco_header(sco_path, header, rest)) return std::nullopt;
+    return header;
+}
+
+bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string& friendly_name, int complexity,
+                        ScoRenderPriority rendertype, bool absheight, bool onlyeditor, bool nocollision, bool fixed,
+                        bool lightmap) {
     std::vector<std::string> hdr;
     if (!friendly_name.empty()) {
         hdr.emplace_back("[friendlyname]");
@@ -414,12 +424,17 @@ bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string
     if (nocollision) hdr.emplace_back("[nocollision]");
     if (fixed) hdr.emplace_back("[fixed]");
     if (lightmap) hdr.emplace_back("[LightMapMapping]");
+    return write_sco_header(sco_path, hdr);
+}
 
+bool write_sco_header(const std::filesystem::path& sco_path, const std::vector<std::string>& hdr) {
+    std::vector<std::string> old, out;
+    if (!split_sco_header(sco_path, old, out)) return false;
     std::vector<std::string> result;
     result.reserve(out.size() + hdr.size());
     // (below the first line, a note as a rule; above it when it is a tag: in between, the tag lost its values)
-    const std::string first = out.empty() ? std::string("[") : trim3(out.front());
-    const std::ptrdiff_t above = first.empty() || first.front() != '[' ? 1 : 0;
+    const std::size_t at = out.empty() ? std::string::npos : out.front().find_first_not_of(" \t\r\n");
+    const std::ptrdiff_t above = !out.empty() && (at == std::string::npos || out.front()[at] != '[') ? 1 : 0;
     result.insert(result.end(), out.begin(), out.begin() + above);
     result.insert(result.end(), hdr.begin(), hdr.end());
     result.insert(result.end(), out.begin() + above, out.end());

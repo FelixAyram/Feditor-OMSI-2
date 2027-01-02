@@ -129,7 +129,8 @@
             o.sco_path = st.sco;
             o.position.x = p.x;
             o.position.y = p.y;
-            o.position.z = p.z;
+            const auto* sc = sco::load_sco(st.sco);
+            o.position.z = p.z - terrain_add(sc && sco::skip_terrain_add(*sc), p.x, p.y); // (p.z is the world's: most objects count theirs from the ground)
             o.rotation_deg.x = p.yaw;
             fill_sco_map_extras(o);
             edit_objects.push_back(o);

@@ -193,7 +193,7 @@ static void checks_suelo(const std::function<void(const char*, bool)>& check) {
         std::vector<V2d> p = smooth_line({{72.5, 20.6}, {68.0, 11.5}, {50.0, 18.6}, {38.9, -1.1}, {46.9, -6.5}, {29.1, -27.9}, {2.7, -10.3}}, nullptr, nullptr);
         (void)open_bends(p, 5.5, 1.8); // (as build_network has it before)
         RoadClass c;
-        c.park_l_dm = c.park_r_dm = 20, c.side_l_dm = c.side_r_dm = 0;
+        c.park_l_dm = c.park_r_dm = 20, c.side_l_dm = c.side_r_dm = 0, c.lane_dm = 50; // (wide enough for the bend even as it is laid now, all of it the same)
         const auto before = tightest_bends(p);
         std::printf("   lazo: radio %.2f izq %.2f der, media calzada %.2f\n", before.left, before.right, c.road_half());
         check("it folded over", (std::min)(before.left, before.right) < c.road_half());

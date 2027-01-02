@@ -30,6 +30,7 @@ void wood(o3d::WritableMesh& m, V3 c, double r, double high, unsigned seed); // 
 struct Mark { // a landmark, on the ground at its own middle
     std::string kind; // turbine lighthouse chimney watertower silo tank crane portcrane pylon wheel obelisk column floodlight arch
                       // spire dome minaret (these three: a tower of its own, `size` wide) canopy (size x size2) postbox phonebox
+                      // truck (size2: 0 with its trailer, 1 a cooled one, 2 the trailer alone) ambulance tollbooth ship (on its blocks)
     double high = 0, size = 0, size2 = 0;
     int paint = -1;
     [[nodiscard]] bool operator<(const Mark& o) const;

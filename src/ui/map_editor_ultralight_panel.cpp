@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "ui/map_editor_ultralight_panel.hpp"
 #include "ui/i18n.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
@@ -383,7 +384,7 @@ void sync_map_editor_ultralight_state(const MapEditorUltralightArgs& args) {
             log::info("Ultralight instance SEARCH focus filter=[" + g_inst_filter + "] label=" +
                       instances[static_cast<std::size_t>(instance_sel)].label);
             // Same for catalog: filter to this .sco/.sli filename (sticky card + search).
-            const auto fname = instances[static_cast<std::size_t>(instance_sel)].path.filename().string();
+            const auto fname = omsi::path_utf8(instances[static_cast<std::size_t>(instance_sel)].path.filename());
             if (!fname.empty()) g_cat_filter = fname;
         } else if (want_inst_id == 0) {
             // Deselect — clear auto id-search filter.
@@ -513,7 +514,7 @@ void sync_map_editor_ultralight_state(const MapEditorUltralightArgs& args) {
           ",spawnRandom:" + std::string(st.spawn_random ? "true" : "false") +
           ",spawnRandomMode:" + std::to_string(st.spawn_random_mode) +
           ",spawnRandomFavCat:" + std::to_string(st.spawn_random_fav_cat) +
-          ",spawnRandomFolder:\"" + json_escape(st.spawn_random_folder.filename().string()) + "\"" +
+          ",spawnRandomFolder:\"" + json_escape(omsi::path_utf8(st.spawn_random_folder.filename())) + "\"" +
           ",spawnRandomFolderCount:" + std::to_string(st.spawn_random_folder_pool.size()) + "},";
     js += "favCats:[";
     for (std::size_t i = 0; i < st.fav_cats.size(); ++i) {
@@ -529,7 +530,7 @@ void sync_map_editor_ultralight_state(const MapEditorUltralightArgs& args) {
         for (const auto& e : *args.bus_catalog) {
             if (!first) js += ',';
             first = false;
-            js += "{path:\"" + json_escape(e.bus_path.string()) + "\",label:\"" + json_escape(e.list_label) + "\"}";
+            js += "{path:\"" + json_escape(omsi::path_utf8(e.bus_path)) + "\",label:\"" + json_escape(e.list_label) + "\"}";
         }
     }
     js += "],";

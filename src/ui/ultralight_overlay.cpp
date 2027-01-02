@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "gfx/gl/gl_dx12_hooks.hpp"
 #include "ui/ultralight_overlay.hpp"
 
@@ -74,7 +75,7 @@ std::string js_escape_single_quoted(std::string_view s) {
 void inject_panel_css(View* caller, const std::filesystem::path& assets_dir) {
     const std::string css = read_text_file(assets_dir / "panel.css");
     if (css.empty()) {
-        log::warn("Ultralight: panel.css not found: " + (assets_dir / "panel.css").string());
+        log::warn("Ultralight: panel.css not found: " + omsi::path_utf8((assets_dir / "panel.css")));
         return;
     }
     const std::string js = "(function(){var o=document.getElementById('omsi-panel-css');if(o)o.remove();"
@@ -168,7 +169,7 @@ window.omsiFocusInstanceSearch = function(filterText, html, range, selId){
         const auto js_path = assets_dir_ / "app.js";
         const std::string app_js = read_text_file(js_path);
         if (app_js.empty()) {
-            log::error("Ultralight: app.js not found or empty: " + js_path.string());
+            log::error("Ultralight: app.js not found or empty: " + omsi::path_utf8(js_path));
             return;
         }
         caller->EvaluateScript(ultralight::String(app_js.c_str()));
@@ -230,7 +231,7 @@ std::filesystem::path resolve_ui_runtime_dir(const std::filesystem::path& html_d
 }
 
 std::string file_url_from_path(const std::filesystem::path& file) {
-    auto s = std::filesystem::absolute(file).generic_string();
+    auto s = omsi::path_utf8(std::filesystem::absolute(file).generic_wstring());
     return "file:///" + s;
 }
 
@@ -291,13 +292,13 @@ bool UltralightOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRender
     st->assets_dir = resolve_ui_html_dir();
     st->runtime_dir = resolve_ui_runtime_dir(st->assets_dir);
     if (!std::filesystem::exists(st->assets_dir / "index.html")) {
-        log::error("Ultralight UI assets not found: " + st->assets_dir.string());
+        log::error("Ultralight UI assets not found: " + omsi::path_utf8(st->assets_dir));
         delete st;
         return false;
     }
     if (!std::filesystem::exists(st->runtime_dir / "resources" / "icudt67l.dat") &&
         !std::filesystem::exists(st->runtime_dir / "resources" / "icudt.dat")) {
-        log::error("Ultralight ICU resources missing under " + st->runtime_dir.string() +
+        log::error("Ultralight ICU resources missing under " + omsi::path_utf8(st->runtime_dir) +
                    "\\resources (deploy Ultralight resources next to the exe)");
         delete st;
         return false;
@@ -309,7 +310,7 @@ bool UltralightOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRender
     ultralight::Platform::instance().set_font_loader(ultralight::GetPlatformFontLoader());
     const auto fs_root = st->assets_dir.parent_path();
     ultralight::Platform::instance().set_file_system(
-        ultralight::GetPlatformFileSystem(ultralight::String(fs_root.string().c_str())));
+        ultralight::GetPlatformFileSystem(ultralight::String(omsi::path_utf8(fs_root).c_str())));
 
     st->load_listener.assets_dir_ = st->assets_dir;
     st->load_listener.event_cb_ = [this](const std::string& json) {
@@ -345,8 +346,8 @@ bool UltralightOverlay::initialize(GLFWwindow* window, gfx::dx12::HelloO3dRender
     state_->imgui = imgui;
     active_ = true;
     js_ready_ = false;
-    log::info("Ultralight map editor UI ready (html=" + st->assets_dir.string() + " fs=" + fs_root.string() +
-              " runtime=" + st->runtime_dir.string() + ")");
+    log::info("Ultralight map editor UI ready (html=" + omsi::path_utf8(st->assets_dir) + " fs=" + omsi::path_utf8(fs_root) +
+              " runtime=" + omsi::path_utf8(st->runtime_dir) + ")");
     return true;
 }
 
@@ -387,7 +388,7 @@ void UltralightOverlay::reload() {
         static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
     const std::string url = file_url_from_path(state_->assets_dir / "index.html") + "?r=" + stamp;
     state_->view->LoadURL(ultralight::String(url.c_str()));
-    log::info("Ultralight UI reloaded from " + state_->assets_dir.string());
+    log::info("Ultralight UI reloaded from " + omsi::path_utf8(state_->assets_dir));
 }
 
 void UltralightOverlay::begin_frame() {

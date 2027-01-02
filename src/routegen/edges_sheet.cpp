@@ -8,6 +8,7 @@
 #include <system_error>
 
 #include "routegen/edges_sheet.hpp"
+#include "routegen/spline_pack.hpp"
 
 namespace omsi::routegen::edges {
 
@@ -413,8 +414,25 @@ bool write_sheet(const fs::path& dir) {
     fs::create_directories(dir, ec);
     Canvas c;
     band(c, kBands[bLink], link_dot);
-    band(c, kBands[bTown], town_dot);
-    band(c, kBands[bIron], iron_dot);
+    if (const auto own = own_rail(dir); own.w > 0) { // (the user's picture: 2 m along, as high as the railing)
+        for (const BandId id : {bTown, bIron})
+            band(c, kBands[id], [&](double x, double t, int, int) {
+                const double step_x = kBands[id].wide / kSheetW / 2.0, step_y = 1.0 / kBands[id].h;
+                double s[4]{}, seen = 0;
+                for (int j = 0; j < 4; ++j)
+                    for (int i = 0; i < 4; ++i) {
+                        const double u = frac(x / 2.0 + (i - 1.5) / 4 * step_x), v = (std::clamp)(1 - t / kBands[id].tall + (j - 1.5) / 4 * step_y, 0.0, 0.9999);
+                        const auto* q = &own.bgra[(static_cast<std::size_t>(v * own.h) * own.w + static_cast<std::size_t>(u * own.w)) * 4];
+                        const double a = q[3] / 255.0 + 0.004;
+                        for (int k = 0; k < 3; ++k) s[k] += q[2 - k] * a;
+                        seen += a, s[3] += q[3] / 255.0;
+                    }
+                return Dot{s[0] / seen, s[1] / seen, s[2] / seen, s[3] / 16};
+            });
+    } else {
+        band(c, kBands[bTown], town_dot);
+        band(c, kBands[bIron], iron_dot);
+    }
     for (int k = 0; k < 4; ++k) bush_cell(c, kLeaves[k], k);
     canopy(c, kCanopy);
     cell(c, kRock, rock_dot);

@@ -13,6 +13,7 @@
 #include <winhttp.h>
 
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +34,8 @@ std::string g_zip_url;
 std::filesystem::path g_zip_path;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_dismissed{false};
+std::atomic<unsigned long long> g_asked_at{0}; // when GitHub last answered (0: not yet)
+int g_alone = -1;                            // the user's "download by itself" (-1: not read yet)
 
 void set_state(State s, const std::string& err = {}) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -99,11 +102,20 @@ bool http_get(const std::string& url, std::string* body_out, const std::filesyst
                     }
                     if (body_out) body_out->append(buf.data(), read);
                     if (file_out) f.write(buf.data(), read);
+                    if (file_out && !f) { // (the disk is full: half a package was taken for a whole one)
+                        ok = false;
+                        break;
+                    }
                     got += read;
                     if (total > 0) {
                         std::lock_guard<std::mutex> lk(g_mu);
                         g_status.progress = static_cast<float>(static_cast<double>(got) / total);
                     }
+                }
+                if (total > 0 && got != total) ok = false; // (cut short)
+                if (file_out) {
+                    f.close();
+                    if (!f) ok = false;
                 }
             }
         }
@@ -314,13 +326,40 @@ void news_seen() {
     std::ofstream(exe_path().parent_path() / L"feditor_version.txt", std::ios::trunc) << kEditorVersion << "\n";
 }
 
-void start_check() {
-    if (g_started.exchange(true)) return;
-    if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
-    look_for_news();
-    count_me_once();
-    set_state(State::Checking);
-    std::thread([] {
+bool map_thanks_pending() {
+    std::string had;
+    if (std::ifstream f(exe_path().parent_path() / L"feditor_gracias.txt"); f) std::getline(f, had);
+    while (!had.empty() && (had.back() == '\r' || had.back() == ' ')) had.pop_back();
+    return had != kEditorVersion;
+}
+
+void map_thanks_seen() { std::ofstream(exe_path().parent_path() / L"feditor_gracias.txt", std::ios::trunc) << kEditorVersion << "\n"; }
+
+namespace {
+// A package downloaded while the editor was in use, kept beside the program for the next start: whole, or it would still
+// have its ".part" name
+std::filesystem::path kept_zip(const std::string& version) {
+    for (const char c : version)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-') return {};
+    return version.empty() ? std::filesystem::path{} : exe_path().parent_path() / ("feditor_update_" + version + ".zip");
+}
+
+void drop_kept_zips(const std::string& but) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> old;
+    for (std::filesystem::directory_iterator it(exe_path().parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const auto n = it->path().filename().wstring();
+        if (n.rfind(L"feditor_update_", 0) != 0) continue;
+        if (!n.ends_with(L".zip") && !n.ends_with(L".zip.part")) continue;
+        if (but.empty() || it->path() != kept_zip(but)) old.push_back(it->path());
+    }
+    for (const auto& p : old) std::filesystem::remove(p, ec);
+}
+
+std::filesystem::path auto_file() { return exe_path().parent_path() / L"feditor_bajar_solo.txt"; }
+
+void ask_github() {
+        g_asked_at = GetTickCount64();
         std::string body;
         const std::string url = std::string("https://api.github.com/repos/") + kRepo + "/releases/latest";
         std::string tag;
@@ -332,6 +371,13 @@ void start_check() {
             tag = latest_tag_from_web();
             if (tag.empty()) {
                 log::warn("updater: could not reach GitHub");
+                {
+                    std::lock_guard<std::mutex> lk(g_mu);
+                    if (!g_status.latest.empty()) { // (asked again in the middle of a session: nothing to tell)
+                        g_status.state = State::UpToDate;
+                        return;
+                    }
+                }
                 set_state(State::Failed, omsi::ui::i18n::tr_lit("no se pudo consultar GitHub"));
                 return;
             }
@@ -362,7 +408,46 @@ void start_check() {
         g_status.state = (!tag.empty() && !zip.empty() && newer(tag, mine)) ? State::Available : State::UpToDate;
         log::info("updater: latest release " + tag + " (this build " + mine + ")" +
                   (g_status.state == State::Available ? " - update available" : ""));
+}
+} // namespace
+
+void start_check() {
+    if (g_started.exchange(true)) return;
+    if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
+    look_for_news();
+    count_me_once();
+    set_state(State::Checking);
+    std::thread([] {
+        ask_github();
+        const Status s = status();
+        drop_kept_zips(s.state == State::Available ? s.latest : std::string());
     }).detach();
+}
+
+void check_again() {
+    if (const char* e = std::getenv("FEDITOR_NO_UPDATE_CHECK"); e && *e && *e != '0') return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_status.state != State::UpToDate && g_status.state != State::Failed) return;
+        const auto at = g_asked_at.load();
+        if (at == 0 || GetTickCount64() - at < 3ull * 3600ull * 1000ull) return;
+        g_asked_at = GetTickCount64();
+        g_status.state = State::Checking;
+        g_status.error.clear();
+    }
+    std::thread([] { ask_github(); }).detach();
+}
+
+bool downloads_alone() {
+    static std::error_code ec;
+    return g_alone < 0 ? (g_alone = std::filesystem::exists(auto_file(), ec) ? 1 : 0) == 1 : g_alone == 1;
+}
+
+void set_downloads_alone(const bool on) {
+    std::error_code ec;
+    g_alone = on ? 1 : 0;
+    if (on) std::ofstream(auto_file(), std::ios::trunc) << "1\n";
+    else std::filesystem::remove(auto_file(), ec);
 }
 
 Status status() {
@@ -375,19 +460,44 @@ Status status() {
 }
 
 void start_download_and_install() {
-    std::string url;
+    std::string url, version;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_status.state != State::Available) return;
         g_status.state = State::Downloading;
         g_status.progress = 0.f;
         url = g_zip_url;
+        version = g_status.latest;
     }
-    std::thread([url] {
-        wchar_t tmp[MAX_PATH]{};
-        GetTempPathW(MAX_PATH, tmp);
-        const std::filesystem::path zip = std::filesystem::path(tmp) / L"feditor_update.zip";
-        if (!http_get(url, nullptr, &zip)) {
+    std::thread([url, version] {
+        std::error_code ec;
+        auto zip = kept_zip(version);
+        if (!zip.empty() && std::filesystem::exists(zip, ec)) { // (downloaded the other day)
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_zip_path = zip;
+            g_status.progress = 1.f;
+            g_status.state = State::ReadyToRestart;
+            return;
+        }
+        // beside the program; where nothing can be written there, in the temporary folder as always
+        bool ok = false;
+        if (!zip.empty()) {
+            const auto part = std::filesystem::path(zip).concat(L".part");
+            ok = http_get(url, nullptr, &part);
+            if (ok) {
+                std::filesystem::rename(part, zip, ec);
+                ok = !ec;
+            }
+            if (!ok) std::filesystem::remove(part, ec);
+        }
+        if (!ok) {
+            wchar_t tmp[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tmp);
+            zip = std::filesystem::path(tmp) / L"feditor_update.zip";
+            ok = http_get(url, nullptr, &zip);
+            if (!ok) std::filesystem::remove(zip, ec);
+        }
+        if (!ok) {
             set_state(State::Failed, omsi::ui::i18n::tr_lit("la descarga fallo"));
             return;
         }

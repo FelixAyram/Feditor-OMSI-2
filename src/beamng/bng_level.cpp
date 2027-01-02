@@ -1,5 +1,6 @@
 #include "beamng/bng_level.hpp"
 
+#include "beamng/bng_torque.hpp"
 #include "beamng/bng_vfs.hpp"
 
 #include <algorithm>
@@ -98,7 +99,7 @@ void read_spawn_list(const JsonValue& v, std::vector<SpawnPointInfo>& out) {
 } // namespace
 
 // ── info / discovery ───────────────────────────────────────────────────────────────────────────────────────────
-std::vector<LevelInfo> discover_levels(const Vfs& vfs) {
+std::vector<LevelInfo> discover_levels(const Vfs& vfs, bool old_format) {
     std::vector<LevelInfo> out;
     for (const auto& p : vfs.list("/levels/", "/info.json")) {
         // only /levels/<name>/info.json
@@ -127,7 +128,7 @@ std::vector<LevelInfo> discover_levels(const Vfs& vfs) {
         if (li.title.empty()) li.title = li.name;
         // a level folder needs a scene
         if (!vfs.exists(li.dir + "/main/items.level.json") && !vfs.exists(li.dir + "/main.level.json") &&
-            !vfs.exists(li.dir + "/items.level.json"))
+            !vfs.exists(li.dir + "/items.level.json") && !(old_format && !old_scene_file(vfs, li.dir).empty()))
             continue;
         out.push_back(std::move(li));
     }
@@ -330,11 +331,13 @@ std::string material_base_name(const std::string& n) {
 
 void load_materials_under(const Vfs& vfs, std::string_view dir, Level& lvl) {
     auto files = vfs.list(dir, "materials.json");
+    for (auto& f : vfs.list(dir, ".cs")) files.insert(files.begin(), std::move(f)); // (old format; the new one wins)
     for (const auto& f : files) {
         auto t = vfs.read_text(f);
         if (!t) continue;
         JsonValue j;
-        if (!json_parse(*t, j).ok || !j.is_object()) {
+        if (f.ends_with(".cs")) j = old_materials(*t);
+        else if (!json_parse(*t, j).ok || !j.is_object()) {
             lvl.warnings.push_back("materials no legible: " + f);
             continue;
         }
@@ -559,6 +562,8 @@ std::optional<Level> load_level(const Vfs& vfs, const LevelInfo& info, LoadProgr
                 p.find('/', info.dir.size() + 1) == std::string::npos)
                 files.push_back(p);
     }
+    const std::string old_scene = files.empty() ? old_scene_file(vfs, info.dir) : std::string();
+    if (!old_scene.empty()) files.push_back(old_scene);
     if (files.empty()) {
         lvl.warnings.push_back("el nivel no tiene items.level.json (ni en main/ ni en la raiz)");
         return lvl;
@@ -572,16 +577,17 @@ std::optional<Level> load_level(const Vfs& vfs, const LevelInfo& info, LoadProgr
     std::vector<std::future<std::vector<JsonValue>>> parsed;
     parsed.reserve(files.size());
     for (const auto& f : files) {
-        parsed.push_back(std::async(std::launch::async, [&vfs, f]() {
+        parsed.push_back(std::async(std::launch::async, [&vfs, f, is_old = !old_scene.empty()]() {
             std::vector<JsonValue> rows;
-            if (auto t = vfs.read_text(f)) rows = json_parse_lines(*t);
+            if (auto t = vfs.read_text(f)) rows = is_old ? old_scene_rows(*t) : json_parse_lines(*t);
             return rows;
         }));
     }
     for (std::size_t fi = 0; fi < files.size(); ++fi) {
         const std::string& f = files[fi];
         const VfsEntry* fe = vfs.entry(f);
-        const std::string real_file = fe ? fe->real_name : f;
+        // (an old scene is never written back as it was: it would be saved in the new format)
+        const std::string real_file = !old_scene.empty() ? info.dir + "/main/items.level.json" : fe ? fe->real_name : f;
         auto rows = parsed[fi].get();
         for (auto& row : rows) {
             SceneObject o;
@@ -697,6 +703,7 @@ std::optional<Level> load_level(const Vfs& vfs, const LevelInfo& info, LoadProgr
             }
         }
     }
+    if (!old_scene.empty()) load_old_forest(vfs, lvl);
     stage("decals", 0.9f);
     load_decals(vfs, info, lvl);
 

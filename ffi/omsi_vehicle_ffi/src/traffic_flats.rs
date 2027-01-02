@@ -16,6 +16,8 @@ use super::{OoTraffic, life, next_rng, own_cars, with_t};
 use crate::say;
 
 const LOOK: f32 = 0.5;
+/// Whoever has found no place for so long has got somewhere on the rim: the next one may have his (s).
+const LIMPS: f32 = 150.0;
 /// This many at once with a flat tyre, at the most.
 const AT_ONCE: usize = 3;
 /// Help is sent this long after the car has stopped, and tried again so often; how long it works there (s).
@@ -26,6 +28,8 @@ const WORKS: f32 = 55.0;
 const CHAINS: f32 = 18.0;
 /// ... and if nobody gets through for so long, the driver has managed by himself.
 const NO_HELP: f32 = 300.0;
+/// The log says so often how far it is on its way (s).
+const TELLS: f32 = 30.0;
 
 #[derive(Clone, Copy)]
 struct Help {
@@ -33,9 +37,11 @@ struct Help {
     next: f32,
     truck: Option<u64>,
     works: bool,
-    /// Since when it stands there; it has tried to take the car on its hook.
+    /// Since when it stands there; it has the car on its hook, or is none that could.
     at: f32,
     tried: bool,
+    /// When the log says next how it goes.
+    told: f32,
 }
 
 pub struct Flats {
@@ -83,6 +89,10 @@ pub fn step(t: &mut OoTraffic, center: DVec3, forward: DVec3, dt: f32) {
         let on: std::collections::HashSet<u64> = t.sim.cars.iter().map(|c| c.id).collect();
         t.flats.due.retain(|id, _| on.contains(id));
     }
+    for c in t.sim.cars.iter_mut().filter(|c| c.curb.is_none() && c.flat.is_some_and(|f| now - f.since > LIMPS)) {
+        c.flat = None;
+        say(0, &format!("traffic: car {} found no place to stand with its flat tyre", c.id));
+    }
     let mut flat = t.sim.cars.iter().filter(|c| c.flat.is_some()).count();
     for c in t.sim.cars.iter_mut().filter(|c| may(c)) {
         let due = t.flats.due.entry(c.id).or_insert_with(|| fate(c.id, pct).map_or(f32::INFINITY, |f| now + f.0));
@@ -91,7 +101,7 @@ pub fn step(t: &mut OoTraffic, center: DVec3, forward: DVec3, dt: f32) {
         }
         *due = f32::INFINITY; // (one is enough)
         let Some((_, spare)) = fate(c.id, 100.0) else { continue };
-        c.flat = Some(Flat { spare, takes: if spare { 70.0 + 45.0 * dice(c.id, 134) } else { NO_HELP }, fixed: false });
+        c.flat = Some(Flat { spare, takes: if spare { 70.0 + 45.0 * dice(c.id, 134) } else { NO_HELP }, fixed: false, since: now });
         c.curb_next = now;
         flat += 1;
         say(0, &format!("traffic: car {} has a flat tyre ({})", c.id, if spare { "a spare in the boot" } else { "no spare" }));
@@ -104,11 +114,36 @@ pub fn step(t: &mut OoTraffic, center: DVec3, forward: DVec3, dt: f32) {
 fn help(t: &mut OoTraffic, now: f32, center: DVec3, f2: DVec2) {
     let mine = t.flats.mine;
     let need: Vec<(u64, usize, DVec3)> = t.sim.cars.iter().filter(|c| Some(c.id) != mine && c.flat.is_some_and(|f| !f.spare && !f.fixed) && stands(c)).map(|c| (c.id, c.state.lane, c.vehicle.position)).collect();
-    t.flats.help.retain(|id, _| need.iter().any(|n| n.0 == *id));
+    let sim = &t.sim;
+    t.flats.help.retain(|id, h| {
+        let on = need.iter().any(|n| n.0 == *id);
+        if !on {
+            let how = match sim.cars.iter().find(|c| c.id == *id) {
+                None => "it has left the road",
+                Some(c) if c.tow.is_some() => "it is towed",
+                Some(_) => "it drives on",
+            };
+            say(0, &format!("traffic: help for car {id} is over after {:.0} s: {how} (truck {:?}, there: {})", now - h.since, h.truck, h.works));
+        }
+        on
+    });
     for (id, lane, at) in need {
-        let h = *t.flats.help.entry(id).or_insert(Help { since: now, next: now + RINGS, truck: None, works: false, at: now, tried: false });
+        let h = *t.flats.help.entry(id).or_insert(Help { since: now, next: now + RINGS, truck: None, works: false, at: now, tried: false, told: now + TELLS });
         let truck = h.truck.and_then(|k| t.sim.cars.iter().position(|c| c.id == k && c.helps == Some(id)));
         let mut to = h;
+        if now >= h.told {
+            to.told = now + TELLS;
+            let how = match truck.map(|k| &t.sim.cars[k]) {
+                Some(c) => {
+                    let (off, a) = ((c.vehicle.position - at).truncate(), (t.sim.cars.iter().find(|c| c.id == id).map_or(0.0, |c| c.vehicle.heading)).to_radians());
+                    let f = DVec2::new(a.sin(), a.cos());
+                    format!("truck {} is {:.0} m ahead, {:.1} m to the side, {:.1} m/s, stands {:.0} s ({}), at the kerb: {:?}, there: {}, hooked: {}", c.id, off.dot(f), off.dot(DVec2::new(f.y, -f.x)), c.state.speed, c.stopped, c.why.0, c.curb.as_ref().map(|q| q.phase), h.works, h.tried)
+                }
+                None if h.truck.is_some() => "the truck has given up".to_string(),
+                None => "nobody could be sent yet".to_string(),
+            };
+            say(0, &format!("traffic: help for car {id} after {:.0} s: {how}", now - h.since));
+        }
         match truck {
             Some(k) if !h.works && stands(&t.sim.cars[k]) => {
                 // (there: both leave when it is done)
@@ -120,14 +155,21 @@ fn help(t: &mut OoTraffic, now: f32, center: DVec3, f2: DVec2) {
                 }
             }
             Some(k) if h.works && !h.tried && now - h.at > CHAINS => {
-                to.tried = true;
                 let tid = t.sim.cars[k].id;
-                if t.sim.cars[k].wrecker && t.sim.hook_up(id, Puller::Truck(tid)) {
+                // (somebody driving by between the two: again in a moment, for as long as it stands there)
+                to.tried = !t.sim.cars[k].wrecker || t.sim.hook_up(id, Puller::Truck(tid));
+                if to.tried && t.sim.cars[k].wrecker {
                     nobody_in(t, id);
                     say(0, &format!("traffic: car {id} goes on the hook of truck {tid}"));
                 }
             }
-            None if !h.works && now >= h.next && now - h.since < NO_HELP * 0.6 => {
+            // (somebody is on his way: the driver waits for him, within reason)
+            Some(_) if !h.works && now - h.since < NO_HELP * 2.0 => {
+                if let Some(q) = t.sim.cars.iter_mut().find(|c| c.id == id).and_then(|c| c.curb.as_mut()) {
+                    q.until = q.until.max(now + 20.0);
+                }
+            }
+            None if !h.works && now >= h.next && now - h.since < NO_HELP * 0.9 => {
                 to.next = now + AGAIN;
                 to.truck = send(t, id, lane, at, center, f2);
             }
@@ -169,26 +211,51 @@ fn send(t: &mut OoTraffic, id: u64, lane: usize, at: DVec3, center: DVec3, f2: D
         .or_else(|| of(&|x| x.def.path.to_str().is_some_and(tows)))
         .or_else(|| of(&|x| own_cars::model_of(&x.def).is_some_and(|m| m.class == "furgoneta")))
         .or_else(|| of(&|x| own_cars::model_of(&x.def).is_some_and(|m| m.class == "pickup")))?;
-    let near = t.sim.net.lanes_starting_near(at, 420.0);
-    if near.is_empty() {
-        return None;
-    }
-    for _ in 0..12 {
-        let li = near[(next_rng(&mut t.rng) % near.len() as u64) as usize];
+    // where it can come from: an ordinary street, out of sight and not right beside the car
+    // (sorted out first: of a dozen lanes drawn from all there are hardly one ever was, and nobody came for minutes)
+    let mut from: Vec<(usize, f32)> = Vec::new();
+    for li in t.sim.net.lanes_starting_near(at, 420.0) {
         let l = &t.sim.net.lanes[li];
         if li == lane || l.kind != LaneKind::Street || l.density <= 0.0 || l.no_cars || l.length() < 12.0 || l.traffic_light.is_some() || l.source == 2 {
             continue;
         }
         let s = l.length() * 0.4;
-        let (pos, heading) = l.at(s);
+        let pos = l.at(s).0;
         let eye = (pos - center).truncate();
         let seen = eye.length() < 80.0 || (eye.length() < 280.0 && eye.normalize_or_zero().dot(f2) > 0.3);
-        if seen || (pos - at).length() < 90.0 || !t.sim.spawn_clear(&ty, pos, heading as f64) || !t.sim.spawn_gap(pos) {
+        if !seen && (pos - at).length() >= 90.0 {
+            from.push((li, s));
+        }
+    }
+    // (from near by first: through a few hundred metres of queues and red lights it took longer than anybody waits)
+    from.sort_by(|a, b| {
+        let off = |x: &(usize, f32)| (t.sim.net.lanes[x.0].at(x.1).0 - at).length_squared();
+        off(a).total_cmp(&off(b))
+    });
+    for k in 0..12 {
+        if from.is_empty() {
+            break;
+        }
+        let (most, few) = if k < 8 { (450.0, 12) } else { (900.0, usize::MAX) };
+        let (li, s) = from.remove((next_rng(&mut t.rng) % from.len().min(few) as u64) as usize);
+        let (pos, heading) = t.sim.net.lanes[li].at(s);
+        if !t.sim.spawn_clear(&ty, pos, heading as f64) || !t.sim.spawn_gap(pos) {
             continue;
         }
-        let Some(way) = t.sim.net.shortest_path(li, lane) else { continue };
-        if way.iter().map(|&l| t.sim.net.lanes[l].length()).sum::<f32>() > 900.0 {
+        let Some(mut way) = t.sim.net.shortest_path(li, lane) else { continue };
+        if way.iter().map(|&l| t.sim.net.lanes[l].length()).sum::<f32>() > most {
             continue;
+        }
+        // (and straight on for a bit: it stops ahead of the car)
+        let (mut on, mut at) = (0.0, lane);
+        while on < 130.0 && way.len() < 400 {
+            let net = &t.sim.net;
+            let h = net.lanes[at].end_heading();
+            let turn = |l: &usize| (net.lanes[*l].start_heading() - h + 540.0).rem_euclid(360.0) - 180.0;
+            let Some(&l) = net.lanes[at].next.iter().filter(|&&l| net.lanes[l].kind == LaneKind::Street && !way.contains(&l)).min_by(|a, b| turn(a).abs().total_cmp(&turn(b).abs())) else { break };
+            way.push(l);
+            on += net.lanes[l].length();
+            at = l;
         }
         let parts = t.reader.parts(&ty)?;
         let seed = next_rng(&mut t.rng);

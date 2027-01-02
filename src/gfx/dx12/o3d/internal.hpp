@@ -1526,6 +1526,11 @@ R"(
         }
         // Soft floor in shadow so AgX does not crush blacks.
         lit += base * float3(0.04, 0.035, 0.03) * (1.0 - sh) * max(gAmbientScale, 0.12);
+        // A wall in the shade is lit by the street in front of it, as far as the sun is on that: none at night, next to none in the rain.
+        if (!veg) {
+            const float wall = saturate(1.0 - abs(Ngeom.z) * 1.6);
+            lit += base * gSunColor * (0.14 * wall * (1.0 - saturate(ndl * sh * 3.0)) * (1.0 - saturate(gNightBlend * 2.0)) * shapeAt.g);
+        }
     }
     // moonlight: a cool, faint light from high up at night (openOMSI lights the street with the moon as a
     // directional light of its own); without it the unlit streets were black
@@ -2635,6 +2640,11 @@ R"(
             lit += base * float3(1.15, 1.22, 0.62) * gSunColor * back * (0.25 + 0.75 * crownEdge) * (0.35 + 0.65 * sh);
         }
         lit += base * float3(0.04, 0.035, 0.03) * (1.0 - sh) * max(gAmbientScale, 0.12);
+        // A wall in the shade is lit by the street in front of it, as far as the sun is on that: none at night, next to none in the rain.
+        if (!veg) {
+            const float wall = saturate(1.0 - abs(Ngeom.z) * 1.6);
+            lit += base * gSunColor * (0.14 * wall * (1.0 - saturate(ndl * sh * 3.0)) * (1.0 - saturate(gNightBlend * 2.0)) * shapeAt.g);
+        }
     }
     // moonlight: a cool, faint light from high up at night (openOMSI lights the street with the moon as a
     // directional light of its own); without it the unlit streets were black

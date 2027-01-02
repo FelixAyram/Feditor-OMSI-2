@@ -215,8 +215,8 @@ void draw_browser() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Cierra este editor y abre Feditor para los niveles de BeamNG.drive."));
         ImGui::SameLine(0.f, 24.f);
-        if (ImGui::Button("Proton Bus...")) open_proton_window(false);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Llevar un mapa de OMSI a Proton Bus Simulator, o traer uno de Proton."));
+        if (ImGui::Button(tr_lit("Convertir mapas y buses"))) open_convert_window(false);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Mapas y buses entre OMSI 2 y Proton Bus, en los dos sentidos."));
         if (!s.root_error.empty()) ImGui::TextColored(theme::rgb(theme::danger), "%s", s.root_error.c_str());
         ImGui::Dummy(ImVec2(0.f, 10.f));
 
@@ -313,8 +313,8 @@ void draw_browser() {
                 dl->AddLine(ImVec2(c.x - 46.f, y), ImVec2(c.x + 46.f, y), g, 6.f);
                 dl->AddTriangleFilled(ImVec2(c.x + d * 62.f, y), ImVec2(c.x + d * 42.f, y - 12.f), ImVec2(c.x + d * 42.f, y + 12.f), g);
             }
-            const char* t1 = "Proton Bus";
-            const char* t2 = tr_lit("importar o exportar un mapa");
+            const char* t1 = tr_lit("Convertir mapas y buses");
+            const char* t2 = "Proton Bus <-> OMSI 2";
             const ImVec2 s1 = ImGui::CalcTextSize(t1), s2 = ImGui::CalcTextSize(t2);
             dl->AddText(ImVec2(c.x - s1.x * 0.5f, p0.y + img_h + 10.f), col(theme::text), t1);
             dl->AddText(ImVec2(c.x - s2.x * 0.5f, p0.y + img_h + 32.f), col(theme::muted), t2);

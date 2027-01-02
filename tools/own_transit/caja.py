@@ -192,7 +192,14 @@ class Caja:
         for x, n in ((-.22, "pantalla"), (.02, "tablero"), (.26, "pantalla")): f.cara((xo + x - .10, yf - .40, zd + .02), (xo + x + .10, yf - .40, zd + .02), (xo + x + .10, yf - .33, zd + .19), (xo + x - .10, yf - .33, zd + .19), n, hacia=(0, -1, .4)); f.caja((xo + x, yf - .33, zd + .10), (.11, .025, .10), "negro")
         y = yf - 1.02; z = v.zp + (.10 if v.riel else .22); f.caja((xo, y, z), (.20, .20, z - v.zp), "gris_osc"); f.caja((xo, y, z + .30), (.24, .24, .06), "azul", .03); f.caja((xo, y - .24, z + .68), (.23, .05, .36), "azul", .03); f.caja((xo, y - .24, z + 1.12), (.13, .04, .09), "azul", .03); f.caja((xo, y, z + .12), (.10, .10, .13), "negro"); s.ojo = (xo, y - .02, z + 1.10)
         if v.riel:
-            for x in (-.30, .30): f.tubo([(xo + x, yf - .50, zd + .02), (xo + x, yf - .52, zd + .15)], .012, "acero", 6); f.caja((xo + x, yf - .52, zd + .17), (.045, .02, .02), "negro" if x < 0 else "rojo", .008)
+            x = .30; f.tubo([(xo + x, yf - .50, zd + .02), (xo + x, yf - .52, zd + .15)], .012, "acero", 6); f.caja((xo + x, yf - .52, zd + .17), (.045, .02, .02), "rojo", .008)
+            # la manija de marcha y freno, desde su eje; y el velocimetro: fondo, marcas y aguja (0 a 120 km/h en 270 grados)
+            m = Malla(); m.tubo([(0, 0, 0), (0, 0, .17)], .012, "acero", 6); m.caja((0, 0, .19), (.045, .02, .02), "negro", .008)
+            o = V(xo + .02, yf - .44, zd + .13); R = .085; P = lambda g, r: o + (r * math.sin(g), 0, r * math.cos(g)); G = lambda t: math.radians(-135 + 270 * t); a = np.linspace(0, 2 * math.pi, 25)
+            for g, h in zip(a, a[1:]): f.cara(o, o, P(g, R), P(h, R), "negro", hacia=(0, -1, 0))
+            f.tubo([P(g, R) for g in a], .006, "acero", 5, False)
+            for t in range(13): w = .0035 if t % 2 else .006; u = V(math.cos(G(t / 12)), 0, -math.sin(G(t / 12))) * w; r = .066 if t % 2 else .058; A, B = P(G(t / 12), r), P(G(t / 12), .078); D_ = V(0, -.003, 0); f.cara(A - u + D_, A + u + D_, B + u + D_, B - u + D_, "blanco", hacia=(0, -1, 0))
+            ag = Malla(); ag.cara((-.005, 0, -.018), (.005, 0, -.018), (.0022, 0, .070), (-.0022, 0, .070), "rojo", hacia=(0, -1, 0)); s.mandos = (m, V(xo - .30, yf - .50, zd - .01)), (ag, o + (0, -.007, 0))
             return f, None
         c = V(xo, yf - .70, zd + .07); inc = math.radians(35); n_ = V(0, -math.sin(inc), math.cos(inc)); u, q = V(1, 0, 0), np.cross(n_, V(1, 0, 0)); o = Malla(); a = np.linspace(0, 2 * math.pi, 21); o.tubo([.225 * (math.cos(t) * u + math.sin(t) * q) for t in a], .016, "negro", 6, False); o.tubo([(0, 0, 0), -n_ * .25], .035, "negro", 6)
         for t in (0, math.pi, -math.pi / 2): o.tubo([(0, 0, 0), .22 * (math.cos(t) * u + math.sin(t) * q)], .014, "gris_osc", 5)

@@ -527,7 +527,8 @@ void Gen::plan_houses() {
         double area = 0;
         for (std::size_t i = 0; i < a.p.size(); ++i) area += cross(a.p[i], a.p[(i + 1) % a.p.size()]);
         area = std::fabs(area) * 0.5;
-        if (tag(*a.tags, "amenity") == "bus_station" && may_build(a.p) && make_place(ai, true)) { // (streets go under it)
+        // (streets go under it: a roof, or a station the buses drive into. Middlesbrough's was left out for that, whole)
+        if (places::is_bus_hall(*a.tags) && may_build(a.p) && (tag(*a.tags, "building") == "roof" || (area >= 150 && across(a.p) == 2)) && make_place(ai, true)) {
             area_out[ai] = 2;
             continue;
         }
@@ -776,9 +777,47 @@ void Gen::plan_houses() {
                         if (dot(p - front, out) > 0 && len(p - c) < 32) return true;
         return false;
     };
+    // Out of town there is nothing to make up: rows of houses stood along the road 56 through the woods by Szekszárd. A town is
+    // where the map has a few houses, a street people live in, or built-up land.
+    std::set<std::pair<int, int>> lived; // by 100 m
+    std::vector<std::vector<V2d>> towns;
+    for (const auto& [id, w] : osm.ways) {
+        const auto &h = tag(w.tags, "highway"), &l = tag(w.tags, "landuse");
+        const bool street = h == "residential" || h == "living_street", land = l == "residential" || l == "commercial" || l == "retail" || l == "industrial";
+        if (!street && !land) continue;
+        std::vector<V2d> line;
+        for (const auto n : w.nodes)
+            if (const auto it = osm.nodes.find(n); it != osm.nodes.end()) line.push_back(fr.to_plane(it->second.lat, it->second.lon));
+        if (street)
+            for (std::size_t i = 0; i < line.size(); ++i) {
+                lived.insert(cell(line[i], 100));
+                if (i)
+                    for (double s = 50, l2 = len(line[i] - line[i - 1]); s < l2; s += 50) lived.insert(cell(line[i - 1] + norm(line[i] - line[i - 1]) * s, 100));
+            }
+        else if (line.size() > 3 && w.nodes.front() == w.nodes.back()) towns.push_back(std::move(line));
+    }
+    std::map<std::pair<int, int>, bool> town_at;
+    const auto in_town = [&](V2d p) {
+        const auto at = cell(p, 50);
+        if (const auto it = town_at.find(at); it != town_at.end()) return it->second;
+        bool yes = false;
+        const auto c = cell(p, 100);
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y) yes = yes || lived.count({c.first + x, c.second + y}) > 0;
+        int homes = 0;
+        const auto m = cell(p);
+        for (int x = -4; x <= 4 && !yes; ++x)
+            for (int y = -4; y <= 4; ++y)
+                if (const auto it = mapped_at.find({m.first + x, m.second + y}); it != mapped_at.end()) homes += static_cast<int>(it->second.size());
+        yes = yes || homes >= 20; // (four houses: each has its corners there)
+        for (std::size_t i = 0; i < towns.size() && !yes; ++i)
+            for (const V2d q : {p, p + V2d{30, 0}, p + V2d{-30, 0}, p + V2d{0, 30}, p + V2d{0, -30}}) yes = yes || in_ring(towns[i], q);
+        return town_at[at] = yes;
+    };
     for (const int ei : order) {
         const auto& e = net.edges[static_cast<std::size_t>(ei)];
         if (e.inner || e.pieces.empty() || e.cls.side_dm() == 0 || e.cls.rank >= 3 || e.length < 12 || tag(e.tags, "bridge") == "yes") continue;
+        if (limit_of(e).kmh > 65 || tag(e.tags, "maxspeed:type").find("rural") != std::string::npos || tag(e.tags, "source:maxspeed").find("rural") != std::string::npos) continue;
         const Rgb tone = street_tone(e);
         for (int side = -1; side <= 1; side += 2) {
             if ((side < 0 ? e.cls.side_l_dm : e.cls.side_r_dm) < 20) continue; // (a median)
@@ -801,6 +840,7 @@ void Gen::plan_houses() {
             for (int i = 0; i < n; ++i) {
                 const Spot o = spot(e, i + 0.5);
                 if (o.kind) continue; // (a bridge, a ramp or a cutting has no doors on it)
+                if (!in_town(o.p)) continue;
                 const V2d out = right_of(o.d) * side, f = o.p + out * (e.cls.half_at(side) + 0.05);
                 bool ok = true;
                 for (const double d : {0.4, 2.5, 5.0, 6.5}) ok = ok && road_gap(f + out * d, ei) >= 0.3 && !built(f + out * d);

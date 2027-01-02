@@ -116,8 +116,18 @@ def interior():
     im = Image.new("RGB", (2048, 1024)); [im.paste(_aclara(_orig(f"UCB_Interiors_{k + 1}"), .82, 1.12), (1024 * k, 0)) for k in (0, 1)]; return im
 
 
+TAXI = (772, 836, 1012, 932)  # el cartel de taxi_a, en el hueco libre de las luces (de 1024)
+
+
 @functools.lru_cache(None)
-def luces(prendidas=False): q = _orig("UCB_Lights_and_Glass"); return _aclara(q, .75, 1.6) if prendidas else _aclara(q, .80, 1.25)
+def luces(prendidas=False):
+    q = _orig("UCB_Lights_and_Glass"); q = (_aclara(q, .75, 1.6) if prendidas else _aclara(q, .80, 1.25)).convert("RGB"); return cartel(q, prendidas)
+
+
+def cartel(q, prendido):
+    from PIL import ImageDraw, ImageFont
+    q = q.copy(); g = ImageDraw.Draw(q); R = TAXI; g.rectangle((R[0] - 8, R[1] - 8, R[2] + 8, R[3] + 8), (255, 196, 84) if prendido else (214, 132, 14))
+    g.text(((R[0] + R[2]) / 2, (R[1] + R[3]) / 2), "TAXI", (26, 19, 10), font=ImageFont.truetype("arialbd.ttf", 84), anchor="mm"); return q
 
 
 def vidrio():

@@ -5,6 +5,7 @@
 void Gen::press_crossings() {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<std::vector<press::Point>> all(net.clusters.size());
+    plate_tri.assign(net.clusters.size(), {});
     parallel(static_cast<int>(all.size()), workers(), job, [&](int ci) {
         const auto& c = net.clusters[static_cast<std::size_t>(ci)];
         if (c.joint || c.old || c.lift < -1.2 || is_hung(c)) return; // (sunk: cut out already; up in the air: no ground there)
@@ -25,6 +26,8 @@ void Gen::press_crossings() {
             const double area = std::fabs(cross(b.p - a.p, d.p - a.p)), rise = (std::max)({a.z, b.z, d.z}) - (std::min)({a.z, b.z, d.z});
             if (area < 0.02 || rise > 0.8 * (std::max)({len(b.p - a.p), len(d.p - a.p), len(d.p - b.p)})) continue; // (kerbs)
             press::points_of(a, b, d, 1.5, v);
+            const auto slope = [&](std::uint32_t i) { return std::fabs(r.mesh.vertices[i].normal[2] - 0.97239f) < 0.0003f; }; // (the sidewalk's buried outer edge)
+            if (!slope(t.i0) || !slope(t.i1)) plate_tri[static_cast<std::size_t>(ci)].push_back({a.p, b.p, d.p});
         }
         std::map<std::pair<int, int>, press::Point> least; // one every 0.75 m, the lowest
         for (const auto& q : v) {

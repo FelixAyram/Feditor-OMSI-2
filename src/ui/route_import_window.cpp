@@ -5,6 +5,7 @@
 #include "omsi/geo_providers.hpp"
 #include "ui/house_options.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/logger.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
 #include "omsi/map_update.hpp"
@@ -12,6 +13,7 @@
 #include "omsi/time_left.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "routegen/extend.hpp"
+#include "routegen/netex_import.hpp"
 #include "routegen/line_index.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/osm_data.hpp"
@@ -39,6 +41,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
 #include <functional>
 #include <future>
 #include <map>
@@ -87,6 +90,8 @@ struct ImportState {
         std::string error;
     };
     std::future<Linked> link_job;
+    std::future<rg::NetexPreview> netex_job; // a NeTEx file on its way to be a GTFS one
+    std::string netex_said;
     std::string link_said; // what came of it
     struct Old { // «Líneas de otros años»
         char city[64]{}, line[64]{};
@@ -919,18 +924,37 @@ void draw_more(bool& next) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr_lit("Archivo GTFS (.zip)"));
     ImGui::SameLine(x);
+    ImGui::BeginDisabled(s.netex_job.valid());
     if (ImGui::Button((s.gtfs.empty() ? std::string(tr_lit("Elegir archivo...")) : path_utf8(s.gtfs.filename())).c_str(), ImVec2(-1.f, 0.f))) {
         wchar_t file[MAX_PATH]{};
         OPENFILENAMEW o{};
         o.lStructSize = sizeof(o);
         o.hwndOwner = GetActiveWindow();
-        o.lpstrFilter = L"GTFS (*.zip)\0*.zip\0";
+        o.lpstrFilter = L"GTFS, NeTEx (*.zip; *.xml; *.gz)\0*.zip;*.xml;*.gz\0";
         o.lpstrFile = file;
         o.nMaxFile = MAX_PATH;
         o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameW(&o)) s.gtfs = file, s.source = 1, s.link_said.clear(), next = true;
+        if (GetOpenFileNameW(&o)) {
+            const fs::path f = file;
+            s.netex_said.clear();
+            std::wstring ext = f.extension().wstring();
+            for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+            if (ext == L".xml" || ext == L".gz")
+                s.netex_job = std::async(std::launch::async, [f, to = gtfs_cache() / L"netex" / (f.stem().wstring() + L".zip")] { return rg::convert_netex_file(f, to); });
+            else s.gtfs = f, s.source = 1, s.link_said.clear(), next = true;
+        }
+    }
+    ImGui::EndDisabled();
+    if (ready(s.netex_job)) {
+        const auto r = s.netex_job.get();
+        if (r.error.empty()) s.gtfs = r.gtfs_zip, s.source = 1, s.link_said.clear(), next = true;
+        else s.netex_said = r.error;
+        log::info("netex: " + (r.error.empty() ? std::to_string(r.routes) + " lines, " + std::to_string(r.stops) + " stops, " + std::to_string(r.trips) + " journeys; " + r.notes : r.error));
     }
     tip(tr_lit("Un archivo GTFS que ya tengas: el .zip con recorridos, paradas y horarios que publican las empresas."));
+    if (s.netex_job.valid()) say_dim(tr_lit("Leyendo el archivo NeTEx..."));
+    else if (!s.netex_said.empty()) say(s.netex_said.c_str(), theme::rgb(theme::warning));
+    else say_dim(tr_lit("También sirve un NeTEx (.xml o .xml.gz)."));
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr_lit("Link de OpenStreetMap"));
     ImGui::SameLine(x);
@@ -1436,6 +1460,7 @@ void step_what() {
     draw_street_paint(o.paint);
     draw_drive_side(o.side);
     draw_spline_pack(omsi_root_for_merge(), o.pack);
+    draw_own_pictures(omsi_root_for_merge(), o.walk_picture, o.walk_m, o.rail_picture);
     draw_city_models(omsi_root_for_merge());
     (void)draw_decor(o.decor);
     draw_train_source(omsi_root_for_merge(), o.train, o.tram, o.metro, o.metro_train);
@@ -1529,6 +1554,26 @@ void draw_steps(const std::function<bool(int)>& open) {
     ImGui::PopStyleVar();
 }
 
+// How long the lines ticked would take, before their streets are known ("" when their length is not known either).
+std::string rough_time() {
+    const auto& s = is();
+    std::map<std::string, std::pair<double, double>> of; // line -> its longest way, its others
+    double lat = 45, km = 0, more = 0;
+    for (const auto& v : s.chosen) {
+        if (v.km <= 0) return {};
+        if (v.lat != 0) lat = v.lat;
+        auto& [longest, others] = of[v.ref + "|" + v.op + (v.part == 1 ? "|" + v.from : std::string())]; // (a stretch that goes on from another one: streets of its own)
+        others += (std::min)(longest, v.km), longest = (std::max)(longest, v.km);
+    }
+    for (const auto& [line, k] : of) km += k.first, more += k.second;
+    const auto w = omsi::rough_work(km, more, lat, s.whole ? 0 : s.tiles, s.opt.aerials || s.opt.aerial_crossings);
+    if (w.tiles <= 0) return {};
+    const auto t = omsi::gen_time(w, omsi::gen_speed::now(omsi_root_for_merge()));
+    char b[240];
+    std::snprintf(b, sizeof(b), tr_lit("Va a tardar unos %s, calculado por el largo del recorrido."), omsi::gen_speed::span(t.total()).c_str());
+    return b;
+}
+
 void draw_window() {
     auto& s = is();
     if (s.step == 1 && missing(0).empty()) tell_finder();
@@ -1561,6 +1606,10 @@ void draw_window() {
     const float gap = ImGui::GetStyle().ItemSpacing.y, wide = ImGui::GetContentRegionAvail().x;
     float foot = 34.f + gap * 2.f; // (the buttons stay in sight)
     if (!lacks.empty()) foot += ImGui::CalcTextSize(lacks.c_str(), nullptr, false, wide).y + gap;
+    std::error_code there;
+    const bool updating = s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", there);
+    const std::string takes = s.step == 3 && lacks.empty() && !s.chosen.empty() && !updating ? rough_time() : std::string();
+    if (!takes.empty()) foot += ImGui::CalcTextSize(takes.c_str(), nullptr, false, wide).y + gap;
     const char* const kBody[4] = {"##body1", "##body2", "##body3", "##body4"}; // (each step keeps its own scroll)
     ImGui::BeginChild(kBody[s.step], ImVec2(0.f, -foot));
     if (s.step == 0) step_country(next);
@@ -1570,6 +1619,7 @@ void draw_window() {
     ImGui::EndChild();
     ImGui::Spacing();
     if (!lacks.empty()) say(lacks.c_str(), theme::rgb(theme::warning));
+    if (!takes.empty()) say_dim(takes.c_str());
     const int at = s.step;
     const auto wide_of = [](const char* t) { return (std::max)(110.f, ImGui::CalcTextSize(t).x + ImGui::GetStyle().FramePadding.x * 2.f + 8.f); };
     const float back = wide_of(tr_lit("Atrás"));
@@ -1596,8 +1646,7 @@ void draw_window() {
             if (go.last_hour <= go.first_hour) go.last_hour = go.first_hour + 1;
             return go;
         };
-        std::error_code ec;
-        const char* label = s.folder[0] && fs::exists(omsi_root_for_merge() / "maps" / fs::u8path(s.folder) / "feditor_recorrido.txt", ec) ? tr_lit("Actualizar este mapa") : tr_lit("Generar sin ver");
+        const char* label = updating ? tr_lit("Actualizar este mapa") : tr_lit("Generar sin ver");
         const float quick = wide_of(label);
         if (ImGui::Button(label, ImVec2(quick, 34.f)) && !s.chosen.empty()) start_job(options());
         tip(lacks.empty() ? tr_lit("Empieza ya, de fondo: podés seguir usando el editor y entrar al mapa mientras se completa.") : lacks.c_str());
@@ -1691,8 +1740,14 @@ void open_route_import_line(const std::string& line) {
 
 void draw_route_import() {
     auto& s = is();
-    if (s_thanks)
-        if (const auto q = rg::global_job().snapshot(); !q.running && (q.done || q.failed || q.cancelled)) s_thanks = false, omsi::ui::g_support_again = q.done;
+    // a map was made, updated or extended (not a zone of the terrain tab): the thank-you of news_window.inc.cpp
+    static bool s_ran = false;
+    if (const auto q = rg::global_job().snapshot(); q.running) s_ran = true;
+    else if (s_ran) {
+        s_ran = false;
+        if (q.done && !rg::last_was_zone()) (s_thanks ? omsi::ui::g_support_again : omsi::ui::g_map_thanks) = true;
+        s_thanks = false;
+    }
     draw_cut_jobs();
     if (s.open) {
         draw_window();

@@ -117,6 +117,7 @@ void main() {
     lit += base * vec3(0.40, 0.28, 0.20) * clamp(-N.z, 0.0, 1.0) * 0.35 * amb;
     vec3 L = normalize(uSunDir);
     lit += base * uSunColor * clamp(dot(N, L), 0.0, 1.0);
+    if (uVeg != 1) lit += base * uSunColor * (0.14 * clamp(1.0 - abs(N.z) * 1.6, 0.0, 1.0) * (1.0 - clamp(dot(N, L) * 3.0, 0.0, 1.0)) * (1.0 - clamp(uNight * 2.0, 0.0, 1.0)));
     if (uVeg == 1) lit += base * uSunColor * clamp(dot(-Ngeom, L), 0.0, 1.0) * 0.5;
     if (uNight > 0.001) lit += base * vec3(0.12, 0.14, 0.19) * uNight * (0.30 + 0.20 * clamp(N.z, 0.0, 1.0));
     vec3 d = vW - uCamPos;

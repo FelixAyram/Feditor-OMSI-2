@@ -763,7 +763,7 @@ void EditorSidePanel::remember_catalog_path(const std::filesystem::path& path) {
     auto& items = want_spline ? catalog_splines_ : catalog_objects_;
     for (std::size_t i = 0; i < items.size(); ++i) {
         if (items[i].path != path &&
-            _stricmp(items[i].path.filename().string().c_str(), path.filename().string().c_str()) != 0)
+            _stricmp(omsi::path_utf8(items[i].path.filename()).c_str(), omsi::path_utf8(path.filename()).c_str()) != 0)
             continue;
         if (want_spline) catalog_sli_sel_ = static_cast<int>(i);
         else catalog_obj_sel_ = static_cast<int>(i);

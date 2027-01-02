@@ -1,0 +1,624 @@
+{
+ "armchair_01": {
+  "de": "ArmChair_01/ArmChair_01.gltf",
+  "nombre": "ArmChair 01",
+  "clase": {
+   "sillon": "23"
+  }
+ },
+ "classicnightstand_01": {
+  "de": "ClassicNightstand_01/ClassicNightstand_01.gltf",
+  "nombre": "ClassicNightstand 01",
+  "clase": {
+   "noche": "23"
+  }
+ },
+ "coffeetable_01": {
+  "de": "CoffeeTable_01/CoffeeTable_01.gltf",
+  "nombre": "CoffeeTable 01",
+  "clase": {
+   "ratona": "3"
+  }
+ },
+ "gothicbed_01": {
+  "de": "GothicBed_01/GothicBed_01.gltf",
+  "nombre": "GothicBed 01",
+  "clase": {
+   "cama2": "123"
+  }
+ },
+ "gothiccommode_01": {
+  "de": "GothicCommode_01/GothicCommode_01.gltf",
+  "nombre": "GothicCommode 01",
+  "clase": {
+   "mueble_tele": "0",
+   "comoda": "23"
+  }
+ },
+ "ottoman_01": {
+  "de": "Ottoman_01/Ottoman_01.gltf",
+  "nombre": "Ottoman 01",
+  "clase": {
+   "sillon": "123"
+  }
+ },
+ "shelf_01": {
+  "de": "Shelf_01/Shelf_01.gltf",
+  "nombre": "Shelf 01",
+  "clase": {
+   "estante": "12"
+  }
+ },
+ "sofa_01": {
+  "de": "Sofa_01/Sofa_01.gltf",
+  "nombre": "Sofa 01",
+  "clase": {
+   "sofa": "12"
+  }
+ },
+ "television_01": {
+  "de": "Television_01/Television_01.gltf",
+  "nombre": "Television 01",
+  "clase": {
+   "tele": "01"
+  }
+ },
+ "woodentable_01": {
+  "de": "WoodenTable_01/WoodenTable_01.gltf",
+  "nombre": "WoodenTable 01",
+  "clase": {
+   "ratona": "01"
+  }
+ },
+ "ceiling_fan": {
+  "de": "ceiling_fan/ceiling_fan.gltf",
+  "nombre": "ceiling fan",
+  "techo": true,
+  "clase": {
+   "lampara": "12"
+  }
+ },
+ "ceramic_vase_01": {
+  "de": "ceramic_vase_01/ceramic_vase_01.gltf",
+  "nombre": "ceramic vase 01",
+  "clase": {
+   "planta": "123"
+  },
+  "px": 256
+ },
+ "dining_table": {
+  "de": "dining_table/dining_table.gltf",
+  "nombre": "dining table",
+  "clase": {
+   "mesa": "12"
+  }
+ },
+ "electric_stove": {
+  "de": "electric_stove/electric_stove.gltf",
+  "nombre": "electric stove",
+  "clase": {
+   "cocina": "01"
+  }
+ },
+ "fancy_picture_frame_01": {
+  "de": "fancy_picture_frame_01/fancy_picture_frame_01.gltf",
+  "nombre": "fancy picture frame 01",
+  "clase": {
+   "cuadro": "0123"
+  },
+  "px": 256
+ },
+ "hanging_industrial_lamp": {
+  "de": "hanging_industrial_lamp/hanging_industrial_lamp.gltf",
+  "nombre": "hanging industrial lamp",
+  "techo": true,
+  "clase": {
+   "lampara": "01"
+  },
+  "px": 256
+ },
+ "mid_century_lounge_chair": {
+  "de": "mid_century_lounge_chair/mid_century_lounge_chair.gltf",
+  "nombre": "mid century lounge chair",
+  "clase": {
+   "sillon": "3"
+  }
+ },
+ "modern_arm_chair_01": {
+  "de": "modern_arm_chair_01/modern_arm_chair_01.gltf",
+  "nombre": "modern arm chair 01",
+  "clase": {
+   "sillon": "12"
+  }
+ },
+ "modern_ceiling_lamp_01": {
+  "de": "modern_ceiling_lamp_01/modern_ceiling_lamp_01.gltf",
+  "nombre": "modern ceiling lamp 01",
+  "techo": true,
+  "clase": {
+   "lampara": "123"
+  },
+  "px": 256
+ },
+ "modern_coffee_table_01": {
+  "de": "modern_coffee_table_01/modern_coffee_table_01.gltf",
+  "nombre": "modern coffee table 01",
+  "giro": 90,
+  "clase": {
+   "ratona": "123"
+  }
+ },
+ "modern_wooden_cabinet": {
+  "de": "modern_wooden_cabinet/modern_wooden_cabinet.gltf",
+  "nombre": "modern wooden cabinet",
+  "clase": {
+   "mueble_tele": "123"
+  }
+ },
+ "painted_wooden_cabinet": {
+  "de": "painted_wooden_cabinet/painted_wooden_cabinet.gltf",
+  "nombre": "painted wooden cabinet",
+  "clase": {
+   "comoda": "01",
+   "alacena": "12"
+  }
+ },
+ "painted_wooden_cabinet_02": {
+  "de": "painted_wooden_cabinet_02/painted_wooden_cabinet_02.gltf",
+  "nombre": "painted wooden cabinet 02",
+  "clase": {
+   "alacena": "01"
+  },
+  "medida": [
+   2,
+   2.2
+  ]
+ },
+ "painted_wooden_chair_01": {
+  "de": "painted_wooden_chair_01/painted_wooden_chair_01.gltf",
+  "nombre": "painted wooden chair 01",
+  "clase": {
+   "silla": "123"
+  },
+  "px": 256
+ },
+ "painted_wooden_nightstand": {
+  "de": "painted_wooden_nightstand/painted_wooden_nightstand.gltf",
+  "nombre": "painted wooden nightstand",
+  "clase": {
+   "noche": "01"
+  }
+ },
+ "painted_wooden_sofa": {
+  "de": "painted_wooden_sofa/painted_wooden_sofa.gltf",
+  "nombre": "painted wooden sofa",
+  "clase": {
+   "sofa": "01"
+  }
+ },
+ "painted_wooden_table": {
+  "de": "painted_wooden_table/painted_wooden_table.gltf",
+  "nombre": "painted wooden table",
+  "clase": {
+   "mesa": "12"
+  }
+ },
+ "plastic_monobloc_chair_01": {
+  "de": "plastic_monobloc_chair_01/plastic_monobloc_chair_01.gltf",
+  "nombre": "plastic monobloc chair 01",
+  "clase": {
+   "silla": "0"
+  }
+ },
+ "pot_enamel_01": {
+  "de": "pot_enamel_01/pot_enamel_01.gltf",
+  "nombre": "pot enamel 01",
+  "clase": {
+   "olla": "0123"
+  },
+  "px": 256
+ },
+ "potted_plant_04": {
+  "de": "potted_plant_04/potted_plant_04.gltf",
+  "nombre": "potted plant 04",
+  "clase": {
+   "planta": "123"
+  },
+  "px": 256
+ },
+ "round_wooden_table_01": {
+  "de": "round_wooden_table_01/round_wooden_table_01.gltf",
+  "nombre": "round wooden table 01",
+  "clase": {
+   "mesa": "23"
+  }
+ },
+ "scandinavian_masonry_heater": {
+  "de": "scandinavian_masonry_heater/scandinavian_masonry_heater.gltf",
+  "nombre": "scandinavian masonry heater",
+  "clase": {
+   "estufa": "0"
+  }
+ },
+ "side_table_01": {
+  "de": "side_table_01/side_table_01.gltf",
+  "nombre": "side table 01",
+  "clase": {
+   "noche": "12"
+  },
+  "px": 256
+ },
+ "sofa_03": {
+  "de": "sofa_03/sofa_03.gltf",
+  "nombre": "sofa 03",
+  "clase": {
+   "sofa": "123"
+  }
+ },
+ "television_02": {
+  "de": "television_02/television_02.gltf",
+  "nombre": "television 02",
+  "clase": {
+   "tele": "0"
+  },
+  "px": 256
+ },
+ "vintage_day_bed": {
+  "de": "vintage_day_bed/vintage_day_bed.gltf",
+  "nombre": "vintage day bed",
+  "clase": {
+   "sofa": "0"
+  }
+ },
+ "vintage_electric_kettle": {
+  "de": "vintage_electric_kettle/vintage_electric_kettle.gltf",
+  "nombre": "vintage electric kettle",
+  "clase": {
+   "olla": "12"
+  },
+  "px": 256
+ },
+ "vintage_microwave": {
+  "de": "vintage_microwave/vintage_microwave.gltf",
+  "nombre": "vintage microwave",
+  "clase": {
+   "micro": "12"
+  },
+  "medida": [
+   0,
+   0.52
+  ]
+ },
+ "wall_clock": {
+  "de": "wall_clock/wall_clock.gltf",
+  "nombre": "wall clock",
+  "clase": {
+   "reloj": "0123"
+  },
+  "px": 256
+ },
+ "wooden_bookshelf_worn": {
+  "de": "wooden_bookshelf_worn/wooden_bookshelf_worn.gltf",
+  "nombre": "wooden bookshelf worn",
+  "clase": {
+   "estante": "01"
+  }
+ },
+ "wooden_display_shelves_01": {
+  "de": "wooden_display_shelves_01/wooden_display_shelves_01.gltf",
+  "nombre": "wooden display shelves 01",
+  "giro": 90,
+  "clase": {
+   "estante": "23"
+  }
+ },
+ "wooden_table_02": {
+  "de": "wooden_table_02/wooden_table_02.gltf",
+  "nombre": "wooden table 02",
+  "clase": {
+   "mesa": "01"
+  }
+ },
+ "heladera_a": {
+  "de": "obj/heladera_a.glb",
+  "nombre": "House Props : Fridge",
+  "medida": [
+   2,
+   1.75
+  ],
+  "giro": -90,
+  "clase": {
+   "heladera": "0"
+  }
+ },
+ "heladera_b": {
+  "de": "obj/heladera_b.glb",
+  "nombre": "Refrigerator - Grey Polished Metal",
+  "medida": [
+   2,
+   1.8
+  ],
+  "clase": {
+   "heladera": "12"
+  }
+ },
+ "heladera_c": {
+  "de": "obj/heladera_c.glb",
+  "nombre": "French Door Refrigerator - Stainless",
+  "medida": [
+   2,
+   1.8
+  ],
+  "clase": {
+   "heladera": "3"
+  }
+ },
+ "heladera_d": {
+  "de": "obj/heladera_d.glb",
+  "nombre": "Stylized Fridge",
+  "medida": [
+   2,
+   1.7
+  ],
+  "giro": -90,
+  "clase": {
+   "heladera": "01"
+  }
+ },
+ "banera_a": {
+  "de": "obj/banera_a.glb",
+  "nombre": "Bath with sink",
+  "medida": [
+   0,
+   1.5
+  ],
+  "giro": 90,
+  "clase": {
+   "banera": "12"
+  }
+ },
+ "banera_b": {
+  "de": "obj/banera_b.glb",
+  "nombre": "Bath",
+  "medida": [
+   0,
+   1.65
+  ],
+  "giro": 90,
+  "clase": {
+   "banera": "3"
+  }
+ },
+ "inodoro_a": {
+  "de": "obj/inodoro_a.glb",
+  "nombre": "Toilet",
+  "medida": [
+   2,
+   0.8
+  ],
+  "clase": {
+   "inodoro": "12"
+  },
+  "px": 256
+ },
+ "inodoro_b": {
+  "de": "obj/inodoro_b.glb",
+  "nombre": "Toilet",
+  "medida": [
+   2,
+   0.75
+  ],
+  "clase": {
+   "inodoro": "3"
+  },
+  "px": 256
+ },
+ "inodoro_c": {
+  "de": "obj/inodoro_c.glb",
+  "nombre": "Animated low poly toilet",
+  "medida": [
+   2,
+   0.78
+  ],
+  "giro": -90,
+  "clase": {
+   "inodoro": "0"
+  },
+  "px": 256
+ },
+ "lavatorio_a": {
+  "de": "obj/lavatorio_a.glb",
+  "nombre": "Simple Sink",
+  "medida": [
+   2,
+   0.5
+  ],
+  "clase": {
+   "lavatorio": "0123"
+  },
+  "px": 256
+ },
+ "lavarropas_a": {
+  "de": "obj/lavarropas_a.glb",
+  "nombre": "Washing Machine",
+  "medida": [
+   2,
+   0.85
+  ],
+  "giro": 90,
+  "clase": {
+   "lavarropas": "12"
+  }
+ },
+ "lavarropas_b": {
+  "de": "obj/lavarropas_b.glb",
+  "nombre": "Washing Machine",
+  "medida": [
+   2,
+   1.0
+  ],
+  "giro": 90,
+  "clase": {
+   "lavarropas": "01"
+  }
+ },
+ "cama_doble_a": {
+  "de": "obj/cama_doble_a.glb",
+  "nombre": "Messy bed 2.0 (with wall mounted backboard)",
+  "medida": [
+   0,
+   2.2
+  ],
+  "clase": {
+   "cama2": "23"
+  }
+ },
+ "cama_simple_a": {
+  "de": "obj/cama_simple_a.glb",
+  "nombre": "Single Bed 2",
+  "medida": [
+   1,
+   2.0
+  ],
+  "giro": 180,
+  "clase": {
+   "cama1": "123"
+  }
+ },
+ "cama_simple_b": {
+  "de": "obj/cama_simple_b.glb",
+  "nombre": "Old Bed",
+  "medida": [
+   1,
+   1.95
+  ],
+  "clase": {
+   "cama1": "0"
+  }
+ },
+ "cama_simple_c": {
+  "de": "obj/cama_simple_c.glb",
+  "nombre": "Lowpoly Bed",
+  "medida": [
+   1,
+   2.05
+  ],
+  "giro": 90,
+  "clase": {
+   "cama2": "01"
+  }
+ },
+ "tele_patas": {
+  "de": "obj/tele_patas.glb",
+  "nombre": "Retro TV",
+  "medida": [
+   2,
+   1.1
+  ],
+  "clase": {
+   "tele": "1"
+  }
+ },
+ "ropero_a": {
+  "de": "obj/ropero_a.glb",
+  "nombre": "Medium wardrobe",
+  "medida": [
+   2,
+   2.0
+  ],
+  "giro": -90,
+  "clase": {
+   "ropero": "012"
+  }
+ },
+ "ropero_b": {
+  "de": "obj/ropero_b.glb",
+  "nombre": "Warn Wardrobe",
+  "medida": [
+   2,
+   2.1
+  ],
+  "clase": {
+   "ropero": "3"
+  }
+ },
+ "ropero_c": {
+  "de": "obj/ropero_c.glb",
+  "nombre": "Cupboard",
+  "medida": [
+   2,
+   2.0
+  ],
+  "giro": -90,
+  "clase": {
+   "ropero": "12"
+  }
+ },
+ "cocina_gas": {
+  "de": "obj/cocina_gas.glb",
+  "nombre": "Stove (Animation): Household Props 22",
+  "medida": [
+   2,
+   1.05
+  ],
+  "clase": {
+   "cocina": "123"
+  }
+ },
+ "mesada_a": {
+  "de": "obj/mesada_a.glb",
+  "nombre": "Kitchen Counter",
+  "medida": [
+   2,
+   1.2
+  ],
+  "giro": -90,
+  "clase": {
+   "mesada": "12"
+  }
+ },
+ "mesada_b": {
+  "de": "obj/mesada_b.glb",
+  "nombre": "Sink + Cabinet",
+  "medida": [
+   2,
+   1.1
+  ],
+  "clase": {
+   "mesada": "3"
+  }
+ },
+ "mesada_c": {
+  "de": "obj/mesada_c.glb",
+  "nombre": "Kitchen Cabinet with Sink",
+  "medida": [
+   2,
+   1.15
+  ],
+  "clase": {
+   "mesada": "0"
+  }
+ },
+ "cortina_a": {
+  "de": "obj/cortina_a.glb",
+  "nombre": "Curtains",
+  "medida": [
+   2,
+   2.0
+  ],
+  "clase": {
+   "cortina": "123"
+  }
+ },
+ "cortina_b": {
+  "de": "obj/cortina_b.glb",
+  "nombre": "Curtains",
+  "medida": [
+   2,
+   2.0
+  ],
+  "clase": {
+   "cortina": "0123"
+  }
+ }
+}

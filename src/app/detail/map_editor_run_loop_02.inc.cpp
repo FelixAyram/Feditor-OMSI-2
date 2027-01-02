@@ -115,7 +115,9 @@
                     }
                 }
             }
-            const auto hub = omsi::ui::map_hub::take_request();
+            auto hub = omsi::ui::map_hub::take_request();
+            if (hub.kind == omsi::ui::map_hub::Request::Kind::None && play_spots.ready) hub = std::exchange(play_spots.req, {}), play_spots.ready = false;
+            else if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenMap && play_spots_ask(hub)) hub = {}; // (where to begin is asked first)
             // tiles of a map being generated right now: they join the open map as they come
             if (!cfg.view_only && !live_now.empty()) {
                 auto& job = omsi::routegen::global_job();
@@ -240,10 +242,10 @@
                 if (go) {
                     if (cfg.switch_map_out) *cfg.switch_map_out = hub.global_cfg;
                     if (cfg.switch_omsi_out) *cfg.switch_omsi_out = hub.omsi_root.empty() ? cfg.omsi_root : hub.omsi_root;
-                    if (cfg.switch_entry_out) *cfg.switch_entry_out = 0;
+                    if (cfg.switch_entry_out) *cfg.switch_entry_out = play_spots.entry;
                     if (cfg.switch_view_only_out) *cfg.switch_view_only_out = hub.view_only;
                     if (hub.play) play_open_next();
-                    log::info("editor open map (Mapas) -> " + hub.global_cfg.string() + (hub.view_only ? " [VIEW-ONLY]" : ""));
+                    log::info("editor open map (Mapas) -> " + omsi::path_utf8(hub.global_cfg) + (hub.view_only ? " [VIEW-ONLY]" : ""));
                     glfwSetWindowShouldClose(window, GLFW_TRUE);
                 }
             } else if (hub.kind == omsi::ui::map_hub::Request::Kind::OpenBeamng) {
@@ -309,7 +311,7 @@
             if (!map_file.empty() && std::filesystem::exists(map_file)) {
                 std::string err;
                 if (win32::shell_open_notepad(map_file, owner, &err))
-                    panel.set_status(omsi::ui::i18n::tr_lit("Notepad: ") + map_file.filename().string());
+                    panel.set_status(omsi::ui::i18n::tr_lit("Notepad: ") + omsi::path_utf8(map_file.filename()));
                 else
                     panel.set_status(omsi::ui::i18n::tr_lit("Error Notepad: ") + err);
             } else {
@@ -1119,11 +1121,11 @@
                                               std::to_string(node_starter_ids.size()) +
                                               " enders=" + std::to_string(node_ender_ids.size()) +
                                               " primary_id=" + std::to_string(sp->id) +
-                                              " primary_sli=" + sp->sli_path.filename().string());
+                                              " primary_sli=" + omsi::path_utf8(sp->sli_path.filename()));
                                     for (std::size_t si = 0; si < node_starter_ids.size(); ++si) {
                                         std::string sn = "?";
                                         if (auto* b = find_spline_by_id(node_starter_ids[si]))
-                                            sn = b->sli_path.filename().string();
+                                            sn = omsi::path_utf8(b->sli_path.filename());
                                         log::info("[nodo]   starter[" + std::to_string(si) +
                                                   "] id=" + std::to_string(node_starter_ids[si]) +
                                                   " sli=" + sn + " fe=(" +
@@ -1134,7 +1136,7 @@
                                     for (std::size_t ei = 0; ei < node_ender_ids.size(); ++ei) {
                                         std::string sn = "?";
                                         if (auto* e = find_spline_by_id(node_ender_ids[ei]))
-                                            sn = e->sli_path.filename().string();
+                                            sn = omsi::path_utf8(e->sli_path.filename());
                                         log::info("[nodo]   ender[" + std::to_string(ei) +
                                                   "] id=" + std::to_string(node_ender_ids[ei]) +
                                                   " sli=" + sn +
@@ -2242,9 +2244,9 @@
                     new_sco_draft = edit_objects[static_cast<std::size_t>(selected_object)];
                     sticky_sco_path = rp;
                     refresh_editor_lists();
-                    panel.set_status(omsi::ui::i18n::tr_lit("N otra vez: ") + rp.filename().string() +
+                    panel.set_status(omsi::ui::i18n::tr_lit("N otra vez: ") + omsi::path_utf8(rp.filename()) +
                                      omsi::ui::i18n::tr_lit(" (N = otro al azar, LMB = fijar, Esc = cancelar)"));
-                    log::info("editor N reroll id=" + std::to_string(oid) + " -> " + rp.filename().string());
+                    log::info("editor N reroll id=" + std::to_string(oid) + " -> " + omsi::path_utf8(rp.filename()));
                 }
             } else if (n_now && !n_was && edit_mode == EditMode::None) {
                 const bool spline_tool = ev.tool == ui::EditorTool::Spline;
@@ -2392,7 +2394,7 @@
                             have = true;
                             selected_spline = -1;
                             selected_object = -1;
-                            log::info("editor N free spline " + path.filename().string());
+                            log::info("editor N free spline " + omsi::path_utf8(path.filename()));
                         }
                     }
                     if (have) {
@@ -2475,7 +2477,7 @@
                             ui::EditorSplineProps p{};
                             p.valid = true;
                             p.id = new_spline_draft.id;
-                            p.sli_name = new_spline_draft.sli_path.filename().string();
+                            p.sli_name = omsi::path_utf8(new_spline_draft.sli_path.filename());
                             p.z = new_spline_draft.position.z;
                             p.rot = new_spline_draft.heading_deg;
                             p.length = new_spline_draft.length;
@@ -2661,7 +2663,7 @@
                         edit_mode = EditMode::NewScoFollow;
                         grabbing = true;
                         panel.set_selection_text(
-                            omsi::ui::i18n::tr_lit("Nuevo: ") + path.filename().string() +
+                            omsi::ui::i18n::tr_lit("Nuevo: ") + omsi::path_utf8(path.filename()) +
                             (spawn_height_mode == SpawnHeightMode::OnMeshes ? " [mallas]"
                                  : spawn_height_mode == SpawnHeightMode::Terrain ? " [terreno]" : "") +
                             " (LMB=fijar)");

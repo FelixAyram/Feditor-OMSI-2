@@ -82,6 +82,15 @@ struct PathEditorState {
     bool req_undo = false;
     bool req_redo = false;
     bool req_aa_toggle = false; // "AA autofill" button (same as double A)
+    // "Aplicar" of Props: the header to write; the run loop pushes the undo step and writes it.
+    struct Props {
+        bool valid = false;
+        std::string name;
+        int complexity = 0;
+        sco::ScoRenderPriority render = sco::ScoRenderPriority::Normal;
+        bool abs_height = false, only_editor = false, no_collision = false, fixed = false, lightmap = false;
+    } req_props;
+    int props_read = 0; // goes up when the file's props changed: the tab reads them again
 
     // Legacy slots kept so the editor snapshot / marker sync keep compiling.
     bool traffic_open = false;

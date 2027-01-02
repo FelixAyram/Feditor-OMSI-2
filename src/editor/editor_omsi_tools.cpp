@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/game_text.hpp"
 #include "omsi/utf8_win32.hpp"
 #include "omsi/vfs_overlay.hpp"
@@ -197,7 +198,7 @@ bool write_tile_lightmap_bmp(const std::filesystem::path& tile_map_path, const s
     const auto bgr = bake_lightmap_bgr_from_heights(heights, 300.f, lights);
     const auto path = std::filesystem::path(tile_map_path).concat(".LM.bmp");
     if (!write_bmp24_topdown(path, kLm, kLm, bgr)) return false;
-    log::info("wrote lightmap " + path.filename().string() + " lights=" + std::to_string(lights.size()));
+    log::info("wrote lightmap " + omsi::path_utf8(path.filename()) + " lights=" + std::to_string(lights.size()));
     return true;
 }
 

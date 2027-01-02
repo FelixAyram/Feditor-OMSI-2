@@ -65,9 +65,12 @@ enum class WorldRenderPhase : std::uint8_t {
 };
 
 /// The other pictures of a .x part's [matl]: its texture's own alpha only says how much it mirrors when there is a
-/// [matl_transmap], whose alpha is the transparency then.
+/// [matl_transmap], whose alpha is the transparency then. The night one glows in the dark ([matl_nightmap], or the same
+/// file in a `night` folder); `lightmap`: it is a [matl_lightmap], laid on the light instead.
 struct ProcMaterialMaps {
     std::filesystem::path transmap_path;
+    std::filesystem::path nightmap_path;
+    bool lightmap = false;
     std::filesystem::path envmap_path;
     float envmap_strength = 0.f;
 };
@@ -366,6 +369,10 @@ public:
     [[nodiscard]] bool texture_file_resident(const std::filesystem::path& path) const;
     // This frame's share of texture uploads is not used up yet (what goes over it comes through pump_late_textures).
     [[nodiscard]] bool texture_budget_left() const;
+    // A mesh may go up before its textures are read: they come through pump_late_textures, which is running.
+    [[nodiscard]] bool textures_come_later() const;
+    // How many textures pump_late_textures still waits for.
+    [[nodiscard]] std::size_t late_texture_count() const;
     // One of these chunks still waits for a texture of its own in pump_late_textures (it would show white).
     [[nodiscard]] bool chunk_textures_late(const std::vector<std::size_t>& chunks) const;
     // Drop GPU+CPU cache entries so an overwritten file (e.g. ground_paint.bmp) reloads.
@@ -505,6 +512,8 @@ public:
         float h[4]{0.f, 0.f, 0.f, 0.f};
     };
     void set_water_quads(const WaterQuad* quads, std::uint32_t count);
+    // The same surface over any triangles: x, y, z, u, v per corner (BeamNG's seas, ponds and rivers).
+    void set_water_mesh(const float* xyzuv, std::uint32_t n_verts, const std::uint32_t* inds, std::uint32_t n_inds);
     // Screen-space NDC overlay (DX12 flip model: GDI cannot draw over the swapchain).
     void set_screen_rect_overlay(float fb_x0, float fb_y0, float fb_x1, float fb_y1, float fb_w, float fb_h,
                                  bool enabled);

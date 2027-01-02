@@ -125,6 +125,7 @@ std::vector<Choice> choices() {
                 const auto& trip = d.trips[static_cast<std::size_t>(j)];
                 Choice c;
                 c.line = line.name;
+                c.ai_only = !line.user_allowed;
                 c.tour = tour.number;
                 c.trip = trip.name;
                 c.terminus = trip.terminus;

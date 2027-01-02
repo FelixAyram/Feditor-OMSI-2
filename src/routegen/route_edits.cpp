@@ -86,6 +86,9 @@ void write_edits(std::ostream& f, const RouteEdits& e) {
     for (const auto& [r, b] : e.line_bus) o << "ed bus " << flat(r) << '\t' << flat(b) << '\n';
     for (const auto& [k, b] : e.bays)
         if (!b.empty()) o << "ed bay " << flat(k) << '\t' << flat(b) << '\n';
+    o.setf(std::ios::fixed);
+    o.precision(7);
+    for (const auto& b : e.stop_bays) o << "ed stopbay " << b.lat << ' ' << b.lon << ' ' << b.dir << ' ' << b.is << '\n';
     f << o.str();
 }
 
@@ -133,6 +136,8 @@ void read_edits(std::istream& f, RouteEdits& e) {
             for (LaneEdit l; s >> id >> l.fwd >> l.back >> l.cycle;) e.lanes[id] = l;
         } else if (kind == "bay") {
             if (const auto t = rest.find('\t'); t != std::string::npos && t + 1 < rest.size()) e.bays[rest.substr(0, t)] = rest.substr(t + 1);
+        } else if (kind == "stopbay") {
+            if (StopBay b; s >> b.lat >> b.lon >> b.dir >> b.is) e.stop_bays.push_back(b);
         } else if (kind == "bus") {
             if (const auto t = rest.find('\t'); t != std::string::npos) e.line_bus[rest.substr(0, t)] = rest.substr(t + 1);
         }

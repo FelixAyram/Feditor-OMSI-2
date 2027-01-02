@@ -426,6 +426,52 @@ void draw(o3d::WritableMesh& m, const Mark& k, V3 at, V2d d) {
         block(m, P(0, 0, h - 0.6), d, a, b, at.z + h, col(kWhite));
         for (const int x : {-1, 1})
             for (const int y : {-1, 1}) block(m, P(x * (b - 0.6), y * (a - 0.8), -1), d, 0.16, 0.16, at.z + h - 0.6, kSteel);
+    } else if (k.kind == "truck") { // parked in a yard, 16 m
+        const int type = static_cast<int>(k.size2);
+        const auto axle = [&](double y) {
+            for (const int s : {-1, 1}) block(m, P(s * 1.05, y, 0), d, 0.48, 0.16, at.z + 0.96, kBlack);
+        };
+        const double y1 = type == 2 ? 6.0 : 4.8;
+        block(m, P(0, (y1 - 7.8) / 2, 1.05), d, (y1 + 7.8) / 2, 1.25, at.z + 3.9, type == 1 ? kWhite : col(kSteel));
+        for (const double y : {-6.4, -5.1, -3.8}) axle(y);
+        if (type == 2) {
+            for (const int s : {-1, 1}) block(m, P(s * 0.9, 4.0, 0), d, 0.1, 0.1, at.z + 1.05, kDark); // (on its legs)
+        } else {
+            block(m, P(0, 5.0, 0.55), d, 2.6, 0.5, at.z + 1.05, kDark);
+            block(m, P(0, 6.8, 0.6), d, 1.1, 1.22, at.z + 3.2, col(kBlue));
+            block(m, P(0, 7.9, 1.8), d, 0.04, 1.1, at.z + 2.75, kGlass);
+            axle(7.0), axle(3.4);
+        }
+    } else if (k.kind == "ambulance") {
+        block(m, P(0, -0.7, 0.45), d, 2.2, 1.05, at.z + 2.7, kWhite);
+        block(m, P(0, 2.0, 0.45), d, 0.9, 0.98, at.z + 1.3, kWhite), block(m, P(0, 1.7, 1.3), d, 0.55, 0.92, at.z + 2.1, kGlass);
+        block(m, P(0, -0.7, 1.1), d, 2.21, 1.06, at.z + 1.4, col(kRed));
+        block(m, P(0, 1.2, 2.7), d, 0.15, 0.7, at.z + 2.85, kBlue);
+        for (const double y : {1.9, -1.8})
+            for (const int s : {-1, 1}) block(m, P(s * 0.92, y, 0), d, 0.35, 0.12, at.z + 0.7, kBlack);
+    } else if (k.kind == "tollbooth") { // its cabin, between two lanes
+        block(m, P(0, 0, -0.5), d, 2.6, 0.75, at.z + 0.2, kConcrete);
+        block(m, P(0, 0, 0.2), d, 1.1, 0.6, at.z + 1.1, col(kWhite)), block(m, P(0, 0, 1.1), d, 1.05, 0.56, at.z + 2.1, kGlass);
+        block(m, P(0, 0, 2.1), d, 1.3, 0.75, at.z + 2.35, col(kWhite));
+        block(m, P(0, 2.3, 0.2), d, 0.12, 0.5, at.z + 1.0, kYellow);
+    } else if (k.kind == "ship") { // one being built: a hull on its blocks with the scaffolding round it
+        const double l = k.size / 2, w = (std::min)(k.size * 0.11, 6.0), keel = 1.4, deck = keel + h * 0.5;
+        const double ys[5] = {-l, -l * 0.4, l * 0.3, l * 0.75, l}, ws[5] = {w * 0.9, w, w, w * 0.6, w * 0.05};
+        for (int i = 0; i < 4; ++i) {
+            const double a = ws[i], b = ws[i + 1], za = i > 2 ? keel + h * 0.12 : keel, zb = i > 1 ? keel + h * (i > 2 ? 0.25 : 0.12) : keel;
+            quad(m, P(a * 0.4, ys[i], za), P(b * 0.4, ys[i + 1], zb), P(b, ys[i + 1], deck), P(a, ys[i], deck), col(kWhite));
+            quad(m, P(-b * 0.4, ys[i + 1], zb), P(-a * 0.4, ys[i], za), P(-a, ys[i], deck), P(-b, ys[i + 1], deck), col(kWhite));
+            quad(m, P(-a * 0.4, ys[i], za), P(-b * 0.4, ys[i + 1], zb), P(b * 0.4, ys[i + 1], zb), P(a * 0.4, ys[i], za), kRed);
+            quad(m, P(-a, ys[i], deck), P(a, ys[i], deck), P(b, ys[i + 1], deck), P(-b, ys[i + 1], deck), kSteel);
+        }
+        quad(m, P(-ws[0] * 0.4, -l, keel), P(ws[0] * 0.4, -l, keel), P(ws[0], -l, deck), P(-ws[0], -l, deck), col(kWhite));
+        block(m, P(0, -l * 0.25, deck), d, l * 0.35, w * 0.65, at.z + deck + h * 0.25, col(kWhite));
+        block(m, P(0, -l * 0.2, deck + h * 0.25), d, l * 0.2, w * 0.5, at.z + h, kSteel);
+        for (int i = 0; i < 5; ++i) block(m, P(0, l * (-0.8 + 0.35 * i), -0.5), d, 0.5, w * 0.5, at.z + keel + 0.05, kWood);
+        for (const int s : {-1, 1}) {
+            for (int i = 0; i < 6; ++i) bar(m, P(s * (w + 1), l * (-0.9 + 0.3 * i), -0.5), P(s * (w + 1), l * (-0.9 + 0.3 * i), deck + 1), 0.1, kYellow);
+            for (const double z : {deck * 0.5, deck}) bar(m, P(s * (w + 1), -l * 0.9, z), P(s * (w + 1), l * 0.6, z), 0.1, kYellow);
+        }
     } else if (k.kind == "postbox") { // Britain's
         round(m, P(0, 0, 0), 0.27, 0.27, at.z + 0.2, 10, kBlack), round(m, P(0, 0, 0.2), 0.24, 0.24, at.z + 1.4, 10, kRed), round(m, P(0, 0, 1.4), 0.29, 0.08, at.z + 1.6, 10, kRed);
         block(m, P(0, -0.23, 1.2), d, 0.02, 0.13, at.z + 1.25, kBlack);

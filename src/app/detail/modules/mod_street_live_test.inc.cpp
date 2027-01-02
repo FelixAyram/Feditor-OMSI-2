@@ -66,7 +66,7 @@
                 row_obj.jitter = 0.5f;
                 row_obj.skip = 10;
                 for (const auto& o : edit_objects) {
-                    const auto n = o.sco_path.filename().string();
+                    const auto n = omsi::path_utf8(o.sco_path.filename());
                     if (row_obj.sco.empty() || n.find("ree") != std::string::npos || n.find("aum") != std::string::npos || n.find("amp") != std::string::npos) row_obj.sco = o.sco_path;
                 }
                 if (row_obj.sco.empty()) return say(false, "no object on the map to use");
@@ -159,7 +159,7 @@
                     snap_piece(nullptr, &o, end_of(ids[1], false));
                     const float y1 = o.rotation_deg.x;
                     for (int k = 0; k < 4; ++k) snap_piece(nullptr, &o, end_of(ids[1], false));
-                    std::string s = "snap object " + o.sco_path.filename().string() + " from " + std::to_string(was.rotation_deg.x) + ", " + std::to_string(snap_hold.ways) + " ways:";
+                    std::string s = "snap object " + omsi::path_utf8(o.sco_path.filename()) + " from " + std::to_string(was.rotation_deg.x) + ", " + std::to_string(snap_hold.ways) + " ways:";
                     const int ways = snap_hold.ways;
                     for (int k = 0; k < ways; ++k) {
                         float m = 1e9f, ang = 0.f;

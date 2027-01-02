@@ -47,9 +47,19 @@ Feditor ass e gratis Open-Source Kaarteneditor fir OMSI 2. Et mécht Är Kaarten
 
 Keng Reklammen, keng Konten, keng bezuelte Versioun. Dir braucht Windows 10 oder 11 an Är eege Kopie vun OMSI 2. Den eenzegen offiziellen Download ass d' [Versiounssäit](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Op dëser Säit:** [Nei an 1.48](#new-in-148) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
+**Op dëser Säit:** [Nei an 1.49](#new-in-149) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Nei an 1.49
+
+- **Deng Geschicht op der Kaart.** Gees zu Fouss, huel Aarbechten um Handy un, bestell en Auto oder Moto, hal en Taxi un oder huel de Bus. Kaf en Haus, géi eran, kach, schlof a sträich d'Zëmmeren.
+- **Besser generéiert Stroossen.** All Strooss behält eng gemoosse Breet, enk Kéieren loosse laange Busse Plaz, a Feditor schléit Busbuchte vir: ee Klick geet duer.
+- **Verbann deng eegen KI (MCP).** Si kann eng Kaart, en Haus oder Detailer maachen, Fotoen huelen an eng Testfaart maachen. Standardméisseg aus, Ännerunge waarden op deng Zoustëmmung.
+- **Zesummen online spillen (experimentell).** Neien Ecran fir d'Sessioun a Messagen um Handy. Hues du de Bus vum aneren net, gesäis du seng Form.
+- **Kaarten a Busser ëmwandelen.** Kaarten a Busser tëscht OMSI 2 a Proton Bus, a béid Richtungen.
 
 <a id="new-in-148"></a>
 

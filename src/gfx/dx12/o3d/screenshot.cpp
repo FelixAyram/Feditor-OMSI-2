@@ -111,7 +111,7 @@ bool HelloO3dRenderer::save_screenshot_bmp(const std::filesystem::path& path) {
     }
 
     wait_gpu_idle_for_upload("screenshot_capture"); // current ring slot may still be in flight
-    throw_hr(d.upload_allocator->Reset(), "screenshot alloc reset");
+    if (!try_reset_upload_allocator()) return false;
     throw_hr(d.upload_command_list->Reset(d.upload_allocator.Get(), nullptr), "screenshot cmd reset");
 
     D3D12_RESOURCE_BARRIER to_copy = dx12_transition_barrier(back, D3D12_RESOURCE_STATE_PRESENT,

@@ -91,6 +91,7 @@ struct Plan {
     std::string folder;   // maps\<folder> (UTF-8)
     std::string friendly; // UTF-8
     std::vector<Cell> bridge;
+    bool huge = false;    // over 4000 tiles too (it was asked: the game may not open it)
 };
 
 struct Progress {

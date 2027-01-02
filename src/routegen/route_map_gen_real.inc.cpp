@@ -305,6 +305,53 @@ void Gen::lay_rails() {
         }, by_platform);
         for (auto& e : rest) n.edges.push_back(std::move(e));
     }
+    // those no line runs on: a height of their own along each
+    std::vector<std::pair<V2d, double>> yard; // points, one track after another; NaN: a track ends before it
+    std::map<std::pair<int, int>, std::vector<int>> yard_at;
+    for (std::size_t ei = chains; ei < n.edges.size(); ++ei) {
+        const auto& e = n.edges[ei];
+        if (tag(e.tags, "railway") != "rail" || e.length < 8 || e.pts.size() < 2) continue;
+        const int k = static_cast<int>(std::ceil(e.length / 4));
+        const double step = e.length / k;
+        std::vector<V2d> p;
+        std::vector<double> z;
+        std::vector<std::pair<int, double>> street;
+        double run = 0;
+        std::size_t at = 0;
+        for (int i = 0; i <= k; ++i) {
+            const double want = step * i;
+            while (at + 2 < e.pts.size() && run + len(e.pts[at + 1] - e.pts[at]) < want) run += len(e.pts[at + 1] - e.pts[at]), ++at;
+            const double l = len(e.pts[at + 1] - e.pts[at]);
+            p.push_back(e.pts[at] + (e.pts[at + 1] - e.pts[at]) * (l > 0 ? (std::clamp)((want - run) / l, 0.0, 1.0) : 0.0));
+            z.push_back(natural(p.back()));
+            const Beside by = beside(p.back());
+            if (on_crossing(p.back())) street.push_back({i, on_plate(p.back(), by.z) - raillevel::kSunk});
+            else if (by.side <= 0) street.push_back({i, by.z - raillevel::kSunk});
+        }
+        z = raillevel::yard_track(std::move(z), step, street);
+        yard.push_back({{}, std::nan("")});
+        for (int i = 0; i <= k; ++i) {
+            yard_at[cell(p[static_cast<std::size_t>(i)])].push_back(static_cast<int>(yard.size()));
+            yard.push_back({p[static_cast<std::size_t>(i)], z[static_cast<std::size_t>(i)]});
+        }
+    }
+    yard.push_back({{}, std::nan("")});
+    const auto yard_height = [&](V2d p, double& z) {
+        double least = 1.0;
+        const auto c = cell(p);
+        for (int a = -1; a <= 1; ++a)
+            for (int b = -1; b <= 1; ++b)
+                if (const auto it = yard_at.find({c.first + a, c.second + b}); it != yard_at.end())
+                    for (const int i : it->second)
+                        for (const int j : {i - 1, i + 1}) {
+                            const auto &q = yard[static_cast<std::size_t>(i)], &r = yard[static_cast<std::size_t>(j)];
+                            if (std::isnan(r.second)) continue;
+                            const V2d s = r.first - q.first;
+                            const double t = (std::clamp)(dot(p - q.first, s) / (std::max)(dot(s, s), 1e-9), 0.0, 1.0), d = len(p - q.first - s * t);
+                            if (d < least) least = d, z = q.second + (r.second - q.second) * t;
+                        }
+        return least < 1.0;
+    };
     std::vector<char> deep(n.edges.size(), 0);
     for (std::size_t i = 0; i < own_chains && metro_on; ++i) deep[i] = under_ground(n.edges[i].tags);
     if (metro_on)
@@ -324,6 +371,7 @@ void Gen::lay_rails() {
     lay_pieces(n, [&](V2d p) {
         if (double z = 0, gap = 0; on_shared(p, z, gap)) return z;
         if (double z = 0; chains > 0 && rail_height(p, 12, z)) return z;
+        if (double z = 0; yard_height(p, z)) return z;
         const Beside by = beside(p);
         return by.side <= 0 ? by.z : natural(p);
     });

@@ -192,6 +192,7 @@ struct TexturePreview {
 [[nodiscard]] TexturePreview job_photo(const char* name);
 // Test captures: draw no editor UI at all while set.
 void set_hide_all_ui(bool hide);
+[[nodiscard]] bool all_ui_hidden();
 // "Hide UI editor" off again; true: it was on
 bool show_editor_ui();
 // What the panels leave of the 3D picture: x, y, w, h on the screen (all of the window while they are hidden)

@@ -76,6 +76,8 @@ int32_t oo_people_stats(OoPeople*, OoPeopleStats*) { return 0; }
 void oo_people_leave_traffic(OoTraffic*) {}
 void oo_people_crew(OoPeople*, int32_t, int32_t, double, double, double, double, float, int32_t) {}
 int32_t oo_people_crew_at(OoPeople*, int32_t, uint32_t*) { return 0; }
+void oo_people_body(OoPeople*, int32_t, int32_t, double, double, double, double, float, int32_t) {}
+int32_t oo_people_humans(OoPeople*) { return 0; }
 int32_t oo_body_matrix(OoBus*, float*) { return 0; }
 int32_t oo_pose(OoBus*, double*) { return 0; }
 int32_t oo_var_slot(OoBus*, const char*) { return -1; }
@@ -151,6 +153,7 @@ int32_t oo_traffic_meshes_due(OoTraffic*, uint64_t, uint32_t, float, float, uint
 int32_t oo_traffic_car_driver(OoTraffic*, uint64_t, float*) { return 0; }
 int32_t oo_traffic_car_errand(OoTraffic*, uint64_t, int32_t*) { return 0; }
 void oo_traffic_set_rain(OoTraffic*, float) {}
+void oo_traffic_set_deep(OoTraffic*, const float*, size_t) {}
 void oo_traffic_set_flats(OoTraffic*, float) {}
 uint64_t oo_traffic_tow_call(OoTraffic*, double, double, double, double, double*) { return 0; }
 void oo_traffic_tow_hook(OoTraffic*, int32_t, double, double, double) {}

@@ -1,4 +1,5 @@
 #include "routegen/osm_data.hpp"
+#include "routegen/graph.hpp"
 #include "routegen/old_lines.hpp"
 #include "routegen/own_line.hpp"
 #include "routegen/place_data.hpp"
@@ -32,6 +33,7 @@
 #include <sstream>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include "routegen/gtfs_times.hpp"
 #include "routegen/line_index.hpp"
 #include <thread>
@@ -565,6 +567,45 @@ std::string overpass(const std::string& query, std::string& err, const Job* job,
     return {};
 }
 
+// A map's own questions: one that takes longer than most do is put to a second server too, and the first good answer counts.
+// (Half a minute of a map's minute and a half went waiting for one that was busy.)
+std::string overpass_raced(const std::string& query, std::string& err, const Job* job, int rounds) {
+    struct Race {
+        std::mutex mu;
+        std::condition_variable cv;
+        std::string text, err;
+        int ended = 0;
+    };
+    const auto r = std::make_shared<Race>();
+    using clk = std::chrono::steady_clock;
+    int begun = 0;
+    auto next = clk::now();
+    std::unique_lock<std::mutex> lk(r->mu);
+    while (r->text.empty()) {
+        if (begun < 2 && clk::now() >= next) {
+            ++begun, next = clk::now() + std::chrono::seconds(7);
+            std::thread([r, query, rounds, second = begun > 1] { // (the one left behind ends by itself: nothing of the map's is used in it)
+                std::string e, t;
+                try {
+                    t = overpass(query, e, nullptr, second ? 1 : rounds);
+                } catch (const std::exception& x) {
+                    e = x.what();
+                }
+                std::lock_guard<std::mutex> l(r->mu);
+                if (r->text.empty()) r->text = std::move(t);
+                if (!e.empty()) r->err = e;
+                ++r->ended;
+                r->cv.notify_all();
+            }).detach();
+        }
+        r->cv.wait_for(lk, std::chrono::milliseconds(200), [&] { return !r->text.empty(); });
+        if (job && job->cancelled()) return {};
+        if (r->text.empty() && r->ended == begun) break; // (it was refused at once, not slow: its own rounds have asked the others)
+    }
+    err = r->text.empty() ? r->err : std::string();
+    return r->text;
+}
+
 bool fetch_relation(std::int64_t id, OsmData& d, std::string& err, const Job* job) {
     for (int k = 0; k < 3 && !no_servers(); ++k) {
         if (job && job->cancelled()) return false;
@@ -693,7 +734,7 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             const std::string ask = "[out:json][timeout:120];(" + body + ")->.a;.a out body;.a >;out skel qt;way.a[highway]->.w;"
                                     "(rel(bw.w)[type=route][route~\"^(bus|trolleybus|minibus)$\"];rel(bw.w)[type=restriction];);out body;"; // (the lines on those streets, without their ways; the turns not allowed)
             for (;;) {
-                t = overpass(ask, err, &job, spare ? 1 : 3);
+                t = overpass_raced(ask, err, &job, spare ? 1 : 3);
                 const fs::path old = [&] { // (without the towers and depots, or without the camp sites, the beaches, or the kerbs either)
                     if (stale) return file;
                     if (const auto near_ = named("v15"); !near_.empty() && fs::exists(near_, ec)) return near_; // (without the metro)
@@ -779,7 +820,102 @@ bool fetch_features(const std::vector<Box>& boxes, OsmData& all, const fs::path&
             }
         });
     for (auto& t : th) t.join();
+    if (good) (void)station_halls(all);
+    if (good)
+        if (const int n = bus_yards(all)) log::info("routegen: " + std::to_string(n) + " roads of bus terminals, two lanes wide");
     return good;
+}
+
+int station_halls(OsmData& d) {
+    std::unordered_set<std::int64_t> walls; // the corners of the stations' own
+    for (const auto& [id, w] : d.ways)
+        if (tag(w.tags, "building") == "train_station") walls.insert(w.nodes.begin(), w.nodes.end());
+    if (walls.empty()) return 0;
+    int n = 0;
+    for (auto& [id, w] : d.ways) {
+        if (w.tags.size() != 1 || w.nodes.size() < 4 || w.nodes.front() != w.nodes.back()) continue;
+        if (tag(w.tags, "building") != "yes") continue;
+        bool shared = false;
+        double area = 0;
+        const auto o = d.nodes.find(w.nodes.front());
+        if (o == d.nodes.end()) continue;
+        const double east = 111320.0 * std::cos(o->second.lat * 0.017453292519943295);
+        for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i) {
+            const auto p = d.nodes.find(w.nodes[i]), q = d.nodes.find(w.nodes[i + 1]);
+            if (p == d.nodes.end() || q == d.nodes.end()) {
+                area = 0;
+                break;
+            }
+            shared = shared || (walls.count(w.nodes[i]) && walls.count(w.nodes[i + 1]));
+            area += ((p->second.lon - o->second.lon) * (q->second.lat - o->second.lat) - (q->second.lon - o->second.lon) * (p->second.lat - o->second.lat)) * east * 110574.0 * 0.5;
+        }
+        if (shared && std::fabs(area) >= 500) w.tags.front().second = "train_station", ++n;
+    }
+    return n;
+}
+
+int bus_yards(OsmData& d) {
+    const auto is_yard = [](const Tags& t) {
+        const auto said = [&](const char* k) { const auto& v = tag(t, k); return v == "yes" || v == "designated"; };
+        if (tag(t, "highway") != "service" || !(said("bus") || said("psv")) || tag(t, "oneway") != "yes") return false;
+        for (const char* k : {"lanes", "width", "name", "bridge", "tunnel", "lanes:forward", "turn:lanes"})
+            if (const auto& v = tag(t, k); !v.empty() && v != "no") return false;
+        return true;
+    };
+    std::vector<std::int64_t> ids;
+    double lat = 0;
+    for (const auto& [id, w] : d.ways) {
+        if (w.nodes.size() < 2 || !is_yard(w.tags) || std::any_of(w.nodes.begin(), w.nodes.end(), [&](std::int64_t n) { return !d.nodes.count(n); })) continue;
+        ids.push_back(id), lat = d.nodes.at(w.nodes.front()).lat;
+    }
+    if (ids.empty()) return 0;
+    std::sort(ids.begin(), ids.end());
+    const double east = 111320.0 * std::cos(lat * 0.017453292519943295);
+    const auto at = [&](std::int64_t n) { const auto& q = d.nodes.at(n); return V2d{q.lon * east, q.lat * 110574.0}; };
+    std::vector<V2d> stops;
+    for (const auto& [id, n] : d.nodes)
+        if (!n.tags.empty() && tag(n.tags, "highway") == "bus_stop") stops.push_back({n.lon * east, n.lat * 110574.0});
+    std::unordered_map<std::int64_t, std::vector<std::size_t>> on; // node -> the ways on it
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        for (const auto n : d.ways.at(ids[i]).nodes) on[n].push_back(i);
+    std::vector<char> done(ids.size(), 0);
+    int count = 0;
+    for (std::size_t first = 0; first < ids.size(); ++first) {
+        if (done[first]) continue;
+        std::vector<std::size_t> all{first};
+        done[first] = 1;
+        V2d lo{1e18, 1e18}, hi{-1e18, -1e18};
+        double turn = 0;
+        bool stop = false;
+        for (std::size_t k = 0; k < all.size(); ++k) {
+            const auto& w = d.ways.at(ids[all[k]]).nodes;
+            for (std::size_t i = 0; i < w.size(); ++i) {
+                for (const auto j : on[w[i]])
+                    if (!done[j]) done[j] = 1, all.push_back(j);
+                const V2d p = at(w[i]);
+                lo = {(std::min)(lo.x, p.x), (std::min)(lo.y, p.y)}, hi = {(std::max)(hi.x, p.x), (std::max)(hi.y, p.y)};
+                if (!i) continue;
+                const V2d a = at(w[i - 1]), v = p - a;
+                const auto to = [&](V2d q) { const V2d u = q - p; return std::fabs(std::atan2(v.x * u.y - v.y * u.x, v.x * u.x + v.y * u.y)); };
+                if (i + 1 < w.size()) turn += to(at(w[i + 1]));
+                else { // (into the next one: where it bends least)
+                    double least = 9;
+                    for (const auto j : on[w[i]])
+                        if (const auto& o = d.ways.at(ids[j]).nodes; j != all[k] && o.front() == w[i]) least = (std::min)(least, to(at(o[1])));
+                    if (least < 9) turn += least;
+                }
+                const double l2 = (std::max)(v.x * v.x + v.y * v.y, 1e-9);
+                stop = stop || std::any_of(stops.begin(), stops.end(), [&](V2d s) {
+                    const double t = (std::clamp)(((s.x - a.x) * v.x + (s.y - a.y) * v.y) / l2, 0.0, 1.0);
+                    return std::hypot(s.x - a.x - v.x * t, s.y - a.y - v.y * t) < 12;
+                });
+            }
+        }
+        // (a corridor in the middle of an avenue goes straight on, block after block)
+        if (!stop || turn < 2.4 || std::hypot(hi.x - lo.x, hi.y - lo.y) > 350) continue;
+        for (const auto i : all) d.ways.at(ids[i]).tags.push_back({"lanes", "2"}), ++count;
+    }
+    return count;
 }
 
 // ---- what the user typed against a line's number ----
@@ -1000,6 +1136,32 @@ LineVariant variant_of(const ORelation& r) {
     return v;
 }
 
+// Each element of an Overpass answer, in its order.
+struct Element {
+    std::string type;
+    std::int64_t id = 0;
+    double lat = 0, lon = 0;
+    std::map<std::string, std::string> tags;
+};
+template <class F> bool each_element(const std::string& text, F&& f) {
+    Reader r{text.data(), text.data() + text.size()};
+    r.object([&](const std::string& key) {
+        if (key != "elements") return r.skip();
+        r.array([&] {
+            Element m;
+            r.object([&](const std::string& k) {
+                if (k == "type") m.type = r.str();
+                else if (k == "id") m.id = r.inum();
+                else if (k == "center") r.object([&](const std::string& c) { (c == "lat" ? m.lat : m.lon) = r.num(); });
+                else if (k == "tags") r.object([&](const std::string& t) { m.tags[t] = r.str(); });
+                else r.skip();
+            });
+            if (!r.bad) f(m);
+        });
+    });
+    return !r.bad;
+}
+
 // From where to where, for the ones that do not say it: their first and last stop, else street. And the town each
 // company's line is in, where the search found more than one.
 void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string& place) {
@@ -1045,6 +1207,37 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
         const auto it = e.ways.find(m.ref);
         return it == e.ways.end() ? std::string() : tag(it->second.tags, "name");
     };
+    const auto town_at = [](double lat, double lon, int zoom) -> std::pair<std::string, std::string> { // and its country
+        char u[160];
+        std::snprintf(u, sizeof(u), "reverse?format=json&zoom=%d&addressdetails=1&lat=%.4f&lon=%.4f", zoom, lat, lon);
+        const auto r = nominatim(u);
+        if (r.status != 200) return {};
+        const std::string t(r.body.begin(), r.body.end());
+        Reader rd{t.data(), t.data() + t.size()};
+        const Place p = read_place(rd);
+        return {p.town, p.country};
+    };
+    // A line with no stops and no ends told, only its streets, in any order: the two streets the list began and ended with said
+    // nothing (the X93 from Middlesbrough to Scarborough was "Bagdale -> Guisborough Road"). Its two farthest places, by town.
+    int asked = 0;
+    for (auto& l : v) {
+        const auto it = ends.find(l.osm_id);
+        if (it == ends.end() || it->second.first.type != 'w' || !l.from.empty() || !l.to.empty() || ++asked > 3) continue;
+        std::string err;
+        const auto t = overpass_quick("[out:json][timeout:30];relation(" + std::to_string(l.osm_id) + ");way(r);out center;", err);
+        std::vector<std::pair<double, double>> at;
+        if (t.empty() || !each_element(t, [&](Element& m) { if (m.type == "way") at.emplace_back(m.lat, m.lon); }) || at.size() < 2) continue;
+        const auto far_from = [&](std::pair<double, double> p) {
+            const double k = std::cos(p.first * 3.14159265358979 / 180);
+            return *std::max_element(at.begin(), at.end(), [&](const auto& a, const auto& b) {
+                return std::hypot(a.first - p.first, (a.second - p.second) * k) < std::hypot(b.first - p.first, (b.second - p.second) * k);
+            });
+        };
+        const auto a = far_from(at.front()), b = far_from(a);
+        if (std::hypot(a.first - b.first, a.second - b.second) < 0.03) continue; // (within one town: its streets)
+        const auto from = town_at(a.first, a.second, 14).first, to = town_at(b.first, b.second, 14).first; // (less near: Scarborough is "North Yorkshire")
+        if (!from.empty() && !to.empty() && from != to) l.from = from, l.to = to;
+    }
     std::map<std::string, std::string> town; // of each company
     for (auto& l : v) {
         l.place = place;
@@ -1058,16 +1251,8 @@ void fill_ends(std::vector<LineVariant>& v, const OsmData& d, const std::string&
         if (at == town.end()) {
             const auto n = e.nodes.find(it->second.first.ref);
             if (it->second.first.type != 'n' || n == e.nodes.end() || town.size() >= 5) continue;
-            char u[160];
-            std::snprintf(u, sizeof(u), "reverse?format=json&zoom=10&addressdetails=1&lat=%.4f&lon=%.4f", n->second.lat, n->second.lon);
-            const auto r = nominatim(u);
-            const std::string t(r.body.begin(), r.body.end());
-            std::string name;
-            if (r.status == 200) {
-                Reader rd{t.data(), t.data() + t.size()};
-                const Place p = read_place(rd);
-                if (!p.town.empty()) name = p.town + (p.country.empty() ? "" : ", " + p.country);
-            }
+            const auto p = town_at(n->second.lat, n->second.lon, 10);
+            const std::string name = p.first.empty() || p.second.empty() ? p.first : p.first + ", " + p.second;
             at = town.emplace(k, name).first;
         }
         if (!at->second.empty()) l.place = at->second;
@@ -1820,32 +2005,6 @@ bool spot_at(const std::string& key, Spot& out) {
     if (it == g_spots.end()) return false;
     out = it->second;
     return true;
-}
-
-// Each element of an Overpass answer, in its order.
-struct Element {
-    std::string type;
-    std::int64_t id = 0;
-    double lat = 0, lon = 0;
-    std::map<std::string, std::string> tags;
-};
-template <class F> bool each_element(const std::string& text, F&& f) {
-    Reader r{text.data(), text.data() + text.size()};
-    r.object([&](const std::string& key) {
-        if (key != "elements") return r.skip();
-        r.array([&] {
-            Element m;
-            r.object([&](const std::string& k) {
-                if (k == "type") m.type = r.str();
-                else if (k == "id") m.id = r.inum();
-                else if (k == "center") r.object([&](const std::string& c) { (c == "lat" ? m.lat : m.lon) = r.num(); });
-                else if (k == "tags") r.object([&](const std::string& t) { m.tags[t] = r.str(); });
-                else r.skip();
-            });
-            if (!r.bad) f(m);
-        });
-    });
-    return !r.bad;
 }
 
 // One request for the town and the country of up to 60 squares.

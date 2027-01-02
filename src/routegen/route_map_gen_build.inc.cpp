@@ -124,6 +124,8 @@ void Gen::find_country() {
     british = hong_kong || cc == "gb" || cc == "im" || cc == "je" || cc == "gg";
     far_lights = far_lights || british; // (a second one past the crossing, as there)
     pal.style = street_style(cc.empty() ? land : cc, la, lo, opt.textures, opt.omsi_root, [&] { return job.cancelled(); });
+    if (!opt.walk_picture.empty()) pal.style = with_walk(pal.style, opt.omsi_root, opt.omsi_root / fs::u8path(opt.walk_picture), opt.walk_m);
+    if (!opt.walk_picture.empty() && !(pal.style && pal.style->own_walk)) job.note(tr_lit("No se pudo leer la imagen elegida para las veredas"));
     pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
     if (!opt.pack.empty() && !pal.pack) job.note(tr_lit("El pack de splines elegido no tiene calles que sirvan: van con el dibujo de Feditor"));
 }
@@ -501,6 +503,7 @@ void Gen::write_library() {
     std::set<std::string> drawn;
     std::vector<char> paint;
     for (const auto& c : v) paint.push_back(drawn.insert(c.first.road_stem()).second);
+    if (!opt.rail_picture.empty()) lay_rail_picture(sco_dir / "texture", opt.omsi_root / fs::u8path(opt.rail_picture));
     parallel(static_cast<int>(v.size()) + 1, workers(), job, [&](int i) {
         if (i == 0) {
             write_house_textures(sco_dir / "texture");
@@ -1171,7 +1174,7 @@ void Gen::split_crossings(const std::function<void()>& make) {
 
 
 // The streets that pass by a crossing at its height without meeting it.
-std::vector<editor::JunctionWay> Gen::streets_beside(int ci, bool own) const {
+std::vector<editor::JunctionWay> Gen::streets_beside(int ci, bool own, bool inside) const {
     const auto& c = net.clusters[static_cast<std::size_t>(ci)];
     std::vector<editor::JunctionWay> out;
     std::set<int> seen;
@@ -1204,6 +1207,28 @@ std::vector<editor::JunctionWay> Gen::streets_beside(int ci, bool own) const {
                     add(p0 + u * s1);
                 }
                 if (w.x.size() >= 2) out.push_back(std::move(w));
+                // ...and through the crossing it ends at, where that one is next to this: its lanes went under this one's kerb
+                // (Elephant and Castle, 26 cm)
+                for (const bool b : {false, true}) {
+                    const int other = b ? e.b : e.a;
+                    const double cut = b ? e.cut_b : e.cut_a;
+                    if (!inside || own || other < 0 || other == ci || cut < 1 || e.pts.size() < 2 || len(net.clusters[static_cast<std::size_t>(other)].c - c.c) > 60) continue;
+                    editor::JunctionWay q;
+                    q.half = static_cast<float>(e.cls.road_half()), q.oneway = e.oneway;
+                    const std::size_t n = e.pts.size();
+                    const auto at = [&](std::size_t k) { return e.pts[b ? n - 1 - k : k]; };
+                    const auto add = [&](V2d p) { q.x.push_back(static_cast<float>(p.x - c.c.x)), q.y.push_back(static_cast<float>(p.y - c.c.y)); };
+                    add(at(0));
+                    double left = cut + 0.5;
+                    for (std::size_t k = 1; k < n && left > 0; ++k) {
+                        const V2d d = at(k) - at(k - 1);
+                        const double l = len(d);
+                        if (l < 1e-6) continue;
+                        add(at(k - 1) + d * ((std::min)(l, left) / l));
+                        left -= l;
+                    }
+                    if (q.x.size() >= 2) out.push_back(std::move(q));
+                }
             }
         }
     return out;
@@ -1457,7 +1482,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
     int off_max = -1;
     CrossCase kc; // (tests)
     ground_of(net, ci, inner[static_cast<std::size_t>(ci)], turns, p);
-    p.beside = streets_beside(ci);
+    p.beside = streets_beside(ci, false, true);
     p.ways_first = c.nodes.size() > 1 || arms.size() > 2;
     // the islands somebody drew are the ones there are: none of the tool's own then
     if (!c.round)
@@ -1492,7 +1517,10 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
                 }
         p.green_at = grass_on(seen, p.ways);
     }
-    if (p.kind == 0 && arms.size() >= 3) {
+    // (two streets, one of them one-way but for the buses: their lane against it had no way in, and every car and bus that
+    // came along the other stopped there)
+    const bool against = arms.size() == 2 && std::any_of(c.edges.begin(), c.edges.end(), [&](int ei) { return !tag(net.edges[static_cast<std::size_t>(ei)].tags, "feditor:contra").empty(); });
+    if (p.kind == 0 && (arms.size() >= 3 || against)) {
         auto pl = plan_of(ci, arms, p);
         if (pl.ok) p.corner_radius = pl.radius;
         if (pl.ok && opt.aerials) {
@@ -1517,7 +1545,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         kc.id = ci;
         kc.p = p;
         kc.arms = arms;
-        kc.near_ = streets_beside(ci);
+        kc.near_ = streets_beside(ci, false, true);
         kc.own = streets_beside(ci, true);
         std::string names;
         for (const int ei : c.edges)
@@ -1690,6 +1718,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         r.materials.push_back(jm);
         std::map<std::pair<std::array<int, 2>, std::array<int, 2>>, std::pair<std::uint32_t, std::uint32_t>> rim;
         auto key = [&](std::uint32_t i) { return std::array<int, 2>{static_cast<int>(std::lround(mv[i].position[0] * 50.f)), static_cast<int>(std::lround(mv[i].position[1] * 50.f))}; };
+        std::vector<std::array<V2d, 3>> paved;
         const std::size_t nt = mt.size();
         for (std::size_t i = 0; i < nt; ++i) {
             const auto q = mt[i];
@@ -1697,6 +1726,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
             const std::uint32_t id[3] = {q.i0, q.i1, q.i2};
             const auto &A = mv[id[0]].position, &B = mv[id[1]].position, &D = mv[id[2]].position;
             if ((B[0] - A[0]) * (D[1] - A[1]) - (B[1] - A[1]) * (D[0] - A[0]) < 1e-4f) continue; // (kerbs stand upright)
+            paved.push_back({V2d{A[0], A[1]}, V2d{B[0], B[1]}, V2d{D[0], D[1]}});
             for (int k = 0; k < 3; ++k) {
                 const auto a = key(id[k]), b = key(id[(k + 1) % 3]);
                 if (a == b) continue;
@@ -1740,7 +1770,7 @@ bool Gen::build_crossing(int ci, editor::JunctionResult& r, V2d& at, bool* fitte
         for (const auto& [k, id] : rim) {
             float a[3], b[3];
             for (int q = 0; q < 3; ++q) a[q] = mv[id.first].position[q], b[q] = mv[id.second].position[q];
-            if (std::hypot(b[0] - a[0], b[1] - a[1]) < 0.03f) continue;
+            if (std::hypot(b[0] - a[0], b[1] - a[1]) < 0.03f || hung::paved_beyond(paved, {a[0], a[1]}, {b[0], b[1]})) continue;
             const V2d mid{at.x + (a[0] + b[0]) * 0.5, at.y + (a[1] + b[1]) * 0.5};
             bool mouth = false;
             for (const int ei : c.edges) {
@@ -2327,6 +2357,31 @@ void Gen::add_stops(map::MapTileData& t) {
             put(t, shelter, s.p + out * (0.4 + room - 0.9) - d * 7.0, top, hd + (left_hand ? 180.0 : 0.0) + turn_shelter, {nm.substr(0, 24)}, 0, up);
     } catch (const std::system_error& e) {
         left_out("the stop " + s.name, e);
+    }
+    for (const auto& y : yard_stops) try {
+        if (y.tile != TileKey{t.grid_x, t.grid_y}) continue;
+        const V2d d = y.at.d, out = norm(y.at.post - y.at.bus);
+        const double hd = heading_of(d);
+        const auto floor = [&](V2d p) { // what one stands on there
+            const Beside by = beside(p);
+            return on_crossing(p) ? on_plate(p, by.z) + 0.1 : by.edge >= 0 && by.gap < 0 ? by.z + (by.walk ? 0.25 : 0.1) : (std::max)(terrain(p), by.edge >= 0 && by.gap < 1.5 ? by.z : -1e9);
+        };
+        const std::string nm = game_name(y.name);
+        const double z = floor(y.at.post);
+        put(t, gen / "bus_stop.sco", y.at.bus + out * 1.3, z, hd, {nm, "10", "0", "10", "30", "", ""}, 0, true, y.id);
+        put(t, gen / "people_standing_small.sco", y.at.post + out * 0.9 - d * 3.5, floor(y.at.post + out * 0.9 - d * 3.5), hd, {}, 0, true);
+        if (kit) lone_post(*kit, y.name, *y.tags, y.at.post, z, hd);
+        else if (have_sign) put(t, sign, y.at.post, z, hd + turn_sign, {nm}, 0, true);
+        // its shelter behind the post, where nothing drives
+        const V2d shed = y.at.post + out * 1.1 - d * 4.5;
+        const auto free_ = [&](V2d p) { return cars_gap(p, true) > 0.3 && area_at(p, 1u) < 0 && std::none_of(yard_stops.begin(), yard_stops.end(), [&](const YardStop& o) { return &o != &y && len(o.at.post - p) < 2.5; }); };
+        if (tag(*y.tags, "shelter") == "yes" && kit && own_shelter.empty() && free_(shed) && free_(shed + d * 2.6) && free_(shed - d * 2.6)) {
+            Stop s;
+            s.name = y.name, s.p = y.at.post;
+            lone_shed(*kit, s, shed, floor(shed), hd, 2.4);
+        }
+    } catch (const std::system_error& e) {
+        left_out("the stop " + y.name, e);
     }
     if (kit) finish_stops(t, *kit);
 }
@@ -3254,6 +3309,13 @@ bool Gen::run() {
     if (!gtfs_shapes.empty() && !match_gtfs()) return fail(tr_lit("El recorrido no coincide con las calles del mapa"));
     log::info("routegen: data " + std::to_string(secs()) + " s");
     apply_edits(osm, opt.edits, left_hand); // (once: from here on the streets are as the preview showed them)
+    {
+        std::vector<std::vector<std::int64_t>> lines;
+        for (auto& r : routes) lines.push_back(r.rail ? std::vector<std::int64_t>{} : std::move(r.nodes));
+        cut_street_bays(lines);
+        for (std::size_t i = 0; i < routes.size(); ++i)
+            if (!routes[i].rail) routes[i].nodes = std::move(lines[i]);
+    }
     find_under();
 
     // the map itself, every tile already in it (the editor and OMSI can open it from the first one on)
@@ -3303,15 +3365,16 @@ bool Gen::run() {
                 const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
                 if (fresh) it->second = measure(e);
                 return it->second;
-            }, apart, [&](V2d p) { return tile_near(p, nullptr, 20); }, &opt.edits);
+            }, apart, [&](V2d p) { return tile_near(p, nullptr, 20); }, &road);
             set_mouths();
             level_net();
         };
     }
     level_net = [&] {
         net.rails_laid = rails_laid;
-        solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
-        lay_pieces(net, [&](V2d p) { return height(p); });
+        const auto bed = at_the_rails(rails); // (the ground, and the railway's height where a street crosses one)
+        solve_levels(net, bed, to_pass_over(rails));
+        lay_pieces(net, bed);
         trim_to_map();
     };
     make_net();
@@ -3585,6 +3648,7 @@ bool Gen::run() {
         alone("arrows", [&] { add_arrows(t); });
         alone("piers", [&] { add_piers(t); });
         alone("edges", [&] { add_edges(t); });
+        alone("islands", [&] { add_isles(t); });
         if (opt.trees) alone("green", [&] { add_green(t); });
         alone("corner things", [&] { add_corner_things(t); });
         lap(t_green);

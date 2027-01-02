@@ -125,6 +125,10 @@ std::shared_ptr<ReadyMesh> make_ready_mesh(const Vfs& vfs, const Level& level, c
 // alphaTest wins over opacityMap/translucent, so foliage is clipped instead of blended.
 std::uint8_t alpha_mode_for(const Material& m);
 
+// A picture (.bmp) with every colour of 5 bits per channel, 256 x 128 of them: for the shapes with colours on their corners.
+inline constexpr const char* kPalettePath = "/feditor_palette.bmp";
+std::vector<std::uint8_t> palette_picture();
+
 // rotationMatrix (row-major, column vectors) <-> editor yaw/pitch/bank degrees (OMSI convention used by the
 // editor tools: R = Rz(-yaw) * Rx(-pitch) * Ry(-bank)).
 void mat3_to_editor_euler(const Mat3& r, float& yaw_deg, float& pitch_deg, float& bank_deg);

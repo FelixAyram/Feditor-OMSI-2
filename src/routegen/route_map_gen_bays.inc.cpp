@@ -1,6 +1,22 @@
 // (part of route_map_gen.cpp) A terminal's bays: the lines that share a stop there each get their own along the kerb,
 // where the user wrote it (RouteEdits::bays) or the agency's timetable says so (platform_code).
 
+// The bays the user marked or accepted in the preview. (What the photo shows is only suggested there: nothing of it gets here.)
+void Gen::cut_street_bays(std::vector<std::vector<std::int64_t>>& lines) {
+    road = opt.edits;
+    if (opt.edits.stop_bays.empty()) return;
+    int no_room = 0;
+    const int made = cut_bays(osm, fr, lines, road, opt.edits.stop_bays, left_hand, &no_room);
+    log::info("routegen: bus bays: " + std::to_string(opt.edits.stop_bays.size()) + " marked, " + std::to_string(made) + " made, " + std::to_string(no_room) + " without room");
+    int here = 0; // (the line may go on beyond the map's tiles)
+    for (const auto& b : opt.edits.stop_bays) {
+        std::int32_t gx = 0, gy = 0;
+        fr.tile_of(fr.to_plane(b.lat, b.lon), gx, gy);
+        here += b.is == 1 && std::any_of(tiles.begin(), tiles.end(), [&](const auto& t) { return t.first == gx && t.second == gy; });
+    }
+    if (here = (std::min)(here, made); here > 0) job.note(std::string(tr_lit("Dársenas en la calle")) + ": " + std::to_string(here));
+}
+
 // The bay of the i-th stop of a route's list, and whether the user wrote it
 std::string Gen::line_bay(const Route& r, std::size_t i, bool& own) const {
     own = false;

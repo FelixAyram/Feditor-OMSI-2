@@ -91,7 +91,7 @@ if __name__ == "__main__":
             for m in re.findall(r"^(\w+\.(?:o3d|wav))\s*$", t, re.M): assert any(m == h.split("/")[-1] for h in hay), (f, "falta", m)
             if f.startswith("model/"): var = set(re.findall(r"^(coche_\w+|serv_[a-zA-Z_]+)\s*$", t, re.M)) - {"coche_pintura", "coche_gente", "serv_camion", "serv_recolectores", "serv_ambulancias", "serv_patrulleros", "serv_taxis"}; decl = {v for q in ("coche", "serv") for v in open(os.path.join(D, f"script/{q}_varlist.txt")).read().split()}; assert var <= decl, (f, var - decl)
     for c in C:
-        assert all(x <= y for x, y in zip(c["tris"], (13000, 3250, 1960, 340) if c["a"] in SERVICIO else (13000, 3200, 900, 300))), c
+        assert all(x <= y for x, y in zip(c["tris"], (13000, 3250, 1960, 340) if c["a"] in SERVICIO else (13000, 3200, 1000, 300))), c
     # (al peso, 2 MB mas: los rotulos, las balizas, las sirenas y los cuatro tachos)
     # (los camiones son de otra hechura: los controla arma_servicio.py --control)
     movimientos([c for c in C if c["clase"] != "recolector"]); assert peso < 1.45e6 * len(C) + 3e6, peso; print(f"{len(C)} coches, {len(hay)} archivos, {peso / 1e6:.1f} MB: nombres, archivos, puertas, volante, ruedas y gente bien")

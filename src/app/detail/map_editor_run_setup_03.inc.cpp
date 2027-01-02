@@ -403,7 +403,7 @@
         const auto ask = [&](const std::filesystem::path& p) {
             if (path_info_cache.count(p.native()) || b.asked.count(p.native())) return;
             EditorPathInfo pi{};
-            pi.file = p.filename().string();
+            pi.file = omsi::path_utf8(p.filename());
             // (BeamNG objects carry "vfs:<shape.dae>" instead of a file on disk: not "missing". A .sco in the cache was
             //  read from its file)
             if (p.empty() || is_vfs(p) || sco::peek_sco(p)) {
@@ -2234,6 +2234,7 @@
         bool sco_has_tl = false;
         int sco_path_sel = -1;
         int sco_tl_sel = 0;
+        std::map<std::filesystem::path, std::vector<std::string>> sco_headers;
         // only of a change to the ground: the heights of the loaded tiles, the painted layer files as they were
         struct TerrainTile {
             std::int32_t gx = 0, gy = 0;
@@ -2281,6 +2282,7 @@
         snap.sco_has_tl = sco_path_edit.has_tl;
         snap.sco_path_sel = sco_path_edit.sel;
         snap.sco_tl_sel = sco_path_edit.tl_sel;
+        snap.sco_headers = sco_headers;
         for (const auto& t : world.tiles())
             if (!tile_lists_coming || !tile_lists_coming(t.grid_x, t.grid_y)) snap.tiles.insert(tile_key(t.grid_x, t.grid_y));
         return snap;
@@ -2404,7 +2406,7 @@
             auto* g = find_spline_gpu(id);
             const bool has_gpu = g && g->alive && !g->chunks.empty();
             const bool in_rad = visual_in_radius_spline(*sp);
-            if (!has_gpu && !in_rad) continue;
+            if (!has_gpu && (!in_rad || remesh_known_bad(*sp))) continue;
             remesh_spline_one(*sp, false, false);
             ++done;
         }
@@ -2499,6 +2501,13 @@
         const auto attach_before = std::exchange(edit_attachments, std::move(snap.attachments));
         edit_spline_attachments = std::move(snap.spline_attachments);
         spline_attach_spawn_ids = std::move(snap.spline_attach_spawn_ids);
+        for (const auto& [file, header] : snap.sco_headers) { // ("Aplicar" of Props writes the file at once: so does taking it back)
+            const auto it = sco_headers.find(file);
+            if (it == sco_headers.end() || it->second == header) continue;
+            if (sco::write_sco_header(file, header)) it->second = header;
+            else log::warn("undo: the props of a .sco could not be written back");
+            ++sco_path_edit.props_read;
+        }
         const bool path_was_on = sco_path_edit.active;
         const std::int32_t path_was_oid = sco_path_edit.object_id;
         const bool path_same = path_was_on && path_was_oid == snap.sco_path_oid && sco_path_edit.sco_path == snap.sco_path_file;

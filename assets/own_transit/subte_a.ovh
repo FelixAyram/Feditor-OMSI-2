@@ -23,6 +23,10 @@ model\subte_a_gente.cfg
 1
 script\tr_subte_var.txt
 
+[stringvarnamelist]
+1
+script\tr_subte_str.txt
+
 [script]
 1
 script\tr_subte.osc

@@ -1,4 +1,5 @@
 #include "routegen/street_look.hpp"
+#include "routegen/spline_pack.hpp"
 
 #include "omsi/logger.hpp"
 #include "omsi/path_utf8.hpp"
@@ -287,6 +288,32 @@ std::shared_ptr<const StreetStyle> street_style(const std::string& cc, double la
     each_piece(*s, [&](const char*, int, const StreetTile& t) { any = any || t.ok(); });
     log::info("routegen: streets like " + s->look + " (" + s->cc + "), textures " + std::to_string(s->source) + ", " + std::to_string(game) + " of the game's" + (any ? "" : ": no tiles, all drawn"));
     return any ? s : nullptr;
+}
+
+std::shared_ptr<const StreetStyle> with_walk(const std::shared_ptr<const StreetStyle>& s, const fs::path& omsi_root, const fs::path& file, float metres) {
+    std::error_code ec;
+    if (file.empty() || read_any_picture(file).w < 1) return s;
+    fs::path at = file;
+    const auto rel = file.lexically_relative(omsi_root);
+    if (rel.empty() || *rel.begin() == "..") {
+        const auto dir = omsi_root / ".feditor" / "propias";
+        fs::create_directories(dir, ec);
+        at = dir / file.filename();
+        if (!fs::equivalent(file, at, ec)) {
+            fs::copy_file(file, at, fs::copy_options::overwrite_existing, ec);
+            if (ec) return s;
+        }
+    }
+    auto o = std::make_shared<StreetStyle>();
+    if (s) {
+        o->look = s->look, o->cc = s->cc, o->source = s->source, o->paint = s->paint;
+        std::copy(std::begin(s->road), std::end(s->road), o->road);
+        std::copy(std::begin(s->sett), std::end(s->sett), o->sett);
+        o->concrete = s->concrete, o->kerb = s->kerb, o->cover = s->cover, o->drain = s->drain;
+    }
+    o->root = omsi_root, o->own_walk = true;
+    for (auto& t : o->side) t = StreetTile{at, (std::clamp)(metres, 0.2f, 20.f), true, false};
+    return o;
 }
 
 bool keep_style(const fs::path& dir, const StreetStyle& s) {

@@ -148,7 +148,7 @@
             const auto ch = append_or_clone_o3d(*mapped, mr.mesh_file, &matl, file);
             if (!ch) continue;
             StreetBin::Part p;
-            p.chunk = *ch, p.lod = mr.lod_index, p.lid = mr.mesh_file.stem().string().find("_tapa_") != std::string::npos;
+            p.chunk = *ch, p.lod = mr.lod_index, p.lid = omsi::path_utf8(mr.mesh_file.stem()).find("_tapa_") != std::string::npos;
             XMStoreFloat4x4(&p.root, ma4_to_xm(o3d::o3d_unity_root_transform(mapped->mesh().object_rows())));
             renderer.set_chunk_visible(*ch, false);
             b.parts.push_back(p);

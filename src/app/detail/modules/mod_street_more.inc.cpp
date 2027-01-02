@@ -22,7 +22,7 @@
             StCross c;
             c.obj = o.id, c.x = o.position.x, c.y = o.position.y, c.z = o.position.z;
             c.prm = std::make_shared<editor::JunctionParams>();
-            if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) c.ids = it->second.ids, *c.prm = it->second.prm;
+            if (const auto it = lc.by_path.find(omsi::path_utf8(o.sco_path)); it != lc.by_path.end()) c.ids = it->second.ids, *c.prm = it->second.prm;
             else {
                 const auto* sc = sco::load_sco(o.sco_path);
                 int lost = 0;

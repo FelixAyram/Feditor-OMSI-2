@@ -2902,7 +2902,7 @@ void draw_terrain_tab(EditorSidePanel& panel, const MapEditorImGuiArgs& args_wat
                                 omsi::path_utf8(args_water.ground_layer_diffuse[static_cast<std::size_t>(i)].filename()).c_str());
                 if (hov && has_tex) {
                     ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\nescala %.1f m"),
-                                      args_water.ground_layer_diffuse[static_cast<std::size_t>(i)].generic_string().c_str(),
+                                      omsi::path_utf8(args_water.ground_layer_diffuse[static_cast<std::size_t>(i)].generic_wstring()).c_str(),
                                       i < static_cast<int>(args_water.ground_layer_scale.size())
                                           ? static_cast<double>(args_water.ground_layer_scale[static_cast<std::size_t>(i)])
                                           : 0.0);
@@ -6378,6 +6378,7 @@ void catalog_browser_draw(const MapEditorImGuiArgs& args) {
 
 static bool g_hide_all_ui = false;
 void set_hide_all_ui(bool hide) { g_hide_all_ui = hide; }
+bool all_ui_hidden() { return g_hide_all_ui; }
 bool show_editor_ui() {
     const bool was = g_hide_editor_ui;
     g_hide_editor_ui = false;
@@ -6490,8 +6491,8 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                     ImGui::SetTooltip("%s", i18n::tr_lit("Desde la plantilla que trae OMSI (template\\NewMap), ficticio o en un lugar real."));
                 if (ImGui::MenuItem(i18n::tr_lit("Coordenadas a WorldCoordinates…"))) map_hub::open_coords();
                 if (ImGui::MenuItem(i18n::tr_lit("Unir mapas…"))) map_hub::open_merge();
-                if (ImGui::MenuItem(i18n::tr_lit("Exportar a Proton Bus"))) map_hub::open_proton_window(false);
-                if (ImGui::MenuItem(i18n::tr_lit("Importar de Proton Bus"))) map_hub::open_proton_window(true);
+                if (ImGui::MenuItem(i18n::tr_lit("Convertir mapas (Proton Bus)…"))) map_hub::open_convert_window(false, false);
+                if (ImGui::MenuItem(i18n::tr_lit("Convertir buses (Proton Bus)…"))) map_hub::open_convert_window(true);
                 if (ImGui::MenuItem(i18n::tr_lit("Generar archivo .hof…"))) map_hub::open_hof_window();
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", i18n::tr_lit("Destinos, paradas y recorridos del mapa para el IBIS y los carteles, y ponerlo en tus buses."));
@@ -6650,9 +6651,10 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 {
                     // the picker window (list + turning 3D preview + paints), like openOMSI's bus chooser
                     if (ImGui::MenuItem(i18n::tr_lit("Elegir y spawnear bus..."))) open_bus_picker(args.last_omsi_bus);
+                    if (ImGui::MenuItem(i18n::tr_lit("Convertir buses (Proton Bus)…"))) map_hub::open_convert_window(true);
                     if (!args.last_omsi_bus.empty()) {
                         const std::string last_lab = std::string(i18n::tr_lit("Spawnear el ultimo")) + ": " +
-                                                     std::filesystem::path(omsi::utf8_to_wide(args.last_omsi_bus)).filename().string() +
+                                                     omsi::path_utf8(std::filesystem::path(omsi::utf8_to_wide(args.last_omsi_bus)).filename()) +
                                                      "###bus_last";
                         if (ImGui::MenuItem(last_lab.c_str())) {
                             EditorSidePanelState ev{};

@@ -256,3 +256,51 @@ fn the_page_changes_the_set_up_and_the_file_keeps_it() {
     assert!(text.starts_with("D\tMy wheel\t0\t0\t-1\t1\t0\n") && text.contains("B\t3\t1\t1\tdoors_all\n"), "{text}");
     assert!(set_cfg(&mut cfg, "My wheel", "forget", 0, "") && cfg.is_empty());
 }
+
+#[test]
+fn a_hat_held_from_before_waits_until_it_is_let_go_and_a_joysticks_never_moves_the_pointer() {
+    let up = HAT_BUTTONS;
+    let mut b = Bench::new(Vec::new());
+    b.sim("pad");
+    b.sim(&format!("button pad {up} 1"));
+    b.run(300, false);
+    assert!(b.events().iter().all(|e| e.0 != EV_PAD), "up since it was plugged in");
+    b.sim(&format!("button pad {up} 0"));
+    b.run(1, false);
+    b.events();
+    b.sim(&format!("button pad {up} 1"));
+    b.run(1, false);
+    assert_eq!(b.events(), [(EV_PAD, "DPadUp".to_string(), true)]);
+
+    let mut b = Bench::new(Vec::new());
+    b.sim("stick");
+    b.run(300, false);
+    b.events();
+    b.sim(&format!("button stick {up} 1"));
+    b.run(1, false);
+    assert!(b.events().iter().all(|e| e.0 != EV_PAD));
+}
+
+#[test]
+fn a_stick_that_drifts_does_not_turn_the_view() {
+    let mut b = Bench::new(Vec::new());
+    b.sim("pad");
+    b.sim("axis pad 2 0.3");
+    b.sim("axis pad 0 0.9");
+    let p = b.run(300, false).sticks.unwrap();
+    assert_eq!((p.left, p.right), ([0.0; 2], [0.0; 2]), "as it came");
+    b.sim("axis pad 2 1");
+    b.sim("axis pad 0 0");
+    b.run(1, false);
+    b.sim("axis pad 0 0.9");
+    let p = b.run(1, false).sticks.unwrap();
+    assert!(p.right[0] > 0.9 && p.left[0] > 0.8, "a hand");
+    b.sim("axis pad 2 0.3");
+    assert_eq!(b.run(1, false).sticks.unwrap().right[0], 0.0, "back to where it rests");
+    // worn while in use: let go, it stays a little off
+    b.sim("axis pad 5 0");
+    b.run(1, false);
+    b.sim("axis pad 5 -0.25");
+    b.run(300, false);
+    assert_eq!(b.run(1, false).sticks.unwrap().right[1], 0.0);
+}

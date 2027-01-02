@@ -47,9 +47,19 @@ Feditor to darmowy, open-source'owy edytor map dla OMSI 2. Otwiera mapy w orygin
 
 Bez reklam, bez kont, bez płatnych edycji. Potrzebujesz systemu Windows 10 lub 11 i własnej kopii OMSI 2. Jedynym oficjalnym źródłem pobierania jest strona [z wersjami](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Na tej stronie:** [Nowości w wersji 1.48](#new-in-148) · [Co możesz zrobić](#what-you-can-do) · [Instalacja](#download-and-install) · [Wymagania](#system-requirements) · [Sterowanie](#controls) · [Wydajność](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompilacja z kodu źródłowego](#building-from-source)
+**Na tej stronie:** [Nowości w wersji 1.49](#new-in-149) · [Co możesz zrobić](#what-you-can-do) · [Instalacja](#download-and-install) · [Wymagania](#system-requirements) · [Sterowanie](#controls) · [Wydajność](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompilacja z kodu źródłowego](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Nowości w wersji 1.49
+
+- **Twoja historia na mapie.** Chodź pieszo, bierz zlecenia w telefonie, zamów auto lub motocykl, zatrzymaj taksówkę albo wsiądź do autobusu. Kup dom, wejdź, gotuj, śpij i maluj pokoje.
+- **Lepsze generowane ulice.** Każda ulica ma jedną zmierzoną szerokość, ostre zakręty dają miejsce długim autobusom, a Feditor podpowiada zatoki: akceptujesz kliknięciem.
+- **Podłącz własną AI (MCP).** Może zrobić mapę, dom lub detale, zdjęcia i jazdę próbną. Domyślnie wyłączone, zmiany czekają na twoją zgodę.
+- **Wspólna gra online (eksperymentalna).** Nowy ekran sesji i wiadomości w telefonie. Gdy nie masz autobusu drugiej osoby, widzisz jego kształt.
+- **Konwertuj mapy i autobusy.** Mapy i autobusy między OMSI 2 a Proton Bus, w obie strony.
 
 <a id="new-in-148"></a>
 

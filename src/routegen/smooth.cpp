@@ -72,12 +72,26 @@ double off(const Arc& a, V2d q) { // how far q is from the arc's line
 }
 
 void thin(const std::vector<V2d>& p, std::size_t a, std::size_t b, double tol, std::vector<V2d>& out) {
-    double best = tol;
-    std::size_t k = 0;
-    for (std::size_t i = a + 1; i < b; ++i)
-        if (const double d = seg_dist(p[i], p[a], p[b]); d > best) best = d, k = i;
-    if (k) thin(p, a, k, tol, out), thin(p, k, b, tol, out);
-    else out.push_back(p[b]);
+    // Douglas-Peucker with an explicit stack, same points in the same order
+    // as the recursive form: on a zigzag/tangle the recursion depth was the
+    // point count (a dense shape could overflow the stack).
+    std::vector<std::pair<std::size_t, std::size_t>> stack{{a, b}};
+    while (!stack.empty()) {
+        const auto [lo, hi] = stack.back();
+        stack.pop_back();
+        double best = tol;
+        std::size_t k = 0;
+        for (std::size_t i = lo + 1; i < hi; ++i)
+            if (const double d = seg_dist(p[i], p[lo], p[hi]); d > best) best = d, k = i;
+        if (!k) {
+            out.push_back(p[hi]);
+            continue;
+        }
+        // Right half first on the stack, so the left half is emitted first.
+        // A leaf on the left emits p[k] at once, exactly as recursion did.
+        stack.push_back({k, hi});
+        stack.push_back({lo, k});
+    }
 }
 
 } // namespace
@@ -220,6 +234,74 @@ bool open_bends(std::vector<V2d>& p, double r, double most) {
     return true;
 }
 
+bool round_out(std::vector<V2d>& p, double r, double most) {
+    double all = 0;
+    for (std::size_t i = 1; i < p.size(); ++i) all += len(p[i] - p[i - 1]);
+    const auto n = static_cast<std::size_t>(std::ceil(all));
+    if (n < 12 || n > 20000 || r < 5) return false;
+    std::vector<V2d> was; // a point every metre
+    {
+        std::size_t k = 1;
+        double at = 0;
+        for (std::size_t i = 0; i <= n; ++i) {
+            const double s = all * static_cast<double>(i) / static_cast<double>(n);
+            while (k + 1 < p.size() && at + len(p[k] - p[k - 1]) < s) at += len(p[k] - p[k - 1]), ++k;
+            const double l = len(p[k] - p[k - 1]);
+            was.push_back(l > 1e-9 ? p[k - 1] + (p[k] - p[k - 1]) * (std::min)(1.0, (s - at) / l) : p[k]);
+        }
+    }
+    std::vector<V2d> v = was, c(n + 1);
+    const auto worst = [&] {
+        double k = 0;
+        for (std::size_t i = 2; i + 2 <= n; ++i) {
+            const V2d a = v[i] - v[i - 2], b = v[i + 2] - v[i];
+            k = (std::max)(k, std::fabs(turn_of(a, b)) / (0.5 * (len(a) + len(b)) + 1e-9));
+        }
+        return k;
+    };
+    const double k0 = worst();
+    if (k0 <= 1 / r) return false;
+    for (int turn = 0; turn < 1500; ++turn) {
+        bool any = false;
+        for (const std::size_t k : {std::size_t{2}, std::size_t{4}, std::size_t{1}}) {
+            // a point stands no further off the line between those k before and after it than on a circle of r: it goes one
+            // way, they the other
+            const double kd = static_cast<double>(k), sag = r - std::sqrt(r * r - kd * kd);
+            std::fill(c.begin(), c.end(), V2d{});
+            for (std::size_t i = k; i + k <= n; ++i) {
+                const V2d d = v[i] - (v[i - k] + v[i + k]) * 0.5;
+                const double l = len(d);
+                if (l <= sag) continue;
+                any = any || l > sag * 1.03;
+                const V2d f = d * ((1 - sag / l) * 0.3);
+                c[i] = c[i] - f, c[i - k] = c[i - k] + f * 0.5, c[i + k] = c[i + k] + f * 0.5;
+            }
+            for (std::size_t i = 0; i <= n; ++i) v[i] = v[i] + c[i];
+        }
+        if (!any) break;
+        double mean = 0; // (and they stay evenly apart)
+        for (std::size_t i = 1; i <= n; ++i) mean += len(v[i] - v[i - 1]);
+        mean /= static_cast<double>(n);
+        std::fill(c.begin(), c.end(), V2d{});
+        for (std::size_t i = 1; i <= n; ++i) {
+            const V2d g = v[i] - v[i - 1];
+            const V2d u = g * ((1 - mean / (len(g) + 1e-9)) * 0.25);
+            c[i - 1] = c[i - 1] + u, c[i] = c[i] - u;
+        }
+        for (std::size_t i = 0; i <= n; ++i) {
+            const V2d d = v[i] + c[i] - was[i];
+            const double l = len(d);
+            v[i] = was[i] + (l > most ? d * (most / l) : d);
+        }
+        v.front() = was.front(), v.back() = was.back();
+    }
+    if (worst() > k0 * 0.9) return false;
+    v.front() = p.front(), v.back() = p.back();
+    p.assign(1, v.front());
+    thin(v, 0, n, 0.02, p);
+    return true;
+}
+
 bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
     if (p.size() < 2 || q.size() < 2) return false;
     const auto starts = [](const std::vector<V2d>& v) { // the direction it begins in, as fit_arcs takes it
@@ -277,6 +359,49 @@ bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q) {
         return true;
     }
     return false;
+}
+
+// Two arcs made to reach a point in a direction a little wrong share a bend badly: 7.7 m and then 65 in the middle of one of
+// 14, and a bus stood there with its wheel hard over. From the tightest on, a few arcs in a row are laid again as two, where
+// that is an easier bend and no more than `most` beside the other.
+static void even_bends(std::vector<Arc>& v, double most) {
+    const auto bent = [](const Arc& a) { return a.r == 0 ? 0.0 : 1 / std::fabs(a.r); };
+    std::vector<char> tried(v.size(), 0);
+    for (int turn = 0; turn < 200; ++turn) {
+        std::size_t k = v.size();
+        for (std::size_t i = 0; i < v.size(); ++i)
+            if (!tried[i] && bent(v[i]) > 1 / 30.0 && (k == v.size() || bent(v[i]) > bent(v[k]))) k = i;
+        if (k == v.size()) return;
+        tried[k] = 1;
+        double best = bent(v[k]) * 0.88;
+        std::size_t from = 0, to = 0;
+        Arc a, b;
+        for (std::size_t i = k >= 3 ? k - 3 : 0; i <= k; ++i)
+            for (std::size_t j = (std::max)(k, i + 1); j < v.size() && j <= i + 4; ++j) {
+                V2d w = v[j].d;
+                const V2d q = end_of(v[j], v[j].len, &w);
+                Arc x, y;
+                double all = 0;
+                for (std::size_t m = i; m <= j; ++m) all += v[m].len;
+                if (!biarc(v[i].p, v[i].d, q, w, x, y) || std::fabs(x.len + y.len - all) > 0.05 * all + 0.3) continue;
+                const double c = (std::max)(bent(x), bent(y));
+                if (c >= best) continue;
+                bool near_ = true;
+                for (std::size_t m = i; m <= j && near_; ++m)
+                    for (int t = 1; t <= 4 && near_; ++t) {
+                        const V2d p = end_of(v[m], v[m].len * t / 4);
+                        near_ = (std::min)(off(x, p), off(y, p)) <= most;
+                    }
+                if (near_) best = c, from = i, to = j, a = x, b = y;
+            }
+        if (to == from) continue;
+        std::vector<Arc> put;
+        for (const Arc& x : {a, b})
+            if (x.len > 1e-3) put.push_back(x);
+        v.erase(v.begin() + static_cast<std::ptrdiff_t>(from), v.begin() + static_cast<std::ptrdiff_t>(to) + 1);
+        v.insert(v.begin() + static_cast<std::ptrdiff_t>(from), put.begin(), put.end());
+        tried.assign(v.size(), 0);
+    }
 }
 
 std::vector<Arc> fit_arcs(const std::vector<V2d>& in, double tol) {
@@ -343,6 +468,7 @@ std::vector<Arc> fit_arcs(const std::vector<V2d>& in, double tol) {
         }
         i = j;
     }
+    even_bends(out, 0.35);
     return out;
 }
 

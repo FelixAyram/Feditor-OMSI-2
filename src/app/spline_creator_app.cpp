@@ -5,6 +5,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 
+#include "omsi/path_utf8.hpp"
 #include "app/spline_creator_app.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/spline_types.hpp"
@@ -210,7 +211,7 @@ SplineCreatorLaunchResult launch_python_spline_creator(const SplineCreatorCli& c
             r.saved_path = std::filesystem::u8path(line);
         }
     }
-    log::info("spline creator python done saved=" + r.saved_path.string());
+    log::info("spline creator python done saved=" + omsi::path_utf8(r.saved_path));
     return r;
 }
 
@@ -226,7 +227,7 @@ int run_spline_creator_app(const SplineCreatorCli& cli) {
     omsi::log::init();
 
     if (cli.self_test) {
-        omsi::log::info("spline creator self-test start omsi_root=" + cli.omsi_root.string());
+        omsi::log::info("spline creator self-test start omsi_root=" + omsi::path_utf8(cli.omsi_root));
         const bool pass = ui::run_spline_creator_self_test(cli.omsi_root);
         omsi::log::info(std::string("spline creator self-test ") + (pass ? "PASS" : "FAIL"));
         omsi::log::shutdown();
@@ -234,20 +235,20 @@ int run_spline_creator_app(const SplineCreatorCli& cli) {
         return pass ? 0 : 1;
     }
 
-    omsi::log::info("spline creator start omsi_root=" + cli.omsi_root.string());
+    omsi::log::info("spline creator start omsi_root=" + omsi::path_utf8(cli.omsi_root));
 
     std::optional<spline::SplineDefinition> initial;
     if (!cli.open_sli.empty()) {
         if (auto loaded = spline::load_sli(cli.open_sli))
             initial = std::move(*loaded);
         else
-            omsi::log::warn("no se pudo cargar " + cli.open_sli.string() + " — perfil vacío");
+            omsi::log::warn("no se pudo cargar " + omsi::path_utf8(cli.open_sli) + " — perfil vacío");
     }
 
     ui::SplineCreatorResult result{};
     const bool ran = ui::run_spline_creator_dialog(nullptr, cli.omsi_root, initial, result);
     if (ran && result.ok) {
-        omsi::log::info("spline creator saved " + result.saved_path.string());
+        omsi::log::info("spline creator saved " + omsi::path_utf8(result.saved_path));
         omsi::log::shutdown();
         if (com_owned) CoUninitialize();
         return 0;

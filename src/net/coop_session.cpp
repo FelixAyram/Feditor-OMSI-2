@@ -10,6 +10,7 @@
 #include <winsock2.h>
 #include "ui/i18n.hpp"
 #include <ws2tcpip.h>
+#include <mstcpip.h>
 #include <windows.h>
 #include <shlobj.h>
 #include <natupnp.h>
@@ -17,6 +18,7 @@
 
 #include "omsi/coop_session.hpp"
 #include "omsi/coop_tunnel.hpp"
+#include "omsi/online/shape.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "omsi/map_packager.hpp"
@@ -30,10 +32,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <utility>
 #include <cstring>
 #include <ctime>
 #include <fstream>
 #include <map>
+#include <set>
 #include <cwctype>
 #include <random>
 #include <sstream>
@@ -55,7 +60,10 @@ constexpr std::uint16_t kDefaultPort = 47123;
 constexpr std::uint16_t kLanPort = 47124;
 constexpr int kMaxUsers = 8;
 constexpr std::uint32_t kMaxFrame = 8u * 1024u * 1024u;
-constexpr std::size_t kFileChunk = 256u * 1024u;
+constexpr std::size_t kFileChunk = 32u * 1024u; // (small: what moves goes between one and the next)
+constexpr std::size_t kHelloFrame = 4096; // who has not said the secret yet may say no more than this
+constexpr std::uint64_t kMapFileMost = 1ull << 30;
+constexpr std::size_t kOpMost = 1u << 20;
 
 enum Msg : std::uint8_t {
     M_Hello = 1,
@@ -77,6 +85,10 @@ enum Msg : std::uint8_t {
     M_AssetGet,  // guest -> host: the ones it does not have
     M_AssetData, // host -> guest: file chunk (goes to RAM)
     M_AssetEnd,  // host -> guest: batch done
+    // (one of 1.48 knows none of the following and leaves them be)
+    M_Play,      // both: a message of omsi/online/wire.hpp
+    M_Udp,       // host -> guest: the key its datagrams carry (the same port, by UDP)
+    M_Datagram = 255, // (never on the wire: one that came by UDP)
 };
 constexpr std::uint64_t kAssetMax = 96ull << 20;
 
@@ -247,8 +259,34 @@ bool safe_rel(const std::string& r) {
     if (r.empty() || r.size() > 400) return false;
     if (r.find("..") != std::string::npos || r.find(':') != std::string::npos) return false;
     if (r[0] == '\\' || r[0] == '/') return false;
-    return true;
+    std::string part; // (and no name Windows would read as another thing)
+    const auto good = [](const std::string& q) {
+        if (q.empty() || q.back() == '.' || q.back() == ' ') return false;
+        std::string stem = q.substr(0, q.find('.'));
+        for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (const char* d : {"con", "prn", "aux", "nul", "conin$", "conout$"})
+            if (stem == d) return false;
+        return !(stem.size() == 4 && (stem.rfind("com", 0) == 0 || stem.rfind("lpt", 0) == 0) && stem[3] >= '0' && stem[3] <= '9');
+    };
+    for (const char c : r) {
+        if (static_cast<unsigned char>(c) < 32 || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        if (c == '\\' || c == '/') {
+            if (!good(part)) return false;
+            part.clear();
+        } else part += c;
+    }
+    return good(part);
 }
+// What a map's folder has: nothing that Windows would run is taken from another computer
+bool runs(const std::string& rel) {
+    const auto dot = rel.rfind('.');
+    std::string e = dot == std::string::npos ? std::string() : rel.substr(dot);
+    for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const char* x : {".exe", ".dll", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".lnk", ".url", ".hta", ".cpl", ".pif", ".reg", ".jar", ".inf", ".chm", ".sys", ".ocx"})
+        if (e == x) return true;
+    return false;
+}
+float fine(float v, float lo, float hi, float other) { return v >= lo && v <= hi ? v : other; } // (not a number: other)
 
 std::string lower(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -328,6 +366,16 @@ void set_nonblocking(SOCKET s) {
     u_long one = 1;
     ioctlsocket(s, FIONBIO, &one);
 }
+// a line that died without a word is noticed in some 15 s, also while the editor is busy loading
+void set_alive(SOCKET s) {
+    tcp_keepalive k{1, 8000, 1500};
+    DWORD n = 0;
+    WSAIoctl(s, SIO_KEEPALIVE_VALS, &k, sizeof(k), nullptr, 0, &n, nullptr, nullptr);
+    BOOL nd = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nd), sizeof(nd));
+    int most = 256 * 1024; // (what is already in Windows' hands cannot be overtaken by what moves)
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&most), sizeof(most));
+}
 
 } // namespace
 
@@ -362,6 +410,7 @@ struct Session::Impl {
     std::vector<ManEntry> host_manifest;
     std::vector<std::string> to_fetch;
     std::uint64_t fetch_total = 0, fetch_done = 0;
+    std::unordered_map<std::string, std::uint64_t> fetch_size; // what was asked for
     fs::path fetch_dir;      // where received files go
     fs::path reload_cfg;     // set when the editor must open another map
     bool host_copy = false;  // guest edits in maps\<map>_coop
@@ -376,6 +425,7 @@ struct Session::Impl {
     std::unordered_set<std::string> asset_asked;
     std::vector<std::string> asset_queue;
     std::unordered_map<std::string, std::string> asset_rx;
+    std::unordered_set<std::string> asset_want; // asked for: nothing else is taken
     int asset_epoch = 0;
     int asset_pending = 0;
     std::size_t asset_files = 0, asset_bytes = 0;
@@ -387,12 +437,17 @@ struct Session::Impl {
         SOCKET s = INVALID_SOCKET;
         int id = -1;
         std::string in;
-        std::string out;
+        online::OutQueue out;
         bool hello = false;
         bool closing = false;
         std::string guid, name;
         float color[3] = {1, 1, 1};
         std::string ip;
+        double since = now_s(), heard = now_s();
+        std::uint64_t key = 0;      // of its datagrams
+        sockaddr_in udp_at{};       // (host) where they come from
+        double udp_heard = -1e9;
+        online::Often talk, renames{5.0, 2.0};
     };
     std::vector<Peer> peers; // host: guests; guest: [0] = host
     SOCKET listen_s = INVALID_SOCKET;
@@ -403,12 +458,32 @@ struct Session::Impl {
         int peer_id;
         std::uint8_t type;
         std::string payload;
+        double at = 0.0; // when it came
     };
     std::vector<Inbound> inbox;
     std::vector<int> dropped; // peers that disconnected
     std::map<std::string, LanPeer> lan;
     double last_lan_tx = 0.0;
     bool wsa = false;
+
+    // playing together (omsi/online): main thread only
+    online::Play play;
+    SOCKET play_s = INVALID_SOCKET; // UDP: the room's port (host) or to it (guest)
+    online::Gate gate;
+    online::Often my_talk;
+    online::Hush hush;
+    std::vector<News> news;
+    std::set<std::string> banned; // from this room
+    bool lan_shown = true;
+    // getting in, and in again
+    online::Recents recents;
+    online::Again again;
+    online::Trouble trouble = online::Trouble::none;
+    std::string last_code, room_host;
+    bool was_ready = false, resume = false, connecting = false;
+    unsigned attempt = 0;
+    std::thread joiner;
+    std::vector<MapOp> while_out; // what was edited with the line cut
 
     // Cloudflare quick tunnel (host) / WebSocket bridge (guest): internet through any router, CGNAT too
     std::shared_ptr<HostTunnel> tunnel;
@@ -438,6 +513,11 @@ struct Session::Impl {
         wsa = WSAStartup(MAKEWORD(2, 2), &wd) == 0;
         dir = app_dir();
         load_profile();
+        recents.load(dir / "recientes.cfg");
+        {
+            std::ifstream in(dir / "silenciados.cfg", std::ios::binary);
+            hush.read(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+        }
         // (the LAN socket - and with it Windows' firewall question - only once the user agreed: give_network_consent)
         {
             std::error_code ec;
@@ -449,6 +529,7 @@ struct Session::Impl {
     ~Impl() {
         stop = true;
         if (net.joinable()) net.join();
+        if (joiner.joinable()) joiner.join();
         if (hasher.joinable()) hasher.join();
         if (host_hasher.joinable()) host_hasher.join();
         if (upnp_thread.joinable()) upnp_thread.join();
@@ -511,13 +592,14 @@ struct Session::Impl {
         for (const auto& f : friend_list)
             o << f.guid << "|" << esc(f.name) << "|" << f.color[0] << "|" << f.color[1] << "|" << f.color[2] << "\n";
     }
-    fs::path chat_file(const std::string& channel) {
+    fs::path chat_file(const std::string& channel) { // (channel: "" or a safe_id)
         return dir / (channel.empty() ? std::string("chat_sala.log") : "chat_" + channel + ".log");
     }
     std::vector<ChatLine>& chat_lines(const std::string& channel) {
         auto it = chats.find(channel);
         if (it != chats.end()) return it->second;
         auto& v = chats[channel];
+        if (!channel.empty() && !online::safe_id(channel)) return v;
         std::ifstream in(chat_file(channel));
         std::string line;
         while (std::getline(in, line)) {
@@ -536,11 +618,15 @@ struct Session::Impl {
         return v;
     }
     void append_chat(const std::string& channel, const ChatLine& c, bool count_unread) {
+        if (!channel.empty() && !online::safe_id(channel)) return;
         chat_lines(channel).push_back(c);
         std::ofstream o(chat_file(channel), std::ios::app);
         o << c.t << "|" << c.from_guid << "|" << esc(c.from_name) << "|" << esc(c.text) << "|" << (c.system ? "s" : "u")
           << "\n";
-        if (count_unread) ++unread[channel];
+        if (count_unread) {
+            ++unread[channel];
+            if (news.size() < 50) news.push_back({channel, c.from_guid, c.from_name, c.text});
+        }
     }
     void sys_msg(const std::string& text) {
         ChatLine c;
@@ -584,6 +670,13 @@ struct Session::Impl {
                         SysFreeString(e);
                     }
                     m->Release();
+                }
+                if (mapped) { // (the same one by UDP, for what moves; without it that goes with the rest)
+                    BSTR u = SysAllocString(L"UDP");
+                    col->Remove(port, u);
+                    IStaticPortMapping* mu2 = nullptr;
+                    if (SUCCEEDED(col->Add(port, u, port, client, VARIANT_TRUE, desc, &mu2)) && mu2) mu2->Release();
+                    SysFreeString(u);
                 }
                 SysFreeString(proto);
                 SysFreeString(client);
@@ -634,6 +727,9 @@ struct Session::Impl {
                 BSTR proto = SysAllocString(L"TCP");
                 col->Remove(port, proto);
                 SysFreeString(proto);
+                BSTR u = SysAllocString(L"UDP");
+                col->Remove(port, u);
+                SysFreeString(u);
                 col->Release();
             }
             nat->Release();
@@ -665,6 +761,91 @@ struct Session::Impl {
         peers.clear();
         if (listen_s != INVALID_SOCKET) closesocket(listen_s);
         listen_s = INVALID_SOCKET;
+        if (play_s != INVALID_SOCKET) closesocket(play_s);
+        play_s = INVALID_SOCKET;
+    }
+    // ---- what moves: by UDP when it gets through, if not before everything else on the room's connection ----
+    void open_play(const sockaddr_in* host_at) { // null: this is the host
+        if (play_s != INVALID_SOCKET) closesocket(play_s);
+        play_s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (play_s == INVALID_SOCKET) return;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(port);
+        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        const bool ok = host_at ? connect(play_s, reinterpret_cast<const sockaddr*>(host_at), sizeof(*host_at)) == 0
+                                : bind(play_s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+        if (!ok) {
+            closesocket(play_s);
+            play_s = INVALID_SOCKET;
+            log::info("coop: sin UDP, el movimiento va por la conexion de la sala");
+            return;
+        }
+        set_nonblocking(play_s);
+    }
+    bool direct(const Peer& p) { // does UDP get through, both ways?
+        if (play_s == INVALID_SOCKET || p.key == 0 || now_s() - p.udp_heard > 3.0) return false;
+        if (role == Role::Guest) return true; // (only answers come that way)
+        const auto it = play.players().find(p.id);
+        return it != play.players().end() && it->second.health.direct;
+    }
+    void datagram(Peer& p, const std::string& m) {
+        if (play_s == INVALID_SOCKET || p.key == 0 || m.size() > online::kDatagram) return;
+        const auto d = online::seal(p.key, m);
+        if (role == Role::Guest) send(play_s, d.data(), static_cast<int>(d.size()), 0);
+        else if (p.udp_at.sin_port) sendto(play_s, d.data(), static_cast<int>(d.size()), 0, reinterpret_cast<const sockaddr*>(&p.udp_at), sizeof(p.udp_at));
+    }
+    void flush_play() { // main thread
+        for (auto& o : play.take()) {
+            auto* p = peer_by_id(o.to);
+            if (!p || !p->hello) continue;
+            if (o.sure) {
+                p->out += frame(M_Play, o.data);
+                continue;
+            }
+            const auto k = online::kind_of(o.data);
+            const bool way = direct(*p), ask = k == online::Kind::ping || k == online::Kind::pong; // (these find the way out)
+            if (way || ask) datagram(*p, o.data);
+            if (!way) p->out.quick(o.slot, frame(M_Play, o.data));
+        }
+        for (auto& p : peers) pump(p); // (at once: the net thread may be waiting for something else)
+    }
+    void read_play() {
+        char buf[2048];
+        for (int i = 0; i < 400; ++i) {
+            sockaddr_in from{};
+            int fl = sizeof(from);
+            const int n = recvfrom(play_s, buf, sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &fl);
+            if (n <= 0) break;
+            std::uint64_t key = 0;
+            std::string_view m;
+            if (inbox.size() > 20000 || !online::unseal(std::string_view(buf, static_cast<std::size_t>(n)), key, m)) continue;
+            for (auto& p : peers) {
+                if (p.key != key || p.closing || !p.hello) continue;
+                if (role == Role::Host) p.udp_at = from; // (a router may change it)
+                p.udp_heard = p.heard = now_s();
+                inbox.push_back({p.id, M_Datagram, std::string(m), p.heard});
+                break;
+            }
+        }
+    }
+    void pump(Peer& p) { // what the connection takes now
+        for (int i = 0; i < 64 && p.s != INVALID_SOCKET && !p.out.empty(); ++i) {
+            const auto f = p.out.front();
+            const int n = send(p.s, f.data(), static_cast<int>((std::min)(f.size(), std::size_t(1 << 20))), 0);
+            if (n > 0) {
+                p.out.sent(static_cast<std::size_t>(n));
+                continue;
+            }
+            if (WSAGetLastError() != WSAEWOULDBLOCK) p.closing = true, p.out.clear();
+            break;
+        }
+    }
+    void reject(Peer& p, online::Trouble t, const char* why) {
+        W w;
+        w.str(why), w.str(online::trouble_code(t)); // (1.48 reads only the first)
+        p.out += frame(M_Reject, w.b);
+        p.closing = true;
     }
     Peer* peer_by_id(int id) {
         for (auto& p : peers)
@@ -698,6 +879,10 @@ struct Session::Impl {
                     FD_SET(udp_s, &rd);
                     ++n;
                 }
+                if (play_s != INVALID_SOCKET) {
+                    FD_SET(play_s, &rd);
+                    ++n;
+                }
                 for (auto& p : peers) {
                     if (p.s == INVALID_SOCKET) continue;
                     FD_SET(p.s, &rd);
@@ -705,7 +890,7 @@ struct Session::Impl {
                     ++n;
                 }
             }
-            timeval tv{0, 50000};
+            timeval tv{0, 20000};
             if (n == 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             } else if (select(0, &rd, &wr, nullptr, &tv) == SOCKET_ERROR) {
@@ -714,14 +899,14 @@ struct Session::Impl {
             }
             std::lock_guard<std::recursive_mutex> lk(mu);
             lan_tick(n > 0 && udp_s != INVALID_SOCKET && FD_ISSET(udp_s, &rd));
+            if (n > 0 && play_s != INVALID_SOCKET && FD_ISSET(play_s, &rd)) read_play();
             if (listen_s != INVALID_SOCKET && FD_ISSET(listen_s, &rd)) {
                 sockaddr_in a{};
                 int al = sizeof(a);
                 SOCKET c = accept(listen_s, reinterpret_cast<sockaddr*>(&a), &al);
                 if (c != INVALID_SOCKET) {
                     set_nonblocking(c);
-                    BOOL nd = TRUE;
-                    setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nd), sizeof(nd));
+                    set_alive(c);
                     Peer p;
                     p.s = c;
                     char ip[64]{};
@@ -736,9 +921,10 @@ struct Session::Impl {
                             break;
                         }
                     }
-                    if (p.id < 0) {
+                    if (gate.shut(p.ip, now_s())) closesocket(c); // (it has been trying numbers)
+                    else if (p.id < 0) {
                         W w;
-                        w.str("Sala llena");
+                        w.str("Sala llena"), w.str(online::trouble_code(online::Trouble::full));
                         const auto f = frame(M_Reject, w.b);
                         send(c, f.data(), static_cast<int>(f.size()), 0);
                         closesocket(c);
@@ -754,6 +940,7 @@ struct Session::Impl {
                     for (;;) {
                         const int r = recv(p.s, buf, sizeof(buf), 0);
                         if (r > 0) {
+                            p.heard = now_s();
                             p.in.append(buf, static_cast<std::size_t>(r));
                             if (r < static_cast<int>(sizeof(buf))) break;
                         } else {
@@ -765,7 +952,7 @@ struct Session::Impl {
                     while (p.in.size() >= 5) {
                         std::uint32_t len = 0;
                         for (int i = 0; i < 4; ++i) len |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(p.in[i])) << (8 * i);
-                        if (len == 0 || len > kMaxFrame) {
+                        if (len == 0 || len > (p.hello ? kMaxFrame : kHelloFrame) || inbox.size() > 50000) {
                             p.closing = true;
                             break;
                         }
@@ -773,16 +960,16 @@ struct Session::Impl {
                         Inbound ib;
                         ib.peer_id = p.id;
                         ib.type = static_cast<std::uint8_t>(p.in[4]);
+                        if (ib.type == M_Datagram) ib.type = 0; // (that is only ours to say)
                         ib.payload = p.in.substr(5, len - 1);
+                        ib.at = p.heard;
                         p.in.erase(0, 4 + len);
                         inbox.push_back(std::move(ib));
                     }
                 }
-                if (!p.out.empty() && !p.closing && FD_ISSET(p.s, &wr)) {
-                    const int s = send(p.s, p.out.data(), static_cast<int>((std::min)(p.out.size(), std::size_t(1 << 20))), 0);
-                    if (s > 0) p.out.erase(0, static_cast<std::size_t>(s));
-                    else if (WSAGetLastError() != WSAEWOULDBLOCK) p.closing = true;
-                }
+                if (!p.out.empty() && FD_ISSET(p.s, &wr)) pump(p); // (one being closed is still told why)
+                if (role == Role::Host && !p.hello && !p.closing && now_s() - p.since > 15.0) p.closing = true; // (it takes somebody's place and says nothing)
+                if (p.closing && now_s() - p.heard > 20.0) p.out.clear();
             }
             for (auto it = peers.begin(); it != peers.end();) {
                 if (it->closing && (it->out.empty() || it->s == INVALID_SOCKET)) {
@@ -802,11 +989,11 @@ struct Session::Impl {
         if (t - last_lan_tx > 3.0) {
             last_lan_tx = t;
             std::string code;
-            if (role == Role::Host) {
+            if (role == Role::Host && lan_shown) {
                 const auto addrs = local_addrs();
                 if (!addrs.empty()) code = make_code(addrs.front());
             }
-            const std::string msg = "F4COOP1|" + prof.guid + "|" + esc(prof.name) + "|" + code + "|" + room_map;
+            const std::string msg = "F4COOP1|" + prof.guid + "|" + esc(prof.name) + "|" + code + "|" + (lan_shown ? room_map : std::string());
             sockaddr_in a{};
             a.sin_family = AF_INET;
             a.sin_port = htons(kLanPort);
@@ -822,10 +1009,12 @@ struct Session::Impl {
             if (r <= 0) break;
             const auto f = split(std::string(buf, static_cast<std::size_t>(r)), '|');
             if (f.size() < 4 || f[0] != "F4COOP1" || f[1] == prof.guid) continue;
+            if (!online::safe_id(f[1]) || (lan.size() > 200 && !lan.count(f[1]))) continue;
             LanPeer lp;
             lp.guid = f[1];
-            lp.name = unesc(f[2]);
-            lp.code = f[3];
+            lp.name = online::chat_name(unesc(f[2]));
+            if (const auto c = online::read_code(f[3]); c.is == online::Code::Is::direct && c.nearby) lp.code = c.text; // (one of this network, or none)
+            if (f.size() > 4) lp.map = online::clean_text(f[4], 60);
             char ip[64]{};
             inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
             lp.ip = ip;
@@ -911,24 +1100,48 @@ struct Session::Impl {
     }
 
     void handle(const Inbound& ib) {
+        if (role == Role::None) return;
+        if (role == Role::Host && ib.type != M_Hello) { // (nothing from who has not said the room's secret)
+            const auto* q = peer_by_id(ib.peer_id);
+            if (!q || !q->hello) return;
+        }
         R r(ib.payload);
         switch (ib.type) {
+        case M_Play:
+        case M_Datagram: {
+            const auto k = online::kind_of(ib.payload);
+            play.receive(ib.peer_id, ib.payload, k == online::Kind::ping ? now_s() : ib.at);
+            break;
+        }
+        case M_Udp: {
+            if (role != Role::Guest || peers.empty()) return;
+            const std::uint64_t key = r.u64();
+            if (r.ok && !bridge) peers[0].key = key; // (through the tunnel there is no UDP)
+            break;
+        }
         case M_Hello: {
             if (role != Role::Host) return;
             auto* p = peer_by_id(ib.peer_id);
-            if (!p) return;
+            if (!p || p->hello) return;
             const std::uint32_t sec = r.u32();
             const std::uint32_t proto = r.u32();
             p->guid = r.str();
-            p->name = r.str();
-            for (float& c : p->color) c = r.f32();
-            if (!r.ok || sec != secret || proto != kProto) {
-                W w;
-                w.str(sec != secret ? omsi::ui::i18n::tr_lit("Codigo de sala invalido") : omsi::ui::i18n::tr_lit("Version del editor distinta"));
-                p->out += frame(M_Reject, w.b);
-                p->closing = true;
-                return;
+            p->name = online::chat_name(r.str());
+            for (float& c : p->color) c = fine(r.f32(), 0.f, 1.f, 0.7f);
+            if (!r.ok || sec != secret) {
+                gate.wrong(p->ip, now_s());
+                return reject(*p, online::Trouble::old_code, omsi::ui::i18n::tr_lit("Codigo de sala invalido"));
             }
+            if (proto != kProto || !online::safe_id(p->guid)) return reject(*p, online::Trouble::other_version, omsi::ui::i18n::tr_lit("Version del editor distinta"));
+            if (banned.count(p->guid) || banned.count(p->ip)) return reject(*p, online::Trouble::kicked, omsi::ui::i18n::tr_lit("El anfitrion te saco de esta sala"));
+            if (p->guid == prof.guid) return reject(*p, online::Trouble::taken, omsi::ui::i18n::tr_lit("Ya hay alguien con tu perfil en la sala"));
+            for (auto& q : peers)
+                if (&q != p && q.hello && !q.closing && q.guid == p->guid) {
+                    // (the same one coming back after a cut; but nobody is put out by who copies their number)
+                    if (now_s() - q.heard < 5.0) return reject(*p, online::Trouble::taken, omsi::ui::i18n::tr_lit("Ya hay alguien con tu perfil en la sala"));
+                    q.closing = true, q.out.clear();
+                    play.left(q.id);
+                }
             p->hello = true;
             if (host_man_ready) send_welcome(*p);
             else pending_welcome.push_back(p->id); // sent by update() when the hash is done
@@ -938,9 +1151,15 @@ struct Session::Impl {
             break;
         }
         case M_Welcome: {
-            if (role != Role::Guest) return;
+            if (role != Role::Guest || my_id >= 0) return;
             my_id = r.i32();
             room_map = r.str();
+            if (!r.ok || my_id < 1 || my_id >= kMaxUsers || !safe_rel(room_map) || room_map.find_first_of("\\/") != std::string::npos) { // (it becomes a folder's name)
+                disconnect();
+                trouble = online::Trouble::refused;
+                sys_msg(omsi::ui::i18n::tr_lit("La sala mando datos que no se entienden"));
+                return;
+            }
             const std::uint32_t n = r.u32();
             host_manifest.clear();
             for (std::uint32_t i = 0; i < n && r.ok; ++i) {
@@ -948,8 +1167,21 @@ struct Session::Impl {
                 m.rel = r.str();
                 m.size = r.u64();
                 m.crc = r.u32();
-                host_manifest.push_back(std::move(m));
+                if (r.ok && safe_rel(m.rel) && !runs(m.rel) && m.size <= kMapFileMost) host_manifest.push_back(std::move(m));
             }
+            trouble = online::Trouble::none;
+            again.stop();
+            play.start(false, my_id, now_s());
+            if (resume && was_ready) { // (back after a cut, with the map as it was: only what was missed is asked for)
+                resume = false;
+                vstate = VersionState::Ready;
+                send_to(0, M_Ready, {});
+                for (const auto& op : while_out) send_to(0, M_Op, op_payload(op));
+                while_out.clear();
+                sys_msg(omsi::ui::i18n::tr_lit("Conectado otra vez a la sala"));
+                break;
+            }
+            resume = false;
             sys_msg(omsi::ui::i18n::tr_lit("Conectado a la sala (mapa ") + room_map + ")");
             start_compare();
             break;
@@ -958,32 +1190,52 @@ struct Session::Impl {
             if (role != Role::Guest) return;
             users.clear();
             const std::uint32_t n = r.u32();
-            for (std::uint32_t i = 0; i < n && r.ok; ++i) {
+            for (std::uint32_t i = 0; i < n && i < static_cast<std::uint32_t>(kMaxUsers) && r.ok; ++i) {
                 User u;
                 u.id = r.i32();
                 u.guid = r.str();
-                u.name = r.str();
-                for (float& c : u.color) c = r.f32();
+                u.name = online::chat_name(r.str());
+                for (float& c : u.color) c = fine(r.f32(), 0.f, 1.f, 0.7f);
                 u.host = r.u8() != 0;
+                if (!r.ok || u.id < 0 || u.id >= kMaxUsers || !online::safe_id(u.guid)) continue;
                 users.push_back(u);
             }
+            std::erase_if(poses, [&](const auto& q) { return std::none_of(users.begin(), users.end(), [&](const User& u) { return u.id == q.first; }); });
+            for (int id = 0; id < kMaxUsers; ++id)
+                if (id && std::none_of(users.begin(), users.end(), [&](const User& u) { return u.id == id; })) play.left(id);
+            for (const auto& u : users)
+                if (u.host && my_id >= 0 && !last_code.empty() && u.name != room_host) {
+                    room_host = u.name;
+                    recents.add({last_code, u.name, room_map, unix_now(), false});
+                    recents.save(dir / "recientes.cfg");
+                }
             break;
         }
         case M_Chat: {
-            const std::string channel = r.str(); // "" room, else target guid
+            std::string channel = r.str(); // "" room, else target guid
             ChatLine c;
             c.from_guid = r.str();
             c.from_name = r.str();
             c.text = r.str();
-            c.t = static_cast<std::int64_t>(r.u64());
-            if (!r.ok) return;
+            (void)r.u64(); // (its clock may say anything)
+            c.t = unix_now();
+            c.text = online::chat_text(c.text);
+            if (!r.ok || c.text.empty() || (!channel.empty() && !online::safe_id(channel))) return;
             if (role == Role::Host) {
-                // relay
-                if (channel.empty()) send_all(M_Chat, ib.payload, ib.peer_id);
+                // relay: who says it, tells the connection and not the message
+                auto* from = peer_by_id(ib.peer_id);
+                if (!from || !from->talk.may(now_s())) return;
+                c.from_guid = from->guid, c.from_name = from->name;
+                const auto f = chat_payload(channel, c);
+                if (channel.empty()) send_all(M_Chat, f, ib.peer_id);
                 else
                     for (auto& p : peers)
-                        if (p.hello && p.guid == channel) p.out += frame(M_Chat, ib.payload);
+                        if (p.hello && p.guid == channel) p.out += frame(M_Chat, f);
+            } else {
+                c.from_name = online::chat_name(c.from_name);
+                if (!online::safe_id(c.from_guid)) return;
             }
+            if (hush.has(c.from_guid)) return; // (one does not want to read them)
             if (channel.empty()) append_chat("", c, true);
             else if (channel == prof.guid) append_chat(c.from_guid, c, true); // a DM for me
             break;
@@ -1003,7 +1255,10 @@ struct Session::Impl {
                 p.walking = (fl & 1u) != 0;
                 p.airborne = (fl & 2u) != 0;
             }
-            if (!r.ok) return;
+            for (const float v : {p.lx, p.ly, p.lz})
+                if (!(std::fabs(v) < 20000.f)) return;
+            if (!r.ok || !(std::fabs(p.yaw) < 1000.f) || !(std::fabs(p.pitch) < 1000.f) || std::abs(p.gx) > 100000 || std::abs(p.gy) > 100000) return;
+            if (role == Role::Guest && (p.user < 0 || p.user >= kMaxUsers)) return;
             if (role == Role::Host) {
                 p.user = ib.peer_id; // trust the socket, not the payload
                 W w;
@@ -1016,7 +1271,8 @@ struct Session::Impl {
                 w.f32(p.yaw);
                 w.f32(p.pitch);
                 w.u8(static_cast<std::uint8_t>((p.walking ? 1u : 0u) | (p.airborne ? 2u : 0u)));
-                send_all(M_Pose, w.b, ib.peer_id);
+                for (auto& q : peers)
+                    if (q.hello && !q.closing && q.id != ib.peer_id) q.out.quick(500 + ib.peer_id, frame(M_Pose, w.b));
             }
             p.recv_time = now_s();
             if (p.user != my_id) poses[p.user] = p;
@@ -1028,7 +1284,7 @@ struct Session::Impl {
             op.id = r.i32();
             op.data = r.str();
             op.from_user = r.i32();
-            if (!r.ok) return;
+            if (!r.ok || op.data.size() > kOpMost || op.kind < OpKind::ObjUpsert || op.kind > OpKind::SplDelete) return;
             if (role == Role::Host) {
                 op.from_user = ib.peer_id;
                 log_op(op);
@@ -1039,13 +1295,23 @@ struct Session::Impl {
         }
         case M_Kick: {
             if (role != Role::Guest) return;
-            const std::string why = r.str();
+            const std::string why = online::clean_text(r.str(), 120);
             disconnect();
+            trouble = online::Trouble::kicked;
             sys_msg(omsi::ui::i18n::tr_lit("Te expulsaron de la sala") + (why.empty() ? std::string() : ": " + why));
             break;
         }
         case M_Reject: {
-            const std::string why = r.str();
+            if (role != Role::Guest || my_id >= 0) return;
+            const std::string why = online::clean_text(r.str(), 120);
+            const auto code = r.p < r.b.size() ? r.str() : std::string();
+            trouble = online::trouble_of_reject(code.empty() ? why : code);
+            if (again.on() && online::worth_again(trouble)) {
+                disconnect(true);
+                again.failed(now_s());
+                break;
+            }
+            again.stop();
             disconnect();
             sys_msg(omsi::ui::i18n::tr_lit("No se pudo entrar: ") + why);
             break;
@@ -1053,11 +1319,13 @@ struct Session::Impl {
         case M_FileReq: {
             if (role != Role::Host) return;
             auto* p = peer_by_id(ib.peer_id);
-            if (!p) return;
+            if (!p || p->out.size() > (64u << 20)) return; // (it still has to take what it asked for before)
+            std::unordered_set<std::string> mine;
+            for (const auto& m : host_man) mine.insert(m.rel);
             const std::uint32_t n = r.u32();
             for (std::uint32_t i = 0; i < n && r.ok; ++i) {
                 const std::string rel = r.str();
-                if (!safe_rel(rel)) continue;
+                if (!safe_rel(rel) || !mine.erase(rel)) continue; // (of those it was told of, each once)
                 std::ifstream in(map_dir / u8p(rel), std::ios::binary);
                 if (!in) continue;
                 std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1082,7 +1350,10 @@ struct Session::Impl {
             const std::uint64_t total = r.u64();
             const std::uint64_t off = r.u64();
             const std::string chunk = r.str();
-            if (!r.ok || !safe_rel(rel)) return;
+            if (!r.ok || !safe_rel(rel) || runs(rel)) return;
+            const auto asked = fetch_size.find(rel);
+            if (asked == fetch_size.end() || total > kMapFileMost || off > total || chunk.size() > total - off) return; // (only what was asked for)
+            if (total > asked->second + (64u << 20)) return; // (it may have grown since; not that much)
             if (fetch_ram) {
                 auto& buf = ram_files[rel];
                 if (off == 0 || buf.size() != total) buf.assign(static_cast<std::size_t>(total), '\0');
@@ -1260,7 +1531,8 @@ struct Session::Impl {
                 const fs::path local = omsi_root / u8p(rel);
                 std::error_code ec;
                 const bool on_disk = fs::is_regular_file(local, ec) && fs::file_size(local, ec) == sz && !ec;
-                if (on_disk || omsi::vfs::get(local)) continue;
+                if (on_disk || omsi::vfs::get(local) || sz > kAssetMax || !asset_ext_ok(rel) || asset_want.size() > 20000) continue;
+                asset_want.insert(rel);
                 want.push_back(rel);
             }
             log::info("coop assets: " + std::to_string(n) + " ofrecidos, faltan " + std::to_string(want.size()));
@@ -1281,7 +1553,7 @@ struct Session::Impl {
             const std::uint64_t total = r.u64();
             const std::uint64_t off = r.u64();
             const std::string chunk = r.str();
-            if (!r.ok || !safe_rel(rel) || total > kAssetMax) return;
+            if (!r.ok || !safe_rel(rel) || total > kAssetMax || off > total || chunk.size() > total - off || !asset_want.count(rel)) return;
             auto& buf = asset_rx[rel];
             if (off == 0 || buf.size() != total) buf.assign(static_cast<std::size_t>(total), '\0');
             if (off + chunk.size() <= buf.size())
@@ -1295,6 +1567,7 @@ struct Session::Impl {
                 asset_bytes += buf.size();
                 omsi::vfs::put(omsi_root / u8p(rel), std::move(buf));
                 asset_rx.erase(rel);
+                asset_want.erase(rel);
             }
             break;
         }
@@ -1312,9 +1585,9 @@ struct Session::Impl {
             std::string nm = r.str();
             float col[3];
             for (float& c : col) c = r.f32();
-            if (!r.ok) return;
-            if (!nm.empty()) p->name = nm.substr(0, 48);
-            std::memcpy(p->color, col, sizeof(col));
+            if (!r.ok || !p->renames.may(now_s())) return;
+            if (!nm.empty()) p->name = online::chat_name(nm);
+            for (int i = 0; i < 3; ++i) p->color[i] = fine(col[i], 0.f, 1.f, 0.7f);
             rebuild_users_host();
             broadcast_users();
             break;
@@ -1323,6 +1596,7 @@ struct Session::Impl {
             if (auto* p = peer_by_id(ib.peer_id)) p->closing = true;
             if (role == Role::Guest) {
                 disconnect();
+                trouble = online::Trouble::host_left;
                 sys_msg(omsi::ui::i18n::tr_lit("El anfitrion cerro la sala"));
             }
             break;
@@ -1343,6 +1617,19 @@ struct Session::Impl {
             w.u32(m.crc);
         }
         p.out += frame(M_Welcome, w.b);
+        if (play_s != INVALID_SOCKET) {
+            std::random_device rd;
+            while (p.key == 0) p.key = static_cast<std::uint64_t>(rd()) << 32 | rd();
+            W k;
+            k.u64(p.key);
+            p.out += frame(M_Udp, k.b);
+        }
+        play.joined(p.id, now_s());
+    }
+    static std::string chat_payload(const std::string& channel, const ChatLine& c) {
+        W w;
+        w.str(channel), w.str(c.from_guid), w.str(c.from_name), w.str(c.text), w.u64(static_cast<std::uint64_t>(c.t));
+        return w.b;
     }
     static std::string op_payload(const MapOp& op) {
         W w;
@@ -1357,14 +1644,28 @@ struct Session::Impl {
         op_log[{grp, op.id}] = op;
     }
 
-    void disconnect() {
+    void connect_to(const online::Code& code);
+    void disconnect(bool keep = false) { // keep: it will be tried again; the map stays as it is
+        was_ready = keep && (was_ready || vstate == VersionState::Ready);
+        play.stop();
+        room_host.clear();
+        banned.clear();
+        if (!keep) again.stop(), while_out.clear(), resume = false;
+        if (bridge) {
+            // (its threads may take a while to end: not here)
+            std::thread([b = std::shared_ptr<ClientBridge>(std::move(bridge))] { b->stop(); }).detach();
+        }
         close_all();
+        inbox.clear(), dropped.clear();
         role = Role::None;
         my_id = -1;
         users.clear();
         poses.clear();
         op_log.clear();
         vstate = VersionState::None;
+        asset_want.clear();
+        fetch_size.clear();
+        if (keep && was_ready) return;
         want_ready = false;
         host_copy = false;
         fetch_ram = false;
@@ -1441,6 +1742,8 @@ struct Session::Impl {
         W w;
         w.u32(static_cast<std::uint32_t>(to_fetch.size()));
         for (const auto& r : to_fetch) w.str(r);
+        fetch_size.clear();
+        for (const auto& h : host_manifest) fetch_size[h.rel] = h.size;
         send_to(0, M_FileReq, w.b);
     }
 };
@@ -1511,30 +1814,87 @@ std::vector<ChatLine> Session::chat(const std::string& channel) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     return d_->chat_lines(channel);
 }
-void Session::send_chat(const std::string& channel, const std::string& text) {
-    if (text.empty()) return;
+bool Session::send_chat(const std::string& channel, const std::string& text_in) {
+    const std::string text = online::chat_text(text_in);
+    if (text.empty() || (!channel.empty() && !online::safe_id(channel))) return false;
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    if (!d_->my_talk.may(now_s())) return false;
     ChatLine c;
     c.t = unix_now();
     c.from_guid = d_->prof.guid;
     c.from_name = d_->prof.name;
     c.text = text;
     d_->append_chat(channel, c, false);
-    if (d_->role == Role::None) return; // kept in the history; DMs are only delivered inside a room
-    W w;
-    w.str(channel);
-    w.str(c.from_guid);
-    w.str(c.from_name);
-    w.str(c.text);
-    w.u64(static_cast<std::uint64_t>(c.t));
+    if (d_->role == Role::None) return true; // kept in the history; DMs are only delivered inside a room
+    const auto w = Impl::chat_payload(channel, c);
     if (d_->role == Role::Host) {
-        if (channel.empty()) d_->send_all(M_Chat, w.b);
+        if (channel.empty()) d_->send_all(M_Chat, w);
         else
             for (auto& p : d_->peers)
-                if (p.hello && p.guid == channel) p.out += frame(M_Chat, w.b);
+                if (p.hello && p.guid == channel) p.out += frame(M_Chat, w);
     } else {
-        d_->send_to(0, M_Chat, w.b);
+        d_->send_to(0, M_Chat, w);
     }
+    return true;
+}
+double Session::chat_wait() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->my_talk.wait(now_s());
+}
+std::vector<News> Session::take_news() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return std::exchange(d_->news, {});
+}
+bool Session::muted(const std::string& guid) {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->hush.has(guid);
+}
+void Session::mute(const std::string& guid, bool on) {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    d_->hush.set(guid, on);
+    std::ofstream(d_->dir / "silenciados.cfg", std::ios::binary | std::ios::trunc) << d_->hush.write();
+}
+online::Play& Session::play() { return d_->play; }
+double Session::clock() { return now_s(); }
+online::Trouble Session::trouble() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->trouble;
+}
+bool Session::connecting() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->connecting || (d_->role == Role::Guest && d_->my_id < 0);
+}
+bool Session::retrying(double* next, int* tries) {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    if (next) *next = d_->again.next(now_s());
+    if (tries) *tries = d_->again.tries();
+    return d_->again.on();
+}
+void Session::stop_retrying() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    ++d_->attempt, d_->connecting = false;
+    d_->disconnect();
+}
+std::vector<online::Recent> Session::recents() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->recents.all();
+}
+void Session::forget_recent(std::size_t i) {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    d_->recents.forget(i);
+    d_->recents.save(d_->dir / "recientes.cfg");
+}
+bool Session::shown_on_lan() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->lan_shown;
+}
+void Session::show_on_lan(bool on) {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    d_->lan_shown = on;
+}
+bool Session::by_tunnel() {
+    std::lock_guard<std::recursive_mutex> lk(d_->mu);
+    return d_->role == Role::Guest ? d_->bridge != nullptr : d_->tunnel && !d_->tunnel->url().empty();
 }
 int Session::unread(const std::string& channel) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -1582,12 +1942,13 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(s, 8) != 0) {
         closesocket(s);
+        d_->trouble = online::Trouble::port_taken;
         err = omsi::ui::i18n::tr_lit("El puerto ") + std::to_string(port) + omsi::ui::i18n::tr_lit(" esta ocupado");
         return false;
     }
     set_nonblocking(s);
     std::random_device rd;
-    d_->secret = (static_cast<std::uint32_t>(rd()) << 1) ^ static_cast<std::uint32_t>(rd()) ^ 0x5a5a1234u;
+    d_->secret = static_cast<std::uint32_t>(rd());
     d_->listen_s = s;
     d_->port = port ? port : kDefaultPort;
     d_->role = Role::Host;
@@ -1595,6 +1956,10 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
     d_->omsi_root = omsi_root;
     d_->map_dir = live_map_dir;
     d_->room_map = utf8(live_map_dir.filename());
+    d_->open_play(nullptr);
+    d_->trouble = online::Trouble::none;
+    d_->banned.clear();
+    d_->play.start(true, 0, now_s());
     d_->op_log.clear();
     d_->host_man_ready = false;
     d_->pending_welcome.clear();
@@ -1648,101 +2013,113 @@ bool Session::host(const fs::path& omsi_root, const fs::path& live_map_dir, std:
     return true;
 }
 
+// Getting in takes seconds when the other side does not answer: it is done on a thread of its own and the editor goes on.
 bool Session::join(const std::string& code_in, const fs::path& omsi_root, std::string& err) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     if (d_->role != Role::None) {
         err = omsi::ui::i18n::tr_lit("Ya estas en una sala");
         return false;
     }
-    std::string code = code_in;
-    while (!code.empty() && (code.back() == ' ' || code.back() == '\r' || code.back() == '\n')) code.pop_back();
-    while (!code.empty() && code.front() == ' ') code.erase(code.begin());
-    in_addr ia{};
-    std::uint16_t port = 0;
-    std::uint32_t secret = 0;
-    if (code.size() > 4 && (code.rfind("F4T~", 0) == 0 || code.rfind("f4t~", 0) == 0)) {
-        // internet room behind a Cloudflare quick tunnel: bridge wss://<words>.trycloudflare.com locally
-        const auto t2 = code.find('~', 4);
-        if (t2 == std::string::npos) {
-            err = omsi::ui::i18n::tr_lit("Codigo invalido");
-            return false;
-        }
-        const std::string words = code.substr(4, t2 - 4);
-        std::vector<std::uint8_t> sd;
-        if (!b32_decode(code.substr(t2 + 1), sd) || sd.size() < 4) {
-            err = omsi::ui::i18n::tr_lit("Codigo invalido");
-            return false;
-        }
-        for (int i = 0; i < 4; ++i) secret |= static_cast<std::uint32_t>(sd[i]) << (8 * i);
-        d_->bridge = std::make_unique<ClientBridge>();
-        port = d_->bridge->start(words + ".trycloudflare.com", err);
-        if (port == 0) {
-            d_->bridge.reset();
-            return false;
-        }
-        inet_pton(AF_INET, "127.0.0.1", &ia);
-    } else {
-        if (code.size() > 3 && (code[0] == 'F' || code[0] == 'f') && code[1] == '4') code = code.substr(2);
-        std::vector<std::uint8_t> d;
-        if (!b32_decode(code, d) || d.size() < 10) {
-            err = omsi::ui::i18n::tr_lit("Codigo invalido");
-            return false;
-        }
-        std::memcpy(&ia, d.data(), 4);
-        port = static_cast<std::uint16_t>((d[4] << 8) | d[5]);
-        for (int i = 0; i < 4; ++i) secret |= static_cast<std::uint32_t>(d[6 + i]) << (8 * i);
-    }
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_port = htons(port);
-    a.sin_addr = ia;
-    // blocking connect with a short timeout
-    set_nonblocking(s);
-    connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
-    fd_set wr;
-    FD_ZERO(&wr);
-    FD_SET(s, &wr);
-    timeval tv{4, 0};
-    int so_err = 0;
-    int so_len = sizeof(so_err);
-    const int sel = select(0, nullptr, &wr, nullptr, &tv);
-    if (sel > 0) getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &so_len);
-    if (sel <= 0 || so_err != 0) {
-        closesocket(s);
-        char ip[64]{};
-        inet_ntop(AF_INET, &ia, ip, sizeof(ip));
-        err = std::string(omsi::ui::i18n::tr_lit("No responde ")) + ip + ":" + std::to_string(port) +
-              omsi::ui::i18n::tr_lit(" (misma red / puerto abierto / VPN?)");
+    const auto code = online::read_code(code_in);
+    if (code.is != online::Code::Is::direct && code.is != online::Code::Is::tunnel) {
+        d_->trouble = online::Trouble::bad_code;
+        err = omsi::ui::i18n::tr_lit("Codigo invalido");
         return false;
     }
-    BOOL nd = TRUE;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nd), sizeof(nd));
-    Impl::Peer p;
-    p.s = s;
-    p.id = 0;
-    p.hello = true;
-    W w;
-    w.u32(secret);
-    w.u32(kProto);
-    w.str(d_->prof.guid);
-    w.str(d_->prof.name);
-    for (float c : d_->prof.color) w.f32(c);
-    p.out = frame(M_Hello, w.b);
-    d_->peers.push_back(std::move(p));
-    d_->role = Role::Guest;
-    d_->secret = secret;
-    d_->port = port;
+    if (d_->again.on()) d_->disconnect(); // (somewhere else now)
     d_->omsi_root = omsi_root;
-    d_->vstate = VersionState::None;
-    d_->status = omsi::ui::i18n::tr_lit("Conectando...");
-    log::info("coop: joining port=" + std::to_string(port));
+    d_->last_code = code.text;
+    d_->resume = false;
+    d_->trouble = online::Trouble::none;
+    d_->connect_to(code);
     return true;
+}
+void Session::Impl::connect_to(const online::Code& code) {
+    connecting = true;
+    status = omsi::ui::i18n::tr_lit("Conectando...");
+    const unsigned mine = ++attempt;
+    log::info("coop: joining port=" + std::to_string(code.port));
+    joiner = std::thread([this, code, mine, before = std::move(joiner)]() mutable {
+        if (before.joinable()) before.join();
+        {
+            std::lock_guard<std::recursive_mutex> lk(mu);
+            if (mine != attempt || stop) return;
+        }
+        std::string err;
+        std::unique_ptr<ClientBridge> way;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(code.port);
+        SOCKET s = INVALID_SOCKET;
+        bool ok = true;
+        if (code.is == online::Code::Is::tunnel) {
+            // internet room behind a Cloudflare quick tunnel: bridge wss://<words>.trycloudflare.com locally
+            way = std::make_unique<ClientBridge>();
+            const auto port2 = way->start(code.host + ".trycloudflare.com", err);
+            ok = port2 != 0;
+            a.sin_port = htons(port2);
+            inet_pton(AF_INET, "127.0.0.1", &a.sin_addr);
+        } else inet_pton(AF_INET, code.host.c_str(), &a.sin_addr);
+        if (ok) {
+            s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            set_nonblocking(s);
+            connect(s, reinterpret_cast<sockaddr*>(&a), sizeof(a));
+            fd_set wr, ex;
+            FD_ZERO(&wr);
+            FD_ZERO(&ex);
+            FD_SET(s, &wr);
+            FD_SET(s, &ex); // (Windows tells of a refusal here)
+            timeval tv{6, 0};
+            int so_err = 0;
+            int so_len = sizeof(so_err);
+            const int sel = select(0, nullptr, &wr, &ex, &tv);
+            if (sel > 0) getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &so_len);
+            ok = sel > 0 && so_err == 0 && FD_ISSET(s, &wr);
+        }
+        std::unique_lock<std::recursive_mutex> lk(mu);
+        if (!ok || mine != attempt || role != Role::None || stop) {
+            const bool still = mine == attempt && role == Role::None;
+            if (still) {
+                connecting = false;
+                trouble = online::Trouble::no_answer;
+                if (again.on()) again.failed(now_s());
+                else status = err.empty() ? std::string(omsi::ui::i18n::tr_lit("La sala no responde")) : err;
+            }
+            lk.unlock();
+            if (s != INVALID_SOCKET) closesocket(s);
+            if (way) way->stop();
+            return;
+        }
+        set_alive(s);
+        Peer p;
+        p.s = s;
+        p.id = 0;
+        p.hello = true;
+        W w;
+        w.u32(code.secret);
+        w.u32(kProto);
+        w.str(prof.guid);
+        w.str(prof.name);
+        for (float c : prof.color) w.f32(c);
+        p.out = frame(M_Hello, w.b);
+        peers.push_back(std::move(p));
+        bridge = std::move(way);
+        role = Role::Guest;
+        my_id = -1;
+        secret = code.secret;
+        port = code.port;
+        vstate = VersionState::None;
+        connecting = false;
+        if (!bridge) open_play(&a);
+    });
 }
 
 void Session::leave() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
-    if (d_->role == Role::None) return;
+    if (d_->role == Role::None) {
+        if (d_->connecting || d_->again.on()) stop_retrying();
+        return;
+    }
     d_->send_all(M_Bye, {});
     // give the net thread a moment to flush
     d_->mu.unlock();
@@ -1767,10 +2144,6 @@ void Session::leave() {
             t->stop();
         });
     }
-    if (d_->bridge) {
-        d_->bridge->stop();
-        d_->bridge.reset();
-    }
 }
 Role Session::role() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -1782,7 +2155,18 @@ int Session::my_id() {
 }
 std::vector<User> Session::users() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
-    return d_->users;
+    auto v = d_->users;
+    for (auto& u : v) { // (and how each one's line is)
+        u.muted = d_->hush.has(u.guid);
+        if (u.id == d_->my_id) {
+            u.ping = static_cast<int>(d_->play.ping() * 1000.0), u.plays = true;
+            continue;
+        }
+        const auto it = d_->play.players().find(u.id);
+        if (it == d_->play.players().end()) continue;
+        u.ping = it->second.health.ping, u.loss = it->second.health.loss, u.direct = it->second.health.direct, u.plays = it->second.plays;
+    }
+    return v;
 }
 void Session::kick(int user_id) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -1792,6 +2176,8 @@ void Session::kick(int user_id) {
         w.str("el anfitrion te saco");
         p->out += frame(M_Kick, w.b);
         p->closing = true;
+        d_->banned.insert(p->guid); // (until the room is closed)
+        if (p->ip.rfind("127.", 0) != 0) d_->banned.insert(p->ip);
         d_->sys_msg(p->name + omsi::ui::i18n::tr_lit(" fue expulsado"));
     }
 }
@@ -1875,18 +2261,48 @@ void Session::update() {
         gone.swap(d_->dropped);
     }
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
-    for (const auto& ib : in) d_->handle(ib);
+    // (a guest hears first why it was put out; a host forgets who left before hearing who took the place)
+    if (d_->role == Role::Guest)
+        for (const auto& ib : in) d_->handle(ib);
     for (int id : gone) {
         if (d_->role == Role::Host) {
             const std::string nm = d_->user_name(id);
             d_->poses.erase(id);
+            d_->play.left(id);
             d_->rebuild_users_host();
             d_->broadcast_users();
             if (nm != "?") d_->sys_msg(nm + omsi::ui::i18n::tr_lit(" salio de la sala"));
         } else if (d_->role == Role::Guest && id == 0) {
-            d_->disconnect();
-            d_->sys_msg(omsi::ui::i18n::tr_lit("Se perdio la conexion con el anfitrion"));
+            const bool inside = d_->my_id >= 0, trying = d_->again.on();
+            d_->disconnect(true);
+            d_->trouble = online::Trouble::lost;
+            if (trying) d_->again.failed(now_s());
+            else if (inside) {
+                d_->again.lost(now_s());
+                d_->sys_msg(omsi::ui::i18n::tr_lit("Se perdio la conexion con el anfitrion"));
+            } else d_->disconnect();
         }
+    }
+    if (d_->role == Role::Host)
+        for (const auto& ib : in) d_->handle(ib);
+    // the line was cut: again by itself
+    if (d_->role == Role::None && !d_->connecting) {
+        const bool was = d_->again.on();
+        if (d_->again.due(now_s())) {
+            const auto code = online::read_code(d_->last_code);
+            d_->resume = true;
+            d_->connect_to(code);
+        } else if (!was && (d_->was_ready || d_->ram_mode)) { // (it gave up: the map is one's own again)
+            d_->disconnect();
+            d_->sys_msg(omsi::ui::i18n::tr_lit("No se pudo volver a la sala"));
+        }
+    }
+    if (d_->role != Role::None) {
+        online::Health h;
+        h.direct = d_->role == Role::Guest && !d_->peers.empty() && d_->direct(d_->peers[0]);
+        d_->play.my_health(h);
+        d_->play.tick(now_s());
+        d_->flush_play();
     }
     if (d_->role == Role::Host && d_->host_man_ready && !d_->pending_welcome.empty()) {
         for (int id : d_->pending_welcome)
@@ -1915,11 +2331,14 @@ void Session::update() {
 
 void Session::send_op(OpKind kind, std::int32_t id, const std::string& data) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
-    if (d_->role == Role::None) return;
     MapOp op;
     op.kind = kind;
     op.id = id;
     op.data = data;
+    if (d_->role == Role::None || d_->my_id < 0) { // (with the line cut they are kept for when it is back)
+        if (d_->again.on() && d_->was_ready && d_->while_out.size() < 20000) d_->while_out.push_back(op);
+        return;
+    }
     op.from_user = d_->my_id;
     if (d_->role == Role::Host) {
         d_->log_op(op);
@@ -1961,8 +2380,9 @@ void Session::send_pose(const Pose& p) {
     w.f32(p.yaw);
     w.f32(p.pitch);
     w.u8(static_cast<std::uint8_t>((p.walking ? 1u : 0u) | (p.airborne ? 2u : 0u)));
-    if (d_->role == Role::Host) d_->send_all(M_Pose, w.b);
-    else d_->send_to(0, M_Pose, w.b);
+    const auto f = frame(M_Pose, w.b);
+    for (auto& q : d_->peers)
+        if (q.hello && !q.closing) q.out.quick(500 + d_->my_id, f);
 }
 std::vector<Pose> Session::poses() {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
@@ -2045,12 +2465,12 @@ bool Session::take_reload(fs::path& out, bool* force) {
 void Session::request_assets(const std::vector<fs::path>& files) {
     std::lock_guard<std::recursive_mutex> lk(d_->mu);
     if (d_->role != Role::Guest || d_->omsi_root.empty()) return;
-    std::wstring root = d_->omsi_root.lexically_normal().native();
+    std::wstring root = d_->omsi_root.lexically_normal().wstring();
     for (auto& c : root) c = static_cast<wchar_t>(std::towlower(c == L'/' ? L'\\' : c));
     while (!root.empty() && root.back() == L'\\') root.pop_back();
     for (const auto& f : files) {
         if (f.empty()) continue;
-        std::wstring fw = f.lexically_normal().native();
+        std::wstring fw = f.lexically_normal().wstring();
         for (auto& c : fw)
             if (c == L'/') c = L'\\';
         std::wstring fl = fw;

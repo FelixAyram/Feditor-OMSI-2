@@ -121,7 +121,7 @@
     };
 
     [[maybe_unused]] auto terrain_tex_key = [&](const map::GroundTex& tex, float size_m) {
-        return tex.diffuse.generic_string() + "|" + std::to_string(size_m);
+        return omsi::path_utf8(tex.diffuse.generic_wstring()) + "|" + std::to_string(size_m);
     };
 
     // Main-thread half of a terrain reload: the worker already assembled the final mesh, so this is
@@ -398,6 +398,34 @@
         }
         return false;
     };
+    // What stands on ground that has changed goes up or down with it: its height is counted from there. (It used to stay
+    // where it was drawn until its tile was loaded again.) Once the mouse lets go, a few ms of them a frame.
+    std::unordered_set<std::int64_t> ground_moving; // the tiles a tool has changed
+    std::vector<std::int32_t> ground_followers;
+    auto ground_moved = [&](const std::unordered_set<std::int64_t>& tiles) {
+        std::vector<std::array<float, 3>> at; // x, y, size
+        for (const auto& tf : terrain_fields)
+            if (tiles.count(tile_key(tf.grid_x, tf.grid_y))) at.push_back({tf.rel_x, tf.rel_y, tf.size_m});
+        std::unordered_set<std::int32_t> in(ground_followers.begin(), ground_followers.end());
+        for (const auto& o : edit_objects) {
+            if (spline_attach_spawn_ids.count(o.id) || std::none_of(at.begin(), at.end(), [&](const auto& t) {
+                    return o.position.x >= t[0] && o.position.y >= t[1] && o.position.x <= t[0] + t[2] && o.position.y <= t[1] + t[2];
+                }))
+                continue;
+            if (const auto* sc = cached_sco(o.sco_path); sc && !sco::skip_terrain_add(*sc) && in.insert(o.id).second) ground_followers.push_back(o.id);
+        }
+    };
+    auto ground_follow_pump = [&]() {
+        if (sa_pause_lists) return; // (the lists are the loading worker's)
+        if (!ground_moving.empty() && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) ground_moved(std::exchange(ground_moving, {}));
+        if (ground_followers.empty()) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        while (!ground_followers.empty() && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() < 4.0) {
+            auto* o = find_edit_obj_mut(ground_followers.back());
+            ground_followers.pop_back();
+            if (o && object_has_alive_gpu(o->id)) sync_object_gpu(*o);
+        }
+    };
     // ── Undo of the ground (heights and painted layers) ─────────────────────────────────────────────────
     auto terrain_undo_heights = [&](EditorSnapshot& snap) {
         snap.terrain.clear();
@@ -432,7 +460,7 @@
             undo_stack.back().layers.push_back(std::move(was));
     };
     const auto layer_of_mask = [](const std::filesystem::path& file) { // <tile>.map.<N>.dds
-        const auto n = file.stem().extension().string();
+        const auto n = omsi::path_utf8(file.stem().extension());
         return n.size() > 1 ? std::atoi(n.c_str() + 1) : 0;
     };
     std::function<void(const EditorSnapshot&, EditorSnapshot&)> water_undo_apply; // (set below, with the water)
@@ -461,6 +489,7 @@
             terrain_dirty_tiles.insert(tile_key(tf->grid_x, tf->grid_y));
             mark_tile_dirty(tf->grid_x, tf->grid_y);
             refresh_terrain_gpu_from_memory(*tf);
+            ground_moving.insert(tile_key(tf->grid_x, tf->grid_y));
         }
         for (const auto& l : snap.layers) {
             std::error_code ec;
@@ -476,7 +505,7 @@
                 omsi::fsutil::break_link(l.file); // (its file may be the map's own, by a link)
                 std::ofstream f(l.file, std::ios::binary | std::ios::trunc);
                 f.write(l.bytes.data(), static_cast<std::streamsize>(l.bytes.size()));
-                if (!f) log::warn("undo: layer not written " + l.file.string());
+                if (!f) log::warn("undo: layer not written " + omsi::path_utf8(l.file));
             } else if (saved) {
                 (void)editor::paint_omsi_ground_layer_mask_polygon(
                     l.map, layer_of_mask(l.file), size_m,
@@ -835,7 +864,7 @@
                 if (cfg.workspace) map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
                 if (const auto file = editor::load_terrain_heights(map_path); file && *file == tf.heights_base) break; // (undone: as the file)
                 if (map_path.empty() || !map::write_terrain_heights(map_path, tf.heights_base)) {
-                    log::warn("terrain write failed " + map_path.string());
+                    log::warn("terrain write failed " + omsi::path_utf8(map_path));
                     done = false; // (still to be saved)
                 }
                 break;
@@ -860,7 +889,7 @@
             return false;
         }
         log::info("create_tile_at (" + std::to_string(gx) + "," + std::to_string(gy) + ") root=" +
-                  cfg.global.global_cfg_path.parent_path().string());
+                  omsi::path_utf8(cfg.global.global_cfg_path.parent_path()));
         if (!map::create_new_tile(cfg.global, gx, gy, cfg.omsi_root, 0.f)) {
             panel.set_status(omsi::ui::i18n::tr_lit("Crear tile falló (disco)"));
             return false;

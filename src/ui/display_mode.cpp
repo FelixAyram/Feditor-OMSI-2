@@ -38,6 +38,7 @@ int g_rect[4]{};     // the window before it
 bool g_was_max = false;
 bool g_started = false; // what was kept is applied
 double g_other_since = -1.0;
+bool g_had_focus = false; // since it was last put up
 
 std::filesystem::path file() { return options::editor_ui_prefs_path().parent_path() / "feditor_display.txt"; }
 
@@ -95,6 +96,7 @@ bool go_exclusive(GLFWwindow* window, const Choice& c) {
     g_exclusive = glfwGetWindowMonitor(window) != nullptr;
     g_now = c;
     g_other_since = -1.0;
+    g_had_focus = false;
     log::info("display: exclusive " + std::to_string(c.mode.w) + "x" + std::to_string(c.mode.h) + "@" + std::to_string(c.mode.hz) +
               (g_exclusive ? "" : " FAILED"));
     return g_exclusive;
@@ -227,16 +229,20 @@ void tick(GLFWwindow* window) {
     // resolution back; GLFW sets this one again when it returns. The editor's own dialogs and second window are no such thing.
     if (glfwGetWindowAttrib(window, GLFW_ICONIFIED)) {
         g_other_since = -1.0;
+        g_had_focus = false;
         return;
     }
     const HWND front = GetForegroundWindow();
     DWORD pid = 0;
     if (front) GetWindowThreadProcessId(front, &pid);
+    // (coming back, Windows may leave the task switcher in front for a while: that is not leaving again)
+    const double wait = g_had_focus ? 0.15 : 3.0;
     if (!front || pid == GetCurrentProcessId()) {
         g_other_since = -1.0;
+        if (front) g_had_focus = true;
     } else if (g_other_since < 0.0) {
         g_other_since = glfwGetTime();
-    } else if (glfwGetTime() - g_other_since > 0.15) {
+    } else if (glfwGetTime() - g_other_since > wait) {
         g_other_since = -1.0;
         glfwIconifyWindow(window);
     }

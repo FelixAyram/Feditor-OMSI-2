@@ -47,9 +47,19 @@ Feditor est un éditeur de cartes gratuit et open source pour OMSI 2. Il ouvre v
 
 Sans publicité, sans compte, sans version payante. Vous avez besoin de Windows 10 ou 11 et de votre propre copie d'OMSI 2. Le seul téléchargement officiel se trouve sur la page [des versions](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Sur cette page :** [Nouveautés de la version 1.48](#new-in-148) · [Fonctionnalités](#what-you-can-do) · [Installation](#download-and-install) · [Configuration](#system-requirements) requise · [Commandes](#controls) · [Performances](#performance-reaching-60-fps) · [FAQ](#faq) · [Compilation à partir du code source](#building-from-source)
+**Sur cette page :** [Nouveautés de la version 1.49](#new-in-149) · [Fonctionnalités](#what-you-can-do) · [Installation](#download-and-install) · [Configuration](#system-requirements) requise · [Commandes](#controls) · [Performances](#performance-reaching-60-fps) · [FAQ](#faq) · [Compilation à partir du code source](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Nouveautés de la version 1.49
+
+- **Ton histoire sur la carte.** Marche, prends des missions au téléphone, commande une voiture ou une moto, hèle un taxi ou prends le bus. Achète une maison, entre, cuisine, dors et peins ses pièces.
+- **De meilleures rues générées.** Chaque rue garde une seule largeur mesurée, les virages serrés laissent la place aux longs bus et Feditor suggère les encoches d'arrêt : un clic suffit.
+- **Connecte ta propre IA (MCP).** Elle peut créer une carte, une maison ou des détails, prendre des photos et faire un essai de conduite. Désactivé par défaut ; les changements attendent ton accord.
+- **Jouer en ligne à plusieurs (expérimental).** Nouvel écran de session et messages au téléphone. Sans le bus de l'autre, tu vois sa forme.
+- **Convertir des cartes et des bus.** Cartes et bus entre OMSI 2 et Proton Bus, dans les deux sens.
 
 <a id="new-in-148"></a>
 

@@ -1746,6 +1746,9 @@
                         d.profile = tt.profile_index;
                         d.dep_min = tt.departure_minutes;
                         d.dur_min = at->times.back();
+                        // (one station: its times span nothing, and it was never under way - Grundorf's regional train)
+                        if (tr.stations.size() == 1 && !tr.track_name.empty() && !tr.profiles.empty())
+                            d.dur_min = (std::max)({d.dur_min, 0.5, static_cast<double>(tr.profiles[(std::min)(tr.profiles.size() - 1, static_cast<std::size_t>((std::max)(0, static_cast<int>(tt.profile_index))))].minutes)});
                         d.at = at;
                         std::uint64_t h = 1469598103934665603ull;
                         for (const char c : it->first) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
@@ -1917,8 +1920,9 @@
         std::vector<double> stops;
         std::vector<std::array<float, 2>> stop_at;
         std::vector<int> given, owed;
+        bool from_first = false; // (the trip's only station is still to come)
         auto stops_ahead = [&](bool skip_missing) {
-            for (std::size_t q = k + 1; q < tr.stations.size(); ++q) {
+            for (std::size_t q = from_first ? 0 : k + 1; q < tr.stations.size(); ++q) {
                 const std::int32_t sid = tr.stations[q].object_id;
                 std::array<float, 3> sp{};
                 if (!ai_stop_pos(sid, sp)) {
@@ -2008,7 +2012,9 @@
         int e1 = k + 1 < station_entry.size() ? station_entry[k + 1] : -1;
         if (e0 < 0) e0 = 0;
         if (e1 < e0) e1 = static_cast<int>(entries.size()) - 1;
-        const double span = k + 1 < times.size() ? (std::max)(0.01f, times[k + 1] - times[k]) : 1.0;
+        const bool lone = tr.stations.size() == 1; // (from one end of its track to the other, by way of its station)
+        if (lone) e0 = 0, e1 = static_cast<int>(entries.size()) - 1;
+        const double span = lone ? (std::max)(0.5, d.dur_min) : k + 1 < times.size() ? (std::max)(0.01f, times[k + 1] - times[k]) : 1.0;
         const double f = at_start || k >= times.size() ? 0.0 : std::clamp((rel - times[k]) / span, 0.0, 1.0);
         std::size_t ke = (std::min)(entries.size() - 1, static_cast<std::size_t>(e0 + (e1 - e0) * f));
         if (pick) ke = (std::min)(entries.size() - 1, ke + static_cast<std::size_t>(ai_pending_skip));
@@ -2087,6 +2093,7 @@
         std::vector<std::int64_t> ent;
         for (std::size_t q = ke; q < entries.size(); ++q)
             ent.insert(ent.end(), {static_cast<std::int64_t>(entries[q].id), static_cast<std::int64_t>(entries[q].path_index)});
+        from_first = lone && !station_entry.empty() && station_entry[0] >= static_cast<int>(ke);
         stops_ahead(true);
         const std::size_t n_stops = stops.size() / 4;
         return queue(std::move(ent), pts[0][0], pts[0][1],
@@ -2244,6 +2251,8 @@
     // another when it is gone). Escape stops following. Views as for the player's bus: behind it (free orbit),
     // F1 driver's seat (again: the next one), F2 outside turning with it, F3 passenger (again: the next), F4 behind.
     bool ai_follow_sticky = false, ai_follow_env_off = false, ai_follow_locked = false, ai_follow_snap = true;
+    std::uint64_t ai_ride_id = 0;              // the one the player rides in as a passenger (mod_transit): seen from inside
+    std::function<void()> transit_pin = [] {}; // and goes with it in every picture
     int ai_follow_cam = 0, ai_follow_drv_idx = -1, ai_follow_pax_idx = 0; // cam: 0 behind, 1 driver, 2 outside, 3 pax
     float ai_fc_dth = 0.f, ai_fc_dph = 0.f, ai_fc_last_th = 0.f, ai_fc_last_ph = 0.f;
     struct AiBusDoc {
@@ -3517,7 +3526,9 @@
             return e && *e ? std::atoi(e) : 0;
         }();
         const auto& stv = panel.imgui_state();
-        const int asked = env_target > 0 ? env_target : (stv.ai_traffic_on ? stv.ai_traffic_cars : 0);
+        // (not before the map is seen: its cars were read from the disk at the same time as the streets, and a cold start took half
+        //  a minute more)
+        const int asked = boot_hidden_frames > 0 ? 0 : env_target > 0 ? env_target : (stv.ai_traffic_on ? stv.ai_traffic_cars : 0);
         // ("Mantener FPS": fewer new ones come while the processor falls behind; those on the road stay)
         const int want = asked > 0 ? (std::max)(1, static_cast<int>(asked * keep_now.traffic + 0.5)) : 0;
         if (want <= 0 || ai_stopping) {
@@ -3730,7 +3741,7 @@
             // [viewpoint] by the view: the car followed from its cab or saloon (follow views driver / passenger)
             // is seen from inside (bit 2); every other AI car - and the followed one from behind or outside - as
             // OMSI shows AI vehicles (bit 4: simplified saloons, no cab gauges)
-            const int vp_bit = (p.id == ai_follow_id && (ai_follow_cam == 1 || ai_follow_cam == 3)) ? 2 : 4;
+            const int vp_bit = ((p.id == ai_follow_id && (ai_follow_cam == 1 || ai_follow_cam == 3)) || (ai_ride_id && p.id == ai_ride_id)) ? 2 : 4;
             const std::size_t count = (std::min)(car.chunks.size(), p.shows.size());
             for (std::size_t k = 0; k < count; ++k) {
                 const std::size_t ch = car.chunks[k];
@@ -3770,13 +3781,13 @@
         if (s_owed_dt < 0.0155f) {
             pose_rest();
             ai_move_on();
-            ai_follow_frame();
+            ai_follow_frame(), transit_pin();
             return;
         }
         if (!ai_tick.settled()) {
             pose_rest();
             ai_move_on();
-            ai_follow_frame();
+            ai_follow_frame(), transit_pin();
             return;
         }
         if (ai_picture_due) { // (what the step has left to be drawn)
@@ -4587,7 +4598,7 @@
         ai_lamps_base.assign(ai_lamps.begin(), ai_lamps.begin() + static_cast<std::ptrdiff_t>(ai_lamps_n * 10));
         ai_move_on();
         // the camera on the followed vehicle after the cars are where this picture has them, with every picture
-        ai_follow_frame();
+        ai_follow_frame(), transit_pin();
         if (OoTraffic* const sim = ai_traffic) {
             AiPutJob* const put = ai_put_job.on && !ai_put_job.done ? &ai_put_job : nullptr;
             std::atomic<double>* const worst = &ai_step_ms;

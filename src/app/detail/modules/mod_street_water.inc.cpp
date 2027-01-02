@@ -352,7 +352,23 @@
         std::vector<gfx::dx12::HelloO3dRenderer::StreetWaterDrop> drops;
         std::uint32_t dice = 0x2545F491u;
         bool told_bus = false, shown = false;
+        double deep_t = 0.0; // (when the traffic was told where it is deep, and whether it was anywhere)
+        bool told_deep = false;
         std::vector<float> boxes;
+        struct Walker {
+            std::uint64_t who;
+            float x, y, z;
+        };
+        std::vector<Walker> walkers; // the player on foot and those of the session, since it was last looked (mod_coop)
+        struct Foot {
+            float x = 0.f, y = 0.f;
+            double seen = 0.0;
+        };
+        std::unordered_map<std::uint64_t, Foot> feet; // where each one's last step was
+        // (without the water there is nobody to read it)
+        void walks(std::uint64_t who, float x, float y, float z) {
+            if (run && walkers.size() < 256) walkers.push_back({who, x, y, z});
+        }
     } street_water;
 
     auto street_water_leave = [&](StreetWaterPlace& p) {
@@ -371,6 +387,11 @@
         s.bus_was.clear();
         if (std::exchange(s.shown, false)) renderer.set_street_water(nullptr, nullptr, 0);
         if (std::exchange(s.told_bus, false) && omsi_bus && omsi_bus->oo) oo_set_water(omsi_bus->oo, nullptr, 0);
+        if (ai_sim && s.told_deep) {
+            ai_tick.join();
+            oo_traffic_set_deep(ai_sim, nullptr, 0);
+        }
+        s.told_deep = false;
     };
 
     auto street_water_start = [&](StreetWaterPlace& p, int n, float cell, const char* what) -> bool {
@@ -686,6 +707,21 @@
         } else if (!ai_traffic) {
             boxes = nullptr;
         }
+        // (where it is deep the cars slow down: two metres of street at a time, twice a second)
+        if (const double t_now = glfwGetTime(); pic && pic->n > 0 && t_now - s.deep_t > 0.5 && ai_traffic) {
+            s.deep_t = t_now;
+            static std::vector<float> deep;
+            deep.clear();
+            const float* at = pic->texels.data() + static_cast<std::size_t>(pic->n) * pic->n * 4u;
+            const int step = (std::max)(1, static_cast<int>(std::lround(2.f / at[2])));
+            for (int y = step / 2; y < pic->n; y += step)
+                for (int x = step / 2; x < pic->n && deep.size() < 4u * 4096u; x += step) {
+                    const float* c = pic->texels.data() + (static_cast<std::size_t>(y) * pic->n + x) * 4u;
+                    if (c[1] >= 0.06f) deep.insert(deep.end(), {at[0] + at[2] * (x + 0.5f), at[1] + at[2] * (y + 0.5f), c[0], c[1]});
+                }
+            if (!deep.empty() || s.told_deep) oo_traffic_set_deep(ai_traffic, deep.data(), deep.size() / 4u);
+            s.told_deep = !deep.empty();
+        }
         if (boxes && pic && pic->n > 0) {
             const float* at = pic->texels.data() + static_cast<std::size_t>(pic->n) * pic->n * 4u;
             const float gx1 = at[0] + at[2] * static_cast<float>(pic->n), gy1 = at[1] + at[2] * static_cast<float>(pic->n);
@@ -703,6 +739,30 @@
                     }
             }
         }
+        // who walks through it, once a step and not all the time: at a walk's pace it would be swept dry under them
+        if (pic && pic->n > 0) {
+            const float* at = pic->texels.data() + static_cast<std::size_t>(pic->n) * pic->n * 4u;
+            const float gx1 = at[0] + at[2] * static_cast<float>(pic->n), gy1 = at[1] + at[2] * static_cast<float>(pic->n);
+            const double now = glfwGetTime();
+            const auto walker = [&](std::uint64_t who, float x, float y, float z) {
+                if (!(x >= at[0] && y >= at[1] && x < gx1 && y < gy1) || out.size() >= 2048) return;
+                const auto [it, first] = s.feet.try_emplace(who);
+                auto& f = it->second;
+                const float dx = x - f.x, dy = y - f.y, len = std::hypot(dx, dy);
+                const double gone = now - f.seen;
+                if (!first && len < 0.65f && gone < 20.0) return;
+                f.x = x, f.y = y, f.seen = now;
+                float surface = 0.f;
+                if (first || len < 0.3f || len > 3.f || gone <= 0.0 || depth_at(x, y, z, surface) < 0.003f) return;
+                const float fx = dx / len, fy = dy / len;
+                out.push_back(OoWaterWheel{x - fx * 0.25f, y - fy * 0.25f, x, y, 0.08f, z, std::clamp(static_cast<float>(len / gone), 0.5f, 7.f)});
+            };
+            for (std::size_t i = 0; i < people.n && i < people.all.size(); ++i)
+                if (const auto& q = people.all[i]; q.bus == 0) walker(q.id, q.m[12], q.m[13], q.m[14]);
+            for (const auto& w : s.walkers) walker(w.who, w.x, w.y, w.z);
+            if (s.feet.size() > 4096) std::erase_if(s.feet, [&](const auto& e) { return now - e.second.seen > 20.0; });
+        }
+        s.walkers.clear();
         push(s);
     };
 

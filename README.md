@@ -48,11 +48,28 @@ move a road and drive over it a second later.
 No ads, no accounts, no paid edition. You need Windows 10 or 11 and your own copy of OMSI 2. The only official download
 is the [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases) page.
 
-**On this page:** [New in 1.48](#new-in-148) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
+**On this page:** [New in 1.49](#new-in-149) · [What you can do](#what-you-can-do) · [Install](#download-and-install) ·
 [Requirements](#system-requirements) · [Controls](#controls) · [Performance](#performance-reaching-60-fps) · [FAQ](#faq) ·
 [Build](#building-from-source)
 
 ---
+
+## New in 1.49
+
+**Your story on the map.** The Drive button now leaves you on foot, with a phone: you ask for jobs, cars, rides and buses, and go back home.
+
+- **Story mode:** choose where to appear and who you are. Driver jobs, errands, a garage, fuel, hunger and sleep, with your progress saved.
+- **Rides:** ask for a car or a motorbike on the phone, hail a taxi in the street, or see which line leaves you close, where it stops and how far you have to walk.
+- **Homes you can enter:** buy outright or in instalments, open the door, cook, sleep and paint the rooms. You can also sell the home or let it.
+- **Bus bays:** Feditor looks at the photo of each stop and suggests where there is one. Accept it or mark another with a click, and the street widens there.
+- **Generated streets:** each street keeps one measured width, tight bends let a 12-metre bus through and terminals have two lanes. There are lorries at depots and ambulances at hospitals.
+- **Connect an AI (MCP):** now 45 tools. Your AI can make a map, a house from its measurements or details for an object, take pictures and run a test drive. It is off by default, only works inside your PC, and changes wait for your "Apply".
+- **Play online (experimental):** new session screen, phone messages and smoother movement. If you lack the other person's bus, you see its shape. Up to 8 people. Between two homes over the internet it has not been tested yet.
+- **Traffic:** cars slow down before water and the tow truck takes broken-down ones away.
+- **European timetables:** besides GTFS, routes and timetables in NeTEx format can be imported.
+- **Convert between Proton Bus and OMSI 2:** maps and buses, both ways, from "Convert maps and buses", on the screen where you create or choose a map. Proton buses converted with 1.48 have to be converted again.
+
+Maps made with earlier versions have to be updated or generated again to show the new streets.
 
 ## New in 1.48
 

@@ -66,7 +66,7 @@ void Gen::fetch_things() {
             const bool have = fs::exists(file, ec);
             if (have && !osm_stale(file)) kept();
             if (t.empty()) {
-                t = overpass("[out:json][timeout:60];(" + ask + ")->.a;.a out body;.a >;out skel qt;", err, &job, 2);
+                t = overpass_raced("[out:json][timeout:60];(" + ask + ")->.a;.a out body;.a >;out skel qt;", err, &job, 2);
                 if (!t.empty() && parse_osm_json(t, d)) std::ofstream(file, std::ios::binary | std::ios::trunc).write(t.data(), static_cast<std::streamsize>(t.size()));
                 else if (t.clear(), d = {}; have) kept();
                 if (t.empty()) log::warn("routegen: the corners' things: " + err);

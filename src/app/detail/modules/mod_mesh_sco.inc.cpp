@@ -295,12 +295,12 @@
         }
         mesh_edit.tex_list.push_back(abs);
         mesh_edit.tex_sel = static_cast<int>(mesh_edit.tex_list.size()) - 1;
-        panel.set_status("Tex " + abs.filename().string());
+        panel.set_status("Tex " + omsi::path_utf8(abs.filename()));
         return true;
     };
 
     auto mesh_tex_ext_ok = [](const std::filesystem::path& p) {
-        auto e = p.extension().string();
+        auto e = omsi::path_utf8(p.extension());
         for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return e == ".bmp" || e == ".png" || e == ".dds" || e == ".tga" || e == ".jpg" || e == ".jpeg";
     };
@@ -345,7 +345,7 @@
         sl.tex = tex;
         sl.alpha = alpha;
         sl.name = (tex >= 0 && static_cast<std::size_t>(tex) < mesh_edit.tex_list.size())
-                      ? mesh_edit.tex_list[static_cast<std::size_t>(tex)].filename().string()
+                      ? omsi::path_utf8(mesh_edit.tex_list[static_cast<std::size_t>(tex)].filename())
                       : std::string(omsi::ui::i18n::tr_lit("Sin textura"));
         mesh_edit.slots.push_back(sl);
         return static_cast<int>(mesh_edit.slots.size()) - 1;
@@ -770,7 +770,7 @@
         // far band (the wrong part of the object moved / turned into mesh).
         int best_lod = 1 << 30;
         for (const auto& ref : sco->meshes) {
-            const auto st = ref.mesh_file.stem().string();
+            const auto st = omsi::path_utf8(ref.mesh_file.stem());
             if (st == "empty_lod" || st == "empty") continue;
             best_lod = (std::min)(best_lod, ref.lod_index);
         }
@@ -787,7 +787,7 @@
         for (std::size_t mesh_i = 0; mesh_i < sco->meshes.size(); ++mesh_i) {
             const auto& ref = sco->meshes[mesh_i];
             if (static_cast<int>(mesh_edit.src_verts.size()) >= kMax) break;
-            const auto stem = ref.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(ref.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") continue;
             if (ref.lod_index != best_lod) continue;
             if (ref.is_o3d) {
@@ -2472,7 +2472,7 @@
         mesh_edit.env_tris.clear();
         mesh_edit.env_obj.clear();
         mesh_edit.env_spl.clear();
-        panel.set_status("Bake .sco " + sco_path.filename().string());
+        panel.set_status("Bake .sco " + omsi::path_utf8(sco_path.filename()));
     };
     // where to save: the folder picker (it opens where the last bake went, else Sceneryobjects)
     auto mesh_bake_sco = [&]() {
@@ -2490,7 +2490,7 @@
     auto mesh_load_o3d = [&](const std::filesystem::path& path, const XMMATRIX* obj_base = nullptr) -> bool {
         auto mapped = o3d::load_mapped(path);
         if (!mapped || !mapped->valid()) {
-            panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d: no se pudo leer ") + path.filename().string());
+            panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d: no se pudo leer ") + omsi::path_utf8(path.filename()));
             return false;
         }
         const auto& mesh = mapped->mesh();
@@ -2627,11 +2627,11 @@
         } else {
             for (const auto& t : mesh.triangle_u16_span()) add_face(t.i0, t.i1, t.i2, t.material);
         }
-        std::snprintf(mesh_edit.bake_name, sizeof(mesh_edit.bake_name), "%s", path.stem().string().c_str());
+        std::snprintf(mesh_edit.bake_name, sizeof(mesh_edit.bake_name), "%s", omsi::path_utf8(path.stem()).c_str());
         mesh_mark_saved();
         mesh_edit.force_tex = true;
         mesh_refresh_preview();
-        panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d ") + path.filename().string() + "  V:" + std::to_string(mesh_edit.verts.size()) +
+        panel.set_status(omsi::ui::i18n::tr_lit("Edit .o3d ") + omsi::path_utf8(path.filename()) + "  V:" + std::to_string(mesh_edit.verts.size()) +
                          " F:" + std::to_string(mesh_edit.faces.size()));
         return true;
     };
@@ -2827,11 +2827,11 @@
                                 if (sp.alive && sp.object_id == oid) renderer.set_chunk_visible(sp.chunk, false);
                         break;
                     }
-            log::info("o3d edit saved " + path.string() + " respawned=" + std::to_string(respawn.size()));
-            panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + path.filename().string() + "  (backup " + bak.filename().string() + ")");
+            log::info("o3d edit saved " + omsi::path_utf8(path) + " respawned=" + std::to_string(respawn.size()));
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + omsi::path_utf8(path.filename()) + "  (backup " + omsi::path_utf8(bak.filename()) + ")");
         } else {
-            panel.set_status(omsi::ui::i18n::tr_lit("Guardar .o3d: archivo en uso por la escena — quedo como ") + tmp.filename().string() +
-                             " (backup " + bak.filename().string() + ")");
+            panel.set_status(omsi::ui::i18n::tr_lit("Guardar .o3d: archivo en uso por la escena — quedo como ") + omsi::path_utf8(tmp.filename()) +
+                             " (backup " + omsi::path_utf8(bak.filename()) + ")");
         }
     };
 
@@ -8821,7 +8821,7 @@
         sco_path_edit.snap_tl = sco_path_edit.tl;
         sco_path_edit.snap_has_tl = sco_path_edit.has_tl;
         rebuild_path_rails_for_owner(sco_path_edit.object_id, true);
-        panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + sco_path_edit.sco_path.filename().string());
+        panel.set_status(omsi::ui::i18n::tr_lit("Guardado ") + omsi::path_utf8(sco_path_edit.sco_path.filename()));
         return true;
     };
 
@@ -9346,7 +9346,7 @@
             if (name.empty()) return;
             const auto r = gfx::dx12::resolve_texture_path(from, name, cfg.omsi_root);
             if (!r) return;
-            if (seen.insert(r->lexically_normal().string()).second) out.push_back(*r);
+            if (seen.insert(omsi::path_utf8(r->lexically_normal())).second) out.push_back(*r);
         };
         if (obj) {
             const auto& o = edit_objects[static_cast<std::size_t>(idx)];
@@ -9370,7 +9370,7 @@
     };
     auto mesh_tex_pick_collect = [&](bool obj, int idx) {
         const auto i = static_cast<std::size_t>(idx);
-        mesh_edit.tex_pick_src = obj ? edit_objects[i].sco_path.filename().string() : edit_splines[i].sli_path.filename().string();
+        mesh_edit.tex_pick_src = obj ? omsi::path_utf8(edit_objects[i].sco_path.filename()) : omsi::path_utf8(edit_splines[i].sli_path.filename());
         mesh_edit.tex_pick_sel_id = obj ? edit_objects[i].id : edit_splines[i].id;
         mesh_edit.tex_pick_sel_obj = obj;
         mesh_edit.tex_pick_list = mesh_collect_textures(obj, idx);
@@ -9392,7 +9392,7 @@
             mesh_slot_set_tex(si, tex);
             auto& sl = mesh_edit.slots[static_cast<std::size_t>(si)];
             if (sl.name.empty() || sl.name == omsi::ui::i18n::tr_lit("Sin textura") || sl.name.rfind("Slot", 0) == 0)
-                sl.name = p.filename().string();
+                sl.name = omsi::path_utf8(p.filename());
         } else {
             mesh_geo_cap();
             mesh_edit.active_slot = mesh_slot_for_tex(tex, 0);
@@ -9603,7 +9603,7 @@
                         ImGui::Image(static_cast<ImTextureID>(gpu), ImVec2(40.f, 40.f));
                         ImGui::SameLine();
                     }
-                    if (ImGui::Selectable(mesh_edit.tex_pick_list[i].filename().string().c_str(), on, 0,
+                    if (ImGui::Selectable(omsi::path_utf8(mesh_edit.tex_pick_list[i].filename()).c_str(), on, 0,
                                           ImVec2(0.f, gpu ? 40.f : 0.f)))
                         mesh_edit.tex_pick_on[i] = on ? 0 : 1;
                     ImGui::PopID();
@@ -9622,7 +9622,7 @@
                             mesh_slot_set_tex(pslot, mesh_edit.tex_sel);
                             auto& sl = mesh_edit.slots[static_cast<std::size_t>(pslot)];
                             if (sl.name.empty() || sl.name == omsi::ui::i18n::tr_lit("Sin textura") || sl.name.rfind("Slot", 0) == 0)
-                                sl.name = mesh_edit.tex_pick_list[i].filename().string();
+                                sl.name = omsi::path_utf8(mesh_edit.tex_pick_list[i].filename());
                             break;
                         }
                     open = false;
@@ -10645,7 +10645,7 @@
                                 if (ImGui::Selectable(lab, mesh_edit.active_slot == si, 0, ImVec2(0.f, kRowH - 4.f)))
                                     mesh_edit.active_slot = si;
                                 if (ImGui::IsItemHovered())
-                                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\n%d caras"), tp.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : tp.filename().string().c_str(),
+                                    ImGui::SetTooltip(omsi::ui::i18n::tr_lit("%s\n%d caras"), tp.empty() ? omsi::ui::i18n::tr_lit("(sin textura)") : omsi::path_utf8(tp.filename()).c_str(),
                                                       slot_n[static_cast<std::size_t>(si)]);
                                 ImGui::SameLine(list_w - 52.f);
                                 ImGui::TextDisabled("%5d", slot_n[static_cast<std::size_t>(si)]);
@@ -10697,7 +10697,7 @@
                                 sl.name = nbuf;
                             }
                             const auto tp = mesh_tex_path_at(sl.tex);
-                            const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : tp.filename().string();
+                            const std::string tlab = tp.empty() ? std::string(omsi::ui::i18n::tr_lit("(sin textura)")) : omsi::path_utf8(tp.filename());
                             ImGui::SetNextItemWidth(-1.f);
                             if (ImGui::BeginCombo("##tex", tlab.c_str())) {
                                 for (int i = 0; i < static_cast<int>(mesh_edit.tex_list.size()); ++i) {
@@ -10707,7 +10707,7 @@
                                         ImGui::Image(static_cast<ImTextureID>(t2), ImVec2(18.f, 18.f));
                                         ImGui::SameLine();
                                     }
-                                    if (ImGui::Selectable(ip.filename().string().c_str(), i == sl.tex)) mesh_slot_set_tex(mesh_edit.active_slot, i);
+                                    if (ImGui::Selectable(omsi::path_utf8(ip.filename()).c_str(), i == sl.tex)) mesh_slot_set_tex(mesh_edit.active_slot, i);
                                     ImGui::PopID();
                                 }
                                 if (mesh_edit.tex_list.empty()) ImGui::TextDisabled(omsi::ui::i18n::tr_lit("Sin texturas: usá Buscar..."));
@@ -10844,7 +10844,7 @@
                 if (ImGui::BeginTabItem(tr_lit("Guardar##mtab"))) {
                     if (!mesh_edit.o3d_edit_path.empty()) {
                         ImGui::TextUnformatted(tr_lit("Archivo abierto"));
-                        ImGui::TextDisabled("%s", mesh_edit.o3d_edit_path.filename().string().c_str());
+                        ImGui::TextDisabled("%s", omsi::path_utf8(mesh_edit.o3d_edit_path.filename()).c_str());
                         if (ImGui::Button(tr_lit("Guardar .o3d"), ImVec2(-1.f, 34.f))) mesh_save_o3d();
                         ImGui::Separator();
                     }

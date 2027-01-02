@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/win32_shell_open.hpp"
 
 #include "omsi/logger.hpp"
@@ -51,7 +52,7 @@ std::filesystem::path absolute_existing_file(const std::filesystem::path& file, 
     std::error_code ec;
     const auto abs = std::filesystem::absolute(file, ec);
     if (!std::filesystem::is_regular_file(abs, ec)) {
-        if (err) *err = "file not found: " + abs.string();
+        if (err) *err = "file not found: " + omsi::path_utf8(abs);
         return {};
     }
     return abs;
@@ -61,7 +62,7 @@ std::filesystem::path absolute_existing_dir(const std::filesystem::path& dir, st
     std::error_code ec;
     const auto abs = std::filesystem::absolute(dir, ec);
     if (!std::filesystem::is_directory(abs, ec)) {
-        if (err) *err = "folder not found: " + abs.string();
+        if (err) *err = "folder not found: " + omsi::path_utf8(abs);
         return {};
     }
     return abs;
@@ -75,15 +76,15 @@ bool shell_open_notepad(const std::filesystem::path& file, HWND owner, std::stri
     const std::wstring wpath = abs.wstring();
     const std::wstring wparam = quote_path(wpath);
     if (try_shell_execute(owner, L"open", L"notepad.exe", wparam.c_str(), err)) {
-        log::info("shell_open_notepad ShellExecute " + abs.string());
+        log::info("shell_open_notepad ShellExecute " + omsi::path_utf8(abs));
         return true;
     }
     const std::wstring cmdline = L"cmd.exe /c start \"\" notepad.exe " + wparam;
     if (run_cmd_line(cmdline, err)) {
-        log::info("shell_open_notepad cmd " + abs.string());
+        log::info("shell_open_notepad cmd " + omsi::path_utf8(abs));
         return true;
     }
-    log::warn("shell_open_notepad failed " + abs.string() + (err ? (" " + *err) : ""));
+    log::warn("shell_open_notepad failed " + omsi::path_utf8(abs) + (err ? (" " + *err) : ""));
     return false;
 }
 
@@ -92,15 +93,15 @@ bool shell_open_folder(const std::filesystem::path& dir, HWND owner, std::string
     if (abs.empty()) return false;
     const std::wstring wdir = abs.wstring();
     if (try_shell_execute(owner, L"open", wdir.c_str(), nullptr, err)) {
-        log::info("shell_open_folder ShellExecute " + abs.string());
+        log::info("shell_open_folder ShellExecute " + omsi::path_utf8(abs));
         return true;
     }
     const std::wstring cmdline = L"cmd.exe /c start \"\" explorer " + quote_path(wdir);
     if (run_cmd_line(cmdline, err)) {
-        log::info("shell_open_folder cmd " + abs.string());
+        log::info("shell_open_folder cmd " + omsi::path_utf8(abs));
         return true;
     }
-    log::warn("shell_open_folder failed " + abs.string() + (err ? (" " + *err) : ""));
+    log::warn("shell_open_folder failed " + omsi::path_utf8(abs) + (err ? (" " + *err) : ""));
     return false;
 }
 
@@ -110,17 +111,17 @@ bool shell_open_folder_select_file(const std::filesystem::path& file, HWND owner
     const std::wstring wpath = abs.wstring();
     const std::wstring wparam = L"/select," + quote_path(wpath);
     if (try_shell_execute(owner, nullptr, L"explorer.exe", wparam.c_str(), err)) {
-        log::info("shell_open_folder_select_file ShellExecute " + abs.string());
+        log::info("shell_open_folder_select_file ShellExecute " + omsi::path_utf8(abs));
         return true;
     }
     const std::wstring cmdline = L"cmd.exe /c start \"\" explorer " + wparam;
     if (run_cmd_line(cmdline, err)) {
-        log::info("shell_open_folder_select_file cmd " + abs.string());
+        log::info("shell_open_folder_select_file cmd " + omsi::path_utf8(abs));
         return true;
     }
     const auto parent = abs.parent_path();
     if (!parent.empty() && shell_open_folder(parent, owner, err)) return true;
-    log::warn("shell_open_folder_select_file failed " + abs.string() + (err ? (" " + *err) : ""));
+    log::warn("shell_open_folder_select_file failed " + omsi::path_utf8(abs) + (err ? (" " + *err) : ""));
     return false;
 }
 

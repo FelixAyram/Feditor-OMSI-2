@@ -396,12 +396,14 @@ bool Gen::bend_water(const std::map<TileKey, std::vector<char>>& is, const std::
     return true;
 }
 
-// No sheet over the streets (press::sheets_under), nor over what lies beside them.
-bool Gen::lower_water(const std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs) {
+// No sheet over the streets (press::sheets_under), nor over what lies beside them. Where a corner the map has already holds
+// one up over a street of a new tile, that tile goes without: better no brook there than its streets under the ground.
+bool Gen::lower_water(std::map<TileKey, std::vector<char>>& is, const std::map<TileKey, std::vector<float>>& was, const std::set<std::pair<int, int>>& theirs) {
     std::map<std::pair<int, int>, int> no;
     std::vector<double> z;
     std::vector<char> fixed;
     std::vector<SheetPoint> dry;
+    std::vector<std::pair<TileKey, std::size_t>> streets; // (which of them are a street, and whose)
     const auto corner = [](const TileKey& k, int i) { return std::pair<int, int>{k.first + (i & 1), k.second + (i >> 1)}; };
     for (const auto& [k, c] : water)
         for (int i = 0; i < 4; ++i)
@@ -418,6 +420,7 @@ bool Gen::lower_water(const std::map<TileKey, std::vector<char>>& is, const std:
         fr.tile_of(r.p, k.first, k.second);
         if (r.lv != 0 || !water.count(k)) continue;
         const V2d o = fr.tile_origin(k.first, k.second);
+        streets.push_back({k, dry.size()});
         point(k, (std::clamp)((r.p.x - o.x) / span, 0.0, 1.0), (std::clamp)((r.p.y - o.y) / span, 0.0, 1.0), r.z - 0.5);
     }
     for (const auto& [k, w] : is) {
@@ -428,12 +431,19 @@ bool Gen::lower_water(const std::map<TileKey, std::vector<char>>& is, const std:
                 if (const auto at = static_cast<std::size_t>(y * 61 + x); !w[at] && road_gap(o + V2d{x * span / 60, y * span / 60}, -1, nullptr, nullptr, true) < 40) point(k, x / 60.0, y / 60.0, h[at] + 0.5);
     }
     const auto before = z;
-    if (!press::sheets_under(z, fixed, dry)) return false;
+    (void)press::sheets_under(z, fixed, dry);
     double most = 0;
     for (std::size_t i = 0; i < z.size(); ++i) most = (std::max)(most, before[i] - z[i]);
     for (auto& [k, c] : water)
         for (int i = 0; i < 4; ++i) c[static_cast<std::size_t>(i)] = z[static_cast<std::size_t>(no.at(corner(k, i)))];
-    log::info("routegen: water's sheets were over the streets: a corner down by " + std::to_string(most) + " m");
+    if (most > 0.01) log::info("routegen: water's sheets were over the streets: a corner down by " + std::to_string(most) + " m");
+    std::set<TileKey> none;
+    for (const auto& [k, i] : streets) {
+        const bool held = theirs.count(corner(k, 0)) || theirs.count(corner(k, 1)) || theirs.count(corner(k, 2)) || theirs.count(corner(k, 3));
+        if (held && press::sheet_over(z, dry[i]) > 1.0) none.insert(k); // (half a metre over the street itself)
+    }
+    for (const auto& k : none) water.erase(k), is.erase(k);
+    if (!none.empty()) log::info("routegen: no water on " + std::to_string(none.size()) + " tiles: the map's own beside them holds it over their streets");
     return most > 0.3;
 }
 

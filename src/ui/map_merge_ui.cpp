@@ -66,6 +66,7 @@ struct MergeState {
     std::unique_ptr<mg::Progress> progress;
     std::thread worker;
     std::string error;
+    bool huge = false; // over 4000 tiles too
     ~MergeState() {
         if (worker.joinable()) worker.join();
     }
@@ -188,6 +189,7 @@ void start_merge() {
     plan.folder = s.folder;
     plan.friendly = s.friendly;
     plan.bridge = s.bridge;
+    plan.huge = s.huge;
     s.progress = std::make_unique<mg::Progress>();
     mg::Progress* pr = s.progress.get();
     s.worker = std::thread([plan, pr]() { mg::run_merge(plan, *pr); });
@@ -554,6 +556,8 @@ void draw_panel() {
     ImGui::InputTextWithHint("##friendly", tr_lit("Nombre que muestra OMSI"), s.friendly, sizeof(s.friendly));
     const std::string bad = map::invalid_map_folder_reason(omsi_root_for_merge(), s.folder);
     if (!bad.empty() && s.folder[0]) ImGui::TextColored(theme::rgb(theme::danger), "%s", tr_lit(bad.c_str()));
+    ImGui::Checkbox(tr_lit("Permitir más de 4000 tiles"), &s.huge);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Un mapa así tarda mucho en unirse, ocupa varios GB y OMSI 2 puede no abrirlo."));
     ImGui::EndDisabled();
 }
 

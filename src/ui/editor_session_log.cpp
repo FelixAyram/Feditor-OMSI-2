@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/editor_session_log.hpp"
 #include "omsi/background_file.hpp"
 #include "omsi/logger.hpp"
@@ -47,7 +48,7 @@ void init(const std::filesystem::path& path) {
     g_file.open(g_path, true);
     if (g_file.is_open()) {
         g_file << "\n=== editor session " << timestamp() << " ===\n";
-        g_file << "log_file=" << g_path.string() << "\n";
+        g_file << "log_file=" << omsi::path_utf8(g_path) << "\n";
         g_file.flush();
     }
 }

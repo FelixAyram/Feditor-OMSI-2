@@ -55,6 +55,7 @@ struct PackFit {
 };
 class SplinePack {
 public:
+    // folder: one, or several with a | between them, the one that goes first first: a street none of its own is like is asked of the next.
     [[nodiscard]] static std::shared_ptr<const SplinePack> read(const std::filesystem::path& omsi_root, const std::string& folder); // null: nothing of use in it
     // The one for a street like that: the same lanes the same way round; else one of the same lanes with more or fewer in its
     // middle; else a spline for each way (packs of dual carriageways have only halves).
@@ -66,6 +67,8 @@ public:
     [[nodiscard]] std::size_t size() const { return all_.size(); }
 
 private:
+    [[nodiscard]] PackFit like_own(const PackWant& want) const;
+    std::shared_ptr<const SplinePack> next_; // asked where this one has nothing
     std::vector<PackStreet> all_;
     struct Walk { // a sidewalk's picture: metres of each repeat across and along
         std::filesystem::path picture;
@@ -73,6 +76,11 @@ private:
         int times = 0;
     } walk_;
 };
+// A picture of the user's own (.tga, .png, .jpg, .bmp, .dds), from its top row. w = 0: it cannot be read.
+[[nodiscard]] PackPicture read_any_picture(const std::filesystem::path& file);
+// The user's railing (Options::rail_picture), left beside the textures of what is being made: what draws railings looks for it there.
+void lay_rail_picture(const std::filesystem::path& texture_dir, const std::filesystem::path& file);
+[[nodiscard]] PackPicture own_rail(const std::filesystem::path& texture_dir); // w = 0: there is none
 // The folders under Splines that hold a pack (not the ones Feditor writes), for the user to choose from.
 [[nodiscard]] std::vector<std::string> spline_packs(const std::filesystem::path& omsi_root);
 

@@ -193,6 +193,7 @@
     };
     std::unique_ptr<OmsiBusInst> omsi_bus; // the one the player drives (or drove last)
     std::vector<std::unique_ptr<OmsiBusInst>> parked_buses; // the others put on the map: standing, engine and lights as left
+    std::function<void(std::vector<OoBox>&, double, double)> online_boxes = [](std::vector<OoBox>&, double, double) {}; // the other players' (mod_online_play)
     bool bus_drive_active = false;
     bool bus_cam_need_snap = true;
     // OMSI views: 1 driver ([add_camera_driver], F1 again = next), 2 outside (orbits the bbox centre
@@ -1265,6 +1266,11 @@
         bool menu = false;       // Escape's menu is up: everything stands still
         bool phone_keys = false; // the phone is open and the vehicle stands: the arrows and the pad are the phone's
         bool phone_over = false; // the mouse is over the phone (it has its own sounds)
+        bool digits = false;     // a question is on the screen: 1..4 answer it, the bus does not get them
+        int photo = 0;           // frames until the photo: nothing of the interface is drawn in them
+        bool near_use = false;   // a door or something of a house is within reach: E is for it (mod_house)
+        bool riding = false;     // a ride comes or has the player in it (mod_ride): it is not driven
+        bool get = false;        // Enter, or E on foot: in or out of the vehicle (as F7)
         int mode = 0;            // 0 on foot, 1 own car, 2 work, 3 bus line
     } play_shared;
     struct DriveResume {
@@ -4021,6 +4027,11 @@
         float replan_t = 0.f;
         bool unreachable_logged = false;
         int unreachable = 0; // looks in a row, one a second, that found no way to the next stop
+        // one place instead of stops (mod_refuse, the lorry with somebody at its wheel): drives to `past` m after `at`, stands
+        // there (`there`) with its doors shut until it is told where next
+        bool place = false, there = false;
+        std::array<float, 3> at{};
+        int past = 0;
     } ai_trip;
     int bus_riders = 0, bus_alighting = 0; // in the own bus now, and those of them who want to get off (mod_people)
     int bus_riders_moved = 0; // how many people got on or off the own bus so far (mod_people)
@@ -4031,6 +4042,10 @@
     };
     // Standing at a stop of the trip: doors open, time to get on and off
     auto trip_stand = [&](OmsiBusInst& b) {
+        if (ai_trip.place) {
+            ai_trip.there = true, ai_trip.hold = 1e9f;
+            return;
+        }
         if (const auto d = omsi::duty::current(); d.active && d.trip == ai_trip.name && static_cast<int>(ai_trip.next) > d.next_stop)
             omsi::duty::skip_to(static_cast<int>(ai_trip.next)); // (stops it could not reach: the people wait for the right one)
         ai_trip.hold = 15.f;
@@ -4048,6 +4063,10 @@
     };
     // Where stop `st` is in editor space; exact = its object is loaded.
     auto trip_stop_position = [&](const AiTrip::Stop& st, std::array<float, 3>& out, bool& exact) -> bool {
+        if (ai_trip.place) {
+            out = ai_trip.at, exact = true;
+            return true;
+        }
         for (const auto& ob : edit_objects)
             if (ob.id == st.id) {
                 const auto* sco = sco::load_sco(ob.sco_path);
@@ -4200,9 +4219,18 @@
                                             ai_net.paths[static_cast<std::size_t>(goal_lane.path)].pts.size() + (seq.size() > 1 ? 1 : 0);
         ai_trip.goal_route_i = (std::min)(ai_drive.route.size() - 1, goal_lane_first + goal_pt - (seq.size() > 1 ? 1 : 0));
         ai_trip.exact = exact && goal_d < 15.f;
+        if (ai_trip.place && ai_trip.past > 0) { // (past it by so much, not into a crossing)
+            const std::size_t to = ai_trip.goal_route_i + static_cast<std::size_t>(ai_trip.past);
+            for (int k = 0; k < 8 && ai_drive.route.size() < to + 4; ++k) {
+                const auto on = ai_next(ai_drive.plan.back());
+                if (on.empty() || ai_net.paths[static_cast<std::size_t>(on.front().path)].from_object) break;
+                ai_append(on.front());
+            }
+            ai_trip.goal_route_i = (std::min)(ai_drive.route.size() - (std::min)(ai_drive.route.size(), std::size_t{6}), to); // (it never goes to the very end of its route)
+        }
         // people get on with the bus within 2 m of the stop, and a lane's middle may be further out: it draws in to 1.6 m
         ai_trip.side = 0.f;
-        if (const std::size_t g = ai_trip.goal_route_i; ai_trip.exact && g >= 2) {
+        if (const std::size_t g = ai_trip.goal_route_i; ai_trip.exact && !ai_trip.place && g >= 2) {
             const auto &p0 = ai_drive.route[g - 2], &p1 = ai_drive.route[g];
             const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], n = (std::max)(std::hypot(dx, dy), 1e-3f);
             const float lat = ((goal[0] - p1[0]) * dy - (goal[1] - p1[1]) * dx) / n;
@@ -4710,7 +4738,10 @@
         if (drive) {
             bus_camera_keys();
             bus_inputs.update(window, dt);
+            const bool answering = play_shared.digits && (glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS ||
+                                                          glfwGetKey(window, GLFW_KEY_3) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS);
             for (const auto& t : bus_inputs.pressed_triggers()) {
+                if (answering) continue;
                 log::info("omsi bus key press " + t);
                 oo_key(b.oo, t.c_str(), 1);
             }
@@ -4948,6 +4979,7 @@
                 for (const auto& r : bus_rear_boxes(q)) // (its rear sections)
                     oo_boxes.push_back(OoBox{r.center.x, r.center.y, r.half.x, r.half.y, r.heading, r.z0 + 0.2, r.z1, -900 - static_cast<int>(k), 0.f, 0.f});
             }
+            online_boxes(oo_boxes, b.x, b.y);
             for (const auto& o : bus_obstacles)
                 {
                 OoBox ob{o.center.x, o.center.y, o.half.x, o.half.y, o.heading, o.z0, o.z1, o.id, 0.f, 0.f};

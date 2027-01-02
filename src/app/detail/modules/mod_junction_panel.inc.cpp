@@ -510,7 +510,7 @@
                                 ImGui::EndDisabled();
                                 tip(i18n::tr_lit("Seleccioná un farol / poste de luz en el mapa (herramienta Objeto) y usalo para el cruce."));
                                 if (junc.lamp_style == 3)
-                                    note(junc.lamp_custom.empty() ? i18n::tr_lit("(ningún objeto elegido)") : junc.lamp_custom.filename().string().c_str());
+                                    note(junc.lamp_custom.empty() ? i18n::tr_lit("(ningún objeto elegido)") : omsi::path_utf8(junc.lamp_custom.filename()).c_str());
                                 lamp_changed |= dm::check(dm::Id::LampFlip, i18n::tr_lit("Girar 180°"), &junc.lamp_flip,
                                                           i18n::tr_lit("Para un poste cuyo brazo quedó mirando a la vereda en vez de a la calle."));
                                 ImGui::Unindent(14.f);
@@ -898,7 +898,7 @@
                 auto& f = junc_tex_field(sl);
                 ImGui::TextUnformatted(names[sl]);
                 ImGui::SameLine(120.f);
-                const std::string cur = f.empty() ? std::string(i18n::tr_lit("(de la calle)")) : f.filename().string();
+                const std::string cur = f.empty() ? std::string(i18n::tr_lit("(de la calle)")) : omsi::path_utf8(f.filename());
                 ImGui::TextDisabled("%s", cur.c_str());
                 ImGui::SameLine();
                 const bool on_sco = junc.tex_pick_kind == 1 && junc.tex_pick_slot == sl;
@@ -937,7 +937,7 @@
                             ImGui::Image(static_cast<ImTextureID>(gpu), ImVec2(40.f, 40.f));
                             ImGui::SameLine();
                         }
-                        if (ImGui::Selectable(junc.tex_list[i].filename().string().c_str(), false, 0, ImVec2(0.f, gpu ? 40.f : 0.f))) {
+                        if (ImGui::Selectable(omsi::path_utf8(junc.tex_list[i].filename()).c_str(), false, 0, ImVec2(0.f, gpu ? 40.f : 0.f))) {
                             junc_tex_field(junc.tex_list_slot) = junc.tex_list[i];
                             junc.tex_list_open = false;
                             tex_changed = true;

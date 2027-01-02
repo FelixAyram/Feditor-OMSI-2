@@ -79,6 +79,24 @@ std::uint8_t alpha_mode_for(const Material& m) {
     return 0;
 }
 
+std::vector<std::uint8_t> palette_picture() {
+    constexpr int kCell = 4, kW = 256 * kCell, kH = 128 * kCell, kHead = 54; // (cells of 4: two steps smaller still holds them)
+    std::vector<std::uint8_t> f(static_cast<std::size_t>(kHead + kW * kH * 3), 0);
+    const auto put = [&](int at, std::uint32_t v, int n) {
+        for (int i = 0; i < n; ++i) f[static_cast<std::size_t>(at + i)] = static_cast<std::uint8_t>(v >> (8 * i));
+    };
+    f[0] = 'B', f[1] = 'M';
+    put(2, static_cast<std::uint32_t>(f.size()), 4), put(10, kHead, 4), put(14, 40, 4), put(18, kW, 4), put(22, kH, 4);
+    put(26, 1, 2), put(28, 24, 2), put(34, kW * kH * 3, 4);
+    for (int y = 0; y < kH; ++y)
+        for (int x = 0; x < kW; ++x) {
+            const std::uint32_t key = static_cast<std::uint32_t>(y / kCell * 256 + x / kCell);
+            auto* p = &f[static_cast<std::size_t>(kHead + ((kH - 1 - y) * kW + x) * 3)]; // (the last row comes first)
+            for (int c = 0; c < 3; ++c) p[2 - c] = static_cast<std::uint8_t>(((key >> (5 * c)) & 31u) * 255u / 31u);
+        }
+    return f;
+}
+
 // ── mesh building ─────────────────────────────────────────────────────────────────────────────────────────────
 std::shared_ptr<ReadyMesh> make_ready_mesh(const Vfs& vfs, const Level& level, const MaterialIndex* global,
                                            const std::string& shape_path, float detail_adjust) {
@@ -199,6 +217,44 @@ std::shared_ptr<ReadyMesh> make_ready_mesh(const Vfs& vfs, const Level& level, c
             if (lum < 0.02f)
                 for (int c = 0; c < 3; ++c) sub.solid[c] = have_material ? 0.12f : 0.45f;
             if (sub.solid[3] < 0.02f) sub.solid[3] = 1.f; // all-zero vertex alpha = missing data
+            // The far shapes carry their colours on the corners and no picture ("lod_vertcol"): one average for all of
+            // it made a house with its roof, walls and windows one pale block. Each triangle takes its colour from
+            // kPalettePath, a picture with all of them.
+            bool many = false;
+            if (sub.texture.empty() && sub.opacity.empty() && !sm.vertices.empty()) {
+                for (const auto& v : sm.vertices)
+                    for (int c = 0; c < 3 && !many; ++c)
+                        many = std::abs(static_cast<int>((v.color >> (8 * c)) & 0xFFu) - static_cast<int>((sm.vertices[0].color >> (8 * c)) & 0xFFu)) > 12;
+            }
+            if (many) {
+                sub.texture = vfs_tex(kPalettePath);
+                sub.index_start = static_cast<std::uint32_t>(L.indices.size());
+                std::unordered_map<std::uint64_t, std::uint32_t> made; // corner and colour
+                for (std::size_t t = 0; t + 2 < sm.indices.size(); t += 3) {
+                    std::uint32_t key = 0;
+                    for (int c = 0; c < 3; ++c) {
+                        float s = 0.f;
+                        for (int k = 0; k < 3; ++k) s += static_cast<float>((sm.vertices[sm.indices[t + k]].color >> (8 * c)) & 0xFFu);
+                        key |= static_cast<std::uint32_t>((std::min)(31.f, s / 3.f * 31.f / 255.f + 0.5f)) << (5 * c);
+                    }
+                    for (int k = 0; k < 3; ++k) {
+                        const auto i = sm.indices[t + k];
+                        auto [it, fresh] = made.try_emplace((std::uint64_t{i} << 32) | key, static_cast<std::uint32_t>(L.vertices.size()));
+                        if (fresh) {
+                            omsi::o3d::Vertex o{};
+                            std::memcpy(o.position, sm.vertices[i].pos, sizeof(o.position));
+                            std::memcpy(o.normal, sm.vertices[i].normal, sizeof(o.normal));
+                            o.uv[0] = (static_cast<float>(key & 255u) + 0.5f) / 256.f;
+                            o.uv[1] = (static_cast<float>(key >> 8) + 0.5f) / 128.f;
+                            L.vertices.push_back(o);
+                        }
+                        L.indices.push_back(it->second);
+                    }
+                }
+                sub.index_count = static_cast<std::uint32_t>(L.indices.size()) - sub.index_start;
+                L.subs.push_back(std::move(sub));
+                continue;
+            }
             const auto base = static_cast<std::uint32_t>(L.vertices.size());
             sub.index_start = static_cast<std::uint32_t>(L.indices.size());
             for (const auto& v : sm.vertices) {

@@ -121,7 +121,7 @@
                 f["drawn " + t] = h;
             }
             if (const auto tpl = terrain_mesh_templates->get(tile_key(tf.grid_x, tf.grid_y))) {
-                const auto n = tpl->texture_path.filename().string();
+                const auto n = omsi::path_utf8(tpl->texture_path.filename());
                 f["texture " + t] = etg_mix(kEtg0, n.data(), n.size());
             }
             const auto map = etg_map(tf.grid_x, tf.grid_y);
@@ -160,7 +160,7 @@
         EditTestGround::Print f;
         for (const auto& tf : terrain_fields) {
             const auto map = etg_map(tf.grid_x, tf.grid_y);
-            const auto n = map.filename().string();
+            const auto n = omsi::path_utf8(map.filename());
             f[n] = etg_file(map, false);
             f[n + ".terrain"] = etg_file(std::filesystem::path(map).concat(".terrain"), false);
             if (const auto h = etg_file(std::filesystem::path(map).concat(".water"), false)) f[n + ".water"] = h;
@@ -517,7 +517,7 @@
         case 0: {
             if (T.frame < 400 || !etg_quiet() || terrain_fields.empty()) return;
             if (T.frame < 700) return; // (the rest of the loading: rails, water)
-            if (!cfg.global.root.string().empty() && cfg.global.root.string().find("zz137_") == std::string::npos) {
+            if (!omsi::path_utf8(cfg.global.root).empty() && omsi::path_utf8(cfg.global.root).find("zz137_") == std::string::npos) {
                 etg_say("map", false, "not a zz137_ copy, nothing done");
                 return finish();
             }

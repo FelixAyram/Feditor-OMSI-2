@@ -83,6 +83,12 @@
         std::vector<OoPeopleObject> objects;
         std::vector<std::string> files;
     } people;
+    // The player's own body on foot, one of the map's people (mod_coop says where; the boxes stay where there are no people)
+    struct PlayerBody {
+        bool on = false, drawn = false, sit = false;
+        int human = -1; // which of them (-1: one of its own for each map)
+        float x = 0.f, y = 0.f, z = 0.f, yaw = 0.f, speed = 0.f;
+    } player_body;
     struct PeopleEnd { // (leaving the editor: the step under way ends first)
         AiTickThread& t;
         People& p;
@@ -627,6 +633,14 @@
         const auto t0 = std::chrono::steady_clock::now();
         ++p.round;
         p.all.resize(1024);
+#ifdef OO_BODY_API
+        {
+            // (without its head: the view is from inside it; on a seat, from where the hip meets it)
+            auto& q = player_body;
+            if (q.on || q.drawn) oo_people_body(p.sim, q.on ? 2 : 0, q.human, q.x, q.y, q.z + (q.sit ? 0.87f : 0.f), q.yaw * 57.29578f, q.speed, q.sit ? 1 : 0);
+            q.drawn = q.on;
+        }
+#endif
         p.n = oo_people_picture(p.sim, omsi_bus ? omsi_bus->oo : nullptr, dt, p.all.data(), p.all.size());
         int make = 2; // meshes put on the card this frame at the most
         static std::vector<float> s_skin;

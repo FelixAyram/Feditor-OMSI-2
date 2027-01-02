@@ -372,6 +372,9 @@ void invalidate_sco_cache(const std::filesystem::path& sco_path = {});
 [[nodiscard]] bool rewrite_sco_header(const std::filesystem::path& sco_path, const std::string& friendly_name,
                                       int complexity, ScoRenderPriority rendertype, bool absheight,
                                       bool onlyeditor, bool nocollision, bool fixed, bool lightmap);
+// Those header lines as the file has them (tags and values, in order), and putting them back: what undoing that rewrite needs.
+[[nodiscard]] std::optional<std::vector<std::string>> read_sco_header(const std::filesystem::path& sco_path);
+[[nodiscard]] bool write_sco_header(const std::filesystem::path& sco_path, const std::vector<std::string>& header);
 // OMSI [rendertype] tag for a render priority (empty string = omit the tag).
 [[nodiscard]] const char* sco_rendertype_tag(ScoRenderPriority p);
 // HDD-friendly: unique paths, sorted (sequential seeks), then load once into cache.

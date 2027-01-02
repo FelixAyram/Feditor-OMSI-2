@@ -1332,7 +1332,7 @@ bool update_global_groundtex(const std::filesystem::path& global_cfg, const std:
     }
 
     omsi::fsutil::break_link(global_cfg); // copy-on-write workspace: never write through a link
-    std::ofstream out(global_cfg, std::ios::trunc);
+    std::ofstream out(global_cfg, std::ios::binary | std::ios::trunc); // (its lines end in \r\n already)
     if (!out) return false;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         out << lines[i];
@@ -1351,7 +1351,7 @@ bool append_global_groundtex(const std::filesystem::path& global_cfg, const std:
     lines.push_back("");
     lines.push_back(std::to_string(static_cast<int>(scale)));
     omsi::fsutil::break_link(global_cfg); // copy-on-write workspace: never write through a link
-    std::ofstream out(global_cfg, std::ios::trunc);
+    std::ofstream out(global_cfg, std::ios::binary | std::ios::trunc); // (its lines end in \r\n already)
     if (!out) return false;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         out << lines[i];
@@ -1386,7 +1386,7 @@ bool write_global_groundtex(const std::filesystem::path& global_cfg, const int i
         lines.push_back("");
     }
     omsi::fsutil::break_link(global_cfg); // copy-on-write workspace: never write through a link
-    std::ofstream out(global_cfg, std::ios::trunc);
+    std::ofstream out(global_cfg, std::ios::binary | std::ios::trunc); // (its lines end in \r\n already)
     if (!out) return false;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         out << lines[i];
@@ -1408,7 +1408,7 @@ bool delete_global_groundtex_at(const std::filesystem::path& global_cfg, const i
         lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i),
                     lines.begin() + static_cast<std::ptrdiff_t>(end));
         omsi::fsutil::break_link(global_cfg); // copy-on-write workspace: never write through a link
-        std::ofstream out(global_cfg, std::ios::trunc);
+        std::ofstream out(global_cfg, std::ios::binary | std::ios::trunc); // (its lines end in \r\n already)
         if (!out) return false;
         for (std::size_t k = 0; k < lines.size(); ++k) {
             out << lines[k];

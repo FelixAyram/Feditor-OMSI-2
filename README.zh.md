@@ -47,9 +47,19 @@ Feditor 是一款免费的开源地图编辑器，适用于 OMSI 2。它可以�
 
 无广告，无需注册账号，无需付费版本。您需要 Windows 10 或 11 系统以及您自己的 OMSI 2 游戏光盘。唯一的官方下载地址是[Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases)页面。
 
-**本页内容：** [1.48 版本新增](#new-in-148)功能·[功能介绍](#what-you-can-do)·[安装](#download-and-install)·系统[要求](#system-requirements)·[控制](#controls)选项·[性能优化](#performance-reaching-60-fps)·[常见问题](#faq)·[从源代码编译](#building-from-source)
+**本页内容：** [1.49 版本新增](#new-in-149)功能·[功能介绍](#what-you-can-do)·[安装](#download-and-install)·系统[要求](#system-requirements)·[控制](#controls)选项·[性能优化](#performance-reaching-60-fps)·[常见问题](#faq)·[从源代码编译](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## 1.49 版本新增
+
+- **地图上的你的故事。** 步行、用手机接工作、叫汽车或摩托车、拦出租车或乘公交。买一栋房子，走进去，做饭、睡觉、给房间刷漆。
+- **更好的生成道路。** 每条街保持统一的实测宽度，急弯为长公交车留出空间，Feditor 会建议港湾式停靠区的位置，点击即可接受。
+- **连接你自己的 AI（MCP）。** 它可以制作地图、房屋或细节，拍照并进行试驾。默认关闭，更改需要你批准。
+- **一起在线游玩（实验性）。** 新的会话界面和手机消息。如果你没有对方的公交车，会看到它的形状。
+- **转换地图和巴士。** OMSI 2 与 Proton Bus 之间的地图和巴士，双向转换。
 
 <a id="new-in-148"></a>
 

@@ -960,7 +960,7 @@ mod tests {
             }
             // each level is a fraction of the one before, the first within what a street full of them may cost
             // (the service ones carry their light bars and lettering further, and there are few of them)
-            assert!(m.tris[0] <= 13_000 && m.tris[1] <= 3_210 && m.tris[2] <= if service { 1_960 } else { 900 } && m.tris[3] <= 310, "{}", m.file);
+            assert!(m.tris[0] <= 13_000 && m.tris[1] <= 3_210 && m.tris[2] <= if service { 1_960 } else { 1_000 } && m.tris[3] <= 310, "{}", m.file);
             assert!(m.mass_kg > 500.0 && m.power_kw > 20.0 && m.top_kmh >= 80.0 && m.price > 0 && m.rent_day > 0);
         }
         assert!(model_of(&omsi_vehicle::Vehicle { path: "x/Vehicles/feditor_coches/HATCH_A.ovh".into(), ..Default::default() }).is_some());

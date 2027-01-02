@@ -1,0 +1,77 @@
+Muebles y texturas de las casas (tools/house)
+
+De Poly Haven (https://polyhaven.com), CC0: no piden nombrarlos, pero se agradece.
+
+  ArmChair_01
+  ClassicNightstand_01
+  CoffeeTable_01
+  GothicBed_01
+  GothicCommode_01
+  Ottoman_01
+  Shelf_01
+  Sofa_01
+  Television_01
+  WoodenTable_01
+  ceiling_fan
+  ceramic_vase_01
+  dining_table
+  electric_stove
+  fancy_picture_frame_01
+  hanging_industrial_lamp
+  mid_century_lounge_chair
+  modern_arm_chair_01
+  modern_ceiling_lamp_01
+  modern_coffee_table_01
+  modern_wooden_cabinet
+  painted_wooden_cabinet
+  painted_wooden_cabinet_02
+  painted_wooden_chair_01
+  painted_wooden_nightstand
+  painted_wooden_sofa
+  painted_wooden_table
+  plastic_monobloc_chair_01
+  pot_enamel_01
+  potted_plant_04
+  round_wooden_table_01
+  scandinavian_masonry_heater
+  side_table_01
+  sofa_03
+  television_02
+  vintage_day_bed
+  vintage_electric_kettle
+  vintage_microwave
+  wall_clock
+  wooden_bookshelf_worn
+  wooden_display_shelves_01
+  wooden_table_02
+
+  Texturas: laminate_floor_02, herringbone_parquet, brown_planks_03, interior_tiles, terrazzo_tiles, brick_wall_10, large_red_bricks, clay_roof_tiles_02, grey_roof_tiles, roof_slates_02, beige_wall_001, concrete_wall_006, oak_veneer_01, black_walnut_veneer_01
+
+De Sketchfab, por la coleccion Objaverse, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Cambios: tamano, giro, textura achicada y pasada a .dds, formato .o3d.
+
+  heladera_a: "House Props : Fridge" de whitend.3d (CC BY 4.0) https://sketchfab.com/3d-models/2fdaa56bbd85404cb4206dcaedc16658
+  heladera_b: "Refrigerator - Grey Polished Metal" de glowbox3d (CC BY 4.0) https://sketchfab.com/3d-models/2071bda681b642218b6829b82e4fd93b
+  heladera_c: "French Door Refrigerator - Stainless" de Smokahontas (CC BY 4.0) https://sketchfab.com/3d-models/ebe62ed6dd9b446a9c9b7d7d6a8086e7
+  heladera_d: "Stylized Fridge" de sauti (CC BY 4.0) https://sketchfab.com/3d-models/f32ec9229a8749d1b79245813fbd6c31
+  banera_a: "Bath with sink" de patrakeevasveta (CC BY 4.0) https://sketchfab.com/3d-models/800d3c5569b94abfa2da7976504d589d
+  banera_b: "Bath" de henryviii (CC BY 4.0) https://sketchfab.com/3d-models/674b6c07743e4f569d4b745949d1a0f1
+  inodoro_a: "Toilet" de hippostance (CC BY 4.0) https://sketchfab.com/3d-models/132a8ee2af3a40d39d270fbed3d3666c
+  inodoro_b: "Toilet" de 1239899282 (CC BY 4.0) https://sketchfab.com/3d-models/883a2fb67b5045598a94cd172c790237
+  inodoro_c: "Animated low poly toilet" de Gamedirection (CC BY 4.0) https://sketchfab.com/3d-models/c901dfa120a0487a9f5c9a2d241f70ab
+  lavatorio_a: "Simple Sink" de Andrew.Mischenko (CC BY 4.0) https://sketchfab.com/3d-models/73bda35b6e7a499a80427fc1b049b192
+  lavarropas_a: "Washing Machine" de goldie (CC BY 4.0) https://sketchfab.com/3d-models/a27aa928a6664473a0ebfbe2c7f72b23
+  lavarropas_b: "Washing Machine" de sixpence (CC BY 4.0) https://sketchfab.com/3d-models/4949ac257c7848c7a6c9149218ecfaae
+  cama_doble_a: "Messy bed 2.0 (with wall mounted backboard)" de thethieme (CC BY 4.0) https://sketchfab.com/3d-models/a2b2645701c94fa49e65661806219c6b
+  cama_simple_a: "Single Bed 2" de rhcreations (CC BY 4.0) https://sketchfab.com/3d-models/81ada0e24e1647d8a0d6d0708a696f84
+  cama_simple_b: "Old Bed" de asin10009 (CC BY 4.0) https://sketchfab.com/3d-models/6251708b41514ee6b4fec0e3955c4b69
+  cama_simple_c: "Lowpoly Bed" de Mohamed199 (CC BY 4.0) https://sketchfab.com/3d-models/6eb4212e70b941a3bd2db196a47828b9
+  tele_patas: "Retro TV" de BazukaliKartal (CC BY 4.0) https://sketchfab.com/3d-models/03765a7e66374ec7b3fa18749795189a
+  ropero_a: "Medium wardrobe" de Algur (CC BY 4.0) https://sketchfab.com/3d-models/3fa6a662e24b4aea8dcc21015687b721
+  ropero_b: "Warn Wardrobe" de seenoise (CC BY 4.0) https://sketchfab.com/3d-models/b3a99e956be64ab6958f7f5e1895f031
+  ropero_c: "Cupboard" de Nelesh_surve (CC BY 4.0) https://sketchfab.com/3d-models/2349ad91f46449079d909598db140528
+  cocina_gas: "Stove (Animation): Household Props 22" de doneil (CC BY 4.0) https://sketchfab.com/3d-models/f73f09fba1b040b1a35ce31d0f5f81e7
+  mesada_a: "Kitchen Counter" de euanford12321 (CC BY 4.0) https://sketchfab.com/3d-models/e46deaab889548948a31e4264de61e5a
+  mesada_b: "Sink + Cabinet" de synistersyrup (CC BY 4.0) https://sketchfab.com/3d-models/fa65acd9358f4e639e5ff13c66aff2f1
+  mesada_c: "Kitchen Cabinet with Sink" de GrillPork (CC BY 4.0) https://sketchfab.com/3d-models/a6792027730c4ac6bf13accc31f717f8
+  cortina_a: "Curtains" de TabbieCat (CC BY 4.0) https://sketchfab.com/3d-models/3bcbef09de9846069745893615aae970
+  cortina_b: "Curtains" de Heliona (CC BY 4.0) https://sketchfab.com/3d-models/a83e1baf822a4442b0f50ed70d449198

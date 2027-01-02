@@ -4,6 +4,7 @@
 // while actions that need an undo snapshot (new/duplicate/delete/paste/save/exit) set req_* flags.
 // All labels go through i18n::tr so the panel follows the editor language.
 
+#include "omsi/path_utf8.hpp"
 #include "ui/map_editor_imgui_panel.hpp"
 
 #include "omsi/sco_types.hpp"
@@ -308,14 +309,19 @@ void draw_tl_subtab(EditorSidePanel& panel, PathEditorState& pe) {
 
 void draw_props_subtab(EditorSidePanel& panel, PathEditorState& pe) {
     static std::filesystem::path s_file;
+    static int s_read = -1;
+    static sco::ScoRenderPriority s_was = sco::ScoRenderPriority::Normal; // the file's, and its line in the list
+    static int s_rt_was = -1;
     static char s_name[128]{};
     static int s_complexity = 0;
     static int s_rt = 1;
     static bool s_abs = false, s_only = false, s_nocol = false, s_fixed = false, s_lm = false;
     static const char* kRt[] = {"presurface", "surface", "on_surface", "(normal)"};
 
-    if (s_file != pe.sco_path) {
+    if (s_file != pe.sco_path || s_read != pe.props_read) {
         s_file = pe.sco_path;
+        s_read = pe.props_read;
+        s_rt_was = -1;
         s_name[0] = '\0';
         s_complexity = 0;
         s_rt = 1;
@@ -329,6 +335,8 @@ void draw_props_subtab(EditorSidePanel& panel, PathEditorState& pe) {
             case sco::ScoRenderPriority::OnSurface: s_rt = 2; break;
             default: s_rt = 3; break;
             }
+            s_was = so->render_priority;
+            s_rt_was = s_rt;
             s_abs = so->abs_height;
             s_only = so->only_editor_mesh;
             s_nocol = so->no_collision;
@@ -337,7 +345,7 @@ void draw_props_subtab(EditorSidePanel& panel, PathEditorState& pe) {
         }
     }
 
-    ImGui::TextDisabled("%s", pe.sco_path.filename().string().c_str());
+    ImGui::TextDisabled("%s", omsi::path_utf8(pe.sco_path.filename()).c_str());
     ImGui::InputText(L("props.friendly", "pf").c_str(), s_name, sizeof(s_name));
     ImGui::DragInt(L("props.complexity", "pcx").c_str(), &s_complexity, 1.f, 0, 3);
     ImGui::Combo(L("props.rendertype", "prt").c_str(), &s_rt, kRt, 4);
@@ -351,11 +359,8 @@ void draw_props_subtab(EditorSidePanel& panel, PathEditorState& pe) {
         if (s_rt == 0) rp = sco::ScoRenderPriority::Presurface;
         else if (s_rt == 1) rp = sco::ScoRenderPriority::Surface;
         else if (s_rt == 2) rp = sco::ScoRenderPriority::OnSurface;
-        if (sco::rewrite_sco_header(pe.sco_path, s_name, s_complexity, rp, s_abs, s_only, s_nocol, s_fixed, s_lm)) {
-            panel.set_status(i18n::tr("props.saved", omsi::ui::i18n::tr_lit("Props .sco guardadas")));
-        } else {
-            panel.set_status(i18n::tr("props.save_failed", omsi::ui::i18n::tr_lit("No se pudo guardar props .sco")));
-        }
+        if (s_rt == s_rt_was) rp = s_was; // (the layers 1, 3 and 4 are not in the list: applying took them away)
+        pe.req_props = {true, s_name, s_complexity, rp, s_abs, s_only, s_nocol, s_fixed, s_lm};
     }
 }
 
@@ -378,7 +383,7 @@ void draw_path_editor_tab(EditorSidePanel& panel) {
         ImGui::TextDisabled("%s", i18n::tr("paths.no_editor", omsi::ui::i18n::tr_lit("Sin editor de paths activo")));
         return;
     }
-    ImGui::Text("%s  %s%s", i18n::tr("paths.title"), pe->sco_path.filename().string().c_str(),
+    ImGui::Text("%s  %s%s", i18n::tr("paths.title"), omsi::path_utf8(pe->sco_path.filename()).c_str(),
                 pe->dirty ? "  *" : "");
     ImGui::Separator();
 

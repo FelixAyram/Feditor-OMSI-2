@@ -27,17 +27,39 @@ void Gen::mapped_stops() {
     for (const auto& [id, n] : osm.nodes) {
         if (n.tags.empty() || (tag(n.tags, "highway") != "bus_stop" && !(tag(n.tags, "public_transport") == "platform" && tag(n.tags, "bus") == "yes"))) continue;
         if (tag(n.tags, "bus") == "no" || tag(n.tags, "abandoned") == "yes" || tag(n.tags, "disused") == "yes") continue;
+        // (only where a bus stops: a minibus' or a shared taxi's own, as Hong Kong marks them, is none)
+        const auto &bus = tag(n.tags, "bus"), &mini = tag(n.tags, "minibus"), &taxi = tag(n.tags, "share_taxi");
+        if (bus == "minibus" || bus == "share_taxi" || bus == "private") continue;
+        if (bus.empty() && tag(n.tags, "trolleybus") != "yes" && (taxi == "yes" || mini == "yes")) continue;
         at.push_back(&n);
     }
     std::sort(at.begin(), at.end(), [](const ONode* a, const ONode* b) { return std::pair(a->lat, a->lon) < std::pair(b->lat, b->lon); });
+    std::vector<yards::Way> bus_ways;
+    for (const auto& [id, w] : osm.ways) {
+        if (w.nodes.size() < 2 || !yards::buses_only(w.tags)) continue;
+        yards::Way v;
+        for (const auto i : w.nodes)
+            if (const auto q = osm.nodes.find(i); q != osm.nodes.end()) v.p.push_back(fr.to_plane(q->second.lat, q->second.lon));
+        v.oneway = tag(w.tags, "oneway") == "yes" || tag(w.tags, "junction") == "roundabout";
+        v.half = v.oneway ? 1.7 : 3.2;
+        if (v.p.size() > 1) bus_ways.push_back(std::move(v));
+    }
+    std::vector<std::pair<const ONode*, yards::Stand>> in_yard;
+    const auto yard = [&](const ONode* n, V2d p) { // in a crossing, in a bus station's yard: no street of ours
+        if (const auto q = yards::stand_at(bus_ways, p, left_hand)) in_yard.push_back({n, *q});
+    };
     int made_ = 0;
     const std::size_t of_lines = stops.size();
     for (const ONode* n : at) {
         const V2d p = fr.to_plane(n->lat, n->lon);
         if (!tile_order.count(tile_at(p))) continue;
         const Beside by = beside(p);
-        if (by.edge < 0 || by.gap > 9) continue; // (in a crossing, in a bus station's yard: no street of ours)
+        if (by.edge < 0 || by.gap > 9 || on_crossing(p)) {
+            yard(n, p);
+            continue;
+        }
         const Edge& e = net.edges[static_cast<std::size_t>(by.edge)];
+        if (e.inner || e.pieces.empty() || e.length < 16) yard(n, p);
         if (e.inner || e.pieces.empty() || e.length < 16 || e.cls.rank >= 3 || e.highway == "pedestrian" || e.highway == "cycleway") continue;
         const auto [q, side] = beside_street(e, p);
         if (q < 0) continue;
@@ -63,7 +85,8 @@ void Gen::mapped_stops() {
                 if (o.edge != s.edge || o.fwd != s.fwd) return len(o.p - s.p) < 5.0;
                 return std::fabs(o.s - s.s) < (&o - stops.data() < static_cast<std::ptrdiff_t>(of_lines) ? 30.0 : 14.0);
             })) continue;
-        s.name = tag(n->tags, "name");
+        for (const char* k : {"name", "official_name", "name:en", "bus_stop:name", "description"})
+            if (s.name.empty()) s.name = tag(n->tags, k);
         if (s.name.empty()) { // "street / cross street", as those of a line (place_stops)
             s.name = e.name.empty() ? tr_lit("Parada") : e.name;
             for (const int oi : net.clusters[static_cast<std::size_t>(q < e.length * 0.5 ? e.a : e.b)].edges)
@@ -76,6 +99,18 @@ void Gen::mapped_stops() {
         stops.push_back(std::move(s));
         ++made_;
     }
+    for (const auto& [n, q] : in_yard) {
+        if (std::any_of(stops.begin(), stops.end(), [&](const Stop& o) { return !o.start_only && len(o.p - q.bus) < 10; })) continue;
+        if (std::any_of(yard_stops.begin(), yard_stops.end(), [&](const YardStop& o) { return len(o.at.post - q.post) < 4; })) continue;
+        YardStop y;
+        y.at = q, y.tags = &n->tags, y.tile = tile_at(q.post), y.id = next_id++;
+        for (const char* k : {"name", "official_name", "name:en", "bus_stop:name"})
+            if (y.name.empty()) y.name = tag(n->tags, k);
+        if (y.name.empty()) y.name = tr_lit("Parada");
+        if (const auto& r = tag(n->tags, "local_ref").empty() ? tag(n->tags, "ref") : tag(n->tags, "local_ref"); !r.empty() && r.size() < 4) y.name += " " + r;
+        if (tile_order.count(y.tile)) yard_stops.push_back(std::move(y));
+    }
+    if (!yard_stops.empty()) log::info("routegen: " + std::to_string(yard_stops.size()) + " stands of bus stations, in no street");
     if (!made_) return;
     log::info("routegen: " + std::to_string(made_) + " mapped stops no line calls at");
     const auto real = std::count_if(stops.begin(), stops.end(), [](const Stop& s) { return !s.start_only; });

@@ -47,9 +47,19 @@ Feditor는 OMSI 2용 무료 오픈 소스 맵 편집기입니다. 맵을 있는 
 
 광고도 없고, 계정도 필요 없고, 유료 버전도 없습니다. Windows 10 또는 11과 OMSI 2 사본이 필요합니다. 공식 다운로드는 [릴리스](https://github.com/FelixAyram/Feditor-OMSI-2/releases) 페이지에서만 가능합니다.
 
-**이 페이지 내용:** [1.48 버전의 새로운 기능](#new-in-148) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
+**이 페이지 내용:** [1.49 버전의 새로운 기능](#new-in-149) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## 1.49 버전의 새로운 기능
+
+- **지도 위의 나만의 이야기.** 걸어 다니고, 휴대폰으로 일을 받고, 자동차나 오토바이를 부르고, 택시를 잡거나 버스를 타세요. 집을 사서 들어가 요리하고 자고 방을 칠할 수 있습니다.
+- **더 나아진 생성 도로.** 각 도로는 측정된 하나의 폭을 유지하고, 급커브는 긴 버스가 지날 공간을 주며, Feditor가 버스 베이를 제안합니다. 클릭으로 수락하세요.
+- **내 AI 연결(MCP).** 지도, 집, 세부 요소를 만들고 사진을 찍고 시운전할 수 있습니다. 기본은 꺼짐이며 변경은 승인을 기다립니다.
+- **함께 온라인 플레이(실험적).** 새로운 세션 화면과 휴대폰 메시지. 상대의 버스가 없으면 그 형태가 보입니다.
+- **맵과 버스 변환.** OMSI 2와 Proton Bus 사이의 맵과 버스, 양방향.
 
 <a id="new-in-148"></a>
 

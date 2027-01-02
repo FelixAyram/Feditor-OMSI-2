@@ -4,7 +4,7 @@
 
 namespace news {
 
-enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson, Zone, Traffic };
+enum class Try { None, Line, Providers, Languages, Speed, Perf, Lowest, Google3d, NoLog, Tour, Buses, Suspension, Reflections, Trees, Lesson, Zone, Traffic, Convert };
 
 struct Card {
     const char* picture; // assets/ui/news/<picture>.jpg or .png
@@ -33,12 +33,20 @@ inline State g;
 inline std::vector<Card> cards() {
     using i18n::tr_lit;
     std::vector<Card> c = {
+        {"story_street", tr_lit("Tu historia, desde la vereda"),
+         tr_lit("Conducir te deja a pie en el mapa, con el celular para pedir trabajo, vehículos y viajes. Elegís dónde aparecer y qué persona sos."), Try::None},
+        {"story_house", tr_lit("Casas en las que se entra"),
+         tr_lit("En la historia, comprá una casa al contado o en cuotas, abrí la puerta, cociná, dormí y pintá los cuartos. También la podés vender o alquilar a otros."), Try::None},
+        {"story_ride", tr_lit("Que te lleven, o tomá el colectivo"),
+         tr_lit("Pedí un auto o una moto desde el celular, pará un taxi en la calle, o mirá qué línea te deja cerca, dónde para y cuánto hay que caminar."), Try::None},
+        {"bays", tr_lit("Dársenas en las paradas"),
+         tr_lit("Feditor mira la foto de cada parada y sugiere dónde hay una dársena. En la vista previa la aceptás o marcás otra con un clic, y la calle se ensancha ahí."), Try::Line},
+        {"proton", tr_lit("Convertí buses y mapas entre Proton y OMSI"),
+         tr_lit("Elegís un bus o un mapa, de qué juego es y a cuál va, en los dos sentidos. En los buses, antes te dice qué pasa y qué se pierde. Está en la pantalla de mapas y en el menú Mapas. El trabajo sigue siendo de su autor."), Try::Convert},
         {"tram", tr_lit("Subtes, estaciones y comercios"),
          tr_lit("Los mapas nuevos traen túneles de subte con sus estaciones y trenes, andenes con techo y cartel, y vidrieras, toldos y kioscos donde los marca OpenStreetMap."), Try::None},
         {"assistant", tr_lit("Pedí cambios con palabras"),
          tr_lit("Escribí «poné árboles a los dos lados de esta calle», mirá el cambio en el mapa y aplicalo. Anda sin internet. Si querés, también podés conectar una IA: viene apagado. Está en Herramientas."), Try::None},
-        {"proton", tr_lit("Buses entre Proton y OMSI"),
-         tr_lit("Convertí un bus de Proton a OMSI 2 o de OMSI 2 a Proton, y guardalo en un .zip. Antes te dice qué pasa y qué se pierde. El bus sigue siendo de su autor."), Try::None},
         {"traffic_life", tr_lit("Pack de vehículos, con subte y tren"),
          tr_lit("Es opcional: 37 vehículos sin marcas, más un subte, un tren, un trolebús y un trambús. Al instalarlo, Feditor los copia a la carpeta de tu OMSI 2, sin reemplazar nada tuyo."), Try::None},
         {"rain_glass", tr_lit("Lluvia, nieve y vidrios empañados"),
@@ -276,6 +284,7 @@ inline void start_guide(const MapEditorImGuiArgs& args, Try what) {
         g.tried |= 1 << static_cast<int>(what);
         open_tour();
         break;
+    case Try::Convert: map_hub::open_convert_window(true); break;
     case Try::Buses: st.buses_window = true; break;
     case Try::Zone: args.panel->queue_imgui_tool_tab(static_cast<int>(EditorTool::Terrain)); break;
     case Try::Suspension:
@@ -623,6 +632,39 @@ inline void open_by_hand() {
     omsi::updater::news_seen();
 }
 
+// The person's country, to put the handiest way to donate first: the time zone of Windows, then its region and its language.
+// Nothing is asked to the internet. FEDITOR_TEST_COUNTRY=TR tries another.
+inline std::string donor_country() {
+    if (const char* e = std::getenv("FEDITOR_TEST_COUNTRY"); e && *e) return e;
+    DYNAMIC_TIME_ZONE_INFORMATION z{};
+    if (GetDynamicTimeZoneInformation(&z) != TIME_ZONE_ID_INVALID) { // (many have Windows set to another country)
+        const std::wstring k = z.TimeZoneKeyName;
+        if (k == L"Argentina Standard Time") return "AR";
+        if (k == L"Turkey Standard Time") return "TR";
+        if (k == L"Venezuela Standard Time") return "VE";
+    }
+    wchar_t w[8]{};
+    if (GetGeoInfoW(GetUserGeoID(GEOCLASS_NATION), GEO_ISO2, w, 8, 0) != 3 && GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SISO3166CTRYNAME, w, 8) != 3) return {};
+    return {static_cast<char>(w[0]), static_cast<char>(w[1])};
+}
+
+struct Way {
+    const char* name;
+    const wchar_t* url;
+};
+// The first is the big button; all of them, and the USDT address, are in the README too ("Otras formas").
+inline std::vector<Way> donate_ways() {
+    const Way cafecito{"Cafecito", L"https://cafecito.app/feditor"}, kofi{"Ko-fi", L"https://ko-fi.com/feditor"},
+        paypal{"PayPal", L"https://www.paypal.com/paypalme/FeditorOMSI"}, binance{"Binance", L"https://app.binance.com/uni-qr/Um8uXgfH"},
+        usdt{"USDT (BEP20)", L"https://github.com/FelixAyram/Feditor-OMSI-2#support-feditor"};
+    const std::string cc = donor_country();
+    const auto in = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* c) { return cc == c; }); };
+    if (in({"AR"})) return {cafecito, kofi, paypal};              // (in pesos)
+    if (in({"TR", "VE", "PK", "BD"})) return {binance, kofi, paypal}; // (PayPal does not work there, or hardly)
+    if (in({"RU", "BY"})) return {usdt, kofi, paypal};
+    return {kofi, paypal, binance};
+}
+
 // Before asks::draw(): its questions wait until this is over.
 inline void draw(const MapEditorImGuiArgs& args) {
     if (!args.panel || !args.editor_ui_settings || args.beamng_mode) return;
@@ -642,6 +684,8 @@ inline void draw(const MapEditorImGuiArgs& args) {
     // each time it is opened, once: that it is free, to tell others, and how to support it
     static const bool s_support_test = std::getenv("FEDITOR_TEST_SUPPORT") != nullptr;
     static bool s_support_open = false, s_support_shown = false;
+    // after the first map made, updated or extended with this version: the same window, about that map (FEDITOR_TEST_MAP_THANKS=1 shows it)
+    static bool s_about_map = false, s_thanks_test = std::getenv("FEDITOR_TEST_MAP_THANKS") != nullptr;
     if (s_support_open) f.notice = true;
     if (f.driving && g.guide != Try::Lesson) return; // (it comes back afterwards)
 
@@ -666,6 +710,14 @@ inline void draw(const MapEditorImGuiArgs& args) {
         g_support_again = false;
         s_support_shown = s_support_open = true;
     }
+    if ((s_thanks_test || (g_map_thanks && !s_automated)) && !s_support_open && !pending && !g.open && !g.tour_open && g.guide == Try::None && !update_up && !testing &&
+        ImGui::GetTime() - s_since > 3.0 && !asks::something_open()) { // (with the map on the screen, and instead of the one of the start)
+        if (s_thanks_test || omsi::updater::map_thanks_pending()) {
+            s_support_shown = s_support_open = s_about_map = true;
+            if (!s_thanks_test) omsi::updater::map_thanks_seen();
+        }
+        g_map_thanks = s_thanks_test = false;
+    }
     if (!s_support_shown && (s_support_test || !s_automated) && !pending && !g.open && !g.tour_open &&
         g.guide == Try::None && !update_up && !testing && ImGui::GetTime() - s_since > 3.0 && !asks::something_open()) {
         s_support_shown = s_support_open = true;
@@ -673,15 +725,23 @@ inline void draw(const MapEditorImGuiArgs& args) {
     if (s_support_open && !testing) {
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         const float fs = ImGui::GetFontSize();
-        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (s_about_map) // (in the corner: the map just made stays in view)
+            ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - fs, vp->WorkPos.y + vp->WorkSize.y - fs * 3.f), ImGuiCond_Appearing, ImVec2(1.f, 1.f));
+        else ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(fs * 32.f, 0.f), ImGuiCond_Always);
-        if (ImGui::Begin((std::string(i18n::tr_lit("Feditor es gratis, y lo hacemos entre todos")) + "###feditor_support").c_str(), &s_support_open,
+        if (ImGui::Begin((std::string(s_about_map ? i18n::tr_lit("¡Tu mapa está listo!") : i18n::tr_lit("Feditor es gratis, y lo hacemos entre todos")) + "###feditor_support").c_str(), &s_support_open,
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
-            ImGui::TextWrapped("%s", i18n::tr_lit("¡Gracias por usar Feditor! Es gratis, sin publicidad y completo para todos, y va a seguir así."));
-            ImGui::Spacing();
-            ImGui::TextWrapped("%s", i18n::tr_lit("Si te sirve, recomendalo: contale a un amigo, a tu grupo de OMSI o en tus videos. Es lo que más lo ayuda a crecer."));
-            ImGui::Spacing();
-            ImGui::TextWrapped("%s", i18n::tr_lit("Y si podés, una donación, aunque sea chiquita, se agradece muchísimo: paga el tiempo para corregir errores y sumar lo que nos piden. Si ahora no podés, no pasa nada: seguí y disfrutalo."));
+            if (s_about_map) {
+                ImGui::TextWrapped("%s", i18n::tr_lit("¿Te gustó cómo quedó? Feditor es gratis para todos y lo hace una sola persona, con ayuda de una IA que paga todos los meses."));
+                ImGui::Spacing();
+                ImGui::TextWrapped("%s", i18n::tr_lit("Si podés, un cafecito ayuda a que siga mejorando. Y si no, mostrá tu mapa y contá con qué lo hiciste: eso también ayuda un montón."));
+            } else {
+                ImGui::TextWrapped("%s", i18n::tr_lit("¡Gracias por usar Feditor! Es gratis, sin publicidad y completo para todos, y va a seguir así."));
+                ImGui::Spacing();
+                ImGui::TextWrapped("%s", i18n::tr_lit("Si te sirve, recomendalo: contale a un amigo, a tu grupo de OMSI o en tus videos. Es lo que más lo ayuda a crecer."));
+                ImGui::Spacing();
+                ImGui::TextWrapped("%s", i18n::tr_lit("Y si podés, una donación, aunque sea chiquita, se agradece muchísimo: paga el tiempo para corregir errores y sumar lo que nos piden. Si ahora no podés, no pasa nada: seguí y disfrutalo."));
+            }
             ImGui::Spacing();
             ImGui::SeparatorText(i18n::tr_lit("Donar"));
             const float third = (ImGui::GetContentRegionAvail().x - 2.f * ImGui::GetStyle().ItemSpacing.x) / 3.f;
@@ -690,12 +750,17 @@ inline void draw(const MapEditorImGuiArgs& args) {
                     ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
                     s_support_open = false;
                 }
-                ImGui::SameLine();
             };
-            link("Cafecito", L"https://cafecito.app/feditor");
-            link("Ko-fi", L"https://ko-fi.com/feditor");
-            link("PayPal", L"https://www.paypal.com/paypalme/FeditorOMSI");
-            ImGui::NewLine();
+            static const std::vector<Way> s_ways = donate_ways();
+            if (primary_button(s_ways[0].name, ImVec2(-1.f, fs * 2.4f))) {
+                ShellExecuteW(nullptr, L"open", s_ways[0].url, nullptr, nullptr, SW_SHOWNORMAL);
+                s_support_open = false;
+            }
+            for (std::size_t i = 1; i < s_ways.size(); ++i) {
+                link(s_ways[i].name, s_ways[i].url);
+                ImGui::SameLine();
+            }
+            link(i18n::tr_lit("Otras formas"), L"https://github.com/FelixAyram/Feditor-OMSI-2#support-feditor");
             ImGui::Spacing();
             static double s_copied = -10.0;
             const bool copied = ImGui::GetTime() - s_copied < 3.0;
@@ -710,6 +775,7 @@ inline void draw(const MapEditorImGuiArgs& args) {
         }
         ImGui::End();
     }
+    if (!s_support_open) s_about_map = false;
     if (g.tour_open || g.guide == Try::Lesson) f.notice = true;
     if (g.tour_open && g.guide == Try::None && !g.open && !testing) draw_tour(args);
     if (g.guide != Try::None) draw_guide(args);

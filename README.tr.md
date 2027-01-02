@@ -47,9 +47,19 @@ Feditor, OMSI 2 için ücretsiz, açık kaynaklı bir harita düzenleyicisidir. 
 
 Reklam yok, hesap yok, ücretli sürüm yok. Windows 10 veya 11 ve OMSI 2'nin kendi kopyasına ihtiyacınız var. Tek resmi indirme yeri [Sürümler](https://github.com/FelixAyram/Feditor-OMSI-2/releases) sayfasıdır.
 
-**Bu sayfada:** [1.48'deki Yenilikler](#new-in-148) · [Yapabilecekleriniz](#what-you-can-do) · [Kurulum](#download-and-install) · [Gereksinimler](#system-requirements) · [Kontroller](#controls) · [Performans](#performance-reaching-60-fps) · [SSS](#faq) · [Kaynak koddan derleme](#building-from-source)
+**Bu sayfada:** [1.49'deki Yenilikler](#new-in-149) · [Yapabilecekleriniz](#what-you-can-do) · [Kurulum](#download-and-install) · [Gereksinimler](#system-requirements) · [Kontroller](#controls) · [Performans](#performance-reaching-60-fps) · [SSS](#faq) · [Kaynak koddan derleme](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## 1.49 sürümündeki yenilikler
+
+- **Haritada senin hikâyen.** Yürü, telefondan iş al, araba ya da motosiklet çağır, taksi durdur ya da otobüse bin. Ev satın al, içeri gir, yemek yap, uyu ve odaları boya.
+- **Daha iyi üretilen sokaklar.** Her sokak ölçülmüş tek bir genişlikte kalır, keskin virajlar uzun otobüslere yer bırakır ve Feditor durak ceplerini önerir: bir tıkla kabul edersin.
+- **Kendi yapay zekânı bağla (MCP).** Harita, ev ya da ayrıntı yapabilir, fotoğraf çekip deneme sürüşü yapabilir. Varsayılan olarak kapalıdır, değişiklikler onayını bekler.
+- **Birlikte çevrimiçi oyna (deneysel).** Yeni oturum ekranı ve telefon mesajları. Diğerinin otobüsü sende yoksa şeklini görürsün.
+- **Harita ve otobüs dönüştür.** OMSI 2 ile Proton Bus arasında haritalar ve otobüsler, iki yönde.
 
 <a id="new-in-148"></a>
 

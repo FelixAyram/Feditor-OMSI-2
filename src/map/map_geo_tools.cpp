@@ -562,7 +562,7 @@ bool write_aerial_sidecar(const std::filesystem::path& jpg_path, const std::stri
                           const std::string& extra_meta) {
     const auto meta_path = std::filesystem::path(jpg_path).concat(".meta.txt");
     omsi::fsutil::break_link(meta_path); // copy-on-write workspace: never write through a link
-    std::ofstream out(meta_path, std::ios::trunc);
+    std::ofstream out(meta_path, std::ios::binary | std::ios::trunc); // (its lines end in \r\n already)
     if (!out) return false;
     out << "source=" << source << "\r\n";
     out << "crs=EPSG:3857 (Web Mercator)\r\n";
@@ -655,7 +655,7 @@ bool enable_world_coordinates(const std::filesystem::path& global_cfg) {
     if (doc && doc->contains("[worldcoordinates]")) return false;
 
     omsi::fsutil::break_link(global_cfg); // copy-on-write workspace: never write through a link
-    std::ofstream out(global_cfg, std::ios::app);
+    std::ofstream out(global_cfg, std::ios::binary | std::ios::app); // (its lines end in \r\n already)
     if (!out) return false;
     out << "\r\n[worldcoordinates]\r\n\r\n";
     log::info("enabled [worldcoordinates] in " + omsi::path_utf8(global_cfg));

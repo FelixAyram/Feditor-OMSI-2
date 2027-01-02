@@ -1,6 +1,11 @@
-// "Proton Bus": the open map out to Proton Bus Simulator, and a Proton map in as an OMSI one (omsi/proton_map.hpp).
+// "Convert maps and buses": what is converted, the game it is of and the one it goes to. Proton Bus Simulator is the one
+// there is (omsi/proton_map.hpp, omsi/proton_bus.hpp); another game is a row of kGames, its draw in draw_pair and nothing else.
 #include "ui/map_hub.hpp"
 
+#include "beamng/bng_session.hpp"
+#include "beamng/bng_vfs.hpp"
+#include "omsi/beamng_map.hpp"
+#include "omsi/ets2_map.hpp"
 #include "omsi/map_create.hpp"
 #include "omsi/options.hpp"
 #include "omsi/path_utf8.hpp"
@@ -39,7 +44,8 @@ namespace {
 
 struct State {
     bool open = false, focus = false;
-    int tab = 0, go = -1;
+    bool bus = false;       // what is converted: a map, or a bus
+    int of_game = 0, to_game = 1; // of kGames
     // out
     fs::path of;        // the map the list is of
     fs::path from;      // the installed map picked here (empty: the open one)
@@ -82,8 +88,9 @@ State& st() {
     return s;
 }
 
-// a folder, or (file) a .map.txt. On a thread of its own: the editor goes on meanwhile.
-fs::path ask(bool file, HWND over) {
+void take_other(int what, const fs::path& p); // (the other games: detail/other_games_tab.inc.cpp)
+// a folder, or a file: 1 a .map.txt, 2 a .zip, 3 a mod of ETS2. On a thread of its own: the editor goes on meanwhile.
+fs::path ask(int file, HWND over) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     fs::path out;
     IFileOpenDialog* d = nullptr;
@@ -91,7 +98,7 @@ fs::path ask(bool file, HWND over) {
         DWORD o = 0;
         d->GetOptions(&o);
         d->SetOptions(o | FOS_FORCEFILESYSTEM | (file ? 0u : static_cast<DWORD>(FOS_PICKFOLDERS)));
-        const COMDLG_FILTERSPEC f{L"Proton Bus (*.map.txt)", L"*.map.txt"};
+        const COMDLG_FILTERSPEC f = file == 2 ? COMDLG_FILTERSPEC{L"BeamNG (*.zip)", L"*.zip"} : file == 3 ? COMDLG_FILTERSPEC{L"Euro Truck Simulator 2 (*.scs;*.zip)", L"*.scs;*.zip"} : COMDLG_FILTERSPEC{L"Proton Bus (*.map.txt)", L"*.map.txt"};
         if (file) d->SetFileTypes(1, &f);
         IShellItem* it = nullptr;
         if (SUCCEEDED(d->Show(over)) && SUCCEEDED(d->GetResult(&it))) {
@@ -112,7 +119,7 @@ void ask_for(int what) {
     s.asked = std::make_shared<State::Asked>();
     s.asked_for = what;
     std::thread([a = s.asked, what, over = static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw)] {
-        a->out = ask(what == 1, over);
+        a->out = ask(what == 1 ? 1 : what == 3 ? 2 : what == 5 ? 3 : 0, over);
         a->done = true;
     }).detach();
 }
@@ -215,6 +222,7 @@ void collect() {
         s.asked.reset();
         if (!p.empty()) {
             if (s.asked_for == 2) take_ai(p);
+            else if (s.asked_for > 2) take_other(s.asked_for, p);
             else {
                 std::snprintf(s.path, sizeof(s.path), "%s", path_utf8(p).c_str());
                 look_in(p);
@@ -461,13 +469,91 @@ void draw_in(bool busy) {
 }
 
 #include "ui/detail/proton_bus_tab.inc.cpp"
+#include "ui/detail/other_games_tab.inc.cpp"
+
+// The games. One that is not ready is not shown; one end is always OMSI.
+struct Game { const char* name; bool maps, buses, into = true; }; // into: also from OMSI to it
+constexpr Game kGames[] = {
+    {"OMSI 2", true, true},
+    {"Proton Bus", true, true},
+    {"Euro Truck Simulator 2", true, false, false},
+    {"BeamNG.drive", true, false, false},
+};
+constexpr int kOmsi = 0, kProton = 1, kEts = 2, kBeamng = 3;
+// ETS2 and BeamNG are there but not offered yet: their maps have still to be seen right. FEDITOR_TEST_GAMES shows them.
+bool offered(int game) {
+    static const bool s_all = std::getenv("FEDITOR_TEST_GAMES") != nullptr;
+    return game <= kProton || s_all;
+}
+
+bool pick_game(const char* id, int& at, float w, bool into) {
+    bool changed = false;
+    const auto& s = st();
+    ImGui::SetNextItemWidth(w);
+    if (ImGui::BeginCombo(id, kGames[at].name)) {
+        for (int i = 0; i < static_cast<int>(std::size(kGames)); ++i)
+            if (offered(i) && (s.bus ? kGames[i].buses : kGames[i].maps) && (!into || kGames[i].into) && ImGui::Selectable(kGames[i].name, i == at) && i != at) at = i, changed = true;
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+// What is converted, from which game and into which
+void draw_which(bool busy) {
+    auto& s = st();
+    const float gap = ImGui::GetStyle().ItemSpacing.x, all = ImGui::GetContentRegionAvail().x, half = (all - gap) * 0.5f;
+    ImGui::BeginDisabled(busy);
+    for (const bool bus : {false, true}) {
+        if (bus) ImGui::SameLine();
+        const bool on = s.bus == bus;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button(bus ? tr_lit("Un bus") : tr_lit("Un mapa"), ImVec2(half, 34.f))) s.bus = bus;
+        if (on) ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    const float swap = 46.f, w = (all - swap - gap * 2.f) * 0.5f;
+    const float x0 = ImGui::GetCursorPosX();
+    ImGui::TextDisabled("%s", tr_lit("Del juego"));
+    ImGui::SameLine(x0 + w + swap + gap * 2.f);
+    ImGui::TextDisabled("%s", tr_lit("Al juego"));
+    const int was_of = s.of_game, was_to = s.to_game;
+    const bool a = pick_game("##of", s.of_game, w, false);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!kGames[s.of_game].into);
+    const bool turn = ImGui::Button("<->", ImVec2(swap, 0.f));
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Dar vuelta: convertir en el otro sentido"));
+    ImGui::SameLine();
+    const bool b = pick_game("##to", s.to_game, w, true);
+    ImGui::EndDisabled();
+    if (s.bus && !kGames[s.of_game].buses) s.of_game = kProton, s.to_game = kOmsi; // (buses only to and from Proton)
+    if (turn) std::swap(s.of_game, s.to_game);
+    else if (a && s.of_game == was_to) s.to_game = was_of;
+    else if (b && s.to_game == was_of) s.of_game = was_to;
+    else if (a && s.of_game != kOmsi) s.to_game = kOmsi; // (from one game to another goes through OMSI: in two steps)
+    else if (b && s.to_game != kOmsi) s.of_game = kOmsi;
+    ImGui::Separator();
+    ImGui::Spacing();
+}
+
+void draw_pair(bool busy) {
+    auto& s = st();
+    const int other = s.of_game == kOmsi ? s.to_game : s.of_game;
+    if (other == kBeamng) return draw_beamng_in(busy);
+    if (other == kEts) return draw_ets_in(busy);
+    if (other != kProton) return;
+    if (s.bus) draw_bus_tab(busy, s.of_game == kOmsi ? 1 : 0);
+    else if (s.of_game == kOmsi) draw_out(busy);
+    else draw_in(busy);
+}
 
 } // namespace
 
-void open_proton_window(bool import) {
+void open_proton_window(bool import) { open_convert_window(false, import); }
+void open_convert_window(bool buses, bool to_omsi) {
     auto& s = st();
     s.open = s.focus = true;
-    s.go = import ? 1 : 0;
+    if (!(s.job && !s.job->done) && !others_busy()) s.bus = buses, s.of_game = to_omsi ? kProton : kOmsi, s.to_game = to_omsi ? kOmsi : kProton;
     if (s.mods.empty()) s.mods = kept_mods();
     if (s.mods.empty()) s.mods = pb::find_mods_dir();
     look_in({});
@@ -477,21 +563,32 @@ bool proton_window_open() { return st().open; }
 
 void draw_proton_window() {
     auto& s = st();
+    static const char* s_test = std::getenv("FEDITOR_TEST_GAMES");
+    if (s_test && ImGui::GetTime() > 15.0) {
+        std::string t;
+        for (const char* p = std::exchange(s_test, nullptr);; ++p)
+            if (!*p || *p == '|') {
+                g_test.push_back(std::exchange(t, {}));
+                if (!*p) break;
+            } else t += *p;
+        open_convert_window(false, true);
+        s.of_game = g_test[0] == "ets2" ? kEts : kBeamng;
+        if (g_test.size() > 1 && !g_test[1].empty()) {
+            if (s.of_game == kEts) ot().ets = bng::find_steam_game("Euro Truck Simulator 2", {"base_map.scs", "base.scs"});
+            take_other(s.of_game == kEts ? kAskEts : kAskLevel, fs::u8path(g_test[1]));
+        }
+    }
     collect();
     if (!s.open) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2((std::min)(620.f, vp->Size.x - 20.f), (std::min)(720.f, vp->Size.y - 60.f)), ImGuiCond_Appearing);
     if (std::exchange(s.focus, false)) ImGui::SetNextWindowFocus();
-    if (ImGui::Begin("Proton Bus###feditor_proton", &s.open, ImGuiWindowFlags_NoCollapse)) {
-        const bool busy = s.job && !s.job->done;
-        if (ImGui::BeginTabBar("##proton_tabs")) {
-            const int go = std::exchange(s.go, -1);
-            if (ImGui::BeginTabItem(tr_lit("Exportar a Proton Bus"), nullptr, go == 0 ? ImGuiTabItemFlags_SetSelected : 0)) draw_out(busy), ImGui::EndTabItem();
-            if (ImGui::BeginTabItem(tr_lit("Importar de Proton Bus"), nullptr, go == 1 ? ImGuiTabItemFlags_SetSelected : 0)) draw_in(busy), ImGui::EndTabItem();
-            if (ImGui::BeginTabItem(tr_lit("Buses"))) draw_bus_tab(busy), ImGui::EndTabItem();
-            ImGui::EndTabBar();
-        }
+    const std::string title = std::string(tr_lit("Convertir mapas y buses")) + "###feditor_proton";
+    if (ImGui::Begin(title.c_str(), &s.open, ImGuiWindowFlags_NoCollapse)) {
+        const bool busy = (s.job && !s.job->done) || others_busy();
+        draw_which(busy);
+        draw_pair(busy);
     }
     ImGui::End();
 }

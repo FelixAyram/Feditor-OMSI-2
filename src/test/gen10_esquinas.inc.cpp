@@ -113,6 +113,7 @@ static void checks_esquinas(const std::function<void(const char*, bool)>& check)
         bool ok = false;
         for (const Edge& e : flat.edges) {
             if (e.cls.side_l_dm != 30 || e.cls.side_r_dm != 30 || e.length < 40) continue;
+            if (std::any_of(e.pieces.begin(), e.pieces.end(), [](const Piece& x) { return x.radius != 0; })) continue; // (a straight one)
             Edge thin = e;
             thin.cls.side_l_dm = thin.cls.side_r_dm = 25;
             ok = true;

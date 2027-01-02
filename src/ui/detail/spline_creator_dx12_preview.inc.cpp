@@ -84,10 +84,10 @@ void sync_preview_meshes(CreatorState* st, bool reframe_camera) {
     for (const auto& mesh : meshes) {
         std::filesystem::path tex_path;
         if (!mesh.texture_path.empty()) {
-            const std::string token = mesh.texture_path.string();
+            const std::string token = omsi::path_utf8(mesh.texture_path);
             if (const auto from_src = resolve_tex_file(st, token))
                 tex_path = *from_src;
-            else if (const auto from_name = resolve_tex_file(st, mesh.texture_path.filename().string()))
+            else if (const auto from_name = resolve_tex_file(st, omsi::path_utf8(mesh.texture_path.filename())))
                 tex_path = *from_name;
             else if (const auto resolved =
                          gfx::dx12::resolve_texture_path(sli_base, token, st->omsi_root))
@@ -98,7 +98,7 @@ void sync_preview_meshes(CreatorState* st, bool reframe_camera) {
                                                    mesh.indices.data(),
                                                    static_cast<std::uint32_t>(mesh.indices.size()), tex_path,
                                                    mesh.alpha_mode)) {
-            log::warn("spline creator preview: mesh upload failed tex=" + mesh.texture_path.string());
+            log::warn("spline creator preview: mesh upload failed tex=" + omsi::path_utf8(mesh.texture_path));
             continue;
         }
         st->preview_chunks.push_back(st->preview_rhi->chunk_count() - 1);

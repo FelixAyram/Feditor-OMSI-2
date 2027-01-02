@@ -28,7 +28,7 @@ struct ScoMatlIndex {
 model_cfg::ModelCfgMeshEntry sco_matl_cfg(const sco::SceneryObject& sco, const std::filesystem::path& mesh,
                                           const ScoMatlIndex* index = nullptr) {
     model_cfg::ModelCfgMeshEntry entry{};
-    entry.mesh_file = mesh.filename().string();
+    entry.mesh_file = omsi::path_utf8(mesh.filename());
     entry.on_surface = sco.render_priority == sco::ScoRenderPriority::OnSurface;
     entry.presurface = sco.render_priority == sco::ScoRenderPriority::Presurface;
     int mesh_i = -1;
@@ -61,6 +61,7 @@ struct XPartBind {
     int text_texture_index = -1;
     std::uint8_t alpha_mode = 0;
     const model_cfg::ModelCfgMaterial* mat = nullptr; // (in the .sco's own list)
+    const model_cfg::ModelCfgMaterial* light = nullptr; // (the one with its [matl_lightmap]: also that of a [matl_change])
 };
 
 std::string x_part_tex_key(std::string_view name) {
@@ -84,12 +85,12 @@ XPartBind bind_x_part(const sco::SceneryObject& sco, int mesh_idx, const std::ve
     }
     const model_cfg::ModelCfgMaterial* exact = nullptr;
     for (const auto& m : sco.materials) {
-        if (m.is_matl_change) continue;
         if (mesh_idx >= 0 && m.mesh_index >= 0 && m.mesh_index != mesh_idx) continue;
         if (key.empty() || m.texture_key != key) continue;
+        if (!out.light && m.lightmap_texture && (std::max)(m.mat_id, 0) == occ) out.light = &m;
+        if (m.is_matl_change || exact) continue;
         if (m.mat_id == occ) {
             exact = &m;
-            break;
         }
     }
     if (!exact) {

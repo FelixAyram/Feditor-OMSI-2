@@ -416,7 +416,23 @@ bool HelloO3dRenderer::try_reset_upload_allocator() {
             s.list.Reset();
             continue;
         }
-        if (FAILED(s.allocator->Reset())) continue;
+        // (a list that somebody could not close stays broken for good, and with it every picture after it came out white)
+        if (FAILED(s.allocator->Reset()) || FAILED(s.list->Reset(s.allocator.Get(), nullptr)) || FAILED(s.list->Close())) {
+            static int said = 0;
+            if (said++ < 20) omsi::log::warn("texture upload list " + std::to_string(i) + " was broken: made again");
+            s.allocator.Reset();
+            s.list.Reset();
+            try {
+                throw_hr(d.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(s.allocator.GetAddressOf())), "tex ring allocator");
+                throw_hr(d.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, s.allocator.Get(), nullptr, IID_PPV_ARGS(s.list.GetAddressOf())),
+                         "tex ring list");
+                throw_hr(s.list->Close(), "tex ring list close");
+            } catch (...) {
+                s.allocator.Reset();
+                s.list.Reset();
+                continue;
+            }
+        }
         s.fence = 0;
         for (auto& r : s.scratch) pool_retire_buffer(std::move(r)); // (back to the pool, not freed on this thread)
         s.scratch.clear();

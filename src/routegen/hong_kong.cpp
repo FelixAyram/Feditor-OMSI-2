@@ -1,5 +1,6 @@
 // See hong_kong.hpp.
 #include "routegen/hong_kong.hpp"
+#include "routegen/spline_pack.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -175,7 +176,18 @@ bool write_hong_kong_scos(const fs::path& dir) {
                 const bool post = a < 5 || a >= 251, bar = y > 12 && y < 112 && a % 16 < 3, rail = y < 6 || (y > 12 && y < 17) || (y > 106 && y < 112);
                 if (post || bar || rail) im.a[static_cast<std::size_t>(y) * static_cast<std::size_t>(im.w) + static_cast<std::size_t>(x)] = 255;
             }
-        ok = save(to / "f4_baranda_hk.tga", im, {148, 154, 156}, false) && ok;
+        Rgb of{148, 154, 156};
+        if (const auto own = own_rail(to); own.w > 0) { // (the user's: its whole width is 2 m)
+            double sum[3]{}, n = 0;
+            for (int y = 0; y < im.h; ++y)
+                for (int x = 0; x < im.w; ++x) {
+                    const auto* q = &own.bgra[(static_cast<std::size_t>(y * own.h / im.h) * own.w + static_cast<std::size_t>((x % 256) * own.w / 256)) * 4];
+                    im.a[static_cast<std::size_t>(y) * static_cast<std::size_t>(im.w) + static_cast<std::size_t>(x)] = q[3];
+                    if (q[3] > 127) sum[0] += q[2], sum[1] += q[1], sum[2] += q[0], n += 1;
+                }
+            if (n > 0) of = {static_cast<float>(sum[0] / n), static_cast<float>(sum[1] / n), static_cast<float>(sum[2] / n)};
+        }
+        ok = save(to / "f4_baranda_hk.tga", im, of, false) && ok;
         for (const float l : {8.f, 4.f}) {
             o3d::WritableMesh m;
             const float h = l / 2, u = l / 4, z = 1.1f;

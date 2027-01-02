@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "app/map_editor_math.hpp"
 
 #include "omsi/map_attachment.hpp"
@@ -119,7 +120,7 @@ void log_sco_path_placement(const map::MapObjectInst& obj, const sco::SceneryObj
     const float world_draw_z = world_z + rail_lift_m;
 
     std::ostringstream oss;
-    oss << "pathdbg site=" << (site ? site : "?") << " obj=" << obj.id << " sco=" << sco.sco_path.filename().string()
+    oss << "pathdbg site=" << (site ? site : "?") << " obj=" << obj.id << " sco=" << omsi::path_utf8(sco.sco_path.filename())
         << " pi=" << path_index << " end=" << (endpoint_start ? "start" : "end") << " map_z=" << obj.position.z
         << " th=" << terrain_h << " skip_terr=" << (sco::skip_terrain_add(sco) ? 1 : 0) << " path_xyz=("
         << path.x << "," << path.y << "," << path.z << ") naive_z=" << naive_z << " (map+th+path.z sin rot)"
@@ -408,7 +409,7 @@ SpawnDebug make_spawn_debug(const map::MapObjectInst& obj, const char* kind, con
     SpawnDebug d{};
     d.id = obj.id;
     d.kind = kind;
-    d.path = path.filename().string();
+    d.path = omsi::path_utf8(path.filename());
     d.map_x = obj.position.x;
     d.map_y = obj.position.y;
     d.map_z = obj.position.z;
@@ -505,7 +506,7 @@ std::unordered_map<std::string, std::vector<LocalMeshPart>> g_sco_local_mesh_cac
 const std::vector<LocalMeshPart>& sco_local_mesh_parts(const sco::SceneryObject& sco) {
     std::string cache_key;
     for (const auto& ref : sco.meshes) {
-        cache_key += ref.mesh_file.lexically_normal().string();
+        cache_key += omsi::path_utf8(ref.mesh_file.lexically_normal());
         cache_key += ref.is_o3d ? 'o' : 'x';
     }
     if (const auto it = g_sco_local_mesh_cache.find(cache_key); it != g_sco_local_mesh_cache.end())
@@ -515,7 +516,7 @@ const std::vector<LocalMeshPart>& sco_local_mesh_parts(const sco::SceneryObject&
     parts.reserve(sco.meshes.size());
     for (const auto& ref : sco.meshes) {
         if (ref.is_o3d) {
-            const auto stem = ref.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(ref.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") continue;
             auto mapped = o3d::load_mapped_shared(ref.mesh_file);
             if (!mapped || !mapped->valid()) continue;

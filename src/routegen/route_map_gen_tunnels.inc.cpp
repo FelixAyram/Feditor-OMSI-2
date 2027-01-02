@@ -94,12 +94,33 @@ void Gen::add_tunnels(map::MapTileData& t) {
                 const std::uint32_t a = static_cast<std::uint32_t>(j - 1) * w, b = a + w;
                 for (std::uint32_t q = 0; q + 1 < w; ++q) m.triangles.push_back({a + q, a + q + 1, b + q + 1, 0}), m.triangles.push_back({a + q, b + q + 1, b + q, 0});
             }
+            // Another carriageway beside it at the mouth (its own tunnel begins farther on, or it has none): this one's wall stood
+            // across its lanes. How high it is there (-1e9: none)
+            const auto lane_by = [&](V2d p, double z) {
+                double at = -1e9;
+                const auto c0 = cell(p);
+                for (int a = -1; a <= 1; ++a)
+                    for (int b = -1; b <= 1; ++b)
+                        if (const auto it = rs_grid.find({c0.first + a, c0.second + b}); it != rs_grid.end())
+                            for (const int q : it->second) {
+                                const Rs& o = rs[static_cast<std::size_t>(q)];
+                                if (o.edge == static_cast<int>(ei) || std::fabs(o.z - z) > 3.5) continue;
+                                const V2d v = p - o.p;
+                                const double side = dot(v, right_of(o.d));
+                                if (std::fabs(dot(v, o.d)) < 5 && std::fabs(side) < o.road + (side < 0 ? o.wl : o.wr) + 0.3) at = (std::max)(at, o.z);
+                            }
+                return at;
+            };
             // its mouth, seen from outside
             const auto face = [&](bool first) {
                 const Spot s = spot(e, first ? pc.s0 : pc.s0 + pc.length - 1e-4);
                 const V2d out = first ? s.d * -1.0 : s.d;
                 for (std::size_t q = 0; q + 1 < xs.size(); ++q) {
-                    const double x0 = xs[q], x1 = xs[q + 1], x = (x0 + x1) / 2, low = s.z + (x > -hl && x < hr ? inside : -0.3);
+                    const double x0 = xs[q], x1 = xs[q + 1], x = (x0 + x1) / 2;
+                    double low = s.z + (x > -hl && x < hr ? inside : -0.3);
+                    if (x <= -hl || x >= hr)
+                        for (int j = 0; j <= 4; ++j)
+                            if (const double z = lane_by(s.p + right_of(s.d) * (x0 + (x1 - x0) * j / 4), s.z); z > -1e8) low = (std::max)(low, z + 5.0);
                     const double z0 = top(s, x0) + 0.05, z1 = top(s, x1) + 0.05;
                     if (z0 <= low + 0.02 && z1 <= low + 0.02) continue;
                     const V2d a = s.p + right_of(s.d) * x0, b = s.p + right_of(s.d) * x1;

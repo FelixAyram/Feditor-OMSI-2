@@ -466,6 +466,10 @@ int texture_pressure() {
     return p;
 }
 void say_new_owner(ID3D12GraphicsCommandList* cl, ID3D12Resource* r) {
+    // (only one that lies in a block: on a texture too large for one - over 65 MB, a BeamNG ground of 4096 - the list
+    //  could not be closed any more, and every picture in it came out white)
+    UINT n = 0;
+    if (!r || FAILED(r->GetPrivateData(kTexBlockGuid, &n, nullptr)) || n == 0) return;
     D3D12_RESOURCE_BARRIER b{};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
     b.Aliasing.pResourceAfter = r;

@@ -1143,7 +1143,7 @@ void run_merge(const Plan& plan, Progress& pr) {
         };
         rep(std::to_string(order.size()) + " tiles de 300 m (" + std::to_string(cells_a.size()) + " del primer mapa, " +
             std::to_string(cells_b.size()) + " del segundo, " + std::to_string(plan.bridge.size()) + " de unión)");
-        if (order.size() > 4000) return fail("el mapa unido tendría demasiados tiles");
+        if (order.size() > 4000 && !plan.huge) return fail("el mapa unido tendría demasiados tiles");
 
         fs::create_directories(out, ec);
         if (ec) return fail("no se pudo crear " + u8(out.wstring()));

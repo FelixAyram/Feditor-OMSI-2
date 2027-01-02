@@ -77,7 +77,9 @@ struct Options {
     int paint = 0;                       // how the streets are painted: 0 as the place's country does, 1 as Britain does
     int side = 0;                        // where one drives: 0 as the place's country does, 1 on the right, 2 on the left
     int textures = 0;                    // the streets' pictures: 0 the city's, 1 the game's own, 2 both (street_look.hpp)
-    std::string pack;                    // a folder under Splines whose streets the map's are drawn as ("" none; UTF-8; spline_pack.hpp)
+    std::string pack;                    // a folder under Splines whose streets the map's are drawn as ("" none; several: a | between them, in order; UTF-8; spline_pack.hpp)
+    std::string walk_picture, rail_picture; // the user's own pictures for the sidewalks and the railings ("" none; UTF-8, from the game's folder or whole)
+    float walk_m = 2.f;                  // metres of sidewalk the picture's height is
     bool own_ground = true;              // the place's own measurement of the ground, where there is one (place_data.hpp)
     bool aerials = true;                 // keep the aerial of each tile for the editor
     bool nearby_lines = true;            // the other lines on these streets, as AI traffic

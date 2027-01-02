@@ -1,8 +1,8 @@
 Feditor, coches propios: archivos del editor (tools/own_cars)
 + e00cb47e53817a95 1195 ambulancia_a.ovh
 + 3e108d9dec9325b9 1239 ambulancia_a.sco
-+ cb69379d361fd66f 13407 catalogo.txt
-+ 44a01f04376918ec 2887 catalogo_servicio.txt
++ d6923f3842190145 13437 catalogo.txt
++ f845ff45444e9b76 2887 catalogo_servicio.txt
 + a1d4ffe505cad3f5 446 cesto_vereda.sco
 + e9f2a96a4e13e018 1161 clasico_a.ovh
 + ea9c51a311dd8b6e 892 clasico_a.sco
@@ -51,7 +51,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + f8d9f220fcf60db5 23058 model/ambulancia_a_g0_1.o3d
 + 011f0c83a11b7b1a 24178 model/ambulancia_a_g0_2.o3d
 + 975427fe3c45daae 23378 model/ambulancia_a_g1_2.o3d
-+ b6bf2dc82c046827 93385 model/ambulancia_a_l.o3d
++ 1087cf90f65d89c9 110981 model/ambulancia_a_l.o3d
 + 6ab03bb332605147 13217 model/ambulancia_a_lejos.o3d
 + b9c8f6127c2df8fb 135081 model/ambulancia_a_m.o3d
 + 90048f7f1511f36f 1874 model/ambulancia_a_mbaliza_A.o3d
@@ -89,7 +89,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + c508b6e83f5570c2 23490 model/clasico_a_g1_2.o3d
 + dd6b8a6c11acd9c0 23522 model/clasico_a_g2_1.o3d
 + f14f2895efc5204a 23490 model/clasico_a_g3_2.o3d
-+ 4233d715dc73ae86 54221 model/clasico_a_l.o3d
++ 67e557e71b00a152 63245 model/clasico_a_l.o3d
 + bc23e70294fb597d 10145 model/clasico_a_lejos.o3d
 + 00083907c15b06b1 126493 model/clasico_a_m.o3d
 + da41c99edb879ae5 10530 model/clasico_a_mg0.o3d
@@ -119,7 +119,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + a4e0da16daa7ee87 24098 model/clasico_b_g1_2.o3d
 + 53410e8adfb601c5 22738 model/clasico_b_g2_1.o3d
 + 7265bbcf7deef79f 24098 model/clasico_b_g3_2.o3d
-+ 7ea4b8cdcbfa86c5 52357 model/clasico_b_l.o3d
++ 9c1d5ddbdbbbdccb 60845 model/clasico_b_l.o3d
 + ad42f2d759ab392c 9153 model/clasico_b_lejos.o3d
 + 1b2b9fb65f163838 131789 model/clasico_b_m.o3d
 + 9f7d79d1b753bd46 10242 model/clasico_b_mg0.o3d
@@ -153,7 +153,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 617b246b98c3c09a 24434 model/clasico_c_g1_2.o3d
 + 3866b85a09ac57e0 22562 model/clasico_c_g2_1.o3d
 + c35a86039823d653 24434 model/clasico_c_g3_2.o3d
-+ 4661d6d231cf0ae6 48749 model/clasico_c_l.o3d
++ c63000325cdc6842 56237 model/clasico_c_l.o3d
 + e879a1ce5b0a5b1f 8641 model/clasico_c_lejos.o3d
 + 52e3b82b433b58d4 128805 model/clasico_c_m.o3d
 + b0f5034b83aba8f9 10402 model/clasico_c_mg0.o3d
@@ -187,7 +187,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 16df90e1455e0086 23810 model/clasico_d_g1_2.o3d
 + 08a7dcb8bd7e1703 22994 model/clasico_d_g2_1.o3d
 + 87cbafffc5f13ca1 23810 model/clasico_d_g3_2.o3d
-+ 0f5140cc68204f93 55533 model/clasico_d_l.o3d
++ 4e3691a6b66d7909 63597 model/clasico_d_l.o3d
 + efe7ecdae4985357 8673 model/clasico_d_lejos.o3d
 + f4da3d2096c14b82 131581 model/clasico_d_m.o3d
 + 14092d58f177a915 9826 model/clasico_d_mg0.o3d
@@ -233,7 +233,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 8eba7127c49b1914 24434 model/deportivo_a_g1_2.o3d
 + 62187079b21da245 22562 model/deportivo_a_g2_1.o3d
 + c7c07acb94045a86 24434 model/deportivo_a_g3_2.o3d
-+ a86d87a026b1d88c 50317 model/deportivo_a_l.o3d
++ becab0749e9889ba 57613 model/deportivo_a_l.o3d
 + a06b3580e95696de 10241 model/deportivo_a_lejos.o3d
 + 21f0213737ccb997 120037 model/deportivo_a_m.o3d
 + 59f7b16b2487998d 10274 model/deportivo_a_mg0.o3d
@@ -263,7 +263,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + b7701e7fe6ed426c 23810 model/deportivo_b_g1_2.o3d
 + eb7674deffe19b20 22994 model/deportivo_b_g2_1.o3d
 + c4205bfcadbfff8a 23810 model/deportivo_b_g3_2.o3d
-+ 3f82c5865485304c 58797 model/deportivo_b_l.o3d
++ 2e7273bbe07f2070 66829 model/deportivo_b_l.o3d
 + c7b11822d0c9ea22 10177 model/deportivo_b_lejos.o3d
 + da36e234e4659a63 144373 model/deportivo_b_m.o3d
 + e6f5f0d9e56735f5 9730 model/deportivo_b_mg0.o3d
@@ -297,7 +297,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 081bea98fc01b997 23810 model/familiar_a_g1_2.o3d
 + 457c8c241b8f9423 22994 model/familiar_a_g2_1.o3d
 + 729ee12c963ee434 23810 model/familiar_a_g3_2.o3d
-+ 869b32a5fb203697 55181 model/familiar_a_l.o3d
++ b4324cd70026760b 63597 model/familiar_a_l.o3d
 + 112859be4d697117 10177 model/familiar_a_lejos.o3d
 + 7a0f15a29c60efcc 132373 model/familiar_a_m.o3d
 + 988c869bc47530cc 9890 model/familiar_a_mg0.o3d
@@ -331,7 +331,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 91caf79777572983 23810 model/familiar_b_g1_2.o3d
 + c474132b3c08ae1b 23026 model/familiar_b_g2_1.o3d
 + 898ad7a68fa76ceb 24578 model/familiar_b_g3_2.o3d
-+ ebca4a46b3a85f34 55053 model/familiar_b_l.o3d
++ c617e96b66a26a0c 62829 model/familiar_b_l.o3d
 + 5216cde0ba9c7b71 9889 model/familiar_b_lejos.o3d
 + af4ceda64db9d2e6 128285 model/familiar_b_m.o3d
 + f3d91acb40b6f6f6 9922 model/familiar_b_mg0.o3d
@@ -363,7 +363,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + f8d9f220fcf60db5 23058 model/furgo_a_g0_1.o3d
 + 011f0c83a11b7b1a 24178 model/furgo_a_g0_2.o3d
 + 975427fe3c45daae 23378 model/furgo_a_g1_2.o3d
-+ 97d5fa0ae8c02810 50413 model/furgo_a_l.o3d
++ ad990471ebbf130b 58957 model/furgo_a_l.o3d
 + ea7f87ee4a77f5d2 9921 model/furgo_a_lejos.o3d
 + dbfa68722b721825 135397 model/furgo_a_m.o3d
 + 806a67ad84768701 10306 model/furgo_a_mg0.o3d
@@ -392,7 +392,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + ae1cc9d1d9e66bdf 22898 model/furgo_b_g0_1.o3d
 + 683a40777764266c 24242 model/furgo_b_g0_2.o3d
 + d6dfc2f7a79af9fa 22962 model/furgo_b_g1_2.o3d
-+ 46cf077e75710c01 51981 model/furgo_b_l.o3d
++ 188adc1d8744e7c2 60333 model/furgo_b_l.o3d
 + 85572d55ff10d5bd 8993 model/furgo_b_lejos.o3d
 + eec9731086204bdd 132893 model/furgo_b_m.o3d
 + 11e90446dfe98478 10914 model/furgo_b_mg0.o3d
@@ -420,7 +420,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 498ed39964deafd1 24130 model/furgo_c_g0_1.o3d
 + 47b9baa01c00f51d 24738 model/furgo_c_g0_2.o3d
 + f931b090a7f25b21 24434 model/furgo_c_g1_2.o3d
-+ 5bdd38949b7b9d95 54445 model/furgo_c_l.o3d
++ b918ff2fd4658afb 62509 model/furgo_c_l.o3d
 + 029a5ff7ece5ef53 8545 model/furgo_c_lejos.o3d
 + 3452f412b7d1b7e2 132397 model/furgo_c_m.o3d
 + b20986d0fda23277 10530 model/furgo_c_mg0.o3d
@@ -448,7 +448,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + adfc4b879a473db5 23058 model/furgo_d_g0_1.o3d
 + 205d6ef387998659 24178 model/furgo_d_g0_2.o3d
 + 14c21397547d928b 23378 model/furgo_d_g1_2.o3d
-+ 58330d0a7c1b72c6 52973 model/furgo_d_l.o3d
++ 3d7bd72f80fc79f8 61325 model/furgo_d_l.o3d
 + fc1e469ad8584a29 9473 model/furgo_d_lejos.o3d
 + dedd1b9f34f69dd7 136813 model/furgo_d_m.o3d
 + b706326091cc3df7 10306 model/furgo_d_mg0.o3d
@@ -479,7 +479,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 6f5b169e42616d42 23602 model/grua_a_g0_1.o3d
 + c16f1c39555b1161 24642 model/grua_a_g0_2.o3d
 + fad666be3643b6b8 23810 model/grua_a_g1_2.o3d
-+ 2812eea3c9bac7c5 89329 model/grua_a_l.o3d
++ f32a615b480a0e5d 105461 model/grua_a_l.o3d
 + 42de0e67c948926e 10529 model/grua_a_lejos.o3d
 + 3af916d9bd7f196b 139513 model/grua_a_m.o3d
 + 9753edfb1b442623 1010 model/grua_a_mbaliza_A.o3d
@@ -511,7 +511,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + b8633363689309ae 23810 model/hatch_a_g1_2.o3d
 + f7c3cb6083ca0eed 23058 model/hatch_a_g2_1.o3d
 + 70d7542300b9dad4 23810 model/hatch_a_g3_2.o3d
-+ e4e265b7f88f23a1 53133 model/hatch_a_l.o3d
++ 3a4d78177b9e49df 59885 model/hatch_a_l.o3d
 + 72a611ddca71184d 9697 model/hatch_a_lejos.o3d
 + 1bde4dff9c64b519 118173 model/hatch_a_m.o3d
 + a4d15941c8a74308 10242 model/hatch_a_mg0.o3d
@@ -541,7 +541,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + e676a4e84bed3975 24178 model/hatch_b_g1_2.o3d
 + 48e5b27c549117d1 23010 model/hatch_b_g2_1.o3d
 + c1949128bb877845 24178 model/hatch_b_g3_2.o3d
-+ 124281fee15e4989 52845 model/hatch_b_l.o3d
++ 2b8c95527310d0db 61101 model/hatch_b_l.o3d
 + 17fec303a793e3bd 9409 model/hatch_b_lejos.o3d
 + 897b3b3b857f7588 130237 model/hatch_b_m.o3d
 + 7adbc40083d67cb1 10210 model/hatch_b_mg0.o3d
@@ -575,7 +575,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 82f4451bf17a8529 24098 model/hatch_c_g1_2.o3d
 + 72b32fc4aa15868a 22930 model/hatch_c_g2_1.o3d
 + 826ee2b0cd3f68c4 24098 model/hatch_c_g3_2.o3d
-+ a99b6e112da4ffb2 49453 model/hatch_c_l.o3d
++ 99ee913b870bc368 57165 model/hatch_c_l.o3d
 + 3aee72c8263304ab 10049 model/hatch_c_lejos.o3d
 + 549925f4d45b4f4e 116701 model/hatch_c_m.o3d
 + ddba7849fe626c07 10146 model/hatch_c_mg0.o3d
@@ -609,7 +609,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + cd4a914c57005575 23202 model/patrullero_a_g1_2.o3d
 + d63a59ce81aa56bc 23682 model/patrullero_a_g2_1.o3d
 + 8f72e7f0d4a4bbc3 24130 model/patrullero_a_g3_2.o3d
-+ 5c8dc7a9a9ffcb25 92673 model/patrullero_a_l.o3d
++ f8e6adb710caf7bd 108005 model/patrullero_a_l.o3d
 + 4114c777961860ba 9505 model/patrullero_a_lejos.o3d
 + 604799a0344c82fe 127193 model/patrullero_a_m.o3d
 + ab3f7a78c02e7ce5 1010 model/patrullero_a_mbaliza_A.o3d
@@ -651,7 +651,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + d47113426b9584d5 22962 model/patrullero_b_g1_2.o3d
 + 4991e2ea12202e4a 23250 model/patrullero_b_g2_1.o3d
 + ffdc60427a96a5e9 23730 model/patrullero_b_g3_2.o3d
-+ 4cf2c27b29e172c5 85865 model/patrullero_b_l.o3d
++ a05304231b97d0cf 102053 model/patrullero_b_l.o3d
 + a691c8a2ef4b81ea 9729 model/patrullero_b_lejos.o3d
 + 2424edc59de7fd9f 115785 model/patrullero_b_m.o3d
 + 5c47d02e2a96c140 1010 model/patrullero_b_mbaliza_A.o3d
@@ -687,7 +687,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 6427025b87d056dc 22738 model/pickup_a_g0_1.o3d
 + 8a853c624705e671 24258 model/pickup_a_g0_2.o3d
 + 275e4d7ff2b8871f 23810 model/pickup_a_g1_2.o3d
-+ 3946ce73e1588a4a 56461 model/pickup_a_l.o3d
++ 85261474402e14f8 64813 model/pickup_a_l.o3d
 + beacd3076d683573 9793 model/pickup_a_lejos.o3d
 + 72ffa53f1dd937f8 132941 model/pickup_a_m.o3d
 + 306d2c9fd33ab009 10562 model/pickup_a_mg0.o3d
@@ -715,7 +715,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 06d38ff4a2ef9fe8 23618 model/pickup_b_g0_1.o3d
 + c64bd10653ad2ed7 25762 model/pickup_b_g0_2.o3d
 + 5a47e58400a86e01 24434 model/pickup_b_g1_2.o3d
-+ 0e6ab022d3afde3e 55597 model/pickup_b_l.o3d
++ fb3c8f2cce8a9401 64397 model/pickup_b_l.o3d
 + a7d4458ddecf9a7b 9665 model/pickup_b_lejos.o3d
 + c92baac1ce8033d6 129397 model/pickup_b_m.o3d
 + 500437139a29cc5a 10626 model/pickup_b_mg0.o3d
@@ -747,7 +747,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 97246d455bb75395 23586 model/recolector_a_g0_1.o3d
 + e2b9965a4b8cd997 24642 model/recolector_a_g0_2.o3d
 + 8909a181ac52a990 23826 model/recolector_a_g1_2.o3d
-+ 5e56b18b2a05b5e2 71126 model/recolector_a_l.o3d
++ ce21ab04bcbc8a9d 84090 model/recolector_a_l.o3d
 + 3d94f1e71e2d8d63 15854 model/recolector_a_lejos.o3d
 + ae7073cf14fc0779 1010 model/recolector_a_mbaliza_A.o3d
 + 642012209be33dcd 1010 model/recolector_a_mbaliza_B.o3d
@@ -802,7 +802,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 651131787b47eab9 23586 model/recolector_b_g0_1.o3d
 + ca55864720cafea4 24642 model/recolector_b_g0_2.o3d
 + eecc18d16573df7c 23826 model/recolector_b_g1_2.o3d
-+ 6b468b4113652b02 71830 model/recolector_b_l.o3d
++ 90cf00c074b37ef3 84106 model/recolector_b_l.o3d
 + fc4a7144c3b814f2 15854 model/recolector_b_lejos.o3d
 + 0183d236f1ed222a 12210 model/recolector_b_mastil.o3d
 + feed9589170fc826 1010 model/recolector_b_mbaliza_A.o3d
@@ -859,7 +859,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 10d787daa783d063 23810 model/sedan_a_g1_2.o3d
 + 1443e51434aeef42 22994 model/sedan_a_g2_1.o3d
 + 2f4cc848d2f04207 23810 model/sedan_a_g3_2.o3d
-+ a1b79570895811c3 53709 model/sedan_a_l.o3d
++ f577d48a2adec831 60685 model/sedan_a_l.o3d
 + f0aa0fb042b88aae 9281 model/sedan_a_lejos.o3d
 + 22e540df4d3b3fbd 128261 model/sedan_a_m.o3d
 + 7d36c4ff57d3040b 9826 model/sedan_a_mg0.o3d
@@ -893,7 +893,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + a63aab47c0b46ac2 23810 model/sedan_b_g1_2.o3d
 + 22b5ca8d38d14510 22994 model/sedan_b_g2_1.o3d
 + a79c87873481bfbf 23810 model/sedan_b_g3_2.o3d
-+ ff09b46824892286 54861 model/sedan_b_l.o3d
++ 5a63318cacc27b49 62989 model/sedan_b_l.o3d
 + 70422f6444b37ed2 9089 model/sedan_b_lejos.o3d
 + 81762b5a7138588a 122749 model/sedan_b_m.o3d
 + 01f2b6632efdac88 10402 model/sedan_b_mg0.o3d
@@ -927,7 +927,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + cd4a914c57005575 23202 model/sedan_c_g1_2.o3d
 + d63a59ce81aa56bc 23682 model/sedan_c_g2_1.o3d
 + 8f72e7f0d4a4bbc3 24130 model/sedan_c_g3_2.o3d
-+ bc6795167dd2fc57 51373 model/sedan_c_l.o3d
++ a977019262e88854 59117 model/sedan_c_l.o3d
 + 4114c777961860ba 9505 model/sedan_c_lejos.o3d
 + 00a1582b122b4ca5 121773 model/sedan_c_m.o3d
 + b485f68f4d314093 10498 model/sedan_c_mg0.o3d
@@ -961,7 +961,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 4b2a4c9ef9446b17 23810 model/sedan_d_g1_2.o3d
 + 4d62b5ab94b6d4a4 22738 model/sedan_d_g2_1.o3d
 + 30df7d106dce68ba 24098 model/sedan_d_g3_2.o3d
-+ cf184780750271e2 55373 model/sedan_d_l.o3d
++ 9fc6934f27712698 62893 model/sedan_d_l.o3d
 + ecddc7132bcac8fc 9761 model/sedan_d_lejos.o3d
 + b4e3efd9a4ee5400 125869 model/sedan_d_m.o3d
 + ad3502ff87fc6bd8 9634 model/sedan_d_mg0.o3d
@@ -995,7 +995,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 69bf7344a4506486 24082 model/sedan_e_g1_2.o3d
 + 6eacdd9962b08c58 22146 model/sedan_e_g2_1.o3d
 + 828b91142195c0fb 24082 model/sedan_e_g3_2.o3d
-+ 9ce7a01a8afc6619 51917 model/sedan_e_l.o3d
++ c8526bf0c2529344 60621 model/sedan_e_l.o3d
 + 0d893b847ba805dd 9569 model/sedan_e_lejos.o3d
 + 5c39864cbe44f7c4 123165 model/sedan_e_m.o3d
 + 2083fb5a6b7d2ad9 10018 model/sedan_e_mg0.o3d
@@ -1029,7 +1029,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 019e34f4846c9ce0 23810 model/sedan_f_g1_2.o3d
 + 67c34ae426e0a81d 22994 model/sedan_f_g2_1.o3d
 + 8daba256da0e02e8 23810 model/sedan_f_g3_2.o3d
-+ 301b19bdb0b6f44f 54797 model/sedan_f_l.o3d
++ 5ad6e5fbaecbfd64 62925 model/sedan_f_l.o3d
 + 81f283ea84dda793 9249 model/sedan_f_lejos.o3d
 + 38774031b4dde4bb 117405 model/sedan_f_m.o3d
 + 17f356ea738d8600 10210 model/sedan_f_mg0.o3d
@@ -1063,7 +1063,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 9fb919c7dbcbfb8b 23698 model/sedan_g_g1_2.o3d
 + 66da205147dbb537 22946 model/sedan_g_g2_1.o3d
 + e7508602827845c7 23698 model/sedan_g_g3_2.o3d
-+ 8417e00eef8568e9 52877 model/sedan_g_l.o3d
++ 9578e28d046a4b8b 60397 model/sedan_g_l.o3d
 + 8f542e4dd19bc48c 9089 model/sedan_g_lejos.o3d
 + f95dfa39f8f68348 125757 model/sedan_g_m.o3d
 + 518c7afa5e92480c 10498 model/sedan_g_mg0.o3d
@@ -1097,7 +1097,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 6bd8518647d5647e 24098 model/sedan_h_g1_2.o3d
 + 2a8593955d0148d3 22738 model/sedan_h_g2_1.o3d
 + 8495eed568d416f7 24098 model/sedan_h_g3_2.o3d
-+ c0a8e5b8dd61fac7 54765 model/sedan_h_l.o3d
++ 89cfe2087f002e43 62445 model/sedan_h_l.o3d
 + ae66985bdec0740a 9185 model/sedan_h_lejos.o3d
 + 442aa5950fdec5bc 132085 model/sedan_h_m.o3d
 + e8c48a2df7e5c1fd 10562 model/sedan_h_mg0.o3d
@@ -1131,7 +1131,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + f4e7500247b289f0 23810 model/sedan_i_g1_2.o3d
 + 985e02913f59f1f3 22994 model/sedan_i_g2_1.o3d
 + 6650091aeb637682 23810 model/sedan_i_g3_2.o3d
-+ b5d33566cbfc2769 49197 model/sedan_i_l.o3d
++ a89153326d96f1f3 57037 model/sedan_i_l.o3d
 + c71d3589df85c618 8673 model/sedan_i_lejos.o3d
 + fdcfffaf0bf35542 125757 model/sedan_i_m.o3d
 + caf050c5f7e1079c 9810 model/sedan_i_mg0.o3d
@@ -1165,7 +1165,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + d47113426b9584d5 22962 model/suv_a_g1_2.o3d
 + 4991e2ea12202e4a 23250 model/suv_a_g2_1.o3d
 + ffdc60427a96a5e9 23730 model/suv_a_g3_2.o3d
-+ adcd5a5630ea936f 46253 model/suv_a_l.o3d
++ 5887aef9db4f64e7 54093 model/suv_a_l.o3d
 + ea54702213fdf05e 9857 model/suv_a_lejos.o3d
 + 91d0c44a40c8b419 112533 model/suv_a_m.o3d
 + 000cd2151860c99d 10850 model/suv_a_mg0.o3d
@@ -1199,7 +1199,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + a364458ab6da76e7 23826 model/suv_b_g1_2.o3d
 + a52095c748477375 23474 model/suv_b_g2_1.o3d
 + e91cdb4871f60d5e 23378 model/suv_b_g3_2.o3d
-+ 61f703b24b55e223 51341 model/suv_b_l.o3d
++ 3fa7a5e1593290a5 60429 model/suv_b_l.o3d
 + b75bc7d1d219a4de 9473 model/suv_b_lejos.o3d
 + d4e15174c91ab17c 130445 model/suv_b_m.o3d
 + fa5caf988eeae92e 10306 model/suv_b_mg0.o3d
@@ -1229,7 +1229,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + d3e0089304ecc895 24434 model/suv_c_g1_2.o3d
 + 11708811b024444c 22402 model/suv_c_g2_1.o3d
 + ba6bb26985a99c5e 24178 model/suv_c_g3_2.o3d
-+ f750f69bf596b0c4 54125 model/suv_c_l.o3d
++ d2c68ca67e4e76e0 62605 model/suv_c_l.o3d
 + 0809db6be320681b 9441 model/suv_c_lejos.o3d
 + d41d9a71998daee3 133389 model/suv_c_m.o3d
 + 147f53b08402cb73 10402 model/suv_c_mg0.o3d
@@ -1259,15 +1259,15 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + d0e039c5136883c2 12973 model/taxi_a.cfg
 + 6637bcc29cd3eae7 595 model/taxi_a_aguja0.o3d
 + ab028f0bc0e0a9bf 595 model/taxi_a_aguja1.o3d
-+ ab873edebfdc56e6 223397 model/taxi_a_cuerpo.o3d
++ e067c7f762203ef0 221845 model/taxi_a_cuerpo.o3d
 + b86acdb86396d792 22818 model/taxi_a_g0_1.o3d
 + 0b620ac4c3d8fb28 25218 model/taxi_a_g0_2.o3d
 + 45589c755f1d89ff 24082 model/taxi_a_g1_2.o3d
 + 1e49e59ad8de2032 22146 model/taxi_a_g2_1.o3d
 + 155b13e7b03be5cc 24082 model/taxi_a_g3_2.o3d
-+ 77ea777f6aa82827 52813 model/taxi_a_l.o3d
++ 13ead1fbccd0bdf4 61453 model/taxi_a_l.o3d
 + a7882e47e88d16ed 9409 model/taxi_a_lejos.o3d
-+ 209b0a88b7f67528 124029 model/taxi_a_m.o3d
++ 3ee6df91344d699f 123733 model/taxi_a_m.o3d
 + 19a53c7e6388d6af 10018 model/taxi_a_mg0.o3d
 + 171b32df340f73f3 9954 model/taxi_a_mg1.o3d
 + ce6c1b64f59659ba 5395 model/taxi_a_mr0.o3d
@@ -1277,7 +1277,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 583eb37a07b80261 36129 model/taxi_a_p1.o3d
 + c518cd05365b3c65 32185 model/taxi_a_p2.o3d
 + f209301ae4ab2e55 31753 model/taxi_a_p3.o3d
-+ 3de2105c1641be74 307348 model/taxi_a_propio.o3d
++ 92c25a18f5c6a13e 304004 model/taxi_a_propio.o3d
 + 18d288b8d2eb1db9 17747 model/taxi_a_r0L.o3d
 + 39ee629ed141842a 17747 model/taxi_a_r0R.o3d
 + b85e861c8fa21b64 17747 model/taxi_a_r1L.o3d
@@ -1300,7 +1300,7 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + 10d787daa783d063 23810 model/taxi_b_g1_2.o3d
 + 1443e51434aeef42 22994 model/taxi_b_g2_1.o3d
 + 2f4cc848d2f04207 23810 model/taxi_b_g3_2.o3d
-+ ebf78dc2c8369c98 94809 model/taxi_b_l.o3d
++ 3d3f028896514041 105157 model/taxi_b_l.o3d
 + 8b3b77c64b396ae8 9281 model/taxi_b_lejos.o3d
 + 6591842a58e36272 1010 model/taxi_b_libre.o3d
 + d591f1bc8b17e891 130065 model/taxi_b_m.o3d
@@ -1414,8 +1414,8 @@ Feditor, coches propios: archivos del editor (tools/own_cars)
 + a7874767e522144e 11064 texture/coche_gente_2.dds
 + 84572efbffc7b10a 11064 texture/coche_gente_3.dds
 + 2c9d58a2dc81897b 1398248 texture/coche_interior.dds
-+ 4698525764c8cfdd 699192 texture/coche_luces.dds
-+ 9ec11dbcbd81d7de 699192 texture/coche_luces_n.dds
++ 05292b13dca899ed 699192 texture/coche_luces.dds
++ 2a2e21512c2a2e4b 699192 texture/coche_luces_n.dds
 + b787f09b8591bd6f 2796344 texture/coche_piezas.dds
 + 8a9ebb1f1115ba92 5608 texture/coche_pintura.dds
 + 920043d4b6bc52ed 349672 texture/coche_relojes.dds

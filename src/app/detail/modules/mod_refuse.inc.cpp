@@ -22,6 +22,12 @@
         int at = 0; // 0 nothing, 1 the lorry is coming, 2 the round, 3 done: the lorry is to be left
         bool by_hand = false, here = false;
         double wait_t = 0.0; // (the test) the mates stay on their step until then
+        // somebody else is at its wheel: it goes from bin to bin while the player rides on the rear step
+        bool driven = false;
+        int drive = 0; // 0 stands, 1 on its way to a bin, 2 about the streets: none around
+        int step = 0;  // the player is on the step: -1 the left one, 1 the right one
+        double drive_t = 0.0;
+        std::vector<std::int64_t> skip; // the ones it does not stop at (again)
         bool side = false; // the lorry that lifts the big containers at its right, from the cab: nobody gets down
         const void* lorry = nullptr;
         double t = 0.0, none_t = 0.0, goal_t = 0.0, crew_t = 0.0, bag_t = 0.0, press_t = -1e9, sent_t = 0.0;
@@ -41,7 +47,7 @@
         std::vector<RefuseBag> bag;
         std::size_t bag_mesh = kNoChunk;
         float power = 0.f; // of the throw, while the button is held
-        bool f_was = false, l_was = false;
+        bool f_was = false, l_was = false, f_test = false;
         std::array<std::array<double, 6>, 2> told{}; // each mate's last order
         std::array<bool, 2> hired{};
     } refuse;
@@ -172,6 +178,23 @@
         refuse.cart = 0;
         if (walk.cart.on && !walk.cart.who) walk_leave_cart();
     };
+    // Its driver lets go of the wheel: the brake on, or the pedals the player's
+    auto refuse_wheel_off = [&](bool driving) {
+        auto& r = refuse;
+        if (!r.drive) return;
+        r.drive = 0;
+        ai_trip = AiTrip{}, ai_trip_on_flag = false, ai_drive = AiDrive{}, autopilot = BusAutopilot{};
+        if (auto* b = refuse_lorry(); b && b->oo) oo_set_analog(b->oo, driving ? 0 : 1, 0.f, driving ? 0.f : 1.f, 0.f);
+    };
+    auto refuse_step_off = [&](const OmsiBusInst* b) {
+        auto& r = refuse;
+        if (!r.step) return;
+        if (b && coop_walk_active) {
+            const auto p = refuse_out(refuse_frame_of(*b), static_cast<float>(r.step) * 1.55f, -4.9f, 0.3f);
+            walk.x = p.x, walk.y = p.y, walk.z = coop_ground(p.x, p.y, p.z + 0.8f);
+        }
+        r.step = 0, walk_ride = nullptr;
+    };
     // All of it over: the bins home, nobody left on the lorry
     auto refuse_clear = [&]() {
         auto& r = refuse;
@@ -183,6 +206,8 @@
         r.held = 0, r.out = r.up = r.over = r.grip = 0.f;
         refuse_mates_off();
         refuse_bags_clear();
+        refuse_step_off(refuse_lorry());
+        refuse_wheel_off(bus_drive_active);
         r.lift = 0, r.next = 0, r.arm = r.lid = r.comb = 0.f;
         if (auto* b = refuse_lorry(); b && b->oo)
             for (const char* v : {"serv_brazo", "serv_peine", "serv_baliza_A", "serv_baliza_B", "serv_brazo_sale", "serv_brazo_sube", "serv_brazo_vuelca", "serv_pinza"}) oo_set_var(b->oo, v, 0.f);
@@ -217,10 +242,10 @@
         float p[4];
         if (pending_bus_spawn || !story_place(walk.x, walk.y, 9.f, 120.f, true, p)) return story_note(i18n::tr_lit("No hay una calle cerca donde dejar el camión."), 2);
         bins.on = true;
-        const bool hand = r.by_hand, side = r.side;
+        const bool hand = r.by_hand, side = r.side, driven = r.driven && hand && !side;
         const auto mesh = r.bag_mesh;
         r = {};
-        r.by_hand = hand, r.side = side, r.bag_mesh = mesh;
+        r.by_hand = hand, r.side = side, r.driven = driven, r.bag_mesh = mesh;
         r.at = 1, r.t = now, r.goal = 8 + 2 * story_tier(4), r.crashes = story.crashes;
         bus_spawn_at = std::array<float, 3>{p[0], p[1], p[3]};
         bus_spawn_keep_next = omsi_bus != nullptr;
@@ -228,7 +253,7 @@
         request_spawn_omsi_bus(story_u8(cfg.omsi_root / std::filesystem::u8path(refuse_file())));
         story.next_offer = now + 1e6;
         story_goal(p[0] + tile_ox, p[1] + tile_oy, p[2], i18n::tr_lit("Camión recolector"));
-        story_note(i18n::tr_lit("El camión recolector está llegando. Subite con F7."));
+        story_note(driven ? i18n::tr_lit("El camión recolector está llegando, con chofer. Subite al estribo de atrás con F.") : i18n::tr_lit("El camión recolector está llegando."));
     };
     auto refuse_end = [&](double now, bool fault) {
         namespace i18n = omsi::ui::i18n;
@@ -251,7 +276,7 @@
             if (story_level() > lv) story_note(std::string(i18n::tr_lit("Subiste de nivel")) + ": " + std::to_string(story_level()), 1);
         }
         r.at = r.here ? 3 : 0;
-        if (r.at) story_note(i18n::tr_lit("Listo: estacioná, bajate con F7 y dejá el camión ahí."));
+        if (r.at) story_note(r.driven ? i18n::tr_lit("Listo: el camión lo devuelve tu compañero.") : i18n::tr_lit("Listo: estacioná, bajate con F7 y dejá el camión ahí."));
     };
     // ----- the bags: some lie about, one is in the hand, one flies
     auto refuse_bags_tick = [&](double now, float dt, OmsiBusInst* b, bool foot, bool take, bool hold, bool let_go) {
@@ -390,12 +415,14 @@
         auto& r = refuse;
         if (now - r.goal_t <= 1.0) return;
         r.goal_t = now;
+        const auto skips = [&](std::int64_t k) { return std::find(r.skip.begin(), r.skip.end(), k) != r.skip.end(); };
+        if (r.next && skips(r.next)) r.next = 0;
         const auto* was = r.next ? refuse_bin(r.next) : nullptr;
         if (was && now - was->emptied >= 1200.0 && std::hypot(was->hx - b.x, was->hy - b.y) <= 300.f) return void(r.none_t = now);
         r.next = 0;
         float best = 1e9f;
         for (const auto& [k, c] : bins.all) {
-            if ((c.kind == 2) != r.side || now - c.emptied < 1200.0) continue;
+            if ((c.kind == 2) != r.side || now - c.emptied < 1200.0 || skips(k)) continue;
             // (none in a street the lorry would have to turn round in, or back out of. Not known: any)
             if (const int w = ways_at(c.hx, c.hy); w == -1 || w == -2) continue;
             // (its arm is on the right: only what one drives past on that side. A container looks to the street)
@@ -541,20 +568,127 @@
         refuse_where(b, body, now);
         if (r.bins >= r.goal && !r.lift) refuse_end(now, false);
     };
-    // Test (FEDITOR_TEST_REFUSE=<0 at its rear, with the mates | 1 the arm>, with FEDITOR_PLAY=0): begins the round, puts the lorry
+    // ----- somebody else at its wheel (the traffic's own way of driving, mod_omsi_bus): F on the rear step and it goes to the
+    // next bin; F again gets down, when it stands. Whoever takes the wheel with F7 drives it from then on.
+    const auto refuse_at_step = [&](const XMFLOAT4X4& body) -> int {
+        const auto q = refuse_in(body, walk.x, walk.y, walk.z);
+        return std::fabs(q.z) < 1.3f && q.y > -6.f && q.y < -3.8f && std::fabs(q.x) > 0.45f && std::fabs(q.x) < 2.3f ? (q.x < 0.f ? -1 : 1) : 0;
+    };
+    auto refuse_driver = [&](double now, OmsiBusInst& b, const XMFLOAT4X4& body, float kmh, bool foot, bool& press) {
+        namespace i18n = omsi::ui::i18n;
+        auto& r = refuse;
+        if (!foot || &b != omsi_bus.get() || !r.by_hand) {
+            if (foot) refuse_step_off(&b);
+            r.step = 0, walk_ride = nullptr;
+            refuse_wheel_off(bus_drive_active && &b == omsi_bus.get());
+            if (bus_drive_active && r.driven) r.driven = false, story_note(i18n::tr_lit("Ahora manejás vos."));
+            return;
+        }
+        const auto hook = refuse_out(body, 0.f, kCombY - 0.4f, 0.f);
+        const auto stop = [&] { ai_trip.place = ai_trip.on = true, ai_trip.hold = 1e9f, r.drive = 0, r.drive_t = now; }; // (on its brake)
+        if (!r.step) {
+            if (!press || r.cart || r.lift || !r.loads.empty()) return;
+            const int s = refuse_at_step(body);
+            // (what is in reach goes before the step: a bag, a bin that is still full)
+            if (!s || std::any_of(r.bag.begin(), r.bag.end(), [&](const RefuseBag& g) { return g.at == 1 || (g.at == 0 && std::hypot(g.x - walk.x, g.y - walk.y) < 1.9f); })) return;
+            if (std::any_of(bins.all.begin(), bins.all.end(), [&](const auto& q) { return q.second.kind < 2 && !q.second.user && std::hypot(q.second.at._41 - walk.x, q.second.at._42 - walk.y) < 2.1f && (now - q.second.emptied > 600.0 || std::hypot(q.second.at._41 - q.second.hx, q.second.at._42 - q.second.hy) > 1.5f); })) return;
+            press = false;
+            r.step = s, r.drive_t = now;
+            walk_ride = [&, s](float p[3], float& h) {
+                auto* q = refuse_lorry();
+                if (!q || !refuse.step) return false;
+                const auto m = refuse_frame_of(*q);
+                const auto at = refuse_out(m, static_cast<float>(s) * 0.98f, -4.56f, 0.46f);
+                p[0] = at.x, p[1] = at.y, p[2] = at.z, h = std::atan2(m._21, m._22);
+                return true;
+            };
+            // (what the player left where the lorry stands is left for good)
+            for (const auto& [k, c] : bins.all)
+                if (c.kind < 2 && std::hypot(c.hx - hook.x, c.hy - hook.y) < 13.f) r.skip.push_back(k);
+            if (r.skip.size() > 400) r.skip.erase(r.skip.begin(), r.skip.begin() + 200);
+            r.goal_t = 0.0;
+            return;
+        }
+        if (press) {
+            press = false;
+            if (kmh < 4.f) {
+                stop();
+                refuse_step_off(&b);
+                return;
+            }
+            story_note(i18n::tr_lit("Esperá a que pare para bajar."), 2);
+        }
+        if (now - r.drive_t < 0.8) return;
+        const auto* c = r.next ? refuse_bin(r.next) : nullptr;
+        const bool due = c && now - c->emptied >= 1200.0;
+        const auto take_wheel = [&] { autopilot = BusAutopilot{}, autopilot.on = autopilot.ai = true, autopilot.t = 100.f; };
+        static double s_look = 0.0;
+        if (r.drive != 1 && due && now - s_look > 0.5) {
+            // (there already?)
+            if (const auto q = refuse_in(body, c->hx, c->hy, c->hz); r.drive == 0 && std::fabs(q.x) < 7.f && q.y > -14.f && q.y < 0.f) return;
+            s_look = now;
+            ai_trip = AiTrip{}, ai_drive = AiDrive{};
+            ai_trip.on = ai_trip.place = true, ai_trip.at = {c->hx, c->hy, c->hz}, ai_trip.past = 7;
+            ai_trip.stops.emplace_back();
+            take_wheel();
+            if (trip_route(b) && ai_trip.exact) {
+                r.drive = 1, r.drive_t = now;
+                log::info("refuse: driven to bin " + std::to_string(r.next) + ", " + std::to_string(static_cast<int>(std::hypot(c->hx - b.x, c->hy - b.y))) + " m away");
+            } else { // (no way there from here)
+                r.skip.push_back(r.next), r.next = 0, r.goal_t = 0.0;
+                if (r.drive == 2) { // (on, as it was)
+                    ai_trip = AiTrip{};
+                    if (!ai_start(b)) stop();
+                } else stop();
+            }
+            return;
+        }
+        if (r.drive == 1) {
+            if (ai_trip.there) {
+                stop();
+                refuse_sound(omsi::editor::SfxCue::RefuseKnock, b, 1.5f);
+                log::info("refuse: there after " + std::to_string(static_cast<int>(now - r.t)) + " s");
+            } else if (!due || ai_trip.unreachable > 4 || now - r.drive_t > 240.0) {
+                r.skip.push_back(r.next), r.next = 0, r.goal_t = 0.0;
+                stop();
+            }
+        } else if (r.drive == 0 && !r.next && now - r.none_t > 3.0 && now - s_look > 2.0) {
+            s_look = now;
+            ai_trip = AiTrip{}, ai_trip_on_flag = false;
+            if (ai_start(b)) take_wheel(), r.drive = 2, r.drive_t = now, log::info("refuse: none around, on along the streets");
+            else stop();
+        }
+    };
+    // Test (FEDITOR_TEST_REFUSE=<0 at its rear, with the mates | 1 the arm | 2 somebody drives>, with FEDITOR_PLAY=0): begins the round, puts the lorry
     // where one would stop for each bin it goes to, and the player where all of it is seen.
     auto refuse_test = [&](double now) {
         auto& r = refuse;
-        static const bool s_side = std::atoi(std::getenv("FEDITOR_TEST_REFUSE")) == 1;
+        static const bool s_side = std::atoi(std::getenv("FEDITOR_TEST_REFUSE")) == 1, s_driven = std::atoi(std::getenv("FEDITOR_TEST_REFUSE")) == 2;
         static double s_t = 0.0, s_said = 0.0;
         static std::int64_t s_at = 0;
         if (!r.at && coop_walk_active && !pending_bus_spawn && now - s_t > 20.0) {
-            r.side = s_side, r.by_hand = false;
+            r.side = s_side, r.by_hand = r.driven = s_driven;
             const char* why = refuse_why(false);
             if (!why) s_t = now, refuse_begin(now);
             else if (now - s_said > 5.0) s_said = now, log::info(std::string("refuse test: not yet: ") + why);
         }
         OmsiBusInst* const b = r.at == 2 ? refuse_lorry() : nullptr;
+        if (s_driven) { // (up on the step; where it stops, down, that bin emptied by magic, and up again)
+            if (!b || !coop_walk_active || now - s_t < 4.0) return;
+            if (!r.step) {
+                const auto p = refuse_out(refuse_frame_of(*b), 1.3f, -4.7f, 0.3f);
+                walk.x = p.x, walk.y = p.y, walk.z = coop_ground(p.x, p.y, p.z + 0.8f);
+                r.f_test = true, s_t = now;
+            } else if (r.drive == 0 && r.next && now - r.drive_t > 3.0) {
+                if (auto* c = refuse_bin(r.next)) {
+                    const auto q = refuse_in(refuse_frame_of(*b), c->hx, c->hy, c->hz);
+                    log::info("refuse test: driven to bin " + std::to_string(r.next) + ", it is at " + std::to_string(q.x) + ", " + std::to_string(q.y) + " of the lorry, " + std::to_string(r.bins + 1) + "/" + std::to_string(r.goal));
+                    c->emptied = now, ++r.bins;
+                }
+                r.f_test = true, s_t = now;
+            }
+            return;
+        }
         if (!b || !b->oo || !r.next || r.next == s_at || r.lift || !r.loads.empty() || now - s_t < 5.0) return;
         const auto* c = refuse_bin(r.next);
         if (!c) return;
@@ -567,7 +701,9 @@
         bus_put_at(*b, x, y, bus_stand_height(x, y, c->hz + 3.f), h * 57.29578f);
         if (bus_drive_active) exit_bus_drive(), coop_walk_enter(), coop_walk_edit = false, walk_from_vehicle = true; // (seen from outside)
         r.wait_t = now + 1.5; // (the mates are still on its step where it was)
-        const auto body = refuse_frame_of(*b);
+        // (its frame there: oo_body is still the one of where it was)
+        XMFLOAT4X4 body;
+        XMStoreFloat4x4(&body, XMMatrixRotationZ(-h) * XMMatrixTranslation(x, y, b->z));
         const auto eye = s_side ? refuse_out(body, 5.5f, 9.f, 0.f) : refuse_out(body, -3.6f, -11.f, 0.f), at = s_side ? refuse_out(body, 2.f, kPinY, 0.f) : refuse_out(body, 0.f, kCombY, 0.f);
         walk.x = eye.x, walk.y = eye.y, walk.z = coop_ground(eye.x, eye.y, c->hz + 2.5f);
         walk.yaw = std::atan2(at.x - eye.x, at.y - eye.y), walk.pitch = -0.03f;
@@ -589,6 +725,15 @@
             if (there) {
                 r.here = true, r.lorry = omsi_bus.get(), r.at = 2, r.t = r.crew_t = r.none_t = now;
                 log::info("refuse: the lorry is here");
+                if (r.driven && bus_drive_active) { // (somebody sits at its wheel already: the player stays where they were)
+                    const float wx = walk.x, wy = walk.y, wz = walk.z, yaw = walk.yaw;
+                    exit_bus_drive(), coop_walk_enter();
+                    walk.x = wx, walk.y = wy, walk.z = coop_ground(wx, wy, wz + 1.f), walk.yaw = yaw;
+                    coop_walk_edit = false, walk_from_vehicle = true;
+                    oo_set_analog(omsi_bus->oo, 1, 0.f, 1.f, 0.f);
+                } else if (!r.driven) {
+                    story_note(r.side ? i18n::tr_lit("Ya estás al volante: pará con un contenedor al costado derecho.") : i18n::tr_lit("Ya estás al volante: andá hasta los tachos."));
+                }
             } else if (!pending_bus_spawn && now - r.t > 25.0) {
                 story_note(i18n::tr_lit("El camión no pudo llegar."), 2);
                 r.at = 0, story_shared.goal = false, story.next_offer = now + 15.0;
@@ -617,7 +762,8 @@
         if (r.side) return refuse_side_tick(now, dt, *b, body, kmh);
         // the keys
         const bool f = bare && glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS, l = bare && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        bool press = f && !r.f_was;
+        bool press = (f && !r.f_was) || r.f_test;
+        r.f_test = false;
         const bool freed = !l && r.l_was;
         r.f_was = f, r.l_was = l;
         const auto load_of = [&](std::int64_t k) { return std::find_if(r.loads.begin(), r.loads.end(), [&](const RefuseLoad& q) { return q.bin == k; }); };
@@ -649,7 +795,8 @@
                 }
             }
         }
-        const bool may_hand = foot && !r.cart;
+        if (r.driven || r.step) refuse_driver(now, *b, body, kmh, foot, press);
+        const bool may_hand = foot && !r.cart && !r.step;
         bool lift_now = false;
         if (may_hand && press && !r.lift && !r.loads.empty() && std::all_of(r.loads.begin(), r.loads.end(), [](const RefuseLoad& q) { return q.mate < 0 && q.step == 2; }) && std::hypot(walk.x - hook.x, walk.y - hook.y) < 3.2f)
             lift_now = true, press = false;
@@ -854,7 +1001,9 @@
         auto* b = refuse_lorry();
         const bool held = std::any_of(r.bag.begin(), r.bag.end(), [](const RefuseBag& g) { return g.at == 1; });
         const char* key = nullptr;
-        if (foot && r.at == 2 && b && !r.side) {
+        if (r.step) {
+            if (r.drive == 0 && r.at == 2) key = i18n::tr_lit("F: bajar del estribo.");
+        } else if (foot && r.at == 2 && b && !r.side) {
             const auto m = refuse_frame_of(*b);
             const auto hook = refuse_out(m, 0.f, kCombY - 0.4f, 0.f);
             const bool hung = !r.lift && !r.loads.empty() && r.loads[0].mate < 0 && r.loads[0].step == 2;
@@ -863,6 +1012,7 @@
             else if (hung && std::hypot(walk.x - hook.x, walk.y - hook.y) < 3.2f) key = i18n::tr_lit("F: levantar y vaciar.");
             else if (std::any_of(r.bag.begin(), r.bag.end(), [&](const RefuseBag& g) { return g.at == 0 && std::hypot(g.x - walk.x, g.y - walk.y) < 1.9f; })) key = i18n::tr_lit("F: agarrar la bolsa.");
             else if (std::any_of(bins.all.begin(), bins.all.end(), [&](const auto& q) { return q.second.kind < 2 && !q.second.user && std::hypot(q.second.at._41 - walk.x, q.second.at._42 - walk.y) < 2.1f; })) key = i18n::tr_lit("F: agarrar el tacho.");
+            else if (r.driven && refuse_at_step(m)) key = i18n::tr_lit("F: subir al estribo. El camión sigue hasta el próximo tacho.");
         }
         // (the lorry with the arm: how much further, a hand's breadth is enough)
         static std::string s_guide;
@@ -898,7 +1048,7 @@
         if (ImGui::Begin("##refuse", nullptr, kStoryCard)) {
             ImGui::PushTextWrapPos(320.f);
             if (r.at == 1) {
-                ImGui::TextUnformatted(i18n::tr_lit("El camión recolector está llegando. Subite con F7."));
+                ImGui::TextUnformatted(i18n::tr_lit("El camión recolector está llegando."));
             } else {
                 ImGui::Text("%s  %d/%d", i18n::tr_lit("Tachos vaciados"), r.bins, r.goal);
                 ImGui::ProgressBar(static_cast<float>(r.bins) / static_cast<float>((std::max)(1, r.goal)), ImVec2(-1.f, 5.f), "");
@@ -908,6 +1058,9 @@
                 if (r.lift) what = i18n::tr_lit("Vaciando…");
                 else if (r.side) what = r.next || now - r.none_t <= 4.0 ? i18n::tr_lit("Pará con el contenedor al costado derecho.") : i18n::tr_lit("Por acá no hay contenedores grandes a mano derecha: seguí por otra calle.");
                 else if (!r.loads.empty() && r.loads[0].mate >= 0) what = i18n::tr_lit("Esperá: tus compañeros están con los tachos.");
+                else if (r.driven && r.drive) what = r.drive == 1 ? i18n::tr_lit("Agarrate: vamos al próximo tacho.") : i18n::tr_lit("Por acá no hay más tachos: seguimos buscando.");
+                else if (r.driven && r.step) what = i18n::tr_lit("Llegamos: bajate con F y traé los tachos.");
+                else if (r.driven) what = i18n::tr_lit("Traé los tachos al camión. Para seguir, subite al estribo de atrás con F.");
                 else if (!r.next && now - r.none_t > 4.0) what = i18n::tr_lit("Por acá no hay más tachos: seguí por otra calle.");
                 else if (r.by_hand) what = foot ? i18n::tr_lit("Llevá los tachos hasta el camión. Las bolsas sueltas se pueden lanzar adentro.") : i18n::tr_lit("Pará al lado de los tachos y bajate con F7.");
                 else what = i18n::tr_lit("Pará cerca de los tachos: tus compañeros se bajan solos.");
@@ -919,7 +1072,7 @@
                 if (story_ask.open) a = 0;
                 else if (r.side) a = story_buttons({i18n::tr_lit("Terminar el recorrido")}) ? 2 : 0;
                 else a = story_buttons({r.by_hand ? i18n::tr_lit("Que bajen mis compañeros") : i18n::tr_lit("Los tachos los llevo yo"), i18n::tr_lit("Terminar el recorrido")});
-                if (a == 1) r.by_hand = !r.by_hand, r.crew_t = now;
+                if (a == 1) r.by_hand = !r.by_hand, r.crew_t = now, r.driven = r.driven && r.by_hand;
                 else if (a == 2) refuse_end(now, r.bins < r.goal / 2);
             }
             ImGui::PopTextWrapPos();

@@ -377,6 +377,18 @@ bool town_station(Model& m, const Site& site) {
     return true;
 }
 
+bool is_bus_hall(const Tags& t) {
+    const std::string& b = tag(t, "building");
+    if (b.empty() || b == "no" || std::atoi(tag(t, "building:levels").c_str()) > 2 || std::atof(tag(t, "height").c_str()) > 14) return false;
+    if (tag(t, "amenity") == "bus_station" || b == "bus_station") return true;
+    if (b != "transportation" && b != "yes" && b != "public" && b != "civic") return false;
+    std::string n = tag(t, "name");
+    for (char& c : n) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    for (const char* w : {"bus station", "bus interchange", "coach station", "busbahnhof", "busstation", "gare routi", "terminal de \xC3\xB3mnibus", "terminal de omnibus", "estaci\xC3\xB3n de autobuses", "autostazione", "dworzec autobusowy", "autobusz"})
+        if (n.find(w) != std::string::npos) return true;
+    return false;
+}
+
 bool bus_roof(Model& m, const Site& site) {
     if (!ready() || site.ring.size() < 3) return false;
     auto ring = site.ring;

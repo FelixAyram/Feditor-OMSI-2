@@ -34,6 +34,8 @@ use crate::{OoBus, cstr, global, guard, say, write_cstr};
 mod smooth;
 #[path = "uniform.rs"]
 mod uniform;
+#[path = "body.rs"]
+mod body;
 
 type Ground = Arc<dyn Fn(f64, f64) -> Option<f64> + Send + Sync>;
 type Targets = hashbrown::HashMap<i64, Vec<(String, hashbrown::HashSet<String>)>>;
@@ -387,6 +389,8 @@ const POSE_REACH: i32 = 1 + WALK as i32;
 const POSE_SIT: i32 = 30;
 /// ... and a run's `WALK` moments (above every sitting one).
 const POSE_RUN: i32 = 40;
+/// Standing without a head: the player, whose eyes the camera is in (`body`).
+const POSE_BARE: i32 = 200;
 /// From this speed on (m/s) somebody runs.
 const RUNS: f64 = 2.2;
 /// How long a thank-you is held up (s).
@@ -619,6 +623,8 @@ struct Sim {
     poses: HashMap<u32, i32>,
     /// the ticket has been taken: `GivenTicket` goes back
     took: bool,
+    /// (test) the bus filled with riders, `folk::riders_asked`
+    filled: usize,
     triggers: Vec<String>,
     aboard: HashMap<u32, BusId>,
     /// who gets in and out of the cars at the kerb
@@ -665,6 +671,9 @@ pub struct OoPeople {
     /// the pictures of the last steps, the newest last (the editor's thread alone)
     film: Mutex<std::collections::VecDeque<Arc<Picture>>>,
     screen: Mutex<Screen>,
+    /// the player's own, and who of `looks` it is when nobody says (`body`; the editor's thread alone)
+    body: Mutex<body::Body>,
+    chosen: i32,
 }
 
 // (what the editor's thread and the traffic's share is behind the locks above; the types hold plain data and Arcs)
@@ -788,6 +797,7 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
                 })
                 .collect(),
         );
+        let chosen = drivers.get(body::any_of(&dir.to_string_lossy(), drivers.len())).map_or(0, |f| f.look);
         let mut folk = super::folk::Folk::new(0.08, true);
         folk.city.uniforms = police_of.keys().copied().collect();
         let stats = OoPeopleStats { looks: looks.len() as i32, ..Default::default() };
@@ -814,6 +824,7 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
                 kept: HashMap::new(),
                 poses: HashMap::new(),
                 took: false,
+                filled: 0,
                 triggers: Vec::new(),
                 aboard: HashMap::new(),
                 riders: Default::default(),
@@ -840,6 +851,8 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
             ready: Default::default(),
             film: Default::default(),
             screen: Default::default(),
+            body: Default::default(),
+            chosen,
         }))
     })
 }
@@ -1075,10 +1088,14 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 *lock(&s.folk.bars) = Default::default();
                 s.folk.bars = Default::default();
                 let (bars, ty) = (s.folk.bars.clone(), v.ty.clone());
+                // (the sections people walk through to as well, `train_parts` leaves out the others)
+                let parts = omsi_sim::people::cabin::train_parts(v);
+                let train: Vec<_> = parts.iter().enumerate().map(|(k, p)| (if k == 0 { v.ty.clone() } else { v.trailers[k - 1].ty.clone() }, p.1)).collect();
+                s.folk.boxes = train.iter().skip(1).filter_map(|(ty, at)| ty.def.bounding_box.map(|b| [b[0], b[1], b[2], b[3] + at.x, b[4] + at.y, b[5] + at.z])).collect();
                 let _ = std::thread::Builder::new().name("bus bars".into()).spawn(move || {
                     guard((), || {
-                        let all = super::folk::grips::of(&ty);
-                        say(0, &format!("people: {} bars to hold on to in {}", all.len(), ty.def.path.display()));
+                        let all = super::folk::grips::of_train(&train);
+                        say(0, &format!("people: {} bars to hold on to in the {} section(s) of {}", all.len(), train.len(), ty.def.path.display()));
                         *lock(&bars) = Arc::new(all);
                     })
                 });
@@ -1122,6 +1139,10 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 s.sim.duty = None;
                 s.sim.set_player_next_stop(None);
             }
+        }
+        if super::folk::riders_asked() > 0 && s.filled != bus as usize && !s.sim.types.is_empty() && s.sim.player_cabin.is_some() {
+            s.filled = bus as usize;
+            s.sim.seed_riders(super::folk::riders_asked(), v, &s.world);
         }
         s.sim.delay = delay as f64;
         let mut view = s.sim.player_bus_view(v);
@@ -1536,11 +1557,11 @@ pub extern "C" fn oo_people_picture(p: *mut OoPeople, bus: *mut OoBus, dt: f32, 
     }
     with_p(p, 0, |p| {
         let film: Vec<Arc<Picture>> = lock(&p.film).iter().cloned().collect();
-        let Some(last) = film.last() else { return 0 };
         let screen = &mut *lock(&p.screen);
+        let Some(last) = film.last() else { return body::put(p, screen, dt, out, 0, cap) };
         let at = screen.clock.advance(dt as f64, last.time);
         let times: Vec<f64> = film.iter().map(|q| q.time).collect();
-        let Some((ka, kb, f)) = smooth::between(&times, at) else { return 0 };
+        let Some((ka, kb, f)) = smooth::between(&times, at) else { return body::put(p, screen, dt, out, 0, cap) };
         let (old, pic, gap) = (&film[ka], &film[kb], times[kb] - times[ka]);
         let drawn = |q: &Picture| {
             let b = q.buses.iter().find(|b| b.id == BusId::Player).filter(|_| !bus.is_null())?.clone();
@@ -1565,7 +1586,7 @@ pub extern "C" fn oo_people_picture(p: *mut OoPeople, bus: *mut OoBus, dt: f32, 
         screen.skins.clear();
         let mut given = HashMap::with_capacity(screen.given.len());
         let mut n = 0;
-        for q in pic.people.iter().take(cap) {
+        for q in pic.people.iter().take(cap.saturating_sub(1)) {
             // (with the traffic's bus: as the newest step has them both)
             let newest = Some(q).filter(traffics).and_then(|q| last.find(q.id)).filter(traffics);
             let (from, q) = (if newest.is_some() { &**last } else { &**pic }, newest.unwrap_or(q));
@@ -1614,7 +1635,7 @@ pub extern "C" fn oo_people_picture(p: *mut OoPeople, bus: *mut OoBus, dt: f32, 
             n += 1;
         }
         screen.given = given;
-        n
+        body::put(p, screen, dt, out, n, cap)
     })
 }
 
@@ -1655,7 +1676,10 @@ pub extern "C" fn oo_people_pose_mesh(p: *mut OoPeople, look: i32, pose: i32, ou
             return n;
         }
         let mut skin = Vec::with_capacity(l.vertices * 6);
-        let bones = pose_bones(&l.ty, pose);
+        let mut bones = pose_bones(&l.ty, if pose == POSE_BARE { 0 } else { pose });
+        if pose == POSE_BARE {
+            body::without_head(&l.ty, &mut bones);
+        }
         skinned(&l.ty, &bones, sits(pose), &mut skin);
         uniform::cap_on(l, &bones, &mut skin);
         let uvs = l.ty.meshes.iter().flat_map(|m| (0..m.data.positions.len()).map(|i| m.data.uvs.get(i).copied().unwrap_or_default())).chain(l.cap.iter().map(|_| Default::default()));
@@ -1830,7 +1854,7 @@ mod tests {
             assert!(all.iter().all(|w| (1..=WALK as i32).contains(w) && (w - 1) % (WALK / n) as i32 == 0));
         }
         // (no pose is two things)
-        assert!(POSE_REACH < POSE_SIT && POSE_SIT + SITS <= POSE_RUN && POSE_RUN + (WALK as i32) < 256);
+        assert!(POSE_REACH < POSE_SIT && POSE_SIT + SITS <= POSE_RUN && POSE_RUN + (WALK as i32) <= POSE_BARE && POSE_BARE < 256);
     }
 
     #[test]

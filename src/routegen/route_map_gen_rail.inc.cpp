@@ -145,6 +145,7 @@ std::vector<Edge> Gen::rail_chains() {
         std::vector<double> z, fix;
         double step = 0;
         bool mono = false;
+        double sunk = 0; // (raillevel::kSunk; a tram's rails are let into the street)
     };
     std::vector<Run> runs;
     std::vector<DeckRun> lines; // the same ones, for level_decks
@@ -155,6 +156,7 @@ std::vector<Edge> Gen::rail_chains() {
         auto& v = r.v;
         const auto& rw = tag(e.tags, "railway");
         r.mono = raised_monorail(e.tags); // (monorail_profiles: only the ground is wanted here)
+        if (rw == "rail") r.sunk = raillevel::kSunk;
         if (rw == "light_rail" || rw == "tram" || rw == "narrow_gauge") line.slope = 0.04;
         double run = 0;
         std::size_t k = 0;
@@ -220,13 +222,23 @@ std::vector<Edge> Gen::rail_chains() {
         auto &z = r.z, &fix = r.fix;
         const double step = r.step;
         const int n = static_cast<int>(v.size()) - 1;
+        if (r.sunk > 0) {
+            std::vector<bool> held(z.size());
+            for (std::size_t i = 0; i < z.size(); ++i) held[i] = v[i].deck || fix[i] > 0.05;
+            const auto down = raillevel::cut_through(z, step, held);
+            for (std::size_t i = 0; i < z.size(); ++i) z[i] -= down[i];
+        }
         for (std::size_t i = 0; i < z.size(); ++i) z[i] += fix[i];
         // on the level across a street: its height there, let go over 50 m
         std::vector<std::pair<int, double>> level;
         for (int i = 0; i <= n; ++i) {
             const auto x = static_cast<std::size_t>(i);
             if (v[x].deck || fix[x] > 2.5) continue;
-            if (const Beside by = beside(v[x].p); by.side <= 0) level.push_back({i, by.z - z[x]});
+            const Beside by = beside(v[x].p);
+            const bool plate = on_crossing(v[x].p);
+            if (!plate && by.side > 0) continue;
+            // (the street came to the rails' height already, at_the_rails: one much higher or lower is a bridge's end beside them)
+            if (const double d = (plate ? on_plate(v[x].p, by.z) : by.z) - r.sunk - z[x]; std::fabs(d) < 1.5) level.push_back({i, d});
         }
         const int let = static_cast<int>(50 / step);
         for (int i = 0; i <= n && !level.empty(); ++i) {
@@ -260,6 +272,18 @@ std::vector<Edge> Gen::rail_chains() {
         }
     }
     return out;
+}
+
+std::function<double(V2d)> Gen::at_the_rails(const std::vector<std::vector<V2d>>& rails) const {
+    const std::function<double(V2d)> plain = [this](V2d p) { return height(p); };
+    std::vector<std::vector<V2d>> streets;
+    for (const auto& e : net.edges) {
+        const auto set = [&](const char* k) { return !tag(e.tags, k).empty() && tag(e.tags, k) != "no"; };
+        if (!e.inner && e.layer == 0 && !set("bridge") && !set("tunnel")) streets.push_back(e.pts);
+    }
+    auto pins = raillevel::pins_of(streets, rails, plain);
+    if (!pins.empty()) log::info("routegen: streets brought to the rails' height at " + std::to_string(pins.size()) + " places");
+    return raillevel::ground_at(std::move(pins), plain);
 }
 
 bool Gen::deck_along(V2d p, V2d d, double reach, double& z, double& gap) const {

@@ -1235,7 +1235,7 @@
         }
         std::string err;
         junc_note_now();
-        const auto sco_path = editor::write_junction_sco(junc.last, dir, name.string(), cfg.omsi_root, err);
+        const auto sco_path = editor::write_junction_sco(junc.last, dir, omsi::path_utf8(name), cfg.omsi_root, err);
         if (sco_path.empty()) {
             junc.msg = i18n::tr_lit("No se pudo guardar: ") + err;
             junc.msg_err = true;
@@ -1374,11 +1374,11 @@
             if (name.empty()) return;
             const auto r = gfx::dx12::resolve_texture_path(from, name, cfg.omsi_root);
             if (!r) return;
-            if (seen.insert(r->lexically_normal().string()).second) out.push_back(*r);
+            if (seen.insert(omsi::path_utf8(r->lexically_normal())).second) out.push_back(*r);
         };
         if (obj) {
             const auto& o = edit_objects[static_cast<std::size_t>(idx)];
-            junc.tex_src = o.sco_path.filename().string();
+            junc.tex_src = omsi::path_utf8(o.sco_path.filename());
             if (const auto* sco = sco::load_sco(o.sco_path)) {
                 if (sco->tree.valid) add(o.sco_path, sco->tree.texture);
                 for (const auto& ref : sco->meshes) {
@@ -1392,7 +1392,7 @@
             }
         } else {
             const auto& s = edit_splines[static_cast<std::size_t>(idx)];
-            junc.tex_src = s.sli_path.filename().string();
+            junc.tex_src = omsi::path_utf8(s.sli_path.filename());
             if (const auto def = spline::load_sli(s.sli_path))
                 for (const auto& t : def->textures) add(s.sli_path, t);
         }
@@ -2748,7 +2748,7 @@
             int masts = 0;
             for (const auto id : junc.preview_poles)
                 for (const auto& o : edit_objects)
-                    if (o.id == id && o.sco_path.filename().string().find("Mast") != std::string::npos) ++masts;
+                    if (o.id == id && omsi::path_utf8(o.sco_path.filename()).find("Mast") != std::string::npos) ++masts;
             log::info("junction_test masts " + std::to_string(masts));
             if (masts + beams != own_masts) return fail("a light head without its mast");
             if (td == 0 || sl == 0) return fail("no AI rules on the lane links");
@@ -2813,7 +2813,7 @@
                                               }),
                                edit_splines.end());
             for (const auto& o : edit_objects)
-                if (o.sco_path.string().find("_junction_preview") != std::string::npos) return fail("preview left on the map");
+                if (omsi::path_utf8(o.sco_path).find("_junction_preview") != std::string::npos) return fail("preview left on the map");
             log::info("junction_test PASS");
             glfwSetWindowShouldClose(window, GLFW_TRUE);
             phase = 99;

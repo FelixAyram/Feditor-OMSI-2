@@ -37,12 +37,13 @@
             else if (k == "volumen") u.volume = (std::clamp)(v, 0, 100);
             else if (k == "teclas") u.keys = v != 0;
             else if (k == "avisos") u.notices = v != 0;
+            else if (k == "persona") player_body.human = v;
         }
     };
     auto phone_save = [&]() {
         const auto& u = phone_ui;
         std::ofstream f(phone_file(), std::ios::trunc);
-        f << "tema=" << u.theme << "\nfondo=" << u.wall << "\nvolumen=" << u.volume << "\nteclas=" << (u.keys ? 1 : 0) << "\navisos=" << (u.notices ? 1 : 0) << "\n";
+        f << "tema=" << u.theme << "\nfondo=" << u.wall << "\nvolumen=" << u.volume << "\nteclas=" << (u.keys ? 1 : 0) << "\navisos=" << (u.notices ? 1 : 0) << "\npersona=" << player_body.human << "\n";
     };
     auto phone_sound = [&](omsi::editor::SfxCue cue, float pitch = 1.f) {
         if (phone_ui.volume > 0 && !sim_paused) editor_sfx.play_own(cue, static_cast<float>(phone_ui.volume) * 0.01f, pitch);
@@ -129,6 +130,7 @@
             s.phone_cursor = on;
         }
     };
+    story_phone_ask = [&](int app) { story_phone_set(true), story.app = app; };
     const auto story_dist = [](double m) {
         char b[32];
         if (m < 950.0) std::snprintf(b, sizeof(b), "%.0f m", std::round(m / 10.0) * 10.0);
@@ -206,6 +208,7 @@
         StoryPlace* home = story_near_place(s.homes, x, y, driving ? 16.f : 9.f, true);
         StoryPlace* pump = home ? nullptr : story_near_place(s.pumps, x, y, driving ? 16.f : 9.f, false);
         if (!home && !pump) return;
+        if (home && !driving && (houses.at || houses.inside == story_home_index(home))) return; // (its own door, bed and kitchen instead)
         StoryVeh* q = driving ? story_state(story_rel(omsi_bus->bus_file)) : nullptr;
         const bool lent = q == &s.line.state;
         ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.72f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -222,7 +225,7 @@
             if (home) {
                 const int hi = story_home_index(home), in = story_garage_count(hi);
                 ImGui::Text("%s  (%s)", i18n::tr_lit("Mi casa"), story_home_name(home->tier));
-                if (coop_walk_active && !coop_walk_cursor) ImGui::TextDisabled("%s", i18n::tr_lit("Con E aparece el cursor para usar los botones."));
+                if (coop_walk_active && !coop_walk_cursor) ImGui::TextDisabled("%s", i18n::tr_lit("Con Alt aparece el cursor para usar los botones."));
                 button(i18n::tr_lit("Dormir ocho horas"), 1, !driving && s.sleep < 90.f);
                 std::snprintf(b, sizeof(b), "%s  %s", i18n::tr_lit("Cocinar y comer"), story_money(5).c_str());
                 button(b, 2, !driving && s.hunger < 85.f && s.money >= 5.0);
@@ -310,7 +313,7 @@
         }
         if (!u.loaded) phone_load();
         if (play_shared.menu) return; // (Escape's menu is up: the phone waits as it is)
-        if (!io.WantTextInput && ((io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_T, false)) || (play_shared.on && ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false)))) story_phone_set(!s.phone);
+        if (!io.WantTextInput && ((io.KeyCtrl && !io.KeyShift && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_T, false)) || (play_shared.on && !io.KeyCtrl && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) || (play_shared.on && ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false)))) story_phone_set(!s.phone);
         // (test: FEDITOR_PHONE=<app>[+], the phone open there; with +, the next one every 4 s)
         static const char* s_test = std::getenv("FEDITOR_PHONE");
         if (s_test) {
@@ -347,7 +350,7 @@
         u.open = (std::clamp)(u.open + (s.phone ? dt : -dt) / 0.26f, 0.f, 1.f);
         if (u.open <= 0.f) return;
         // which apps there are: those the way of playing uses
-        const int mode = play_shared.on ? play_shared.mode : -1;
+        const int mode = play_shared.on && !(s.on && play_shared.mode == 0) ? play_shared.mode : -1; // (the story on foot has them all)
         const auto has = [&](int a) {
             switch (a) {
             case 0: case 7: case 11: case 12: return true;
@@ -356,7 +359,8 @@
             case 3: return mode < 0 || mode == 1 || mode == 2;
             case 4: case 5: case 8: case 9: return s.on;
             case 6: return true;
-            case 13: return play_shared.on;
+            case 13: case 16: return play_shared.on;
+            case 20: return online_unread() >= 0; // (mod_online_phone)
             case 15: return tow.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1));
             case 14: return refuse.at || (own_cars.there.load() && (s.on ? mode < 0 || mode == 2 : mode == 0 || mode == 1)); // (without the story: for the fun of it)
             default: return false;
@@ -379,6 +383,8 @@
             case 13: return i18n::tr_lit("Modos");
             case 14: return i18n::tr_lit("Recolección");
             case 15: return i18n::tr_lit("Grúa");
+            case 16: return i18n::tr_lit("Cámara");
+            case 20: return i18n::tr_lit("Mensajes");
             default: return "";
             }
         };
@@ -483,7 +489,7 @@
         grad(dl, sa, sb, dim(kWalls[u.wall][0]), dim(kWalls[u.wall][1]), in_round);
 
         // --- the home screen
-        const int apps[] = {1, 2, 3, 7, 14, 15, 6, 11, 5, 4, 9, 8, 12, 13};
+        const int apps[] = {1, 2, 3, 7, 14, 15, 6, 16, 11, 5, 4, 9, 8, 12, 13, 20};
         const auto icon = [&](ImDrawList* d, int a, ImVec2 p, float side) {
             const std::pair<ImU32, ImU32> c = a == 1    ? std::pair(IM_COL32(255, 178, 62, 255), IM_COL32(238, 122, 34, 255))
                                               : a == 2  ? std::pair(IM_COL32(246, 98, 84, 255), IM_COL32(206, 50, 58, 255))
@@ -496,8 +502,10 @@
                                               : a == 9  ? std::pair(IM_COL32(124, 138, 246, 255), IM_COL32(74, 80, 202, 255))
                                               : a == 11 ? std::pair(IM_COL32(158, 162, 172, 255), IM_COL32(96, 100, 112, 255))
                                               : a == 12 ? std::pair(IM_COL32(252, 210, 76, 255), IM_COL32(232, 166, 24, 255))
+                                              : a == 16 ? std::pair(IM_COL32(92, 98, 112, 255), IM_COL32(44, 48, 58, 255))
                                               : a == 15 ? std::pair(IM_COL32(255, 196, 40, 255), IM_COL32(214, 118, 10, 255))
                                               : a == 14 ? std::pair(IM_COL32(120, 196, 84, 255), IM_COL32(52, 134, 62, 255))
+                                              : a == 20 ? std::pair(IM_COL32(92, 214, 132, 255), IM_COL32(28, 156, 86, 255))
                                                         : std::pair(IM_COL32(62, 68, 84, 255), IM_COL32(28, 31, 40, 255));
             grad(d, p, ImVec2(p.x + side, p.y + side), c.first, c.second, side * 0.27f);
             const ImVec2 m(p.x + side * 0.5f, p.y + side * 0.5f);
@@ -519,9 +527,11 @@
             case 9: dot(0.f, -1.1f, 1.3f, white), d->PathArcTo(P(0.f, 2.9f), 2.4f * q, 3.1416f, 6.2832f), d->PathFillConvex(white); break;
             case 11: stroke(-2.3f, -1.5f, 2.3f, -1.5f, 0.45f, white), stroke(-2.3f, 0.f, 2.3f, 0.f, 0.45f, white), stroke(-2.3f, 1.5f, 2.3f, 1.5f, 0.45f, white), dot(1.f, -1.5f, 0.75f, white), dot(-1.f, 0.f, 0.75f, white), dot(0.5f, 1.5f, 0.75f, white); break;
             // (a hook)
+            case 16: box(-2.5f, -1.4f, 2.5f, 2.1f, white, 0.5f), box(-0.9f, -2.1f, 0.9f, -1.2f, white, 0.3f), dot(0.f, 0.35f, 1.3f, low), dot(0.f, 0.35f, 0.8f, white); break;
             case 15: box(-0.5f, -3.f, 0.5f, -1.4f, white, 0.25f), dot(0.f, -1.1f, 0.75f, white), stroke(0.f, -1.f, 0.f, 0.5f, 0.6f, white), d->PathArcTo(P(-0.7f, 1.1f), 1.35f * q, -0.7f, 3.3f), d->PathStroke(white, 0, 0.7f * q), dot(0.f, -1.1f, 0.3f, low); break;
             case 14: d->AddQuadFilled(P(-1.9f, -1.2f), P(1.9f, -1.2f), P(1.4f, 2.5f), P(-1.4f, 2.5f), white), box(-2.3f, -2.3f, 2.3f, -1.4f, white, 0.35f), box(-0.7f, -3.f, 0.7f, -2.2f, white, 0.3f), stroke(-0.6f, -0.1f, -0.45f, 1.5f, 0.35f, low), stroke(0.6f, -0.1f, 0.45f, 1.5f, 0.35f, low); break;
             case 12: dot(0.f, -0.7f, 1.6f, white), box(-1.6f, -0.7f, 1.6f, 1.1f, white, 0.f), box(-2.3f, 0.9f, 2.3f, 1.6f, white, 0.35f), dot(0.f, 2.2f, 0.55f, white); break;
+            case 20: box(-2.5f, -2.1f, 2.5f, 1.3f, white, 1.1f), d->AddTriangleFilled(P(-1.5f, 1.f), P(0.1f, 1.2f), P(-1.7f, 2.7f), white), dot(-1.2f, -0.4f, 0.35f, low), dot(0.f, -0.4f, 0.35f, low), dot(1.2f, -0.4f, 0.35f, low); break;
             default: box(-2.4f, -2.4f, -0.3f, -0.3f, white, 0.5f), box(0.3f, -2.4f, 2.4f, -0.3f, white, 0.5f), box(-2.4f, 0.3f, -0.3f, 2.4f, white, 0.5f), box(0.3f, 0.3f, 2.4f, 2.4f, IM_COL32(80, 214, 130, 255), 0.5f); break;
             }
         };
@@ -567,14 +577,17 @@
                 const float cx = sa.x + pad * 0.5f + cell * (static_cast<float>(g % 4) + 0.5f);
                 const ImVec2 p(cx - side * 0.5f, dock ? da.y + (dock_h - side) * 0.5f : gy + static_cast<float>(g / 4) * (side + fs * 2.3f));
                 ImGui::PushID(a);
-                if (hit("##i", p, ImVec2(side, side), side * 0.27f)) s.app = a, u.step = 0;
+                if (hit("##i", p, ImVec2(side, side), side * 0.27f)) {
+                    if (a == 16) play_shared.photo = 6, phone_sound(Cue::PhoneNotice); // (the camera: the picture is what one sees)
+                    else s.app = a, u.step = 0;
+                }
                 if (ImGui::IsItemActive()) dl->AddRectFilled(p, ImVec2(p.x + side, p.y + side), IM_COL32(0, 0, 0, 60), side * 0.27f);
                 if (a == u.shown || (!u.shown && ImGui::IsItemFocused())) u.from = ImVec2(cx - sa.x, p.y + side * 0.5f - sa.y);
                 ImGui::PopID();
                 icon(dl, a, p, side);
                 if (!dock) put(dl, plain, fs * 0.78f, ImVec2(cx - cell * 0.5f, p.y + side + fs * 0.25f), cell, white, name_of(a), 0.5f);
                 if (a == s.app && !u.shown) u.from = ImVec2(cx - sa.x, p.y + side * 0.5f - sa.y);
-                const int marks = a == 12 ? story_unread : 0;
+                const int marks = a == 12 ? story_unread : a == 20 ? online_unread() : 0;
                 if (marks > 0) {
                     dl->AddCircleFilled(ImVec2(p.x + side - fs * 0.1f, p.y + fs * 0.1f), fs * 0.6f, IM_COL32(232, 56, 52, 255));
                     put(dl, strong, fs * 0.75f, ImVec2(p.x + side - fs * 0.7f, p.y - fs * 0.32f), fs * 1.2f, white, std::to_string((std::min)(marks, 9)), 0.5f);
@@ -854,6 +867,24 @@
                 }
                 case 2: { // the lines
                     int& seg = u.seg[2];
+                    if (duty.active && !duty.stops.empty() && u.step == 0) { // the way one is driving, stop by stop
+                        head(i18n::tr_lit("Mi recorrido"));
+                        card_in("##way");
+                        wrap(std::string(i18n::tr_lit("Línea")) + " " + duty.line + "  >  " + duty.destination);
+                        for (int i = 0; i < static_cast<int>(duty.stops.size()); ++i) {
+                            const auto& q = duty.stops[static_cast<std::size_t>(i)];
+                            if (!q.stops) continue;
+                            std::string hour;
+                            if (const float at = q.dep_s >= 0.f ? q.dep_s : q.arr_s; at >= 0.f && duty.departure_s >= 0.0) {
+                                const int m = static_cast<int>((duty.departure_s + at) / 60.0);
+                                std::snprintf(b, sizeof(b), "%02d:%02d  ", m / 60 % 24, m % 60);
+                                hour = b;
+                            }
+                            if (i == duty.next_stop && !duty.done) tinted(good, hour + q.name + "  <");
+                            else wrap(hour + q.name, i < duty.next_stop || duty.done);
+                        }
+                        card_out();
+                    }
                     if (s.on && u.step == 0) segments(seg, {i18n::tr_lit("La empresa"), i18n::tr_lit("Elegir yo")});
                     if (s.on && seg == 0) {
                         if (toggle(i18n::tr_lit("Trabajar fijo en la empresa"), s.employed)) s.dirty = true;
@@ -924,7 +955,7 @@
                             const std::string t = l.empty() ? std::string(i18n::tr_lit("Fuera de servicio")) : std::string(i18n::tr_lit("Línea")) + " " + l;
                             if (!wanted(t)) continue;
                             ImGui::PushID(static_cast<int>(i));
-                            const bool go = row("##l", t, "");
+                            const bool go = row("##l", t, i < duty_ui.own_lines ? "" : i18n::tr_lit("sólo de la IA"));
                             ImGui::PopID();
                             if (go) {
                                 duty_ui.line = l, duty_ui.chosen = true, duty_ui.q_trip[0] = 0;
@@ -1047,7 +1078,11 @@
                             card_in("##veh");
                             banner(story_car_photo(f));
                             wrap(c ? c->name : f);
-                            tinted(rented ? warn : good, rented ? i18n::tr_lit("Alquilado") : i18n::tr_lit("Mío"));
+                            const StoryDebt* owes = rented ? nullptr : story_debt("v;" + f);
+                            const bool lease = owes && owes->left < 0.0;
+                            tinted(rented || owes ? warn : good, rented || lease ? i18n::tr_lit("Alquilado") : i18n::tr_lit("Mío"));
+                            if (lease) std::snprintf(b, sizeof(b), i18n::tr_lit("%s por día"), story_money(owes->daily).c_str()), wrap(b, true);
+                            else if (owes) std::snprintf(b, sizeof(b), i18n::tr_lit("Debés %s: %s por día"), story_money(owes->left).c_str(), story_money(owes->daily).c_str()), wrap(b, true);
                             wrap(story_troubles(*q), true);
                             const int burns = story_burns(f);
                             if (burns) {
@@ -1060,14 +1095,14 @@
                             const double tow = close || q->map.empty() ? 0.0 : 25.0;
                             std::snprintf(b, sizeof(b), "%s  %s", tow > 0.0 ? i18n::tr_lit("Traer con la grúa") : i18n::tr_lit("Traer acá"), story_money(tow).c_str());
                             if (main_button(here ? i18n::tr_lit("Ya está en el mapa") : b, can && !here && s.money >= tow, deep)) s.money -= tow, q->home = -1, s.dirty = true, story_bring(f);
-                            if (rented) {
+                            if (rented || lease) {
                                 ImGui::BeginDisabled(!can);
                                 if (ImGui::Button(i18n::tr_lit("Devolver"), ImVec2(-1.f, fs * 2.f))) gone = f;
                                 ImGui::EndDisabled();
                             } else if (c) {
-                                const double worth = std::round(c->price * 0.6 * (0.4 + 0.3 * q->engine + 0.3 * q->brakes));
+                                const double worth = std::round(c->price * 0.6 * (0.4 + 0.3 * q->engine + 0.3 * q->brakes)) - (owes ? std::ceil(owes->left) : 0.0); // (what is owed comes off it)
                                 std::snprintf(b, sizeof(b), "%s  %s", i18n::tr_lit("Vender"), story_money(worth).c_str());
-                                ImGui::BeginDisabled(!can || here);
+                                ImGui::BeginDisabled(!can || here || s.money + worth < 0.0);
                                 if (ImGui::Button(b, ImVec2(-1.f, fs * 2.f))) s.money += worth, gone = f;
                                 ImGui::EndDisabled();
                             }
@@ -1096,6 +1131,7 @@
                                 s.rented.clear(), s.day_s = 0.0;
                             } else {
                                 std::erase_if(s.owned, [&](const std::string& o) { return story_same(o, gone); });
+                                std::erase_if(s.debts, [&](const StoryDebt& o) { return story_same(o.what, "v;" + gone); });
                             }
                             if (!story_owns(gone)) story_forget(gone);
                             s.dirty = true;
@@ -1115,7 +1151,11 @@
                         std::snprintf(b, sizeof(b), i18n::tr_lit("Se pueden comprar desde el nivel %d."), story_needs_level(s.show_kind));
                         tinted(warn, b);
                     }
-                    if (rent && !s.rented.empty()) tinted(warn, i18n::tr_lit("Ya tenés uno alquilado: devolvelo antes de tomar otro."));
+                    if (rent) wrap(i18n::tr_lit("Al alquilar se dejan dos días pagos. Podés tener varios."), true);
+                    if (buy) {
+                        if (toggle(i18n::tr_lit("Pagar en cuotas"), s.on_terms)) s.dirty = true;
+                        if (s.on_terms) wrap(i18n::tr_lit("Entrega del 30 % y el resto en 20 días, con un 10 % más."), true);
+                    }
                     // (what is rented to them: the cheap ones first, better ones with every level)
                     const int lv = story_level() - 1;
                     const int most[5] = {1 << 30, 2000 + lv * 500, 9500 + lv * 1500, 18500 + lv * 1800, 0}, each[5] = {1, 500, 1500, 1800, 1};
@@ -1152,19 +1192,19 @@
                             const char* verb = i18n::tr_lit("Traer acá");
                             if (buy) {
                                 verb = have ? i18n::tr_lit("Ya es tuyo") : i18n::tr_lit("Comprar");
-                                left = story_money(c.price);
-                                ok = !have && s.money >= c.price && story_level() >= story_needs_level(c.kind);
+                                left = s.on_terms ? story_money(story_down(c.price)) + " + " + story_money(story_daily(c.price)) + "/24 min" : story_money(c.price);
+                                ok = !have && s.money >= (s.on_terms ? story_down(c.price) : c.price) && story_level() >= story_needs_level(c.kind);
                             } else if (rent) {
                                 verb = i18n::tr_lit("Alquilar");
                                 std::snprintf(b, sizeof(b), i18n::tr_lit("%s por día"), story_money(c.rent).c_str());
                                 left = b;
                                 const bool too_good = c.price > most[c.kind];
                                 if (too_good) std::snprintf(b, sizeof(b), "%s %d", i18n::tr_lit("Desde el nivel"), lv + 2 + (c.price - most[c.kind] - 1) / each[c.kind]), left = b;
-                                ok = !have && !too_good && s.rented.empty() && s.money >= -200.0;
+                                ok = !have && !too_good && s.money >= c.rent * 2.0;
                             } else {
                                 ok = can;
                             }
-                            put(d, plain, fs * 0.95f, ImVec2(p.x + fs * 0.8f, p.y + ph + fs * 2.85f), rw * 0.5f, buy && s.money < c.price ? bad : faint, left);
+                            put(d, plain, fs * 0.95f, ImVec2(p.x + fs * 0.8f, p.y + ph + fs * 2.85f), rw * 0.5f, buy && s.money < (s.on_terms ? story_down(c.price) : c.price) ? bad : faint, left);
                             const float bw = rw * 0.42f;
                             ImGui::SetCursorScreenPos(ImVec2(p.x + rw - bw - fs * 0.6f, p.y + rh - fs * 2.6f));
                             if (main_button(verb, ok, deep, bw)) took = c.file;
@@ -1175,14 +1215,18 @@
                         }
                     if (const StoryCar* c = took.empty() ? nullptr : story_car(took)) {
                         if (buy) {
-                            s.money -= c->price;
+                            s.money -= s.on_terms ? story_down(c->price) : c->price;
+                            if (s.on_terms) story_owe("v;" + c->file, c->name, c->price * kStoryMore - story_down(c->price), story_daily(c->price));
                             s.owned.push_back(c->file);
                             s.dirty = true;
                             story_note(std::string(i18n::tr_lit("Compraste")) + ": " + c->name, 1);
                             if (can) story_bring(took);
                             seg = 0;
                         } else if (rent) {
-                            s.rented = c->file, s.day_s = 0.0, s.dirty = true;
+                            s.money -= c->rent * 2.0;
+                            if (s.rented.empty()) s.rented = c->file, s.day_s = 0.0;
+                            else s.owned.push_back(c->file), story_owe("v;" + c->file, c->name, -1.0, c->rent); // (the others, by the day)
+                            s.dirty = true;
                             story_note(std::string(i18n::tr_lit("Alquilaste")) + ": " + c->name, 1);
                             if (can) story_bring(took);
                             seg = 0;
@@ -1204,7 +1248,9 @@
                         ImGui::PushID(static_cast<int>(i));
                         card_in("##home");
                         wrap(story_home_name(p.tier));
-                        if (p.mine) tinted(good, i18n::tr_lit("Mía"));
+                        if (p.mine) tinted(good, p.let ? i18n::tr_lit("Mía, alquilada a otros") : i18n::tr_lit("Mía"));
+                        StoryDebt* owes = p.mine ? story_debt(story_debt_home(p)) : nullptr;
+                        if (owes) std::snprintf(b, sizeof(b), i18n::tr_lit("Debés %s: %s por día"), story_money(owes->left).c_str(), story_money(owes->daily).c_str()), wrap(b, true);
                         wrap((p.name != story_home_name(p.tier) ? p.name + "  " : std::string()) + story_dist(dist_to(p.x, p.y)), true);
                         if (p.mine) {
                             std::snprintf(b, sizeof(b), "%s %d/2", i18n::tr_lit("Garaje:"), story_garage_count(static_cast<int>(i)));
@@ -1215,6 +1261,48 @@
                         if (!p.mine) {
                             std::snprintf(b, sizeof(b), "%s  %s", i18n::tr_lit("Comprar"), story_money(price).c_str());
                             if (main_button(b, s.money >= price, deep)) s.money -= price, p.mine = true, s.dirty = true, story_note(i18n::tr_lit("¡Tenés casa nueva!"), 1);
+                            if (price > 0.0) {
+                                std::snprintf(b, sizeof(b), "%s  %s + %s/24 min", i18n::tr_lit("En cuotas"), story_money(story_down(price)).c_str(), story_money(story_daily(price)).c_str());
+                                ImGui::BeginDisabled(s.money < story_down(price));
+                                if (ImGui::Button(b, ImVec2(-1.f, fs * 2.f))) s.money -= story_down(price), story_owe(story_debt_home(p), story_home_name(p.tier), price * kStoryMore - story_down(price), story_daily(price)), p.mine = true, story_note(i18n::tr_lit("¡Tenés casa nueva!"), 1);
+                                ImGui::EndDisabled();
+                            }
+                        } else {
+                            const bool in = houses.inside == static_cast<int>(i);
+                            if (in && houses.room >= 0 && !p.let) { // its walls
+                                std::snprintf(b, sizeof(b), "%s  %s", i18n::tr_lit("Pintar este cuarto"), story_money(30).c_str());
+                                wrap(b, true);
+                                static constexpr std::uint32_t kPaint[10] = {0xF4F1E8, 0xE6D7B8, 0xD9A77C, 0xC9605A, 0xE7B7C0, 0x9FB8D8, 0x5F86B3, 0xA9C7A0, 0x6E9A74, 0x8C8C94};
+                                for (int k = 0; k < 10; ++k) {
+                                    if (k % 5) ImGui::SameLine();
+                                    ImGui::PushID(500 + k);
+                                    const auto v = kPaint[k];
+                                    ImGui::BeginDisabled(s.money < 30.0);
+                                    if (ImGui::ColorButton("##paint", ImVec4(static_cast<float>(v >> 16 & 255) / 255.f, static_cast<float>(v >> 8 & 255) / 255.f, static_cast<float>(v & 255) / 255.f, 1.f), ImGuiColorEditFlags_NoTooltip, ImVec2(fs * 2.1f, fs * 2.1f))) {
+                                        if (p.paint.size() <= static_cast<std::size_t>(houses.room)) p.paint.resize(static_cast<std::size_t>(houses.room) + 1, -1);
+                                        p.paint[static_cast<std::size_t>(houses.room)] = v, s.money -= 30.0, s.dirty = true;
+                                    }
+                                    ImGui::EndDisabled();
+                                    ImGui::PopID();
+                                }
+                            }
+                            if (p.let) {
+                                if (ImGui::Button(i18n::tr_lit("Dejar de alquilarla"), ImVec2(-1.f, fs * 2.f))) p.let = false, s.dirty = true;
+                            } else {
+                                std::snprintf(b, sizeof(b), "%s  +%s/24 min", i18n::tr_lit("Alquilarla a otros"), story_money(story_let_pays(p)).c_str());
+                                ImGui::BeginDisabled(in || story_garage_count(static_cast<int>(i)) > 0);
+                                if (ImGui::Button(b, ImVec2(-1.f, fs * 2.f))) p.let = true, s.dirty = true;
+                                ImGui::EndDisabled();
+                            }
+                            const double worth = std::round(p.price * 0.75) - (owes ? std::ceil(owes->left) : 0.0);
+                            std::snprintf(b, sizeof(b), "%s  %s", i18n::tr_lit("Vender"), story_money(worth).c_str());
+                            ImGui::BeginDisabled(in || s.money + worth < 0.0 || story_garage_count(static_cast<int>(i)) > 0);
+                            if (ImGui::Button(b, ImVec2(-1.f, fs * 2.f))) {
+                                const std::string what = story_debt_home(p);
+                                s.money += worth, p.mine = p.let = false, p.paint.clear(), s.dirty = true;
+                                std::erase_if(s.debts, [&](const StoryDebt& q) { return q.what == what; });
+                            }
+                            ImGui::EndDisabled();
                         }
                         card_out();
                         ImGui::PopID();
@@ -1239,10 +1327,78 @@
                 case 6: { // rides
                     if (!coop_walk_active) tinted(warn, i18n::tr_lit("Bajate del vehículo con F7 para pedir un viaje o comida."));
                     int& seg = u.seg[6];
-                    segments(seg, {i18n::tr_lit("En moto"), i18n::tr_lit("En auto")});
+                    segments(seg, {i18n::tr_lit("En moto"), i18n::tr_lit("En auto"), i18n::tr_lit("En colectivo")});
+                    if (seg == 2) { // which line to take (mod_transit)
+                        auto& tr = transit;
+                        if (tr.at == 0) {
+                            search();
+                            if (ImGui::Button(i18n::tr_lit("Elegir en el mapa"), ImVec2(-1.f, fs * 2.1f)) && coop_walk_active) {
+                                ride.pick = [&](double wx, double wy, float wz, const std::string& name) { transit_to(wx, wy, wz, name), transit.leg = 0, story_phone_ask(6), phone_ui.seg[6] = 2; };
+                                ride.map = true, ride.mx = walk.x, ride.my = walk.y, ride.zoom = 0.4f;
+                                story_phone_set(false);
+                                if (!coop_walk_cursor) coop_walk_cursor = true, glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL), walk.have_mouse = false;
+                            }
+                            struct Spot { double x, y, m; float z; std::string name; };
+                            std::vector<Spot> all;
+                            std::unordered_set<std::string> had;
+                            transit_read();
+                            if (tr.net)
+                                for (const auto& q : tr.net->net.stops)
+                                    if (q.has_pos && !q.name.empty() && wanted(q.name) && had.insert(q.name).second) all.push_back({q.x, q.y, std::hypot(q.x - tile_ox - x, q.y - tile_oy - y), q.z, q.name});
+                            std::sort(all.begin(), all.end(), [](const Spot& a, const Spot& c) { return a.m < c.m; });
+                            if (tr.reading.valid()) wrap(i18n::tr_lit("Leyendo los horarios…"), true);
+                            for (std::size_t i = 0; i < all.size() && i < 60; ++i) {
+                                ImGui::PushID(static_cast<int>(i));
+                                if (row("##to", all[i].name, story_dist(all[i].m))) transit_to(all[i].x, all[i].y, all[i].z, all[i].name);
+                                ImGui::PopID();
+                            }
+                            if (all.empty() && !tr.reading.valid()) wrap(i18n::tr_lit("No hay ningún lugar con ese nombre cerca."), true);
+                            break;
+                        }
+                        wrap(std::string(i18n::tr_lit("Viaje a")) + ": " + tr.to);
+                        if (tr.at == 1) wrap(i18n::tr_lit("Buscando cómo llegar…"), true);
+                        const auto steps = [&](const omsi::trip::Option& o) {
+                            for (const auto& l : o.legs) {
+                                if (l.walk) wrap(std::string(i18n::tr_lit("Caminá")) + " " + story_dist(l.metres) + (l.exact ? "" : " " + std::string(i18n::tr_lit("(aprox.)"))) + (l.to.empty() ? std::string() : "  >  " + l.to), true);
+                                else {
+                                    wrap(std::string(i18n::tr_lit("Línea")) + " " + l.line + "  >  " + l.terminus);
+                                    std::snprintf(b, sizeof(b), i18n::tr_lit("%d paradas"), l.stop_count);
+                                    wrap(transit_clock(l.start_s) + " " + l.from + "  >  " + transit_clock(l.end_s) + " " + l.to + "  ·  " + b, true);
+                                }
+                            }
+                        };
+                        if (tr.at == 2) {
+                            if (tr.answer.buses.empty()) wrap(i18n::tr_lit("Ninguna línea te deja ahí a esta hora."), true);
+                            else if (tr.answer.walk_is_best) wrap(i18n::tr_lit("Caminando llegás antes."), true);
+                            for (std::size_t i = 0; i <= tr.answer.buses.size(); ++i) {
+                                const auto& o = i < tr.answer.buses.size() ? tr.answer.buses[i] : tr.answer.walk;
+                                if (o.legs.empty()) continue;
+                                ImGui::PushID(static_cast<int>(i));
+                                card_in("##way");
+                                std::snprintf(b, sizeof(b), "%s - %s   %d min", transit_clock(o.start_s).c_str(), transit_clock(o.end_s).c_str(), static_cast<int>((o.end_s - o.start_s) / 60.0 + 0.5));
+                                wrap(b);
+                                steps(o);
+                                const bool go = main_button(i18n::tr_lit("Ir por acá"), coop_walk_active, deep);
+                                card_out();
+                                ImGui::PopID();
+                                if (go) {
+                                    transit_take(omsi::trip::Option(o));
+                                    s.app = 0;
+                                    break;
+                                }
+                            }
+                        } else if (tr.at == 3) steps(tr.way);
+                        if (ImGui::Button(tr.at == 3 ? i18n::tr_lit("Dejar de seguir el camino") : i18n::tr_lit("Otro lugar"), ImVec2(-1.f, fs * 2.f))) transit_stop();
+                        break;
+                    }
                     const bool moto = seg == 0;
                     search();
-                    ImGui::BeginDisabled(!coop_walk_active || s.order != 0 || s.job != StoryJob::None);
+                    if (coop_walk_active && (!ride.at || ride.to.empty()) && ImGui::Button(i18n::tr_lit("Elegir en el mapa"), ImVec2(-1.f, fs * 2.1f)) && (ride.at || ride_call(moto, false, now))) {
+                        ride.pick = nullptr, ride.map = true, ride.mx = walk.x, ride.my = walk.y;
+                        story_phone_set(false);
+                        if (!coop_walk_cursor) coop_walk_cursor = true, glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL), walk.have_mouse = false;
+                    }
+                    ImGui::BeginDisabled(!coop_walk_active || s.order != 0 || s.job != StoryJob::None || (ride.at && !ride.to.empty()));
                     struct Ride { double x, y, m; float z; std::string name; };
                     std::vector<Ride> all;
                     const auto add = [&](double tx, double ty, float tz, std::string name) {
@@ -1266,10 +1422,8 @@
                         ImGui::PushID(static_cast<int>(i));
                         ImGui::BeginDisabled((s.on && s.money < price) || q.m < 40.0);
                         if (row("##ride", q.name, s.on ? story_money(price) : std::string(), story_dist(q.m))) {
-                            if (s.on) s.money -= price, s.dirty = true;
-                            s.order = 2;
-                            s.order_t = now + (s.on ? story_random(moto ? 8.0 : 14.0, moto ? 18.0 : 32.0) : 2.0);
-                            s.to_x = q.x + tile_ox, s.to_y = q.y + tile_oy, s.to_z = q.z, s.to_name = q.name;
+                            // (it comes and takes one there: mod_ride; paid on getting in)
+                            if (ride.at || ride_call(moto, false, now)) ride_to(q.x + tile_ox, q.y + tile_oy, q.z, q.name, now);
                             s.app = 0;
                         }
                         ImGui::EndDisabled();
@@ -1462,7 +1616,29 @@
                         ImGui::SetNextItemWidth(-1.f);
                         ImGui::SliderInt("##cars", &st.ai_traffic_cars, 5, 400, i18n::tr_lit("%d autos"), ImGuiSliderFlags_AlwaysClamp);
                     }
-                    toggle(i18n::tr_lit("Minimapa"), st.gfx.minimap);
+                    if (toggle(i18n::tr_lit("Minimapa"), st.gfx.minimap)) save_ui_settings_soon();
+                    if (st.gfx.minimap) {
+                        wrap(i18n::tr_lit("Lugar del minimapa (con el cursor también se arrastra)"), true);
+                        const char* spot[6] = {i18n::tr_lit("Arriba a la izquierda"), i18n::tr_lit("Arriba a la derecha"), i18n::tr_lit("Al medio a la izquierda"), i18n::tr_lit("Al medio a la derecha"),
+                                               i18n::tr_lit("Abajo a la izquierda"), i18n::tr_lit("Abajo a la derecha")};
+                        for (int i = 0; i < 6; ++i) {
+                            if (i % 2) ImGui::SameLine();
+                            ImGui::PushID(700 + i);
+                            if (ImGui::Button(spot[i], ImVec2(bw, 0.f))) st.gfx.minimap_x = i % 2 ? 0.985f : 0.015f, st.gfx.minimap_y = i < 2 ? 0.03f : i < 4 ? 0.5f : 0.94f, save_ui_settings_soon();
+                            ImGui::PopID();
+                        }
+                        ImGui::SetNextItemWidth(-1.f);
+                        ImGui::SliderFloat("##mini", &st.gfx.minimap_px, 160.f, 480.f, i18n::tr_lit("Tamaño: %.0f"), ImGuiSliderFlags_AlwaysClamp);
+                        if (ImGui::IsItemDeactivatedAfterEdit()) save_ui_settings_soon();
+                    }
+#ifdef OO_BODY_API
+                    if (const int n = people.sim ? oo_people_humans(people.sim) : 0; n > 0) { // who one is, among the map's people
+                        int who = (std::min)(player_body.human, n - 1);
+                        ImGui::SetNextItemWidth(-1.f);
+                        if (ImGui::SliderInt("##who", &who, -1, n - 1, who < 0 ? i18n::tr_lit("Tu persona: al azar") : i18n::tr_lit("Tu persona: %d"), ImGuiSliderFlags_AlwaysClamp)) player_body.human = who;
+                        if (ImGui::IsItemDeactivatedAfterEdit()) phone_save();
+                    }
+#endif
                     if (play_shared.on && toggle(i18n::tr_lit("Jugar la historia"), s.on)) {
                         s.dirty = true;
                         story_save();
@@ -1507,6 +1683,7 @@
                     }
                     break;
                 }
+                case 20: online_page({fs, ink, faint, card, soft, accent, bad, plain, strong}); break;
                 case 15: { // the breakdown truck
                     card_in("##tow");
                     banner(story_car_photo(tow_file));
@@ -1551,6 +1728,13 @@
                     if (!refuse.side) segments(who, {i18n::tr_lit("Compañeros"), i18n::tr_lit("Yo")});
                     if ((who == 1) != refuse.by_hand) refuse.by_hand = who == 1, refuse.crew_t = now;
                     if (!refuse.side) wrap(refuse.by_hand ? i18n::tr_lit("Parás, te bajás y los empujás vos hasta el camión.") : i18n::tr_lit("Vos manejás. Van en el estribo y se bajan cuando parás."), true);
+                    if (!refuse.side && refuse.by_hand) {
+                        head(i18n::tr_lit("Quién maneja"));
+                        int wheel = refuse.driven ? 1 : 0;
+                        segments(wheel, {i18n::tr_lit("Yo"), i18n::tr_lit("Un compañero")});
+                        refuse.driven = wheel == 1;
+                        if (refuse.driven) wrap(i18n::tr_lit("Vas en el estribo de atrás: el camión te lleva de tacho en tacho y vos los traés."), true);
+                    } else if (!refuse.at) refuse.driven = false;
                     if (refuse.at == 1 || refuse.at == 2) {
                         if (main_button(i18n::tr_lit("Terminar el recorrido"), refuse.at == 2, IM_COL32(196, 58, 48, 255))) refuse_end(now, refuse.bins < refuse.goal / 2);
                     } else {

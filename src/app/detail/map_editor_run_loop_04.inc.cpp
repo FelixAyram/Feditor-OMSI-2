@@ -474,7 +474,7 @@
                                     bool have = false;
                                     for (const auto& q : edit_objects)
                                         have |= std::hypot(q.position.x - o.position.x, q.position.y - o.position.y) < 25.f &&
-                                                q.sco_path.filename().string().rfind("people_standing", 0) == 0;
+                                                omsi::path_utf8(q.sco_path.filename()).rfind("people_standing", 0) == 0;
                                     std::error_code crowd_ec;
                                     if (!have && std::filesystem::exists(crowd, crowd_ec)) {
                                         const float h = o.rotation_deg.x * 0.017453292f;
@@ -1497,7 +1497,7 @@
                                     if (!sticky_sli_path.empty()) {
                                         panel.remember_catalog_path(sticky_sli_path);
                                         panel.set_selection_text(omsi::ui::i18n::tr_lit("Plantilla: ") +
-                                                                 sticky_sli_path.filename().string() +
+                                                                 omsi::path_utf8(sticky_sli_path.filename()) +
                                                                  " (N=nuevo)");
                                     } else {
                                         panel.set_selection_text("(none)");
@@ -1705,7 +1705,7 @@
                                     if (!sticky_sco_path.empty()) {
                                         panel.remember_catalog_path(sticky_sco_path);
                                         panel.set_selection_text(omsi::ui::i18n::tr_lit("Plantilla: ") +
-                                                                 sticky_sco_path.filename().string() +
+                                                                 omsi::path_utf8(sticky_sco_path.filename()) +
                                                                  " (N=nuevo)");
                                     } else {
                                         panel.set_selection_text("(none)");
@@ -1740,7 +1740,7 @@
         interaction_pick_watch.emplace(main_watchdog.phase("interaction_pick_highlight"));
         if (ev.switch_map && !ev.switch_map_path.empty() && cfg.switch_map_out) {
             *cfg.switch_map_out = ev.switch_map_path;
-            log::info("editor switch map -> " + ev.switch_map_path.string());
+            log::info("editor switch map -> " + omsi::path_utf8(ev.switch_map_path));
             glfwSetWindowShouldClose(window, GLFW_TRUE);
         }
 
@@ -1755,7 +1755,7 @@
             auto _watch = main_watchdog.phase("interaction_chunk_highlights");
             renderer.clear_chunk_highlights();
             coop_reapply_tints(); // avatar colours, missing-asset cubes (cleared above every frame)
-            constexpr bool kMeshTintHighlight = true; // selection/hover tint restored
+            const bool kMeshTintHighlight = !ui::all_ui_hidden(); // (a picture with no windows: nothing tinted under the mouse either)
             if (kMeshTintHighlight) {
                 for (const std::size_t c : marquee.box_chunks)
                     renderer.set_chunk_highlight(c, 0.40f, 1.f, 0.85f, 0.35f); // marquee soft amber (was neon cyan)
@@ -3303,7 +3303,7 @@
                             "tile_" + std::to_string(e.tile_gx) + "_" + std::to_string(e.tile_gy) + ".map";
                         for (const auto& t : world.tiles()) {
                             if (t.grid_x == e.tile_gx && t.grid_y == e.tile_gy) {
-                                map_name = t.path.filename().string();
+                                map_name = omsi::path_utf8(t.path.filename());
                                 break;
                             }
                         }
@@ -3489,7 +3489,7 @@
                 if (want > 0 && pack.size() == want) {
                     s_bake_test = 2;
                     const auto baked = editor::bake_splines_to_sco(pack, cfg.omsi_root, all.substr(0, bar), "bake_test");
-                    log::info("sli_bake_test sco=" + baked.sco_path.string() + " helper=" + baked.helper_sco_path.string() +
+                    log::info("sli_bake_test sco=" + omsi::path_utf8(baked.sco_path) + " helper=" + omsi::path_utf8(baked.helper_sco_path) +
                               " paths=" + std::to_string(baked.path_count) + " verts=" + std::to_string(baked.vertex_count) +
                               " error=" + baked.error);
                     for (const auto& sco_file : {baked.helper_sco_path, baked.sco_path}) {
@@ -3678,7 +3678,7 @@
                                         if (a.parent_id == st.id || a.child_id == st.id + 1)
                                             log::info("shot tour tile-att child=" + std::to_string(a.child_id) + " parent=" +
                                                       std::to_string(a.parent_id) + " ap=" + std::to_string(a.attach_point_index) +
-                                                      " inst=" + std::to_string(a.extra_rot_y) + " sco=" + a.sco_path.filename().string());
+                                                      " inst=" + std::to_string(a.extra_rot_y) + " sco=" + omsi::path_utf8(a.sco_path.filename()));
                                 for (const auto& a : edit_attachments)
                                     if (a.child_id == st.id + 1)
                                         log::info("shot tour edit-att child=" + std::to_string(a.child_id) + " parent=" +
@@ -5033,7 +5033,7 @@
                         pg.perf_panel = pg.perf_panel ? 0 : 1;
                         pchg = true;
                     }
-                    pchg |= minimap_frame();
+                    if (!play_shared.photo) pchg |= minimap_frame();
                     ui::discord::frame(pg.discord, bus_drive_active ? ui::discord::Doing::Driving : coop_walk_active ? ui::discord::Doing::Walking : ui::discord::Doing::Editing);
                     const auto pt = renderer.last_gpu_timing();
                     ui::PerfFrame pf;
@@ -5362,47 +5362,60 @@
                         const char* e = std::getenv("FEDITOR_UPDATE_AUTO");
                         return e && *e == '1';
                     }();
-                    if (s_upd_auto && omsi::updater::status().state == State::Available)
+                    static bool s_upd_now = false; // the user asked for it: put in place as soon as it is here
+                    static double s_upd_ask = 0.0;
+                    if (const double t = glfwGetTime(); t > s_upd_ask) s_upd_ask = t + 60.0, omsi::updater::check_again();
+                    if (s_upd_auto) s_upd_now = true;
+                    auto us = omsi::updater::status();
+                    if (us.state == State::Available && !omsi::updater::dismissed() && (s_upd_auto || omsi::updater::downloads_alone())) {
                         omsi::updater::start_download_and_install();
-                    const auto us = omsi::updater::status();
-                    const bool show = !omsi::updater::dismissed() &&
-                                      (us.state == State::Available || us.state == State::Downloading ||
-                                       us.state == State::ReadyToRestart ||
-                                       (us.state == State::Failed && !us.latest.empty()));
+                        us = omsi::updater::status();
+                    }
+                    if (s_upd_now && us.state == State::ReadyToRestart) {
+                        s_upd_now = false;
+                        if (omsi::updater::launch_installer()) {
+                            panel.set_status(omsi::ui::i18n::tr_lit("Actualizando Feditor: se reabre en unos segundos"));
+                            glfwSetWindowShouldClose(window, GLFW_TRUE);
+                        }
+                    }
+                    // One that came out with the editor open: told in a corner, out of the way, and it can wait (at the next start
+                    // it is asked for anyway). Downloaded by itself it says nothing until it is ready.
+                    const bool show = !omsi::updater::dismissed() && !bus_drive_active &&
+                                      (us.state == State::Available || (us.state == State::Downloading && s_upd_now) ||
+                                       us.state == State::ReadyToRestart || (us.state == State::Failed && !us.latest.empty()));
                     if (show) {
                         const ImGuiViewport* vp = ImGui::GetMainViewport();
-                        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.35f),
-                                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-                        ImGui::SetNextWindowBgAlpha(0.96f);
+                        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - 16.f, vp->Pos.y + vp->Size.y - 46.f), ImGuiCond_Always, ImVec2(1.f, 1.f));
+                        ImGui::SetNextWindowBgAlpha(0.97f);
                         if (ImGui::Begin(omsi::ui::i18n::tr_lit("Actualizacion de Feditor###feditor_update"), nullptr,
-                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                             ImGuiWindowFlags_NoSavedSettings)) {
                             ImGui::Text(omsi::ui::i18n::tr_lit("Hay una version nueva de Feditor: %s  (tenes %s)"), us.latest.c_str(),
                                         omsi::kEditorVersion);
-                            if (!us.notes.empty()) {
-                                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 460.f);
+                            if (!us.notes.empty() && us.state != State::Failed) {
+                                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 420.f);
                                 ImGui::TextDisabled("%s", us.notes.c_str());
                                 ImGui::PopTextWrapPos();
                             }
                             ImGui::Separator();
-                            if (us.state == State::Available) {
-                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Para seguir hay que actualizar. Guardá tus cambios antes: el editor se cierra y vuelve a abrirse actualizado."));
-                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar y reiniciar"))) omsi::updater::start_download_and_install();
-                            } else if (us.state == State::Downloading) {
+                            if (us.state == State::Downloading) {
                                 ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Descargando..."));
                                 ImGui::ProgressBar(us.progress, ImVec2(360.f, 0.f));
-                            } else if (us.state == State::ReadyToRestart) {
-                                static bool s_launched = false;
-                                if (!s_launched) {
-                                    s_launched = true;
-                                    if (omsi::updater::launch_installer()) {
-                                        panel.set_status(omsi::ui::i18n::tr_lit("Actualizando Feditor: se reabre en unos segundos"));
-                                        glfwSetWindowShouldClose(window, GLFW_TRUE);
-                                    }
-                                }
-                                ImGui::TextUnformatted(omsi::ui::i18n::tr_lit("Instalando: el editor se cierra y vuelve a abrirse."));
-                            } else {
+                            } else if (us.state == State::Failed) {
                                 ImGui::Text(omsi::ui::i18n::tr_lit("No se pudo actualizar: %s"), us.error.c_str());
                                 if (ImGui::Button(omsi::ui::i18n::tr_lit("Cerrar"))) omsi::updater::dismiss();
+                            } else {
+                                const bool here = us.state == State::ReadyToRestart;
+                                ImGui::TextUnformatted(here ? omsi::ui::i18n::tr_lit("Ya está descargada. Guardá tus cambios antes de reiniciar.")
+                                                            : omsi::ui::i18n::tr_lit("Guardá tus cambios antes: al terminar la descarga, Feditor se reinicia."));
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Actualizar y reiniciar"))) {
+                                    s_upd_now = true;
+                                    if (!here) omsi::updater::start_download_and_install();
+                                }
+                                ImGui::SameLine();
+                                if (ImGui::Button(omsi::ui::i18n::tr_lit("Al volver a abrirlo"))) omsi::updater::dismiss();
+                                bool alone = omsi::updater::downloads_alone();
+                                if (ImGui::Checkbox(omsi::ui::i18n::tr_lit("Descargar solas las versiones nuevas"), &alone)) omsi::updater::set_downloads_alone(alone);
                             }
                         }
                         ImGui::End();
@@ -5826,6 +5839,22 @@
                 if (sco_path_edit.req_new || sco_path_edit.req_duplicate || sco_path_edit.req_delete || sco_path_edit.req_paste ||
                     sco_path_edit.req_save || sco_path_edit.req_exit || sco_path_edit.req_undo || sco_path_edit.req_redo)
                     sco_path_finish_drag();
+                if (sco_path_edit.req_props.valid) {
+                    const auto want = std::exchange(sco_path_edit.req_props, {});
+                    const auto file = sco_path_edit.sco_path;
+                    sco_path_finish_drag();
+                    bool ok = false;
+                    if (auto header = sco::read_sco_header(file)) {
+                        sco_headers[file] = std::move(*header);
+                        push_undo("sco_props");
+                        ok = sco::rewrite_sco_header(file, want.name, want.complexity, want.render, want.abs_height, want.only_editor, want.no_collision, want.fixed, want.lightmap);
+                        header = sco::read_sco_header(file);
+                        if (!ok || !header || *header == sco_headers[file]) pop_undo("sco_props"); // nothing to take back
+                        else sco_headers[file] = std::move(*header);
+                        ++sco_path_edit.props_read;
+                    }
+                    panel.set_status(ok ? omsi::ui::i18n::tr_lit("Props .sco guardadas") : omsi::ui::i18n::tr_lit("No se pudo guardar props .sco"));
+                }
                 if (sco_path_edit.req_new) sco_start_new_path();
                 if (sco_path_edit.req_aa_toggle && edit_mode != EditMode::None) sco_path_edit.req_aa_toggle = false;
                 if (sco_path_edit.req_duplicate) sco_clone_sel_path();
@@ -6879,10 +6908,15 @@
                 if (left < w.least) w.least = left, w.moved = now;
                 w.most = (std::max)(w.most, left);
                 const auto secs = [&](auto t) { return std::chrono::duration<double>(now - t).count(); };
-                w.over = (w.placed && left == 0) || secs(w.moved) > 20 || secs(w.since) > 180;
+                const bool in = w.placed && left == 0;
+                if (in && w.all_in == std::chrono::steady_clock::time_point{}) w.all_in = w.moved = now;
+                const std::size_t pictures = renderer.late_texture_count();
+                // (the last of two in a hundred, on a slow disk: they come in with the map already seen)
+                const bool few = left * 50 < w.most && secs(w.moved) > 3;
+                w.over = (in && (pictures == 0 || secs(w.all_in) > 20)) || few || secs(w.moved) > 20 || secs(w.since) > 180;
                 if (w.over)
                     log::info("boot window: shown after " + std::to_string(secs(w.since)) + " s of waiting for " + std::to_string(w.most) +
-                              " streets and objects, " + std::to_string(left) + " still to come");
+                              " streets and objects, " + std::to_string(left) + " still to come, " + std::to_string(pictures) + " textures");
                 else
                     report_boot(0.86f + 0.13f * (1.f - static_cast<float>(left) / static_cast<float>((std::max)(w.most, std::size_t{1}))),
                                 omsi::ui::i18n::tr_lit("Colocando calles y objetos: ") + std::to_string(w.most - left) + " / " + std::to_string(w.most));

@@ -504,6 +504,22 @@
                 draw_way(minimap.at, until, px + 3.f, IM_COL32(205, 226, 255, 255));
                 draw_way(minimap.at, until, px, minimap.lost ? IM_COL32(120, 140, 170, 255) : kBlue);
             }
+            // the stops about, each a little sign with a bus (the trip's own are drawn over them)
+            if (foot || play_shared.on)
+                for (const auto& st : people.stops) {
+                    const float wx = static_cast<float>(st.s.x), wy = static_cast<float>(st.s.y);
+                    if (std::fabs(wx - x) > far_m || std::fabs(wy - y) > far_m) continue;
+                    const ImVec2 q = to(wx, wy);
+                    if (q.x < ma.x + 4.f || q.x > mb.x - 4.f || q.y < ma.y + 4.f || q.y > mb.y - 4.f) continue;
+                    const float h = unit * 0.46f;
+                    const ImU32 ink = IM_COL32(255, 255, 255, 255), back = IM_COL32(28, 108, 214, 255);
+                    dl->AddRectFilled(ImVec2(q.x - h - 1.5f, q.y - h - 1.5f), ImVec2(q.x + h + 1.5f, q.y + h + 1.5f), ink, h * 0.5f);
+                    dl->AddRectFilled(ImVec2(q.x - h, q.y - h), ImVec2(q.x + h, q.y + h), back, h * 0.4f);
+                    dl->AddRectFilled(ImVec2(q.x - h * 0.58f, q.y - h * 0.62f), ImVec2(q.x + h * 0.58f, q.y + h * 0.42f), ink, h * 0.2f);
+                    dl->AddRectFilled(ImVec2(q.x - h * 0.42f, q.y - h * 0.42f), ImVec2(q.x + h * 0.42f, q.y - h * 0.02f), back);
+                    dl->AddCircleFilled(ImVec2(q.x - h * 0.32f, q.y + h * 0.5f), h * 0.17f, ink);
+                    dl->AddCircleFilled(ImVec2(q.x + h * 0.32f, q.y + h * 0.5f), h * 0.17f, ink);
+                }
             for (int i = 0; trip && i < static_cast<int>(duty.stops.size()); ++i) {
                 const auto& s = duty.stops[static_cast<std::size_t>(i)];
                 if (!s.has_pos || !s.exact || !s.stops) continue;
@@ -515,6 +531,15 @@
                 dl->AddCircleFilled(q, r + 2.f, IM_COL32(12, 14, 18, 255));
                 dl->AddCircleFilled(q, r, past ? IM_COL32(120, 128, 142, 255) : is_next ? kYellow : IM_COL32(250, 251, 253, 255));
                 if (i + 1 == static_cast<int>(duty.stops.size())) dl->AddCircleFilled(q, r * 0.45f, IM_COL32(12, 14, 18, 255)); // (the last one)
+                if (is_next && bus_alighting > 0) { // somebody wants to get off there: a bell
+                    const ImVec2 c(q.x + r * 1.9f, q.y - r * 1.9f);
+                    const float e = unit * 0.52f;
+                    dl->AddCircleFilled(c, e + 1.5f, IM_COL32(255, 255, 255, 255));
+                    dl->AddCircleFilled(c, e, IM_COL32(214, 40, 40, 255));
+                    dl->AddCircleFilled(ImVec2(c.x, c.y - e * 0.12f), e * 0.38f, IM_COL32(255, 255, 255, 255));
+                    dl->AddTriangleFilled(ImVec2(c.x, c.y - e * 0.5f), ImVec2(c.x + e * 0.58f, c.y + e * 0.34f), ImVec2(c.x - e * 0.58f, c.y + e * 0.34f), IM_COL32(255, 255, 255, 255));
+                    dl->AddCircleFilled(ImVec2(c.x, c.y + e * 0.52f), e * 0.16f, IM_COL32(255, 255, 255, 255));
+                }
             }
             { // the bus: an arrow the way it faces
                 const float r = unit * 0.66f;
