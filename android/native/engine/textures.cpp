@@ -65,7 +65,7 @@ void Textures::make(Texture* t, int edge) {
         const auto when = fs::last_write_time(t->file, ec).time_since_epoch().count();
         const auto size = fs::file_size(t->file, ec);
         char name[40];
-        std::snprintf(name, sizeof name, "%016llx.etc", static_cast<unsigned long long>(hash(t->key + "|" + std::to_string(when) + "|" + std::to_string(size) + "|" + std::to_string(edge))));
+        std::snprintf(name, sizeof name, "%016llx.etc", static_cast<unsigned long long>(hash(t->key + "|" + std::to_string(static_cast<long long>(when)) + "|" + std::to_string(size) + "|" + std::to_string(edge))));
         kept = cache_ / name;
         if (std::ifstream f(kept, std::ios::binary); f) {
             char mark[8];

@@ -329,7 +329,7 @@ std::unordered_map<std::string, std::filesystem::path> index_fonts(const std::fi
         if (!ent.is_regular_file(e2) || lower_ascii(path_utf8(ent.path().extension())) != ".oft") continue;
         ++files;
         const auto file = path_utf8(ent.path().filename());
-        const auto stamp = std::to_string(ent.file_size(e2)) + "." + std::to_string(ent.last_write_time(e2).time_since_epoch().count());
+        const auto stamp = std::to_string(ent.file_size(e2)) + "." + std::to_string(static_cast<long long>(ent.last_write_time(e2).time_since_epoch().count()));
         std::string name;
         if (const auto k = known.find(file); k != known.end() && k->second.stamp == stamp) {
             name = k->second.name;

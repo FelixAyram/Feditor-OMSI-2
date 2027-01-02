@@ -317,7 +317,11 @@ std::vector<RestorePoint> restore_list_points(const fs::path& live_map_dir) {
         std::error_code ec;
         const auto wt = fs::last_write_time(baseline_path(store), ec);
         if (!ec) {
+#ifdef _WIN32
             const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(wt);
+#else // (the NDK's library has no clock_cast)
+            const auto sys = std::chrono::file_clock::to_sys(wt);
+#endif
             b.time = std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
         }
         out.push_back(b);

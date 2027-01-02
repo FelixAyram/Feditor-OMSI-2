@@ -500,38 +500,67 @@ bool Editor::save(std::string& error, std::string& backup) {
     dirty_ = left;
     return left.empty() && error.empty();
 }
+namespace {
+std::string stamp(const fs::path& f) { // which file of the map the draft was made from
+    std::error_code ec;
+    const auto n = fs::file_size(f, ec);
+    return ec ? "0" : std::to_string(n) + "." + std::to_string(static_cast<long long>(fs::last_write_time(f, ec).time_since_epoch().count()));
+}
+struct DraftLine {
+    TileKey k;
+    std::string from;
+};
+int read_draft(const fs::path& dir, std::vector<DraftLine>& out) { // the next id; -1: none, or cut short
+    std::ifstream list(dir / "list.txt");
+    std::string line;
+    int next = -1;
+    while (std::getline(list, line)) {
+        DraftLine d;
+        char from[64]{};
+        if (std::sscanf(line.c_str(), "end %d", &next) == 1) break;
+        if (std::sscanf(line.c_str(), "%d %d %63s", &d.k.x, &d.k.y, from) == 3) d.from = from, out.push_back(d);
+    }
+    return out.empty() ? -1 : next;
+}
+} // namespace
 bool Editor::keep_draft(const fs::path& dir) {
     std::error_code ec;
-    fs::remove_all(dir, ec); // (the app's own folder)
-    if (dirty_.empty()) return true;
-    fs::create_directories(dir, ec);
+    const auto fresh = fs::path(dir).concat(".new"); // (the one before stays until this one is whole)
+    fs::remove_all(fresh, ec);
+    if (dirty_.empty()) return fs::remove_all(dir, ec), true;
+    fs::create_directories(fresh, ec);
     auto& sc = e_.scene();
-    std::ofstream list(dir / "list.txt");
+    std::ofstream list(fresh / "list.txt");
     std::map<TileKey, fs::path> files;
     for (const auto& t : sc.global().tiles) files[{t.grid_x, t.grid_y}] = t.tile_path;
     for (const auto k : dirty_) {
         const auto name = std::to_string(k.x) + "_" + std::to_string(k.y) + ".map";
-        if (!om::write_tile_map_file(dir / name, *sc.data(k), sc.omsi(), files[k]) || !write_heights(dir / name, *sc.heights(k))) return false;
-        om::invalidate_map_tile_cache(dir / name);
-        list << k.x << ' ' << k.y << '\n';
+        if (!om::write_tile_map_file(fresh / name, *sc.data(k), sc.omsi(), files[k]) || !write_heights(fresh / name, *sc.heights(k))) return false;
+        om::invalidate_map_tile_cache(fresh / name);
+        list << k.x << ' ' << k.y << ' ' << stamp(files[k]) << '\n';
     }
     list << "end " << next_id_ << '\n';
-    return static_cast<bool>(list);
+    list.close();
+    if (!list) return false;
+    fs::remove_all(dir, ec);
+    fs::rename(fresh, dir, ec);
+    return !ec;
+}
+int Editor::draft_state(const fs::path& dir) const {
+    std::vector<DraftLine> v;
+    if (read_draft(dir, v) < 0) return 0;
+    for (const auto& t : e_.scene().global().tiles)
+        for (const auto& d : v)
+            if (d.k == TileKey{t.grid_x, t.grid_y} && d.from != stamp(t.tile_path)) return 2;
+    return 1;
 }
 bool Editor::load_draft(const fs::path& dir) {
-    std::ifstream list(dir / "list.txt");
-    std::string line;
-    std::vector<TileKey> keys;
-    int next = -1;
-    while (std::getline(list, line)) {
-        TileKey k;
-        if (std::sscanf(line.c_str(), "end %d", &next) == 1) break;
-        if (std::sscanf(line.c_str(), "%d %d", &k.x, &k.y) == 2) keys.push_back(k);
-    }
-    if (next < 0 || keys.empty()) return false; // (cut short: not trusted)
+    std::vector<DraftLine> keys;
+    const int next = read_draft(dir, keys);
+    if (next < 0) return false;
     auto& sc = e_.scene();
     Change c(*this);
-    for (const auto k : keys) {
+    for (const auto& [k, from] : keys) {
         if (!sc.has(k)) continue;
         const auto f = dir / (std::to_string(k.x) + "_" + std::to_string(k.y) + ".map");
         auto d = om::load_map_tile(f, sc.omsi());
@@ -682,6 +711,13 @@ bool Editor::touch(const Touch& t) {
             finger_ = t.id, drag_ = Drag::end;
             return true;
         }
+        if (turning) { // (from anywhere: the angle round it is what counts)
+            V3 p;
+            if (!at_height(sel_.at.z, p)) return false;
+            from_ = p, now_at_ = sel_.at, from_yaw_ = now_yaw_ = sel_.yaw;
+            finger_ = t.id, drag_ = Drag::turn;
+            return true;
+        }
         const auto h = e_.pick(t.x, t.y);
         if (h.id != sel_.id || h.kind == Kind::terrain || h.kind == Kind::none || (h.kind == Kind::spline) != (sel_.kind == Kind::spline)) return false;
         V3 p;
@@ -697,6 +733,9 @@ bool Editor::touch(const Touch& t) {
         V3 p;
         if (drag_ == Drag::brush) {
             if (e_.on_ground(t.x, t.y, p)) now_at_ = p;
+        } else if (drag_ == Drag::turn) {
+            if (at_height(sel_.at.z, p) && std::hypot(p.x - sel_.at.x, p.y - sel_.at.y) > 0.05f)
+                now_yaw_ = from_yaw_ + (std::atan2(p.x - sel_.at.x, p.y - sel_.at.y) - std::atan2(from_.x - sel_.at.x, from_.y - sel_.at.y)) / k_deg;
         } else if (drag_ == Drag::move) {
             if (at_height(sel_.at.z, p)) {
                 now_at_.x = p.x + off_.x, now_at_.y = p.y + off_.y;
@@ -736,6 +775,8 @@ bool Editor::touch(const Touch& t) {
             const auto h = e_.pick(t.x, t.y);
             if (h.id != sel_.id) select(h);
         }
+    } else if (was == Drag::turn) {
+        if (!set_place(sel_.at.x, sel_.at.y, 0, false, now_yaw_, sel_.pitch, sel_.bank)) r.hidden_objects.clear();
     } else if (was == Drag::move) {
         const bool obj = sel_.kind == Kind::object;
         if (!set_place(now_at_.x, now_at_.y, now_at_.z, !obj, now_yaw_, sel_.pitch, sel_.bank)) r.hidden_objects.clear();

@@ -24,6 +24,7 @@ public:
     Tool tool = Tool::look;
     std::string place_file; // relative to the OMSI folder: what a tap puts (place) or the street drawn
     float brush = 12.f, strength = 1.f; // metres; metres a second
+    bool turning = false; // a finger on what is selected turns it instead of moving it
     bool snap = true; // streets join the ends nearby
 
     bool move_by(float dx, float dy, float dz);
@@ -48,6 +49,7 @@ public:
     // The unsaved work in the app's own folder, and back
     bool keep_draft(const fs::path& dir);
     bool load_draft(const fs::path& dir);
+    int draft_state(const fs::path& dir) const; // 0 none, 1 there is one, 2 and the map's files have changed since
 
     bool touch(const Touch& t) override;
     void tap(float x, float y) override;

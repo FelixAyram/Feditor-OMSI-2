@@ -1,0 +1,85 @@
+# Feditor for Android: the .apk, as an artifact of each run (never in the repository), and the app tried on an emulator.
+name: android
+on:
+  push:
+    branches: ["claude/hopeful-galileo-ccxzkc"]
+    paths: ["android/**", "src/**", "include/**", "ffi/**", "patches/**", "third_party/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build libegl-dev libgles-dev libgl1-mesa-dri python3-pil
+      - run: |
+          python3 android/demo/make_demo.py demo
+          cmake -S android/native -B build-host -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build-host
+          EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 build-host/feditor_tests work demo
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build python3-pil
+      - run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            android/out/sim/android/sim/target
+          key: sim-${{ hashFiles('patches/openOMSI-feditor.patch', 'android/sim/**', 'ffi/**') }}
+          restore-keys: sim-
+      # the same test key each time, so that a new build installs over the last one (made once, kept in the cache)
+      - uses: actions/cache@v4
+        with:
+          path: android/out/test.keystore
+          key: test-key-1
+      - run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" android/build.sh --abis "x86_64"
+          mv android/out/Feditor-android.apk android/out/emulator.apk
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" android/build.sh --abis "arm64-v8a"
+          python3 android/demo/make_demo.py demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Feditor-android
+          path: android/out/Feditor-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: for-the-emulator
+          path: |
+            android/out/emulator.apk
+            demo
+  emulator:
+    needs: apk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: for-the-emulator
+          path: got
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /dev/null
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d pixel_5
+          printf 'hw.ramSize=4096\nhw.gpu.enabled=yes\n' >> ~/.android/avd/phone.avd/config.ini
+      - run: |
+          "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 15
+          timeout 900 python3 android/tests/phone.py got/android/out/emulator.apk got/demo pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-pictures
+          path: pictures

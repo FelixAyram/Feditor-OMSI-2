@@ -575,7 +575,7 @@ Found publish(std::shared_ptr<Builder> b) {
             if (t->n[i].flags & k_dir) continue;
             const auto f = fold(t->name(i));
             if (ends(f, ".map.txt")) out.proton_maps.push_back(path_of(i));
-            else if (ends(f, ".bus.txt")) out.proton_buses.push_back(path_of(i));
+            else if (ends(f, ".bus.txt") || (ends(f, ".ini") && fold(t->name(t->n[i].parent)) == "buses")) out.proton_buses.push_back(path_of(i));
         }
         t->omsi = t->make(0, "omsi", k_dir);
         t->n[t->omsi].src = hits.empty() ? t->raw : hits.front().node;

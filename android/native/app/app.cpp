@@ -1,0 +1,438 @@
+#include "app/app.hpp"
+
+#include "app/json.hpp"
+#include "omsi/logger.hpp"
+#include "omsi/map_create.hpp"
+#include "omsi/map_types.hpp"
+#include "omsi/path_utf8.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <sstream>
+#include <unistd.h>
+
+namespace feditor {
+namespace {
+constexpr const char* k_root = "/feditor/omsi";
+std::string fail(const std::string& why) { return Json().obj().put("ok", false).put("error", why).end().str(); }
+std::string good(bool ok = true) { return Json().obj().put("ok", ok).end().str(); }
+std::string process_mb(double& mb) {
+    long all = 0, here = 0;
+    std::ifstream("/proc/self/statm") >> all >> here;
+    mb = static_cast<double>(here) * static_cast<double>(sysconf(_SC_PAGESIZE)) / 1048576.0;
+    return {};
+}
+std::vector<std::string> split(const std::string& s, char c = '|') {
+    std::vector<std::string> v;
+    std::stringstream in(s);
+    for (std::string t; std::getline(in, t, c);) v.push_back(t);
+    return v;
+}
+bool ends(const std::string& s, std::string_view e) { return s.size() >= e.size() && vfs::fold(s.substr(s.size() - e.size())) == e; }
+std::size_t count_in(const std::string& dir, std::string_view ext, int deep) {
+    std::vector<vfs::Entry> v;
+    std::size_t n = 0;
+    if (!vfs::list(dir, v)) return 0;
+    for (const auto& e : v) {
+        if (e.dir && deep > 0) n += count_in(dir + "/" + e.name, ext, deep - 1);
+        else if (!e.dir && ends(e.name, ext)) ++n;
+    }
+    return n;
+}
+float num(const std::vector<std::string>& v, std::size_t i, float none = 0) { return i < v.size() && !v[i].empty() ? static_cast<float>(std::atof(v[i].c_str())) : none; }
+} // namespace
+
+Json& Json::text(std::string_view v) {
+    s_ += '"';
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(v[i]);
+        if (c == '"' || c == '\\') s_ += '\\', s_ += static_cast<char>(c);
+        else if (c < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", c);
+            s_ += b;
+        } else if (c < 0x80) s_ += static_cast<char>(c);
+        else { // (a name in an old code page is no UTF-8: Java would stop at it)
+            const int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : 0;
+            bool ok = n && c < 0xF5 && i + static_cast<std::size_t>(n) < v.size();
+            for (int k = 1; ok && k <= n; ++k) ok = (static_cast<unsigned char>(v[i + static_cast<std::size_t>(k)]) & 0xC0) == 0x80;
+            if (ok) s_ += v.substr(i, static_cast<std::size_t>(n) + 1), i += static_cast<std::size_t>(n);
+            else s_ += static_cast<char>(0xC0 | (c >> 6)), s_ += static_cast<char>(0x80 | (c & 0x3F));
+        }
+    }
+    s_ += '"';
+    return *this;
+}
+
+App::App(fs::path files, fs::path cache, int threads) : files_(std::move(files)), e_(cache / "textures", threads), ed_(e_) {
+    e_.fingers = &ed_;
+    vfs::set_cache_dir((cache / "open").string());
+    pixels_ = e_.tuning().pixels;
+}
+App::~App() {
+    std::lock_guard lk(mu_);
+    if (e_.opened()) e_.close();
+}
+fs::path App::draft() const { return files_ / "draft" / map_; }
+
+void App::published(vfs::Found f, double s) {
+    std::lock_guard lk(mu_);
+    found_ = std::move(f), scan_s_ = s, have_ = true;
+}
+void App::touch(const Touch& t) {
+    std::lock_guard lk(touch_mu_);
+    // (only the last place of a finger between two pictures matters)
+    if (t.action == Touch::move && !touches_.empty() && touches_.back().action == Touch::move && touches_.back().id == t.id) touches_.back() = t;
+    else touches_.push_back(t);
+}
+bool App::gl_start(std::string& error) {
+    std::lock_guard lk(mu_);
+    return e_.gl_start(error);
+}
+void App::gl_stop() {
+    std::lock_guard lk(mu_);
+    e_.gl_stop();
+}
+void App::lost() {
+    std::lock_guard lk(mu_);
+    e_.gl_lost();
+}
+void App::size(int w, int h) {
+    std::lock_guard lk(mu_);
+    e_.size(w, h);
+}
+void App::frame(float dt, GLuint target) {
+    std::vector<Touch> t;
+    {
+        std::lock_guard lk(touch_mu_);
+        t.swap(touches_);
+    }
+    std::lock_guard lk(mu_);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (const auto& x : t) e_.touch(x);
+    awake_ = t.empty() ? awake_ - dt : 1.5;
+    e_.frame(dt, target);
+    const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ms_ += (ms - ms_) * 0.1f;
+    if (dt > 0.001f) fps_ += (1.f / dt - fps_) * 0.1f;
+}
+
+std::string App::cmd(const std::string& name, const std::string& arg) {
+    try {
+        // (these only look at files: the picture goes on meanwhile)
+        if (name == "found") return found();
+        if (name == "maps") return maps();
+        if (name == "folder") return folder(arg);
+        if (name == "check") return check(arg);
+        if (name == "bytes") { // a picture, as it is
+            std::ifstream in(omsi::text_path(arg), std::ios::binary);
+            std::string b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            return b.size() > (16u << 20) ? std::string() : b;
+        }
+        if (name == "search") {
+            const auto v = split(arg);
+            return v.size() < 2 ? good(false) : search(v[0], v[1]);
+        }
+    } catch (const std::exception& e) {
+        omsi::log::error("command " + name + ": " + e.what());
+        return fail(e.what());
+    }
+    {
+        std::unique_lock lk(job_mu_);
+        if (serving_) {
+            Job j{&name, &arg, {}, false};
+            queue_.push_back(&j);
+            if (wake_) wake_();
+            job_cv_.wait(lk, [&] { return j.done; });
+            return j.answer;
+        }
+    }
+    return now(name, arg);
+}
+std::string App::now(const std::string& name, const std::string& arg) {
+    std::lock_guard lk(mu_);
+    if (name != "state") awake_ = 1.5;
+    try {
+        return run(name, arg);
+    } catch (const std::exception& e) {
+        omsi::log::error("command " + name + ": " + e.what());
+        return fail(e.what());
+    }
+}
+void App::serve(bool on, std::function<void()> wake) {
+    {
+        std::lock_guard lk(job_mu_);
+        serving_ = on, wake_ = std::move(wake);
+    }
+    if (!on) work();
+}
+void App::work() {
+    for (;;) {
+        Job* j = nullptr;
+        {
+            std::lock_guard lk(job_mu_);
+            if (queue_.empty()) return;
+            j = queue_.front();
+            queue_.erase(queue_.begin());
+        }
+        auto a = now(*j->name, *j->arg);
+        std::lock_guard lk(job_mu_);
+        j->answer = std::move(a), j->done = true;
+        job_cv_.notify_all();
+    }
+}
+bool App::busy() {
+    {
+        std::lock_guard lk(touch_mu_);
+        if (!touches_.empty()) return true;
+    }
+    std::lock_guard lk(mu_);
+    return e_.opened() && (awake_ > 0 || !e_.ready());
+}
+
+std::string App::run(const std::string& name, const std::string& arg) {
+    if (name == "state") return state();
+    if (name == "open") return open(arg);
+    if (name == "profile") {
+        e_.profile(std::atoi(arg.c_str()));
+        pixels_ = e_.tuning().pixels;
+        return good();
+    }
+    if (name == "memory") { // the system asks for some
+        if (e_.opened() && !draft_waits_) (void)ed_.keep_draft(draft());
+        e_.free_memory(arg == "all");
+        return good();
+    }
+    if (!e_.opened()) return fail("no map");
+    if (name == "close") {
+        if (!draft_waits_) (void)ed_.keep_draft(draft());
+        ed_.clear();
+        e_.close();
+        ed_.~Editor(), new (&ed_) Editor(e_); // (nothing of this map stays: undo, ids)
+        e_.fingers = &ed_;
+        map_.clear();
+        return good();
+    }
+    if (name == "pause") {
+        if (draft_waits_ && !ed_.changed()) return good();
+        if (kept_ == ed_.edits()) return good();
+        if (!ed_.keep_draft(draft())) return fail("draft");
+        draft_waits_ = false, kept_ = ed_.edits();
+        return good();
+    }
+    if (name == "draft") {
+        draft_waits_ = false;
+        if (arg == "yes") return good(ed_.load_draft(draft()));
+        std::error_code ec;
+        fs::remove_all(draft(), ec);
+        return good();
+    }
+    if (name == "save") {
+        std::string error, backup;
+        const bool ok = ed_.save(error, backup);
+        if (ok) {
+            std::error_code ec;
+            fs::remove_all(draft(), ec);
+            kept_ = ed_.edits();
+        }
+        return Json().obj().put("ok", ok).put("error", error).put("backup", vfs::real_location(backup)).end().str();
+    }
+    if (name == "tool") {
+        static constexpr const char* const k[] = {"look", "place", "street", "raise", "lower", "smooth", "level"};
+        for (int i = 0; i < 7; ++i)
+            if (arg == k[i]) ed_.tool = static_cast<Tool>(i);
+        return good();
+    }
+    if (name == "file") return ed_.place_file = arg, good();
+    if (name == "brush") return ed_.brush = std::clamp(num({arg}, 0, 12), 2.f, 120.f), good();
+    if (name == "strength") return ed_.strength = std::clamp(num({arg}, 0, 1), 0.05f, 10.f), good();
+    if (name == "turning") return ed_.turning = arg != "0", good();
+    if (name == "snap") return ed_.snap = arg != "0", good();
+    if (name == "undo") return good(ed_.undo());
+    if (name == "redo") return good(ed_.redo());
+    if (name == "erase") return good(ed_.erase());
+    if (name == "duplicate") return good(ed_.duplicate());
+    if (name == "clear") return ed_.clear(), good();
+    const auto v = split(arg);
+    if (name == "move") { // as seen from the camera: right, ahead, up
+        const float y = e_.orbit.yaw * k_deg, r = num(v, 0), f = num(v, 1);
+        return good(ed_.move_by(std::cos(y) * r + std::sin(y) * f, -std::sin(y) * r + std::cos(y) * f, num(v, 2)));
+    }
+    if (name == "turn") return good(ed_.turn_by(num(v, 0), num(v, 1), num(v, 2)));
+    if (name == "street") return good(ed_.set_street(num(v, 0), num(v, 1), num(v, 2), num(v, 3)));
+    if (name == "align") return good(ed_.align_ground(arg != "0"));
+    if (name == "labels") return good(ed_.set_labels(split(arg, '\n')));
+    if (name == "look_at") {
+        const auto& s = ed_.selected();
+        if (s.kind != Kind::none) e_.look_at(s.at, std::min(e_.orbit.dist, 60.f));
+        return good();
+    }
+    if (name == "view") { // tilt and north again
+        e_.orbit.tilt = num(v, 0, 45);
+        if (v.size() > 1) e_.orbit.yaw = num(v, 1);
+        return good();
+    }
+    if (name == "go") { // a place of the map, as a share of its width and height
+        const auto keys = e_.scene().tiles();
+        if (keys.empty()) return good(false);
+        float x, y, size;
+        const auto k = keys[static_cast<std::size_t>(std::clamp(std::atoi(arg.c_str()), 0, static_cast<int>(keys.size()) - 1))];
+        e_.scene().corner(k, x, y, size);
+        e_.look_at({x + size / 2, y + size / 2, 0}, 200);
+        return good();
+    }
+    if (name == "tiles") { // for the little map
+        Json j;
+        j.obj().arr("tiles");
+        for (const auto& k : e_.scene().tiles()) j.arr().put(nullptr, k.x).put(nullptr, k.y).end(']');
+        return j.end(']').end().str();
+    }
+    return fail("unknown command " + name);
+}
+
+std::string App::open(const std::string& map) {
+    std::string error;
+    if (e_.opened()) run("close", "");
+    const fs::path cfg = fs::path(k_root) / "maps" / omsi::text_path(map) / "global.cfg";
+    if (!e_.open(k_root, cfg, error)) return fail(error);
+    map_ = map, kept_ = 0;
+    const int d = ed_.draft_state(draft());
+    draft_waits_ = d != 0;
+    const auto& g = e_.scene().global();
+    return Json().obj().put("ok", true).put("name", g.friendly_name.empty() ? map : g.friendly_name).put("tiles", e_.scene().tiles().size()).put("draft", d).end().str();
+}
+
+std::string App::found() const {
+    Json j;
+    j.obj().put("ok", have_).put("files", found_.files).put("folders", found_.folders).put("seconds", scan_s_);
+    const std::string omsi = k_root;
+    j.put("maps", count_in(omsi + "/maps", "global.cfg", 1)).put("buses", count_in(omsi + "/Vehicles", ".bus", 1));
+    j.put("objects", count_in(omsi + "/Sceneryobjects", ".sco", 4)).put("streets", count_in(omsi + "/Splines", ".sli", 4));
+    j.put("omsi", !found_.roots.empty());
+    j.arr("missing");
+    for (const char* d : {"maps", "Sceneryobjects", "Splines", "Vehicles", "Texture", "Fonts"}) {
+        std::vector<vfs::Entry> v;
+        if (!vfs::list(omsi + "/" + d, v) || v.empty()) j.put(nullptr, d);
+    }
+    j.end(']');
+    const auto list = [&](const char* k, const std::vector<std::string>& v, bool where) {
+        j.arr(k);
+        for (std::size_t i = 0; i < v.size() && i < 300; ++i) j.put(nullptr, where ? vfs::real_location(v[i]) : v[i]);
+        j.end(']');
+    };
+    j.arr("roots");
+    for (const auto& r : found_.roots) j.obj().put("path", vfs::real_location(r.path)).put("game", r.game).end();
+    j.end(']');
+    list("zips", found_.zips_opened, true), list("bad", found_.zips_bad, true), list("archives", found_.other_archives, true);
+    list("proton_maps", found_.proton_maps, true), list("proton_buses", found_.proton_buses, true);
+    return j.end().str();
+}
+std::string App::maps() const {
+    Json j;
+    j.obj().arr("maps");
+    auto v = om::list_omsi_maps(k_root);
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return vfs::fold(a.friendly) < vfs::fold(b.friendly); });
+    for (const auto& m : v) {
+        std::error_code ec;
+        j.obj().put("folder", m.folder).put("name", m.friendly).put("tiles", m.tiles).put("draft", fs::exists(files_ / "draft" / m.folder / "list.txt", ec));
+        j.put("picture", omsi::path_utf8(m.picture)).put("zip", vfs::read_only(omsi::path_utf8(m.dir) + "/global.cfg")).end();
+    }
+    return j.end(']').end().str();
+}
+std::string App::folder(const std::string& rel) const {
+    std::vector<vfs::Entry> v;
+    const std::string dir = std::string(k_root) + "/" + rel;
+    vfs::list(dir, v);
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.dir != b.dir ? a.dir : vfs::fold(a.name) < vfs::fold(b.name); });
+    Json j;
+    j.obj().arr("dirs");
+    for (const auto& e : v)
+        if (e.dir && (count_in(dir + "/" + e.name, ".sco", 3) || count_in(dir + "/" + e.name, ".sli", 3))) j.put(nullptr, e.name);
+    j.end(']').arr("files");
+    for (const auto& e : v)
+        if (!e.dir && (ends(e.name, ".sco") || ends(e.name, ".sli"))) j.put(nullptr, e.name);
+    return j.end(']').end().str();
+}
+std::string App::search(const std::string& kind, const std::string& words) const {
+    const bool street = kind == "street";
+    std::vector<std::string> want, out;
+    std::stringstream in(vfs::fold(words));
+    for (std::string w; in >> w;) want.push_back(w);
+    const auto walk = [&](const auto& self, const std::string& rel, int deep) -> void {
+        std::vector<vfs::Entry> v;
+        if (out.size() >= 200 || !vfs::list(std::string(k_root) + "/" + rel, v)) return;
+        for (const auto& e : v) {
+            const std::string p = rel + "/" + e.name;
+            if (e.dir) {
+                if (deep > 0) self(self, p, deep - 1);
+            } else if (ends(e.name, street ? ".sli" : ".sco") && out.size() < 200) {
+                const auto f = vfs::fold(p);
+                if (std::all_of(want.begin(), want.end(), [&](const auto& w) { return f.find(w) != std::string::npos; })) out.push_back(p);
+            }
+        }
+    };
+    walk(walk, street ? "Splines" : "Sceneryobjects", 5);
+    Json j;
+    j.obj().arr("files");
+    for (const auto& f : out) j.put(nullptr, f);
+    return j.end(']').put("more", out.size() >= 200).end().str();
+}
+// What the map asks for and the folder does not have
+std::string App::check(const std::string& map) const {
+    const auto g = om::load_global_map(fs::path(k_root) / "maps" / omsi::text_path(map) / "global.cfg");
+    if (!g) return fail("global.cfg");
+    std::map<std::string, int> missing;
+    std::set<std::string> seen;
+    int tiles = 0;
+    const auto need = [&](const fs::path& p) {
+        if (p.empty()) return;
+        auto s = omsi::path_utf8(p);
+        if (const auto it = missing.find(s); it != missing.end()) return void(++it->second);
+        if (!seen.insert(s).second) return;
+        vfs::Entry e;
+        if (!vfs::stat(s, e)) missing[s] = 1;
+    };
+    for (const auto& t : g->tiles) {
+        vfs::Entry e;
+        if (!vfs::stat(omsi::path_utf8(t.tile_path), e)) {
+            ++missing[omsi::path_utf8(t.tile_path)];
+            continue;
+        }
+        const auto d = om::load_map_tile(t.tile_path, k_root);
+        om::invalidate_map_tile_cache(t.tile_path); // (a big map whole does not fit in a phone)
+        if (!d) continue;
+        ++tiles;
+        for (const auto& o : d->objects) need(o.sco_path);
+        for (const auto& o : d->attachments) need(o.sco_path);
+        for (const auto& o : d->spline_attachments) need(o.sco_path);
+        for (const auto& s : d->splines) need(s.sli_path);
+    }
+    std::vector<std::pair<std::string, int>> v(missing.begin(), missing.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    Json j;
+    j.obj().put("ok", true).put("tiles", tiles).put("used", seen.size()).put("missing", v.size()).arr("files");
+    for (std::size_t i = 0; i < v.size() && i < 400; ++i) j.put(nullptr, v[i].first.substr(std::min(v[i].first.size(), std::string_view(k_root).size() + 1)));
+    return j.end(']').end().str();
+}
+std::string App::state() {
+    Json j;
+    double mb = 0;
+    process_mb(mb);
+    j.obj().put("open", e_.opened()).put("map", map_).put("fps", fps_).put("ms", ms_).put("mb", mb).put("profile", e_.profile());
+    j.put("gl_mb", static_cast<double>(e_.memory_used()) / 1048576.0);
+    if (e_.opened()) {
+        const auto& s = e_.renderer().stats();
+        j.put("ready", e_.ready()).put("tiles", s.tiles).put("triangles", s.triangles).put("tool", static_cast<int>(ed_.tool)).put("file", ed_.place_file);
+        j.put("undo", ed_.can_undo()).put("redo", ed_.can_redo()).put("changed", ed_.changed()).put("yaw", e_.orbit.yaw).put("draft_waits", draft_waits_);
+        const auto k = e_.scene().tile_at(e_.orbit.at.x, e_.orbit.at.y);
+        j.put("tx", k.x).put("ty", k.y);
+        const auto& q = ed_.selected();
+        if (q.kind != Kind::none) {
+            j.obj("sel").put("id", q.id).put("street", q.kind == Kind::spline).put("movable", q.movable).put("name", q.name).put("file", q.file);
+            j.put("yaw", q.yaw).put("pitch", q.pitch).put("bank", q.bank).put("z", q.at.z).put("length", q.length).put("radius", q.radius).end();
+        }
+    }
+    return j.end().str();
+}
+} // namespace feditor

@@ -168,6 +168,22 @@ https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included
 | Pillow | MIT-CMU (HPND) |
 | Tcl/Tk | Tcl/Tk license (BSD-style) |
 
+## Feditor for Android
+
+The app in `android/` is a modified version of Feditor: its screens, touch controls and drawing (`android/app`,
+`android/native`) were written for it; the reading and writing of maps are this repository's own sources. It is inspired by
+openOMSI, without any code of openOMSI's own app, screens or touch controls. Driving runs the same vehicle library as on the PC
+(`ffi/omsi_vehicle_ffi`, openOMSI's simulation with `patches/openOMSI-feditor.patch`, GNU AGPL-3.0). It also contains:
+
+| Component | Licence |
+|---|---|
+| stb_image (`third_party/stb`) | MIT or public domain |
+| bcdec (`third_party/bcdec`) | MIT or public domain |
+| miniz (`third_party/miniz`) | MIT |
+| The Rust crates of openOMSI's simulation | MIT, Apache-2.0 and other permissive licences |
+| Oboe (Google; sound of the simulation) | Apache-2.0 |
+| libc++ of the Android NDK | Apache-2.0 with the LLVM exception |
+
 ## Not part of this program
 
 OMSI 2 and its content are © MR Software / Aerosoft and are required separately; no OMSI 2 files

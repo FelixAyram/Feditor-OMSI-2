@@ -24,7 +24,7 @@ set(CORE
 list(TRANSFORM CORE PREPEND "${R}/src/")
 list(TRANSFORM CORE APPEND ".cpp")
 
-file(GLOB OWN CONFIGURE_DEPENDS ${N}/core/*.cpp ${N}/vfs/*.cpp ${N}/engine/*.cpp)
+file(GLOB OWN CONFIGURE_DEPENDS ${N}/core/*.cpp ${N}/vfs/*.cpp ${N}/engine/*.cpp ${N}/app/app.cpp)
 add_library(feditor_core STATIC ${CORE} ${OWN} ${R}/third_party/miniz/miniz.c)
 target_include_directories(feditor_core PUBLIC ${N} ${N}/compat ${R}/include ${R}/src ${R}/third_party)
 target_compile_options(feditor_core PUBLIC $<$<COMPILE_LANGUAGE:CXX>:-include ${N}/compat/posix_compat.hpp>)

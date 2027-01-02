@@ -1,0 +1,9 @@
+<resources>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF14181D</item>
+        <item name="android:statusBarColor">#FF14181D</item>
+        <item name="android:navigationBarColor">#FF14181D</item>
+        <item name="android:colorAccent">#FFF2A33A</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" xmlns:tools="http://schemas.android.com/tools">shortEdges</item>
+    </style>
+</resources>

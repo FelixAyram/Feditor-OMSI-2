@@ -1,5 +1,6 @@
 // Checks of the native part on a PC: feditor_tests <empty work folder>
 #include "editor/editor_ground.hpp"
+#include "app/app.hpp"
 #include "engine/editor.hpp"
 #include "engine/etc2.hpp"
 #include "omsi/editor_map_workspace.hpp"
@@ -9,6 +10,7 @@
 #include "vfs/vfs.hpp"
 
 #include <cstdio>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -289,13 +291,70 @@ void test_editor(const fs::path& work, const fs::path& demo) {
     vfs::unmount();
 }
 
+// The screens' commands, from another thread as on the phone, while this one draws
+static void test_app(const fs::path& work, const fs::path& demo) {
+    fs::remove_all(work);
+    fs::create_directories(work);
+    fs::copy(demo, work / "map", fs::copy_options::recursive);
+    auto b = vfs::begin(vfs::posix_provider(), (work / "map").string());
+    vfs::scan_posix(*b);
+    std::string map, error;
+    for (int round = 0; round < 2; ++round) { // (the second time: the app was closed with unsaved changes)
+        App app(work / "files", work / "cache", 2);
+        if (round == 0) app.published(vfs::publish(b), 0.1);
+        CHECK(app.gl_start(error));
+        app.size(480, 800);
+        std::atomic<bool> end{false};
+        app.serve(true);
+        std::thread t([&] {
+            const auto ask = [&](const char* n, const std::string& a = "") { return app.cmd(n, a); };
+            const auto has = [](const std::string& s, const char* w) { return s.find(w) != std::string::npos; };
+            const auto m = ask("maps");
+            const auto at = m.find("\"folder\":\"") + 10;
+            map = m.substr(at, m.find('"', at) - at);
+            if (round == 0) {
+                CHECK(has(ask("found"), "\"maps\":1") && has(ask("found"), "\"missing\":["));
+                CHECK(has(ask("check", map), "\"missing\":0"));
+                CHECK(has(ask("folder", "Splines"), "\"dirs\":[\""));
+                CHECK(has(ask("search", "object|.sco"), ".sco\""));
+                CHECK(has(ask("save"), "no map"));
+            }
+            CHECK(has(ask("open", map), round ? "\"draft\":1" : "\"draft\":0"));
+            for (int i = 0; i < 400 && !has(ask("state"), "\"ready\":true"); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (round == 0) {
+                ask("view", "60|0");
+                for (const float y : {400.f, 430.f, 370.f, 460.f, 340.f}) {
+                    for (int i = 0; i < 2; ++i) app.touch({i ? Touch::up : Touch::down, 1, 240, y, i * 0.1});
+                    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                    if (has(ask("state"), "\"sel\"")) break;
+                }
+                CHECK(has(ask("state"), "\"sel\""));
+                CHECK(has(ask("erase"), "true") && has(ask("state"), "\"changed\":1"));
+                CHECK(has(ask("pause"), "true") && has(ask("maps"), "\"draft\":true"));
+            } else {
+                CHECK(has(ask("pause"), "true")); // (not decided yet: it stays)
+                CHECK(has(ask("draft", "yes"), "true") && has(ask("state"), "\"changed\":1"));
+                CHECK(has(ask("save"), "\"ok\":true") && has(ask("state"), "\"changed\":0") && has(ask("maps"), "\"draft\":false"));
+                CHECK(has(ask("close"), "true") && has(ask("state"), "\"open\":false"));
+            }
+            end = true;
+        });
+        while (!end) app.work(), app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        t.join();
+        app.serve(false);
+        app.gl_stop();
+    }
+}
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     const fs::path work = argc > 1 ? argv[1] : "sample";
     test_vfs(work / "vfs");
     if (egl(480, 800)) {
         test_etc2();
-        if (argc > 2) test_editor(work / "editor", argv[2]);
+        if (argc > 2) {
+            test_editor(work / "editor", argv[2]);
+            test_app(work / "app", argv[2]);
+        }
     } else std::puts("no OpenGL here: the drawing and the editor are not tested"), ++g_bad;
     std::printf("%d checks, %d failed\n", g_all, g_bad);
     return g_bad != 0;
