@@ -32,6 +32,7 @@ void oo_set_physics_thread(OoBus*, int32_t) {}
 void oo_physics_hold(OoBus*, int32_t) {}
 float oo_physics_cost(OoBus*) { return 0.f; }
 void oo_key(OoBus*, const char*, int32_t) {}
+size_t oo_control_name(const char*, const char*, char*, size_t) { return 0; }
 void oo_autostart(OoBus*) {}
 void oo_set_water(OoBus*, const float*, int32_t) {}
 int32_t oo_section_wheels(OoBus*, float*, int32_t) { return 0; }

@@ -102,6 +102,8 @@ void oo_physics_hold(OoBus* bus, int32_t on);
 float oo_physics_cost(OoBus* bus); /* us a step on its thread, 0 = stepped with the picture */
 
 void oo_key(OoBus* bus, const char* action, int32_t pressed);
+/* what the switch of a [mouseevent] is, in words (lang: "es", "en"...); the length, 0: none */
+size_t oo_control_name(const char* event, const char* lang, char* out, size_t cap);
 void oo_autostart(OoBus* bus);
 /* the player's bus on the map of map_dir: its depot file (.hof) and a destination on its signs (line / terminus
  * texture id when given, else the depot's first terminus); 1 when a depot file was found */

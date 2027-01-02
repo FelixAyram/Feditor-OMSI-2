@@ -19,6 +19,7 @@ struct SceneryMeshRef {
     // OMSI [LOD] screensize threshold for this mesh (1 = always / highest detail band).
     float lod_screensize = 1.f;
     int lod_index = 0;
+    std::string mouse_event; // [mouseevent]: the trigger a click on it fires
 };
 
 // .sco [texttexture]: string var (name or stringvarlist index), OFT font, size, RGB.

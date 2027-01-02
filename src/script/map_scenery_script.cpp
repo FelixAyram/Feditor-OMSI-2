@@ -733,6 +733,18 @@ std::int32_t MapSceneryScriptHost::var_owner_of(std::int32_t object_id) const {
     return resolve_var_owner(object_id, varparent_by_id_);
 }
 
+bool MapSceneryScriptHost::mouse_event(std::int32_t object_id, const std::string& event, bool pressed) {
+    const auto it = scripts_.find(object_id);
+    if (it == scripts_.end() || !it->second.loaded) return false;
+    auto& inst = it->second;
+    const std::string name = pressed ? event : event + "_off";
+    if (!inst.vm.has_trigger(name)) return false;
+    inst.vm.bind_vars(&inst.floats, &inst.vars);
+    inst.vm.bind_strings(&inst.strings);
+    inst.vm.fire_trigger(name);
+    return true;
+}
+
 float MapSceneryScriptHost::float_var(std::int32_t object_id, std::string_view name) const {
     auto from = [&](std::int32_t id) -> std::optional<float> {
         const auto* inst = instance(id);

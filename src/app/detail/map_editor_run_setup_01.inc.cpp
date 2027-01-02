@@ -2717,6 +2717,7 @@
     constexpr std::uint8_t kScoDynUv = 1u << 4;
     constexpr std::uint8_t kScoDynMatlChange = 1u << 5;
     constexpr std::uint8_t kScoDynCtc = 1u << 6;
+    constexpr std::uint8_t kScoDynPress = 1u << 7; // (it has a [mouseevent]: mod_cab_hover)
     std::vector<ScoDynamicSceneRef> sco_dynamic_scene_refs;
     std::size_t sco_dynamic_scene_size = static_cast<std::size_t>(-1);
     std::uint64_t sco_dynamic_obj_signature = 0;
@@ -2788,6 +2789,9 @@
         if (!sco->ctc.empty() && !sco->ctc_textures.empty()) flags |= kScoDynCtc;
         if (info.has_mesh_anims) flags |= kScoDynMeshAnim;
         if (renderer.chunk_has_uv_vars(sp.chunk)) flags |= kScoDynUv;
+        if (sp.sco_mesh_index >= 0 && static_cast<std::size_t>(sp.sco_mesh_index) < sco->meshes.size() &&
+            !sco->meshes[static_cast<std::size_t>(sp.sco_mesh_index)].mouse_event.empty())
+            flags |= kScoDynPress;
         if (flags) into.push_back({i, flags, sco, &info});
     };
     auto rebuild_sco_dynamic_scene_refs = [&]() {

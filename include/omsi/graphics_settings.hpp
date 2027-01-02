@@ -84,6 +84,7 @@ struct GraphicsSettings {
     int keep_fps_target = 60; // 30, 60, or 0 = as the monitor
     bool bus_susp_limit = true;    // the driven bus: past this much spring travel the wheels lift the body
     float bus_susp_cm = 9.f;       // cm the springs may go in from where the bus stands at rest
+    bool bus_labels = true;        // what the switch under the cursor is, in the cab (mod_cab_hover)
     bool bus_precise = true;       // the bus's own shape (mirrors too) for its collisions, not its file's box
     bool bus_damage = true;        // a crash breaks the bus (its script's collision, the glass)
     bool bus_tyre_fine = true;     // the ground under the tyres on a 12 cm grid at town speeds (kerbs, small steps)

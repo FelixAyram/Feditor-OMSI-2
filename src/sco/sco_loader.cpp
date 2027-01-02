@@ -1197,6 +1197,11 @@ const SceneryObject* load_sco(const std::filesystem::path& sco_path) {
                 obj.meshes[static_cast<std::size_t>(mesh_i)].animations.push_back(std::move(layer));
                 continue;
             }
+            if (ieq(tok, "[mouseevent]") && i + 1 < lines.size()) {
+                if (mesh_i >= 0 && static_cast<std::size_t>(mesh_i) < obj.meshes.size())
+                    obj.meshes[static_cast<std::size_t>(mesh_i)].mouse_event = trim(lines[++i]);
+                continue;
+            }
             if (ieq(tok, "[visible]") && i + 2 < lines.size()) {
                 ScoVisibleLink v{};
                 v.var_name = trim(lines[i + 1]);

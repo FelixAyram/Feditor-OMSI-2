@@ -5462,6 +5462,7 @@
                     fg->AddText(ImVec2(cx - ss.x * 0.5f, top + bs.y + 4.f), IM_COL32(255, 255, 255, 230), sub_line);
                 }
                 bus_wheels_draw();
+                cab_label_draw();
                 ui::set_top_bar_asleep(bus_drive_active && omsi_bus && mouse_drive.on && !autopilot.on && !sim_paused);
                 // driving with the mouse (O): OMSI's cross - the middle is straight ahead and no pedal, the cross where
                 // the mouse holds the wheel (left / right) and the pedals (up / down)

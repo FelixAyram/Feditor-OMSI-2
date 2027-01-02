@@ -834,6 +834,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "bus_susp_cm") g.bus_susp_cm = in(2.f, 25.f);
         else if (key == "bus_tyre_fine") g.bus_tyre_fine = i != 0;
         else if (key == "bus_precise") g.bus_precise = i != 0;
+        else if (key == "bus_labels") g.bus_labels = i != 0;
         else if (key == "bus_damage") g.bus_damage = i != 0;
         else if (key == "gfx_bus_full_tex") g.bus_full_tex = i != 0;
         else if (key == "gfx_tree_density") g.tree_density = (std::clamp)(i, 0, 2);
@@ -985,6 +986,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "bus_susp_cm=" << ui.gfx.bus_susp_cm << "\r\n";
     out << "bus_tyre_fine=" << (ui.gfx.bus_tyre_fine ? 1 : 0) << "\r\n";
     out << "bus_precise=" << (ui.gfx.bus_precise ? 1 : 0) << "\r\n";
+    out << "bus_labels=" << (ui.gfx.bus_labels ? 1 : 0) << "\r\n";
     out << "bus_damage=" << (ui.gfx.bus_damage ? 1 : 0) << "\r\n";
     out << "gfx_bus_full_tex=" << (ui.gfx.bus_full_tex ? 1 : 0) << "\r\n";
     out << "gfx_tree_density=" << ui.gfx.tree_density << "\r\n";

@@ -995,6 +995,8 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
               i18n::tr_lit("Dibuja cada rueda simulada, cuánto está comprimida, dónde quedaría en el tope (naranja) y el suelo que siente."));
         changed |= check(i18n::tr_lit("Contacto fino de las ruedas"), &st.gfx.bus_tyre_fine,
                          i18n::tr_lit("A velocidad de ciudad las ruedas leen el suelo cada 12 cm: se sienten cordones y relieves chicos."));
+        changed |= check(i18n::tr_lit("Nombre de los botones"), &st.gfx.bus_labels,
+                         i18n::tr_lit("Con el manejo con mouse apagado (O), pasar el mouse por un botón del bus o de un objeto dice qué es."));
         section(i18n::tr_lit("Colisiones"));
         check(i18n::tr_lit("Bus con objetos"), &st.col_bus_objects,
               i18n::tr_lit("El bus choca con los objetos [fixed] del mapa (collision_mesh o boundingbox)."));
