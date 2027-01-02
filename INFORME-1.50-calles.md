@@ -36,11 +36,12 @@ route_map_gen_test lanes <carpeta de OMSI> <mapa>
 
 ## Al unir con `claude/nice-lamport-iwtodq`
 
-Contra `main` no hay conflictos. Contra esa rama hay dos, chicos:
+Contra `main` no hay conflictos. Contra esa rama hay tres, chicos:
 
 - `CMakeLists.txt`: dejar los archivos de las dos.
 - `src/routegen/stop_looks.cpp`: dejar la línea de ésta (`s.walk - more`) y, debajo, la que agrega la otra
   (`if (l.coat == Coat::red) ...`). Probado así: las partes de paradas pasan.
+- `include/ui/i18n_lit_gen.inc`: dejar las líneas de las dos.
 
 ## 1. Calles y cruces
 
@@ -117,6 +118,20 @@ Gran Bretaña, Argentina y Asturias, sólo con pruebas automáticas: **no se gen
 - El arco luminoso que ya estaba en `assets/places/lugares.kit` **conserva el texto «BLACKPOOL»**. Es el nombre de la
   ciudad, no una marca; cambiarlo requiere Blender (`tools/places/piezas.py`).
 
+## 8. Workshop
+
+La rama `workshop` ([PR 27](https://github.com/FelixAyram/Feditor-OMSI-2/pull/27), de otra sesión) está mezclada acá.
+
+- Entró sin conflictos. El generador y `workshop_test` compilan con ella; `workshop_test`, sin servidor, pasa, y también las
+  3 pruebas del servidor en `tools/workshop_server`.
+- Sus textos estaban sólo en español e inglés: ahora están en los 18 idiomas. Los tradujo la IA y nadie los revisó.
+- Tiene su tarjeta en Novedades, con un botón que lo abre. No lleva foto: se ve el dibujo de siempre, hasta que haya
+  una en `assets/ui/news/workshop.jpg`.
+- Compartir, bajar y crear un perfil contra el servidor real no se probó desde acá.
+
+Aparte, a `src/vehicle/oo_vehicle_stub.cpp` le faltaban siete funciones y Feditor no enlazaba sin cargo o sin openOMSI.
+Están agregadas; el archivo compila, pero ese armado completo no se probó.
+
 ## Qué generar en Windows y qué mirar
 
 | Mapa | Qué mirar |
@@ -141,5 +156,6 @@ Ventanas:
 2. Borrar varios tiles de una copia y revisar los horarios.
 3. Abrir Feditor con `FEDITOR_TEST_ASK=hello` para ver el aviso de primer inicio.
 4. Elegir un mapa de ETS2 protegido: debe avisar y no abrirlo.
-5. Comparar los FPS de un mapa de Blackpool con los de 1.49. No se pudieron medir en la nube; la costanera suma un objeto
+5. Abrir Workshop: que liste, comparta un mapa y genere uno compartido. Después, «Sacar del Workshop».
+6. Comparar los FPS de un mapa de Blackpool con los de 1.49. No se pudieron medir en la nube; la costanera suma un objeto
    por tile.

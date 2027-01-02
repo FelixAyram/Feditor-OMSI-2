@@ -6825,6 +6825,8 @@
 {"Este bus se convirtió de OMSI 2 a Proton Bus.", "Este bus se convirtió de OMSI 2 a Proton Bus.", "This bus was converted from OMSI 2 to Proton Bus."},
 {"Copiá las carpetas de este .zip adentro de la carpeta de OMSI 2.", "Copiá las carpetas de este .zip adentro de la carpeta de OMSI 2.", "Copy the folders of this .zip into the OMSI 2 folder."},
 // 1.50: streets, lines, stops
+{"Workshop: buses y mapas de otros", "Workshop: buses y mapas de otros", "Workshop: buses and other people's maps"},
+{"Bajá buses, generá en tu PC las líneas que compartieron otros y publicá la tuya. Está en la barra de arriba, en Workshop.", "Bajá buses, generá en tu PC las líneas que compartieron otros y publicá la tuya. Está en la barra de arriba, en Workshop.", "Download buses, make on your PC the lines other people shared, and publish yours. It is in the top bar, under Workshop."},
 {"Línea sumada: ya está en los horarios del mapa. Guardá para que quede.", "Línea sumada: ya está en los horarios del mapa. Guardá para que quede.", "Line added: it is in the map's timetables now. Save to keep it."},
 {"Es la primera vez que abrís Feditor", "Es la primera vez que abrís Feditor", "This is the first time you open Feditor"},
 {"Trabajás sobre una copia: OMSI ve tus cambios recién cuando guardás, y cada guardado deja un punto de restauración para volver atrás.", "Trabajás sobre una copia: OMSI ve tus cambios recién cuando guardás, y cada guardado deja un punto de restauración para volver atrás.", "You work on a copy: OMSI only sees your changes when you save, and every save leaves a restore point to go back to."},
