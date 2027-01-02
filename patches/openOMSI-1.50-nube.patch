@@ -1,3 +1,82 @@
+diff --git a/crates/omsi-sim/src/ai_traffic/body_link.rs b/crates/omsi-sim/src/ai_traffic/body_link.rs
+index f73266c..cfdc247 100644
+--- a/crates/omsi-sim/src/ai_traffic/body_link.rs
++++ b/crates/omsi-sim/src/ai_traffic/body_link.rs
+@@ -24,6 +24,10 @@ pub const WINDOW_BACK: f32 = 10.0;
+ pub const WINDOW_AHEAD: f32 = 4.0;
+ /// Spacing of the way's samples the window is searched by (m).
+ const SAMPLE: f32 = 0.5;
++/// Metres the way may go per metre along it (a lane change or a bay goes sideways too), and the jump
++/// where two lanes do not quite meet.
++const WAY_STRETCH: f64 = 1.5;
++const WAY_SLACK: f64 = 0.6;
+ /// The body is refused as off its way further than this beyond the edge of its lane (m),
+ /// turned more than `MAX_TURN` degrees from the way there, or more than `MAX_RISE` metres
+ /// above or below it.
+@@ -52,14 +56,49 @@ pub fn project(state: &AiState, net: &Network, body: &AiBody, half_lane: f32) ->
+     let at = body.rotation_at();
+     let point = |d: f32| state.way_point(net, rot + d);
+     // the nearest sample, then the nearest point of the pieces on either side of it
+-    let n = ((WINDOW_BACK + WINDOW_AHEAD) / SAMPLE).round() as usize;
++    const N: usize = ((WINDOW_BACK + WINDOW_AHEAD) / SAMPLE) as usize;
++    let n = N;
++    let mut samples = [None::<DVec3>; N + 1];
+     let mut best = (f64::MAX, 0usize);
+-    let samples: Vec<DVec3> = (0..=n).map(|k| point(-WINDOW_BACK + k as f32 * SAMPLE)).collect();
+-    for (k, p) in samples.iter().enumerate() {
++    let mut look = |k: usize, best: &mut (f64, usize)| {
++        let p = point(-WINDOW_BACK + k as f32 * SAMPLE);
++        samples[k] = Some(p);
+         let d = (p.truncate() - at).length_squared();
+-        if d < best.0 {
+-            best = (d, k);
++        if d < best.0 || (d == best.0 && k < best.1) {
++            *best = (d, k);
+         }
++        d.sqrt()
++    };
++    // (Feditor) from the planner's place both ways. The body mostly stands on its way, and a sample
++    // metres from it says that those next to it are no nearer than the best so far: they are passed
++    // over. All 29 of them for every car and step were a sixth of the traffic's time.
++    let start = (WINDOW_BACK / SAMPLE) as usize;
++    let from_start = look(start, &mut best);
++    for back in [true, false] {
++        let (mut k, mut d) = (start, from_start);
++        loop {
++            let over = ((d - best.0.sqrt() - WAY_SLACK) / (SAMPLE as f64 * WAY_STRETCH)).max(1.0) as usize;
++            k = if back {
++                let Some(k) = k.checked_sub(over) else { break };
++                k
++            } else if k + over <= n {
++                k + over
++            } else {
++                break;
++            };
++            d = look(k, &mut best);
++        }
++    }
++    // (the one on either side of the nearest, which it is measured between)
++    for k in [best.1.saturating_sub(1), (best.1 + 1).min(n)] {
++        if samples[k].is_none() {
++            samples[k] = Some(point(-WINDOW_BACK + k as f32 * SAMPLE));
++        }
++    }
++    #[cfg(all(test, debug_assertions))]
++    {
++        let whole = (0..=n).map(|k| (point(-WINDOW_BACK + k as f32 * SAMPLE).truncate() - at).length_squared()).fold(f64::MAX, f64::min);
++        assert!(best.0.sqrt() <= whole.sqrt() + 1e-9, "a nearer sample of the way was passed over: {} {}", best.0.sqrt(), whole.sqrt());
+     }
+     let k = best.1;
+     if k == 0 || k == n {
+@@ -68,7 +107,7 @@ pub fn project(state: &AiState, net: &Network, body: &AiBody, half_lane: f32) ->
+     }
+     let mut found: Option<(f64, f32, DVec3, DVec2)> = None;
+     for (a, b) in [(k - 1, k), (k, k + 1)] {
+-        let (pa, pb) = (samples[a], samples[b]);
++        let (pa, pb) = (samples[a]?, samples[b]?);
+         let seg = (pb - pa).truncate();
+         let len2 = seg.length_squared();
+         let u = if len2 > 1e-9 { ((at - pa.truncate()).dot(seg) / len2).clamp(0.0, 1.0) } else { 0.0 };
 diff --git a/crates/omsi-sim/src/ai_traffic/control.rs b/crates/omsi-sim/src/ai_traffic/control.rs
 index e3cedfd..43b3ca9 100644
 --- a/crates/omsi-sim/src/ai_traffic/control.rs
@@ -52,6 +131,53 @@ index d00139d..0f34a22 100644
              return;
          }
          let id = o.id;
+diff --git a/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs
+new file mode 100644
+index 0000000..65eab0e
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs
+@@ -0,0 +1,41 @@
++//! (Feditor) What the traffic costs, by the clock: `cargo test --release -p omsi-sim --lib -- bench_ --ignored --nocapture
++//! --test-threads 1`. Figures to compare two versions on one machine, not checks.
++
++use super::scenario_tests::{add_car, crossroads, traffic, Fixture};
++use super::*;
++
++#[test]
++#[ignore = "a measurement"]
++fn bench_crossroads() {
++    for bus in [false, true] {
++        let f = Fixture::new();
++        let mut t = traffic(&f, crossroads(900.0));
++        t.near_bus.backs_alone = false;
++        let (mut seed, mut cars, mut took) = (0x500u64, 0usize, Vec::new());
++        let mut by = -150.0f64;
++        for step in 0..std::env::var("BENCH_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(9000usize) {
++            if step % 40 == 0 {
++                let lane = (step / 40) % 4;
++                if !t.cars.iter().any(|c| c.state.lane == lane && c.state.s < 20.0) {
++                    seed += 0x101;
++                    add_car(&mut t, &f, lane, 3.0, seed, Some(9.0));
++                }
++            }
++            // (up and down the north road, and it waits at the crossroads now and then)
++            by = if by > 150.0 { -150.0 } else { by + if (step / 400) % 3 == 0 { 0.0 } else { 0.35 } };
++            let speed = if (step / 400) % 3 == 0 { 0.0 } else { 7.0 };
++            let p = bus.then_some((DVec3::new(1.75, by, 0.0), 0.0, 6.0, 1.25, speed));
++            let at = std::time::Instant::now();
++            t.tick(0.05, p);
++            if step > 2000 {
++                took.push(at.elapsed().as_secs_f64() * 1e6);
++                cars += t.cars.len();
++            }
++        }
++        let n = took.len();
++        let mean = took.iter().sum::<f64>() / n as f64;
++        took.sort_by(f64::total_cmp);
++        let cars = cars as f64 / n as f64;
++        println!("BENCH traffic bus={bus} cars={cars:.0} mean={mean:.1}us p50={:.1} p99={:.1} max={:.1} a car={:.2}us", took[n / 2], took[n * 99 / 100], took[n - 1], mean / cars);
++    }
++}
 diff --git a/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs
 new file mode 100644
 index 0000000..c788174
@@ -620,6 +746,22 @@ index 0000000..7c7e5b5
 +        }
 +    }
 +}
+diff --git a/crates/omsi-sim/src/ai_traffic/obstacles.rs b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+index b101637..0d55162 100644
+--- a/crates/omsi-sim/src/ai_traffic/obstacles.rs
++++ b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+@@ -360,6 +360,11 @@ impl TrafficSim {
+                 if (f.z - p3.z).abs() > BODY_LEVEL {
+                     continue;
+                 }
++                // (out of reach whichever way it stands and however long it counts below)
++                let far = f.half_len + f.half_w + 3.0 * hw + BODY_AHEAD_MAX.max(BODY_AHEAD_UNKNOWN_MAX) + 1.0;
++                if (f.center - p).length_squared() > far * far {
++                    continue;
++                }
+                 // (Feditor) a moving body counts as longer ahead of it - where it will be in
+                 // the next second or so, and half a metre to spare: a car that only looked at
+                 // where the other stood now cut in at a merge or across a crossing and the two
 diff --git a/crates/omsi-sim/src/ai_traffic/player_gap.rs b/crates/omsi-sim/src/ai_traffic/player_gap.rs
 index 587ca21..3bdcf03 100644
 --- a/crates/omsi-sim/src/ai_traffic/player_gap.rs
@@ -733,7 +875,7 @@ index 71b975e..9e2183f 100644
              at_station_side: car.at_station_side(),
              priority_warning,
 diff --git a/crates/omsi-sim/src/ai_traffic.rs b/crates/omsi-sim/src/ai_traffic.rs
-index 79a57de..6b84bf0 100644
+index 79a57de..83452c7 100644
 --- a/crates/omsi-sim/src/ai_traffic.rs
 +++ b/crates/omsi-sim/src/ai_traffic.rs
 @@ -30,6 +30,7 @@ pub mod lights;
@@ -744,7 +886,16 @@ index 79a57de..6b84bf0 100644
  pub mod obstacles;
  pub mod foot_grid;
  pub mod parked;
-@@ -61,6 +62,8 @@ mod feditor_push_tests;
+@@ -51,6 +52,8 @@ mod scenario_tests;
+ #[cfg(test)]
+ mod junction_tests;
+ #[cfg(test)]
++mod feditor_bench_tests;
++#[cfg(test)]
+ mod feditor_ring_tests;
+ #[cfg(test)]
+ mod feditor_curb_tests;
+@@ -61,6 +64,8 @@ mod feditor_push_tests;
  #[cfg(test)]
  mod feditor_face_tests;
  #[cfg(test)]
@@ -753,7 +904,7 @@ index 79a57de..6b84bf0 100644
  mod feditor_tangle_tests;
  #[cfg(test)]
  pub(crate) mod service_tests;
-@@ -399,6 +402,8 @@ pub struct TrafficSim {
+@@ -399,6 +404,8 @@ pub struct TrafficSim {
      pub deep: Vec<deep::Deep>,
      /// (Feditor) The room a long vehicle needs in its turn, and the player's horn (`make_way`).
      pub makes_room: make_way::Rooms,
@@ -1401,10 +1552,10 @@ index b25dc7c..7683a3f 100644
      /// wind (world, m/s).
      pub aero: realism::Aero,
 diff --git a/crates/omsi-sim/src/rigid/tests.rs b/crates/omsi-sim/src/rigid/tests.rs
-index dc8f580..77a4b9e 100644
+index dc8f580..19e6ac3 100644
 --- a/crates/omsi-sim/src/rigid/tests.rs
 +++ b/crates/omsi-sim/src/rigid/tests.rs
-@@ -1384,3 +1384,35 @@ fn nan_obstacle_leaves_the_bus_alone() {
+@@ -1384,3 +1384,63 @@ fn nan_obstacle_leaves_the_bus_alone() {
      }
      assert!(rb.position.is_finite() && rb.velocity.is_finite(), "{:?}", rb.position);
  }
@@ -1440,6 +1591,34 @@ index dc8f580..77a4b9e 100644
 +    assert_eq!(hits(0.3, 5.5 + 2.2 - 0.1, true), 1);
 +    assert_eq!(hits(0.3, 20.0, true), 0);
 +}
++
++/// (Feditor) What it costs to look for crashes among so many cars, by the clock.
++#[test]
++#[ignore = "a measurement"]
++fn bench_collide() {
++    use crate::{hull::Hull, hull_store::Placed};
++    let def = bus();
++    let bb: [f32; 6] = [2.5, 11.0, 2.8, 0.0, 0.0, 1.7];
++    let cbb = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++    let pts: Vec<glam::Vec2> = (0..12).map(|k| (k as f32 * 0.5236).sin_cos()).map(|(s, c)| glam::Vec2::new(0.9 * c, 2.2 * s)).collect();
++    let shape = std::sync::Arc::new((0..6).map(|k| Hull { pts: pts.clone(), z0: 0.3 + 0.2 * k as f32, z1: 0.5 + 0.2 * k as f32, soft: false }).collect::<Vec<_>>());
++    for (name, near) in [("40 cars, none near", 0), ("40 cars, 3 beside the bus", 3)] {
++        for known in [false, true] {
++            let at = |k: usize| if k < near { DVec3::new(2.45, k as f64 * 4.8 - 4.8, 0.0) } else { DVec3::new(12.0 + 3.0 * (k % 4) as f64, k as f64 * 3.0 - 60.0, 0.0) };
++            let boxes: Vec<Obb> = (0..40usize).map(|k| Obb::from_box(cbb, at(k), 0.0).moving(glam::DVec2::ZERO, 1000.0, 7 + k as u64)).collect();
++            let mut rb = RigidBody::from_definition(&def, &[]);
++            rb.place(DVec3::ZERO, 0.0);
++            if known {
++                rb.shapes = std::sync::Arc::new((0..40usize).map(|k| Placed::new(shape.clone(), (-9 - k as i64, 1000.0), cbb, at(k), 0.0)).collect());
++            }
++            let t = std::time::Instant::now();
++            for _ in 0..20000 {
++                std::hint::black_box(rb.collide(bb, &boxes, &|_| false, 1.0 / 30.0).len());
++            }
++            println!("BENCH collide {name} shapes={known}: {:.2}us", t.elapsed().as_secs_f64() * 1e6 / 20000.0);
++        }
++    }
++}
 diff --git a/crates/omsi-sim/src/rigid/thread.rs b/crates/omsi-sim/src/rigid/thread.rs
 index c7330ef..1c49e1e 100644
 --- a/crates/omsi-sim/src/rigid/thread.rs
@@ -1469,6 +1648,140 @@ index c7330ef..1c49e1e 100644
              rb.coupled.clone_from(&inp.coupled);
              for (i, w) in rb.wheels.iter_mut().enumerate() {
                  w.spring_factor = inp.springs.get(i).copied().unwrap_or(1.0);
+diff --git a/crates/omsi-sim/src/traffic/lane.rs b/crates/omsi-sim/src/traffic/lane.rs
+index deb7f98..708ec02 100644
+--- a/crates/omsi-sim/src/traffic/lane.rs
++++ b/crates/omsi-sim/src/traffic/lane.rs
+@@ -45,6 +45,9 @@ pub struct Lane {
+     /// Heading (degrees, clockwise from north) at each point: the tangent of the spline or
+     /// arc the lane was sampled from, not the direction of the chord to the next point.
+     pub headings: Vec<f32>,
++    /// (Feditor) The same as unit vectors: taken from the angles at every look along a lane,
++    /// their sines were a sixth of the traffic's whole time.
++    pub(crate) dirs: Vec<DVec2>,
+     /// Signed curvature at each point (1/m, positive = turning right).
+     pub curvature: Vec<f32>,
+     /// Cumulative distance at each point.
+@@ -157,18 +160,36 @@ impl Lane {
+ 
+     /// Closest point of the lane's polyline to `p`: (distance along the lane, distance to it).
+     pub fn nearest_point(&self, p: DVec3) -> Option<(f32, f64)> {
++        let n = self.points.len().saturating_sub(1);
++        // (Feditor) One metre of lane brings it at most a metre nearer: a piece so far off says how many after
++        // it cannot be the nearest, once a few points spread over the lane say how near it comes at least.
++        let long = n > 16 && self.dist.len() == self.points.len();
++        let near = if long { self.points.iter().step_by(8).map(|q| (*q - p).length_squared()).fold(f64::MAX, f64::min).sqrt() } else { 0.0 };
+         let mut best: Option<(f32, f64)> = None;
+-        for k in 0..self.points.len().saturating_sub(1) {
++        let mut k = 0;
++        while k < n {
+             let a = self.points[k];
+             let b = self.points[k + 1];
+             let ab = b - a;
+             let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+-            let d = (a + ab * t - p).length();
++            // (squared: the root of the nearest one alone)
++            let d = (a + ab * t - p).length_squared();
+             if best.map(|b| d < b.1).unwrap_or(true) {
+                 best = Some((self.dist[k] + (self.dist[k + 1] - self.dist[k]) * t as f32, d));
+             }
++            k += 1;
++            if long {
++                // (from the end of this piece; the lengths are single precision, with room for that)
++                let clear = d.sqrt() - near - 0.02 - self.length() as f64 * 1e-5;
++                if clear > 0.0 {
++                    let to = self.dist[k] - ab.length() as f32 + clear as f32;
++                    while k < n && self.dist[k + 1] < to {
++                        k += 1;
++                    }
++                }
++            }
+         }
+-        best
++        best.map(|(s, d)| (s, d.sqrt()))
+     }
+ 
+     pub fn length(&self) -> f32 {
+@@ -199,10 +220,13 @@ impl Lane {
+     fn locate(&self, s: f32) -> (usize, f32) {
+         // (a position gone NaN takes the lane's start rather than stopping the game)
+         let s = if s.is_nan() { 0.0 } else { s.clamp(0.0, self.length()) };
+-        let i = match self.dist.binary_search_by(|d| d.total_cmp(&s)) {
++        // (Feditor: the samples stand evenly on most lanes: the one it would be there, if it is)
++        let last = self.points.len() - 2;
++        let guess = ((s / self.length().max(1e-6) * (last + 1) as f32) as usize).min(last);
++        let i = if self.dist[guess] < s && s < self.dist[guess + 1] { guess } else { match self.dist.binary_search_by(|d| d.total_cmp(&s)) {
+             Ok(i) => i.min(self.points.len() - 2),
+             Err(i) => i.saturating_sub(1).min(self.points.len() - 2),
+-        };
++        } };
+         let (d0, d1) = (self.dist[i], self.dist[i + 1]);
+         (i, if d1 > d0 { (s - d0) / (d1 - d0) } else { 0.0 })
+     }
+@@ -228,8 +252,7 @@ impl Lane {
+         if len < 1e-6 {
+             return lin;
+         }
+-        let d0 = heading_dir(self.headings[i] as f64);
+-        let d1 = heading_dir(self.headings[i + 1] as f64);
++        let (d0, d1) = (self.dirs[i], self.dirs[i + 1]);
+         // tangents far off the chord (a kink in hand-made samples) would make the curve loop
+         let c = chord / len;
+         if d0.dot(c) < 0.8 || d1.dot(c) < 0.8 {
+@@ -336,7 +359,7 @@ impl LaneBuilder {
+     pub fn curve(points: Vec<DVec3>, headings: Vec<f32>, curvature: Vec<f32>, kind: LaneKind, width: f32) -> Lane {
+         let dist = cumulative(&points);
+         let speed_limit_kmh = if kind == LaneKind::Air { AIR_NO_LIMIT_KMH } else { 50.0 };
+-        Lane { key: None, reversed: false, kind, width, points, headings, curvature, dist, speed_limit_kmh, next: Vec::new(), traffic_light: None, turn: 0, source: 0, offset: 0.0, name: String::new(), invisible: false, density: 1.0, group_density: Vec::new(), no_cars: false, rule_bus: false, rule_trucks: false, no_overtaking: false, left: None, right: None, priority: DEFAULT_PRIORITY, blocks: Vec::new(), crossing_problem: false, ring: false, track: None }
++        Lane { key: None, reversed: false, kind, width, points, dirs: headings.iter().map(|&h| heading_dir(h as f64)).collect(), headings, curvature, dist, speed_limit_kmh, next: Vec::new(), traffic_light: None, turn: 0, source: 0, offset: 0.0, name: String::new(), invisible: false, density: 1.0, group_density: Vec::new(), no_cars: false, rule_bus: false, rule_trucks: false, no_overtaking: false, left: None, right: None, priority: DEFAULT_PRIORITY, blocks: Vec::new(), crossing_problem: false, ring: false, track: None }
+     }
+ 
+     /// Lane from bare points: headings from the neighbouring points on both sides (the
+diff --git a/crates/omsi-sim/src/traffic/tests.rs b/crates/omsi-sim/src/traffic/tests.rs
+index 06a3544..7ab4740 100644
+--- a/crates/omsi-sim/src/traffic/tests.rs
++++ b/crates/omsi-sim/src/traffic/tests.rs
+@@ -1401,3 +1401,40 @@ fn a_door_program_without_green_holds_its_stop_in_state_four() {
+     gdr.advance(3.0);
+     assert!(!gdr.held, "green with yellow (state 8) is a go phase: the changeover to it is not held");
+ }
++
++/// (Feditor) The pieces passed over on a long lane are never the nearest: the same place as looking at all of them.
++#[test]
++fn the_nearest_point_of_a_long_lane_is_the_one_of_every_piece() {
++    let whole = |l: &Lane, p: DVec3| {
++        let mut best: Option<(f32, f64)> = None;
++        for k in 0..l.points.len() - 1 {
++            let (a, ab) = (l.points[k], l.points[k + 1] - l.points[k]);
++            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
++            let d = (a + ab * t - p).length_squared();
++            if best.is_none_or(|b| d < b.1) {
++                best = Some((l.dist[k] + (l.dist[k + 1] - l.dist[k]) * t as f32, d));
++            }
++        }
++        best.map(|(s, d)| (s, d.sqrt()))
++    };
++    let mut seed = 7u64;
++    let mut r = || {
++        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++        (seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5
++    };
++    for turns in 0..60 {
++        let (mut at, mut h, mut points) = (DVec3::new(r() * 1e5, r() * 1e5, 0.0), r() * 6.0, Vec::new());
++        for _ in 0..20 + turns * 5 {
++            points.push(at);
++            h += r() * 0.6;
++            let step = 0.1 + (r() + 0.5) * 4.0;
++            at += DVec3::new(h.sin() * step, h.cos() * step, r() * 0.3);
++        }
++        let middle = points[points.len() / 2];
++        let lane = LaneBuilder::polyline(points, LaneKind::Street, 3.0);
++        for _ in 0..200 {
++            let p = middle + DVec3::new(r() * 300.0, r() * 300.0, r() * 6.0);
++            assert_eq!(lane.nearest_point(p), whole(&lane, p));
++        }
++    }
++}
 diff --git a/crates/omsi-sim/src/vehicle/damage.rs b/crates/omsi-sim/src/vehicle/damage.rs
 index 144f337..fc04b9d 100644
 --- a/crates/omsi-sim/src/vehicle/damage.rs
