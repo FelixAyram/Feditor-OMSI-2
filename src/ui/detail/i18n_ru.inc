@@ -7076,3 +7076,8 @@
 {"Birds", "Птицы"},
 {"Birds at most", "Птиц не более"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Голуби на площадях и тротуарах, чайки у воды и одиночные птицы. Взлетают, если кто-то подходит, и садятся на крыши, остановки, провода и припаркованные машины."},
+{"People walking dogs", "Люди выгуливают собак"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Некоторые прохожие ведут собаку на поводке. Среди домов и деревьев их больше, чем в центре. Люди должны быть включены."},
+{"How many dogs (%)", "Количество собак (%)"},
+{"Rats at night", "Крысы ночью"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Совсем немного, возле баков и контейнеров. Прячутся, если кто-то подходит."},

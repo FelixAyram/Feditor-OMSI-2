@@ -7171,3 +7171,8 @@
 {"Birds", "Vögel"},
 {"Birds at most", "Vögel höchstens"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Tauben auf Plätzen und Gehwegen, Möwen am Wasser und einzelne Vögel. Sie fliegen auf, wenn jemand näher kommt, und setzen sich auf Dächer, Haltestellen, Kabel und geparkte Autos."},
+{"People walking dogs", "Leute, die Hunde ausführen"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Einige der Fußgänger auf den Gehwegen haben einen Hund an der Leine. Zwischen Häusern und Bäumen sind es mehr als im Zentrum. Dafür müssen die Leute eingeschaltet sein."},
+{"How many dogs (%)", "Anzahl der Hunde (%)"},
+{"Rats at night", "Ratten bei Nacht"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Sehr wenige, bei Mülltonnen und Containern. Sie verstecken sich, wenn jemand näher kommt."},

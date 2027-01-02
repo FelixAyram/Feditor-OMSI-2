@@ -7080,3 +7080,8 @@
 {"Birds", "鳥"},
 {"Birds at most", "鳥の最大数"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "広場や歩道にハト、水辺にカモメ、ほかに小鳥がいます。誰かが近づくと飛び立ち、屋根、停留所、電線、駐車中の車にとまります。"},
+{"People walking dogs", "犬を散歩させる人"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "歩道を歩く人の一部がリードをつけた犬を連れています。中心部より家や木の多い所に多くいます。人の表示をオンにする必要があります。"},
+{"How many dogs (%)", "犬の数 (%)"},
+{"Rats at night", "夜のネズミ"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "ごく少数、ごみ箱やコンテナの近くにいます。誰かが近づくと隠れます。"},

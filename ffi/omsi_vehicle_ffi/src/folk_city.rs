@@ -555,6 +555,23 @@ mod tests {
         (sim, net, folk)
     }
 
+    #[test]
+    fn some_who_stroll_have_a_dog_and_keep_it() {
+        let (sim, _, mut folk) = street();
+        folk.dog_share = 0.4;
+        folk.walks_dogs(&sim);
+        let with = |sim: &PeopleSim, folk: &Folk| -> Vec<u32> { sim.people.iter().filter(|p| folk.fx(p, 0.0).is_some_and(|f| f.lead)).map(|p| p.id).collect() };
+        let first = with(&sim, &folk);
+        assert!((1..=12).contains(&first.len()), "{first:?}");
+        // (more would have one now, but not those who came without)
+        folk.dog_share = 0.9;
+        folk.walks_dogs(&sim);
+        assert_eq!(with(&sim, &folk), first);
+        folk.dog_share = 0.0;
+        folk.walks_dogs(&sim);
+        assert!(with(&sim, &folk).is_empty());
+    }
+
     fn goes_on(sim: &mut PeopleSim, net: &Network, folk: &mut Folk, secs: f64, mut each: impl FnMut(&PeopleSim, &Folk)) {
         use omsi_sim::people::pednet::{Leg, PedWalk};
         for _ in 0..(secs * 4.0) as usize {

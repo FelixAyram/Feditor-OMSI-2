@@ -7080,3 +7080,8 @@
 {"Birds", "Madarak"},
 {"Birds at most", "Madarak legfeljebb"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Galambok a tereken és járdákon, sirályok a víz mellett és magányos madarak. Felszállnak, ha valaki közeledik, és tetőkre, megállókra, kábelekre és parkoló autókra ülnek."},
+{"People walking dogs", "Kutyát sétáltatók"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "A járdán sétálók közül néhányan pórázon vezetnek kutyát. Házak és fák között többen vannak, mint a központban. Ehhez az embereknek bekapcsolva kell lenniük."},
+{"How many dogs (%)", "Kutyák száma (%)"},
+{"Rats at night", "Patkányok éjjel"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Nagyon kevés, a kukák és konténerek körül. Elbújnak, ha valaki közeledik."},

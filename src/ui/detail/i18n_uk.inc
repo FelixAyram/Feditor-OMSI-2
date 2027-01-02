@@ -7080,3 +7080,8 @@
 {"Birds", "Птахи"},
 {"Birds at most", "Птахів не більше"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Голуби на площах і тротуарах, чайки біля води та поодинокі птахи. Злітають, якщо хтось наближається, і сідають на дахи, зупинки, дроти й припарковані авто."},
+{"People walking dogs", "Люди вигулюють собак"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Деякі перехожі ведуть собаку на повідку. Серед будинків і дерев їх більше, ніж у центрі. Люди мають бути увімкнені."},
+{"How many dogs (%)", "Кількість собак (%)"},
+{"Rats at night", "Щури вночі"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Дуже мало, біля баків і контейнерів. Ховаються, якщо хтось наближається."},

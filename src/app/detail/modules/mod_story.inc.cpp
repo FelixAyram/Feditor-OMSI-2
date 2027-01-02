@@ -1670,7 +1670,7 @@
             const std::size_t all = (std::min)(static_cast<std::size_t>(people.n), people.all.size());
             for (std::size_t i = 0; i < all * 2; ++i) { // (nobody has one here: beside somebody, those about get theirs)
                 const auto& q = people.all[i % all];
-                if (i < all ? q.prop != want : q.bus != UINT64_MAX) continue;
+                if (i < all ? (q.prop & 15) != want : q.bus != UINT64_MAX) continue;
                 camera.target_x = q.m[12], camera.target_y = q.m[13], camera.target_z = camera.ground_z = q.m[14] + 0.9f;
                 camera.radius = 3.6f, camera.phi = 1.25f;
                 camera.reset_mouse();

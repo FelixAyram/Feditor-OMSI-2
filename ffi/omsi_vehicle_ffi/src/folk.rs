@@ -3,7 +3,7 @@
 //! who gives up a seat to whom; and whoever the player's vehicle runs into. Only near the player, and only what is needed
 //! there: nobody else's floor is felt. Part of `people`; one step after openOMSI's own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use glam::{Affine3A, DVec2, DVec3, Mat4, Quat, Vec2, Vec3};
 use omsi_sim::ai_traffic::curb::dice;
@@ -237,6 +237,8 @@ pub struct Fx {
     pub nod: f32,
     pub hands: u8,
     pub into: f32,
+    /// the lead of a dog in the right hand
+    pub lead: bool,
 }
 
 /// The driver on foot.
@@ -298,6 +300,9 @@ pub struct Folk {
     /// The hour, the weather and the police (`folk_city.rs`).
     pub city: city::City,
     dt: f32,
+    /// Which share of those who stroll has a dog with them, and who does (each asked once: nobody's dog comes or goes).
+    pub dog_share: f32,
+    dogs: HashMap<u32, bool>,
     /// How long the player's bus has stood (s).
     still: f32,
     /// The bars of the player's bus (`grips`), read on a thread of their own.
@@ -317,6 +322,10 @@ const STOP_MOST: f32 = 60.0;
 const RAMP_TAKES: f64 = 5.0;
 /// `OoPerson::prop`: an umbrella over them.
 const UMBRELLA: i32 = 5;
+/// ... and, added to any of the others: a dog's lead in the right hand.
+pub const LEAD: i32 = 16;
+/// Dogs at the most.
+const DOGS: usize = 12;
 /// How far from the player's eyes anybody's own things are gone into (m).
 const NEAR: f64 = 90.0;
 
@@ -409,6 +418,7 @@ impl Folk {
         self.asks_for_help(sim, me, bus.filter(|_| !self.driven), t.as_deref().map(|t| &t.sim.net));
         self.together(sim, world, t.as_deref());
         self.town(sim, t.as_deref().map(|t| &t.sim.net));
+        self.walks_dogs(sim);
         if let Some(t) = t.as_deref_mut() {
             self.crashes(sim, world, t);
         }
@@ -1142,8 +1152,44 @@ impl Folk {
         self.looks = looks;
     }
 
+    /// Who is out with a dog: decided when they are first seen strolling.
+    fn walks_dogs(&mut self, sim: &PeopleSim) {
+        if self.dog_share <= 0.0 {
+            self.dogs.clear();
+            return;
+        }
+        if self.turn % 16 == 0 {
+            let there: HashSet<u32> = sim.people.iter().map(|p| p.id).collect();
+            self.dogs.retain(|id, _| there.contains(id));
+        }
+        let mut n = self.dogs.values().filter(|d| **d).count();
+        for p in &sim.people {
+            if !matches!(p.state, State::Strolling(_)) || p.puppet.is_some() || p.remote || self.dogs.contains_key(&p.id) {
+                continue;
+            }
+            let yes = n < DOGS && p.age >= 14.0 && dice(p.id as u64, 571) < self.dog_share && kind_of(p.id, p.age, self.share) == Kind::Plain && !self.city.is_police(p.id);
+            n += yes as usize;
+            self.dogs.insert(p.id, yes);
+        }
+    }
+
     /// Drawn beyond the pose. None: nothing of the kind.
     pub fn fx(&self, q: &Person, time: f64) -> Option<Fx> {
+        let f = self.fx_alone(q, time);
+        // (on the ground, on their feet: no dog hangs in a bus)
+        let falls = self.more.fallen.contains_key(&q.id) || self.lives.get(&q.id).is_some_and(|l| l.body.is_some());
+        if !self.dogs.get(&q.id).copied().unwrap_or(false) || q.place != Place::Ground || falls || self.busy.contains_key(&q.id) {
+            return f;
+        }
+        let mut f = f.unwrap_or_default();
+        f.lead = true;
+        if f.hands > 1 {
+            (f.hands, f.into, f.nod) = (0, 0.0, 0.0);
+        }
+        Some(f)
+    }
+
+    fn fx_alone(&self, q: &Person, time: f64) -> Option<Fx> {
         match self.busy.get(&q.id) {
             // (the figure's seat is let down to a hand's breadth over the ground; now and then a pull at the spanner)
             Some(Busy::Wheel) => {
@@ -1474,6 +1520,10 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
             forearm(rig, bones, 0, Vec3::new(0.05, 0.8, 0.5));
         }
         _ => {}
+    }
+    if f.lead {
+        // (a little ahead and out, pulled to and fro)
+        arm(rig, bones, 1, Vec3::new(0.3, 0.42 + 0.06 * (time as f32 * 1.7 + id as f32).sin(), -1.0), 1.0);
     }
     if let Some(at) = f.grip.filter(|_| f.hold > 0.02) {
         // (the hand with nothing in it, else the one on that side)

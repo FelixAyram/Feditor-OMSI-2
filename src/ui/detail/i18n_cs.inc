@@ -7080,3 +7080,8 @@
 {"Birds", "Ptáci"},
 {"Birds at most", "Ptáků nejvýše"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Holubi na náměstích a chodnících, racci u vody a jednotliví ptáci. Vzlétnou, když se někdo přiblíží, a sedají na střechy, zastávky, dráty a zaparkovaná auta."},
+{"People walking dogs", "Lidé venčící psy"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Někteří chodci vedou psa na vodítku. Mezi domy a stromy jich je víc než v centru. Lidé musí být zapnutí."},
+{"How many dogs (%)", "Počet psů (%)"},
+{"Rats at night", "Krysy v noci"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Jen pár, u popelnic a kontejnerů. Schovají se, když se někdo přiblíží."},

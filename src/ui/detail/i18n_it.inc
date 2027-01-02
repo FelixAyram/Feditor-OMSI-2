@@ -7080,3 +7080,8 @@
 {"Birds", "Uccelli"},
 {"Birds at most", "Uccelli al massimo"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Piccioni nelle piazze e sui marciapiedi, gabbiani vicino all'acqua e uccelli isolati. Volano via se qualcuno si avvicina e si posano su tetti, fermate, cavi e auto parcheggiate."},
+{"People walking dogs", "Gente che porta a spasso il cane"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Alcuni di quelli che camminano sui marciapiedi hanno un cane al guinzaglio. Ce ne sono di più tra case e alberi che in centro. Serve la gente attiva."},
+{"How many dogs (%)", "Quantità di cani (%)"},
+{"Rats at night", "Topi di notte"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Pochissimi, vicino a bidoni e cassonetti. Si nascondono se qualcuno si avvicina."},

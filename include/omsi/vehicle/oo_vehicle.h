@@ -540,7 +540,7 @@ typedef struct OoPerson {
     float lo[3];     /* what the floats of the place leave out (m) */
     float interior;
     float m[16];     /* DirectXMath row-vector, row-major */
-    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella */
+    int32_t prop;    /* 1 a wheelchair, 2 a pram, 3 a baby in the arms, 4 a white cane, 5 an open umbrella; + 16 a dog's lead in the right hand */
     int32_t moves;   /* their own skin is not that of the frame before */
 } OoPerson;
 /* what happened to somebody. kind: 1 asks the driver `what` (1 goes to `text`?, 2 may I get off at the front?, 3 ramp in,
@@ -603,6 +603,7 @@ int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, eac
 /* while no step runs. questions: 0 none, 1 they ask the player who drives, 2 the editor drives the bus: nobody asks, and
    after a minute with its doors open at a stop nobody else gets on */
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
+void oo_people_set_dogs(OoPeople* p, float share); /* while no step runs: which share of those who stroll has a dog */
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
    ordinary street at noon, more or fewer by the place, the hour and the weather */
 void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, int32_t by_town);
@@ -619,16 +620,16 @@ typedef struct OoWildView {
     float rain;           /* 0..1 */
     float wind_x, wind_y; /* m/s */
     int32_t month;
-    int32_t what;         /* the sum of 1 birds */
+    int32_t what;         /* the sum of 1 birds, 2 dogs, 4 rats */
     int32_t most_birds;
 } OoWildView;
 typedef struct OoWildMover {
     uint64_t id;
     float x, y, z, heading;  /* degrees */
     float wide, lon, speed;  /* half across, half along (m), m/s */
-    int32_t kind;            /* 0 somebody on foot, 1 a vehicle */
+    int32_t kind;            /* 0 somebody on foot, 1 a vehicle, 2 somebody with a dog (where they are in this picture) */
 } OoWildMover;
-/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car */
+/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car, 5 a bin */
 typedef struct OoWildPlace {
     int64_t id;
     int32_t kind;

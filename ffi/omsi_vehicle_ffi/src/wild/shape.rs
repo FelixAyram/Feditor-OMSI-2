@@ -87,17 +87,6 @@ impl Shape {
         self.skin(&[(a, Vec2::splat(ra)), (b, Vec2::splat(rb))], sides)
     }
 
-    /// Turned about the x axis through `about` (radians, nose up), from vertex `from` on.
-    pub fn pitch(&mut self, from: usize, about: Vec3, a: f32) -> &mut Self {
-        let q = glam::Quat::from_rotation_x(a);
-        for v in &mut self.v[from..] {
-            let p = q * (Vec3::new(v[0], v[1], v[2]) - about) + about;
-            let n = q * Vec3::new(v[3], v[4], v[5]);
-            v[..6].copy_from_slice(&[p.x, p.y, p.z, n.x, n.y, n.z]);
-        }
-        self
-    }
-
     pub fn scale(&mut self, k: f32) -> &mut Self {
         for v in &mut self.v {
             v[0] *= k;

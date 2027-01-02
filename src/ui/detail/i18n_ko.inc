@@ -7080,3 +7080,8 @@
 {"Birds", "새"},
 {"Birds at most", "새 최대 수"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "광장과 보도에는 비둘기, 물가에는 갈매기, 그 밖에 작은 새들이 있습니다. 누가 다가가면 날아가 지붕, 정류장, 전선, 주차된 차에 앉습니다."},
+{"People walking dogs", "개를 산책시키는 사람들"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "보도를 걷는 사람 중 일부가 목줄을 한 개를 데리고 있습니다. 도심보다 집과 나무가 많은 곳에 더 많습니다. 사람 표시가 켜져 있어야 합니다."},
+{"How many dogs (%)", "개의 수 (%)"},
+{"Rats at night", "밤의 쥐"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "아주 적으며, 쓰레기통과 컨테이너 근처에 있습니다. 누가 다가가면 숨습니다."},

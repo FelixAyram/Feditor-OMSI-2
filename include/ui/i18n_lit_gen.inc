@@ -7226,3 +7226,8 @@
 {"Pájaros", "Pájaros", "Birds"},
 {"Pájaros como máximo", "Pájaros como máximo", "Birds at most"},
 {"Palomas en plazas y veredas, gaviotas cerca del agua y pájaros sueltos. Vuelan si alguien se acerca y se posan en techos, paradas, cables y autos estacionados.", "Palomas en plazas y veredas, gaviotas cerca del agua y pájaros sueltos. Vuelan si alguien se acerca y se posan en techos, paradas, cables y autos estacionados.", "Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars."},
+{"Gente que pasea perros", "Gente que pasea perros", "People walking dogs"},
+{"Algunos de los que caminan por las veredas llevan un perro con correa. Hay más entre casas y árboles que en el centro. Necesita la gente encendida.", "Algunos de los que caminan por las veredas llevan un perro con correa. Hay más entre casas y árboles que en el centro. Necesita la gente encendida.", "Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on."},
+{"Cantidad de perros (%)", "Cantidad de perros (%)", "How many dogs (%)"},
+{"Ratas de noche", "Ratas de noche", "Rats at night"},
+{"Muy pocas, cerca de los tachos y contenedores. Se esconden si alguien se acerca.", "Muy pocas, cerca de los tachos y contenedores. Se esconden si alguien se acerca.", "Very few, near bins and containers. They hide when somebody comes near."},

@@ -7056,3 +7056,8 @@
 {"Birds", "Oiseaux"},
 {"Birds at most", "Oiseaux au maximum"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Des pigeons sur les places et les trottoirs, des mouettes près de l'eau et des oiseaux isolés. Ils s'envolent si quelqu'un approche et se posent sur les toits, les arrêts, les câbles et les voitures garées."},
+{"People walking dogs", "Des gens qui promènent leur chien"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Certains passants tiennent un chien en laisse. Il y en a plus entre les maisons et les arbres qu'au centre. Il faut que les gens soient activés."},
+{"How many dogs (%)", "Nombre de chiens (%)"},
+{"Rats at night", "Des rats la nuit"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Très peu, près des poubelles et des conteneurs. Ils se cachent si quelqu'un approche."},

@@ -7080,3 +7080,8 @@
 {"Birds", "Ptaki"},
 {"Birds at most", "Ptaków najwyżej"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Gołębie na placach i chodnikach, mewy przy wodzie i pojedyncze ptaki. Odlatują, gdy ktoś się zbliża, i siadają na dachach, przystankach, przewodach i zaparkowanych autach."},
+{"People walking dogs", "Ludzie spacerujący z psami"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Niektórzy przechodnie prowadzą psa na smyczy. Wśród domów i drzew jest ich więcej niż w centrum. Ludzie muszą być włączeni."},
+{"How many dogs (%)", "Liczba psów (%)"},
+{"Rats at night", "Szczury nocą"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Bardzo mało, przy koszach i kontenerach. Chowają się, gdy ktoś się zbliża."},

@@ -1,10 +1,13 @@
-    // What else lives in the streets round the view: birds (ffi wild/). Who does what is decided there; here: the places
+    // What else lives in the streets round the view: birds, the dogs of those who walk one, rats at night (ffi wild/). Who does what is decided there; here: the places
     // of the map they can use, who and what moves near them, and drawing. Every mesh is made once and its copies are kept,
     // so that the renderer draws equal ones together. None of it is saved in the map, nor does anything bump into it.
     //   Switched off: nothing is looked for, nothing is made and nothing runs.
     struct WildOptions {
         bool birds = true;
         int most_birds = 60;
+        bool dogs = true;
+        int dogs_share = 100; // % of those the place asks for
+        bool rats = true;
     } wild_opt;
     struct Wild {
         OoWild* sim = nullptr;
@@ -29,7 +32,8 @@
         std::unordered_map<std::int32_t, std::array<float, 4>> tops; // what an object's top is (x y z, 1; 0: nothing to sit on)
         std::vector<std::int32_t> ask;                               // (by id: the one to look at next)
         std::unordered_map<std::string, float> car_tops;             // how high a parked car's roof is
-        std::unordered_map<std::wstring, int> what;                  // of an object's file, by its name: 1 a square's
+        std::unordered_map<std::wstring, int> what;                  // of an object's file, by its name: 1 a square's, 2 a bin, 3 a low house
+        int houses = 0, trees = 0;                                   // met in this round: how much of a place to live in it is
         std::unordered_map<std::int64_t, std::pair<float, double>> ground;
         int ground_left = 0;
         double ms = 0.0, ms_max = 0.0, log_t = 0.0;
@@ -49,8 +53,11 @@
             const int v = std::atoi(line.c_str() + eq + 1);
             if (key == "pajaros") wild_opt.birds = v != 0;
             else if (key == "pajaros_tope") wild_opt.most_birds = (std::clamp)(v, 5, 150);
+            else if (key == "perros") wild_opt.dogs = v != 0;
+            else if (key == "perros_cantidad") wild_opt.dogs_share = (std::clamp)(v, 10, 400);
+            else if (key == "ratas") wild_opt.rats = v != 0;
         }
-        if (const char* e = std::getenv("FEDITOR_WILD"); e && *e == '0') wild_opt.birds = false; // (test: as if it were not there)
+        if (const char* e = std::getenv("FEDITOR_WILD"); e && *e == '0') wild_opt.birds = wild_opt.dogs = wild_opt.rats = false; // (test: as if it were not there)
     }
     auto wild_clear = [&]() {
         auto& w = wild;
@@ -59,7 +66,8 @@
         oo_wild_destroy(w.sim);
         w.sim = nullptr;
         w.meshes.clear(), w.places.clear(), w.next.clear(), w.road.clear(), w.road_next.clear(), w.was.clear(), w.tops.clear(), w.ask.clear(), w.ground.clear();
-        w.spl_i = w.obj_i = 0, w.scan_t = 0.0;
+        w.spl_i = w.obj_i = 0, w.scan_t = 0.0, w.houses = w.trees = 0;
+        people.dogs = 0.f;
     };
     // mesh `k` on the card, hidden
     auto wild_mesh = [&](int k) -> std::size_t {
@@ -125,14 +133,21 @@
             const auto& o = edit_objects[w.obj_i];
             if (!near_by(o.position.x, o.position.y, kReach)) continue;
             const sco::SceneryObject* const sc = sco::peek_sco(o.sco_path);
-            if (!sc || editor_deleted_object_ids.count(o.id) || sc->only_editor_mesh || sc->tree.valid) continue;
+            if (!sc || editor_deleted_object_ids.count(o.id)) continue;
+            if (sc->tree.valid) ++w.trees;
+            if (sc->only_editor_mesh || sc->tree.valid) continue;
             const auto [it, fresh] = w.what.try_emplace(o.sco_path.native(), 0);
             if (fresh) {
                 std::wstring f = o.sco_path.stem().wstring();
                 for (auto& c : f) c = static_cast<wchar_t>(std::towlower(c));
                 for (const wchar_t* q : {L"bench", L"parkbank", L"sitzbank", L"banco", L"brunnen", L"fountain", L"fuente", L"denkmal", L"statue", L"monument", L"spielplatz", L"playground", L"litfass"})
                     if (f.find(q) != f.npos) it->second = 1;
+                for (const wchar_t* q : {L"muell", L"tonne", L"trash", L"dumpster", L"garbage", L"litter", L"dustbin", L"wheelie", L"container", L"contenedor", L"tacho", L"basura", L"abfall", L"papierkorb"})
+                    if (f.find(q) != f.npos) it->second = 2;
+                if (it->second == 0 && bins_kind_of(o.sco_path) == 10) it->second = 3;
             }
+            if (it->second == 3) ++w.houses;
+            if (it->second == 2) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 3, 5, o.position.x, o.position.y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(o.position.x, o.position.y)), o.rotation_deg.x});
             if (it->second == 1) {
                 const float h = o.rotation_deg.x / 57.29578f, x = o.position.x + std::sin(h) * 2.5f, y = o.position.y + std::cos(h) * 2.5f;
                 if (!on_road(x, y)) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61), 1, x, y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(x, y)), 0.f});
@@ -157,6 +172,11 @@
                 }
             }
         }
+        for (const auto& [id, b] : bins.all)
+            if (near_by(b.at._41, b.at._42, kReach)) w.next.push_back({id * 8 + (1ll << 61) + 4, 5, b.at._41, b.at._42, b.at._43, 0.f});
+        // (one in twenty five in the middle of a city, one in four where there are houses, gardens and trees)
+        people.dogs = wild_opt.dogs ? (0.04f + 0.11f * (std::min)(w.houses / 12.f, 1.f) + 0.1f * (std::min)(w.trees / 40.f, 1.f)) * wild_opt.dogs_share * 0.01f : 0.f;
+        w.houses = w.trees = 0;
         w.places.swap(w.next), w.road.swap(w.road_next);
         w.next.clear(), w.road_next.clear();
         w.spl_i = w.obj_i = 0;
@@ -182,7 +202,7 @@
     };
     auto wild_frame = [&](float dt) {
         auto& w = wild;
-        const int what = wild_opt.birds ? 1 : 0;
+        const int what = (wild_opt.birds ? 1 : 0) | (wild_opt.dogs ? 2 : 0) | (wild_opt.rats ? 4 : 0);
         const bool want = what != 0 && !cfg.beamng && !cfg.global.root.empty() && oo_ready();
         const std::string map = want ? path_utf8(cfg.global.root) : std::string();
         if (w.sim && (!want || map != w.map)) wild_clear();
@@ -240,6 +260,15 @@
             else if (ez - sample_terrain_editor_xy(ex, ey) < 2.5f) add((1ull << 63) + 1, ex, ey, ez - 1.6f, 0.f, 0.3f, 0.3f, 0); // (on foot)
             w.was.swap(is);
         }
+        // (a lead is in somebody's hand: where those are in this very picture)
+        for (std::size_t k = w.movers.size(); k-- > 0;)
+            if (w.movers[k].kind == 2) w.movers.erase(w.movers.begin() + static_cast<std::ptrdiff_t>(k));
+        if (wild_opt.dogs)
+            for (std::size_t k = 0; k < people.n && k < people.all.size(); ++k)
+                if (const auto& q = people.all[k]; q.bus == 0 && (q.prop & 16) != 0) {
+                    const auto it = w.was.find(q.id);
+                    if (it != w.was.end()) w.movers.push_back({q.id, q.m[12], q.m[13], q.m[14], std::atan2(q.m[4], q.m[5]) * 57.29578f, 0.3f, 0.3f, it->second[2], 2});
+                }
         OoWildView v{};
         const auto& st = panel.imgui_state();
         const auto& wp = omsi::sky::weather_preset(st.weather_id);
@@ -341,10 +370,19 @@
             ImGui::SliderInt(i18n::tr_lit("Pájaros como máximo"), &o.most_birds, 5, 150, "%d", ImGuiSliderFlags_AlwaysClamp);
             done |= ImGui::IsItemDeactivatedAfterEdit();
         }
+        done |= ImGui::Checkbox(i18n::tr_lit("Gente que pasea perros"), &o.dogs);
+        tip(i18n::tr_lit("Algunos de los que caminan por las veredas llevan un perro con correa. Hay más entre casas y árboles que en el centro. Necesita la gente encendida."));
+        if (o.dogs) {
+            ImGui::SetNextItemWidth(260.f);
+            ImGui::SliderInt(i18n::tr_lit("Cantidad de perros (%)"), &o.dogs_share, 10, 400, "%d", ImGuiSliderFlags_AlwaysClamp);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        }
+        done |= ImGui::Checkbox(i18n::tr_lit("Ratas de noche"), &o.rats);
+        tip(i18n::tr_lit("Muy pocas, cerca de los tachos y contenedores. Se esconden si alguien se acerca."));
         ImGui::PopID();
         if (done) {
             std::ofstream f(wild_file(), std::ios::trunc);
-            f << "pajaros=" << (o.birds ? 1 : 0) << "\npajaros_tope=" << o.most_birds << "\n";
+            f << "pajaros=" << (o.birds ? 1 : 0) << "\npajaros_tope=" << o.most_birds << "\nperros=" << (o.dogs ? 1 : 0) << "\nperros_cantidad=" << o.dogs_share << "\nratas=" << (o.rats ? 1 : 0) << "\n";
         }
     };
     wild_options_ref = [&]() { wild_options(); };

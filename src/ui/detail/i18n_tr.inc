@@ -7080,3 +7080,8 @@
 {"Birds", "Kuşlar"},
 {"Birds at most", "En fazla kuş"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Meydanlarda ve kaldırımlarda güvercinler, su kenarında martılar ve tek tük kuşlar. Biri yaklaşınca uçar; çatılara, duraklara, kablolara ve park etmiş arabalara konarlar."},
+{"People walking dogs", "Köpek gezdirenler"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Kaldırımda yürüyenlerden bazıları tasmalı bir köpek gezdirir. Evlerin ve ağaçların arasında merkezden daha çok olurlar. İnsanların açık olması gerekir."},
+{"How many dogs (%)", "Köpek sayısı (%)"},
+{"Rats at night", "Geceleri fareler"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Çok az; çöp kutularının ve konteynerlerin yanında. Biri yaklaşınca saklanırlar."},

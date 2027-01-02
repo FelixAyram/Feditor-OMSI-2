@@ -3,6 +3,8 @@
 //! stands where, and draws equal ones as copies. Everything here has a cap, and with its option off it is not looked at.
 
 mod birds;
+mod dogs;
+mod rats;
 mod shape;
 
 use glam::{Mat4, Vec2, Vec3};
@@ -11,6 +13,8 @@ use std::ffi::c_void;
 
 /// `OoWildView::what`
 pub const BIRDS: i32 = 1;
+pub const DOGS: i32 = 2;
+pub const RATS: i32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -25,7 +29,7 @@ pub struct OoWildView {
     pub wind_x: f32,
     pub wind_y: f32,
     pub month: i32,
-    /// what there is to be: the sum of 1 birds
+    /// what there is to be: the sum of 1 birds, 2 dogs, 4 rats
     pub what: i32,
     pub most_birds: i32,
 }
@@ -44,7 +48,7 @@ pub struct OoWildMover {
     pub wide: f32,
     pub long: f32,
     pub speed: f32,
-    /// 0 somebody, 1 a vehicle
+    /// 0 somebody, 1 a vehicle, 2 somebody with a dog on a lead (where they are in this very picture)
     pub kind: i32,
 }
 
@@ -71,6 +75,8 @@ pub mod place {
     pub const ROOF: i32 = 3;
     /// the roof of a car that is parked
     pub const CAR: i32 = 4;
+    /// a bin or a container
+    pub const BIN: i32 = 5;
 }
 
 #[repr(C)]
@@ -142,7 +148,7 @@ impl Around<'_> {
             if d.x.abs() > 25.0 || d.y.abs() > 25.0 || (p.z - m.z).abs() > 6.0 {
                 continue;
             }
-            let off = if m.kind == 0 {
+            let off = if m.kind != 1 {
                 // (who stands still is let be)
                 d.length() - 0.25 - if m.speed > 0.3 { 0.5 } else { 0.0 }
             } else {
@@ -167,13 +173,34 @@ pub(crate) fn at(p: Vec3, heading: f32, pitch: f32, roll: f32) -> Mat4 {
 pub struct OoWild {
     places: Vec<OoWildPlace>,
     birds: birds::Birds,
+    dogs: dogs::Dogs,
+    rats: rats::Rats,
+    movers: Vec<OoWildMover>,
     out: Vec<OoWildThing>,
 }
 
 impl OoWild {
     fn frame(&mut self, view: OoWildView, movers: &[OoWildMover], ground: &dyn Fn(Vec2, f32) -> Option<f32>) -> &[OoWildThing] {
         self.out.clear();
-        let a = Around { view, eye: Vec3::new(view.x, view.y, view.z), movers, places: &self.places, ground };
+        let eye = Vec3::new(view.x, view.y, view.z);
+        // the dogs first: the others keep away from them too
+        self.movers.clear();
+        self.movers.extend_from_slice(movers);
+        if view.what & DOGS != 0 {
+            let a = Around { view, eye, movers, places: &self.places, ground };
+            self.dogs.step(&a);
+            self.dogs.show(&a, &mut self.out);
+            self.dogs.tell(&mut self.movers);
+        } else {
+            self.dogs.clear();
+        }
+        let a = Around { view, eye, movers: &self.movers, places: &self.places, ground };
+        if view.what & RATS != 0 {
+            self.rats.step(&a);
+            self.rats.show(&a, &mut self.out);
+        } else {
+            self.rats.clear();
+        }
         if view.what & BIRDS != 0 {
             self.birds.step(&a);
             self.birds.show(&a, &mut self.out);
@@ -188,6 +215,9 @@ impl OoWild {
 fn mesh(k: i32) -> Option<Shape> {
     match k {
         0..1000 => birds::mesh(k),
+        1000..1900 => dogs::mesh(k - 1000),
+        1900..2000 => dogs::lead(k - 1900),
+        2000..2100 => rats::mesh(k - 2000),
         _ => None,
     }
 }

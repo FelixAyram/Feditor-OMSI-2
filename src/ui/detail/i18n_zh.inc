@@ -7077,3 +7077,8 @@
 {"Birds", "鸟"},
 {"Birds at most", "鸟的最大数量"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "广场和人行道上有鸽子，水边有海鸥，还有零散的小鸟。有人靠近时会飞走，停在屋顶、车站、电线和停放的汽车上。"},
+{"People walking dogs", "遛狗的人"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "人行道上的一些行人牵着狗。住宅和树木多的地方比市中心更多。需要开启行人。"},
+{"How many dogs (%)", "狗的数量 (%)"},
+{"Rats at night", "夜间的老鼠"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "数量很少，在垃圾桶和垃圾箱附近。有人靠近时会躲起来。"},

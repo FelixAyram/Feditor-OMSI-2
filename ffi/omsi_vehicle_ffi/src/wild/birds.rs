@@ -58,7 +58,6 @@ struct Bird {
 
 struct Flock {
     id: u32,
-    kind: u8,
     home: Vec3,
     room: f32,
 }
@@ -182,7 +181,7 @@ impl Birds {
         }
         self.next += 1;
         let id = self.next;
-        self.flocks.push(Flock { id, kind, home: Vec3::new(p.x, p.y, p.z), room });
+        self.flocks.push(Flock { id, home: Vec3::new(p.x, p.y, p.z), room });
         let from = Vec2::from_angle(dice.f() * 6.3) * 70.0;
         for _ in 0..n.min(most - self.all.len()) {
             let q = here + dice.disc(room);

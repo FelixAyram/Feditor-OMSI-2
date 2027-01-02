@@ -7080,3 +7080,8 @@
 {"Birds", "Păsări"},
 {"Birds at most", "Păsări cel mult"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Porumbei în piețe și pe trotuare, pescăruși lângă apă și păsări răzlețe. Zboară dacă se apropie cineva și se așază pe acoperișuri, stații, cabluri și mașini parcate."},
+{"People walking dogs", "Oameni care plimbă câini"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Unii dintre cei care merg pe trotuar au un câine în lesă. Sunt mai mulți printre case și copaci decât în centru. Oamenii trebuie să fie activați."},
+{"How many dogs (%)", "Câți câini (%)"},
+{"Rats at night", "Șobolani noaptea"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Foarte puțini, lângă pubele și containere. Se ascund dacă se apropie cineva."},

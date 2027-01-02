@@ -7080,3 +7080,8 @@
 {"Birds", "Vogels"},
 {"Birds at most", "Vogels maximaal"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Duiven op pleinen en stoepen, meeuwen bij het water en losse vogels. Ze vliegen op als iemand nadert en gaan zitten op daken, haltes, kabels en geparkeerde auto's."},
+{"People walking dogs", "Mensen die hun hond uitlaten"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Sommige voetgangers op de stoep hebben een hond aan de lijn. Tussen huizen en bomen zijn er meer dan in het centrum. De mensen moeten aan staan."},
+{"How many dogs (%)", "Aantal honden (%)"},
+{"Rats at night", "Ratten 's nachts"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Heel weinig, bij vuilnisbakken en containers. Ze verstoppen zich als iemand nadert."},

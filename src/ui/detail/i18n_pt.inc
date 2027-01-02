@@ -7066,3 +7066,8 @@
 {"Birds", "Pássaros"},
 {"Birds at most", "Pássaros no máximo"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Pombos em praças e calçadas, gaivotas perto da água e pássaros soltos. Voam se alguém se aproxima e pousam em telhados, paradas, cabos e carros estacionados."},
+{"People walking dogs", "Gente passeando cachorros"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "Alguns dos que andam pelas calçadas levam um cachorro na coleira. Há mais entre casas e árvores do que no centro. Precisa das pessoas ligadas."},
+{"How many dogs (%)", "Quantidade de cachorros (%)"},
+{"Rats at night", "Ratos à noite"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Muito poucos, perto das lixeiras e contêineres. Eles se escondem se alguém se aproxima."},

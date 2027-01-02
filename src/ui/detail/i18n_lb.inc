@@ -7080,3 +7080,8 @@
 {"Birds", "Villercher"},
 {"Birds at most", "Villercher héchstens"},
 {"Pigeons on squares and pavements, gulls near water and loose birds. They fly when somebody comes near and perch on roofs, stops, cables and parked cars.", "Dauwen op Plazen an Trottoiren, Méiwen beim Waasser an eenzel Villercher. Si fléien op, wann een no kënnt, a setze sech op Diecher, Arrêten, Kabelen a geparkten Autoen."},
+{"People walking dogs", "Leit, déi hiren Hond spadséiere féieren"},
+{"Some of those who walk on the pavements have a dog on a lead. There are more among houses and trees than in the centre. It needs the people switched on.", "E puer vun deenen, déi um Trottoir ginn, hunn en Hond un der Léngt. Tëscht Haiser a Beem sinn et der méi wéi am Zentrum. D'Leit mussen ugeschalt sinn."},
+{"How many dogs (%)", "Zuel vun den Hënn (%)"},
+{"Rats at night", "Raten an der Nuecht"},
+{"Very few, near bins and containers. They hide when somebody comes near.", "Ganz wéineg, bei den Dreckskëschten a Container. Si verstoppe sech, wann een no kënnt."},

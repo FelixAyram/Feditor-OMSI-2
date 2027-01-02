@@ -900,6 +900,12 @@ pub extern "C" fn oo_people_set_city(p: *mut OoPeople, rain: f32, snow: i32, pol
     })
 }
 
+/// Which share (0..1) of those who stroll is out with a dog; 0: no dogs. While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_dogs(p: *mut OoPeople, share: f32) {
+    with_p(p, (), |p| lock(&p.step).folk.dog_share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 })
+}
+
 /// The crowd openOMSI is to keep round `centre`.
 fn crowd(s: &mut Sim, t: Option<&OoTraffic>, centre: DVec3) {
     use super::folk::city::{by_hour, by_place, by_weather};
@@ -1455,7 +1461,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             Mat4::from_translation(Vec3::Z * (f.pivot + f.lift)) * f.tilt * Mat4::from_translation(Vec3::NEG_Z * f.pivot)
         });
         let over = if lies.is_some() { Mat4::IDENTITY } else { over };
-        let prop = fx.map_or(0, |f| f.prop);
+        let prop = fx.map_or(0, |f| f.prop | if f.lead { super::folk::LEAD } else { 0 });
         out.index.insert(q.id, out.people.len());
         out.people.push(Drawn {
             id: q.id,
