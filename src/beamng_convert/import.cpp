@@ -9,6 +9,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/map_types.hpp"
@@ -1596,7 +1597,7 @@ struct In {
         if (!created) return;
         std::error_code ec;
         for (const auto& d : {map_dir, sco_dir, sli_dir})
-            if (!d.empty()) fs::remove_all(d, ec);
+            if (!d.empty()) (void)map::elsewhere::remove_tree(opt.omsi_root, d, ec); // (the map may be on another disk)
         for (const auto& t : textures) fs::remove(t, ec);
     }
 };

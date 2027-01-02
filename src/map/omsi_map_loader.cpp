@@ -103,7 +103,7 @@ std::vector<std::filesystem::path> discover_maps(const std::filesystem::path& ma
     std::vector<std::filesystem::path> maps;
     if (!std::filesystem::is_directory(maps_dir)) return maps;
     for (const auto& entry : std::filesystem::directory_iterator(maps_dir)) {
-        if (!entry.is_directory()) continue;
+        if (std::error_code e; !std::filesystem::is_directory(entry.path(), e)) continue; // (a link to another disk as well)
         const std::string name = omsi::path_text(entry.path().filename());
         if (name.size() >= 9 && _stricmp(name.c_str() + name.size() - 9, "_original") == 0) continue;
         if (name.size() >= 7 && _stricmp(name.c_str() + name.size() - 7, "_actual") == 0) continue;

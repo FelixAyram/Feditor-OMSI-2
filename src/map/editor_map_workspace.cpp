@@ -9,6 +9,7 @@
 #include "omsi/cfg_document.hpp"
 #include "omsi/editor_omsi_tools.hpp"
 #include "omsi/logger.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/utf8_win32.hpp"
@@ -731,6 +732,7 @@ std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesys
         ws.actual_dir = feditor_data_dir(omsi_root) / (live.filename().wstring() + L"_actual");
         (void)stash_crashed_workspace(live); // (before the copy is made anew over it)
         workspace_hold(ws.actual_dir);
+        elsewhere::beside(omsi_root, live, ws.actual_dir); // (a map on another disk: hard links only work within one)
         copy_dir_recursive(live, ws.actual_dir, true, progress, 0.05f, 0.52f,
                            omsi::ui::i18n::tr_lit("Preparando copia de trabajo"), true);
         restore_editor_cfg_from_live(ws.actual_dir, live);
@@ -1652,18 +1654,21 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     std::error_code ec;
     std::filesystem::remove(session_mark(ws.actual_dir), ec); // (first: what is left of a removal cut short is no crash)
     ec.clear();
-    auto n = std::filesystem::remove_all(ws.actual_dir, ec);
+    // (the copy of a map on another disk is there too, by a link: remove_all would only take the link away)
+    const auto real = elsewhere::target_of(ws.actual_dir).value_or(ws.actual_dir);
+    const auto data = ws.actual_dir.parent_path().parent_path();
+    (void)elsewhere::remove_tree(data, ws.actual_dir, ec);
     // A file still being read (a worker that is ending, an antivirus) stopped it there and the rest of the copy stayed:
     // tried again for a second, then all but that file goes.
     for (int tries = 0; ec && tries < 10; ++tries) {
         Sleep(100);
         ec.clear();
-        n = std::filesystem::remove_all(ws.actual_dir, ec);
+        (void)elsewhere::remove_tree(data, ws.actual_dir, ec);
     }
     if (ec) {
         std::vector<std::filesystem::path> files;
         std::error_code walk;
-        for (std::filesystem::recursive_directory_iterator it(ws.actual_dir, walk), end; !walk && it != end; it.increment(walk)) {
+        for (std::filesystem::recursive_directory_iterator it(real, walk), end; !walk && it != end; it.increment(walk)) {
             const DWORD at = GetFileAttributesW(it->path().c_str());
             if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_REPARSE_POINT)) { // (a link leads out of the copy: let be)
                 it.disable_recursion_pending();
@@ -1681,8 +1686,7 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
         log::warn("discard_editor_workspace failed: " + ec.message());
         return false;
     }
-    log::info("discard editor workspace removed=" + omsi::path_text(ws.actual_dir) + " entries=" +
-              std::to_string(static_cast<std::uint64_t>(n)));
+    log::info("discard editor workspace removed=" + omsi::path_text(ws.actual_dir) + (real == ws.actual_dir ? "" : " and " + ws_u8(real)));
     return true;
 }
 

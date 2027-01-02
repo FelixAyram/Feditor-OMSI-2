@@ -4,6 +4,7 @@
 #include "omsi/editor_map_workspace.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/map_types.hpp"
@@ -1143,7 +1144,7 @@ struct In {
     void undo() const { // (nothing half made stays behind: only what this run created)
         if (!created) return;
         std::error_code ec;
-        fs::remove_all(map_dir, ec);
+        (void)map::elsewhere::remove_tree(opt.omsi_root, map_dir, ec);
         if (!sco_dir.empty()) fs::remove_all(sco_dir, ec);
     }
 };

@@ -3326,6 +3326,7 @@ bool Gen::run() {
         o.folder = opt.folder;
         o.friendly = opt.friendly;
         if (aside) o.into = map_dir.parent_path();
+        o.here = part;
         o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri, GlobalBuildingAtlas (CC BY-NC 4.0)." : "") + (opt.buildings && opt.decor > 0 ? " Places: Overture Maps Foundation (Meta, Microsoft, Foursquare, AllThePlaces)." : "") + (dem->fine() ? " Mapterhorn (mapterhorn.com/attribution)." : "") + (leaves.empty() ? "" : " Canopy heights: CHMv2, Meta and World Resources Institute (CC BY 4.0).") + "\n" + routes[0].v.name;
         o.world_coordinates = true;
         if (const auto at = o.description.find('\n'); dem->world() || opt.decor > 0) // (heights and land cover of the whole world: dem_world.hpp, land_cover.hpp)

@@ -10,6 +10,7 @@
 #include "omsi/junction_gen.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/map_create.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_restore_points.hpp"
 #include "omsi/map_tile_editor.hpp"
 #include "omsi/path_utf8.hpp"
