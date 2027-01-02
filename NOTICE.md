@@ -62,6 +62,22 @@ its code. Their picture, `assets/wild/wild.png`, is made by `tools/wild_atlas.py
 (public domain): LeafSet028, LeafSet030, Cardboard004 and Paper005 of **ambientCG** (https://ambientcg.com) for the leaves, the
 cardboard and the paper, and "Fur of Tiger, Giraffe and Zebra"
 (https://opengameart.org/content/fur-of-tiger-giraffe-and-zebra) for the hair. Feathers, labels and print are drawn by the script.
+Their sizes and how they move follow published measurements (rock dove, brown rat, breed standards, Dial and Biewener 1993 for
+the wingbeat); no model, drawing or picture of those sources is in here. The names of the cab's switches
+(`ffi/omsi_vehicle_ffi/src/control_names.tsv`) come from openOMSI's translations (`omsi-app/locales/app.yml`, AGPL-3.0).
+
+The rooms behind the windows (`assets/rooms/rooms.dds`) are panoramas of real ones from **Poly Haven** (https://polyhaven.com),
+CC0-1.0 (https://polyhaven.com/license: no credit asked for, given all the same), turned into what the shader reads by
+`tools/room_panoramas.py`. Each is at https://polyhaven.com/a/<name>.
+**Greg Zaal**: `anniversary_lounge`, `fireplace`, `reading_room`, `lebombo`, `small_empty_house`, `wooden_lounge`, `blinds`,
+`kiara_interior`, `hotel_room`, `cabin`, `lythwood_room`, `poly_haven_studio`, `bush_restaurant`; **Sergej Majboroda**:
+`photo_studio_loft_hall`, `photo_studio_london_hall`, `brown_photostudio_05`, `brown_photostudio_06`, `combination_room`,
+`christmas_photo_studio_07`, `studio_country_hall`, `brown_photostudio_07`, `small_empty_room_1`, `small_empty_room_2`,
+`small_empty_room_3`, `decor_shop`, `comfy_cafe`, `entrance_hall`, `vestibule`; **Dario Barresi and Jenelle van Heerden**:
+`relax_inn_seaview_suite`; **Oliksiy Yakovlyev**: `art_studio`, `artist_workshop`, `hospital_room`, `childrens_hospital`;
+**Savva Zakharov**: `newman_cafeteria`; **Jenelle van Heerden**: `witsand_woolshop`; **Greg Zaal and Jarod Guest**:
+`warm_restaurant`, `warm_bar`; **Dario Barresi**: `church_stairway`.
+The sounds of the tyres on cobbles, paving, gravel, grates and the rest are made by the program itself (`tyre_sound.rs`): no recordings.
 
 The animations that come with the mode "Animaciones de archivo" (`assets/animaciones`) are clips of the free packs **Universal
 Animation Library** 1 and 2 of **Quaternius** (https://quaternius.com), CC0-1.0, taken out by `tools/clips_pack.py`. Files that
