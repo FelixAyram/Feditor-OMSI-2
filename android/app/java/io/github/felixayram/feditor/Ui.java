@@ -114,6 +114,61 @@ final class Ui {
         v.setAlpha(on ? 1f : 0.35f);
     }
 
+    /** A name, and a bar to slide; `show` says the value in words. */
+    static LinearLayout slider(Context c, CharSequence name, int now, int least, int most, int step, java.util.function.IntFunction<String> show, java.util.function.IntConsumer set) {
+        LinearLayout l = column(c), r = row(c);
+        TextView v = text(c, show.apply(now), 15, ACCENT);
+        r.addView(text(c, name, 15, TEXT), share());
+        r.addView(v);
+        l.addView(r, lp(FILL, WRAP));
+        android.widget.SeekBar b = new android.widget.SeekBar(c);
+        b.setMax((most - least) / step);
+        b.setProgress((now - least) / step);
+        b.setMinimumHeight(dp(c, 44));
+        b.setContentDescription(name);
+        b.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean user) { v.setText(show.apply(p * step + least)); }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) { set.accept(s.getProgress() * step + least); }
+        });
+        l.addView(b, lp(FILL, WRAP));
+        return gap(l, 0, 10);
+    }
+    /** One of a few. */
+    static LinearLayout choice(Context c, CharSequence name, String[] words, int now, java.util.function.IntConsumer set) {
+        LinearLayout l = column(c), r = row(c);
+        if (name != null) l.addView(text(c, name, 15, TEXT));
+        TextView[] b = new TextView[words.length];
+        for (int i = 0; i < words.length; ++i) {
+            int k = i;
+            b[i] = button(c, words[i], i == now, () -> {
+                for (int q = 0; q < b.length; ++q) {
+                    b[q].setBackground(press(c, q == k ? ACCENT : RAISED, 12));
+                    b[q].setTextColor(q == k ? ON_ACCENT : TEXT);
+                }
+                set.accept(k);
+            });
+            b[i].setTextSize(14);
+            b[i].setMinHeight(dp(c, 46));
+            pad(b[i], 4, 6);
+            r.addView(b[i], share());
+            if (i > 0) gap(b[i], 6, 0);
+        }
+        l.addView(r, lp(FILL, WRAP));
+        if (name != null) gap(r, 0, 6);
+        return gap(l, 0, 12);
+    }
+    static android.widget.CheckBox check(Context c, CharSequence name, boolean now, java.util.function.Consumer<Boolean> set) {
+        android.widget.CheckBox b = new android.widget.CheckBox(c);
+        b.setText(name);
+        b.setTextSize(15);
+        b.setTextColor(TEXT);
+        b.setMinHeight(dp(c, 48));
+        b.setChecked(now);
+        b.setOnCheckedChangeListener((v, on) -> set.accept(on));
+        return gap(b, 0, 6);
+    }
+
     /** A sheet over the screen, from below (upright) or in the middle (lying). */
     static Dialog sheet(Activity a, CharSequence title, View body, boolean scroll) {
         Dialog d = new Dialog(a);

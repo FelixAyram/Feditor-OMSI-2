@@ -63,3 +63,12 @@ pub extern "C" fn oo_bus_set_terminus(bus: *mut OoBus, i: i32, line: *const c_ch
         1
     })
 }
+
+/// The date its scripts read (ticket printers, destination signs by the day).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_bus_set_date(bus: *mut OoBus, year: i32, month: i32, day: i32) -> i32 {
+    with_bus(bus, 0, |b| {
+        b.v.host.clock.set_date(year, month, day);
+        1
+    })
+}

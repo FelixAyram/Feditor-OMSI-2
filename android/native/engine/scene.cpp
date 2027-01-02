@@ -371,6 +371,17 @@ std::shared_ptr<TileBuild> Scene::build(TileKey k) {
             q.position.x = p.x + out->ox, q.position.y = p.y + out->oy, q.position.z = p.z;
             out->scripted.push_back(std::move(q)), out->scripted_models.push_back(in.model && in.model->live ? in.model : nullptr);
         }
+        for (const auto& l : sco->maplights)
+            if (out->lamps.size() < 4000) {
+                const auto q = move({static_cast<float>(l.position.x), static_cast<float>(l.position.y), static_cast<float>(l.position.z)}, at);
+                out->lamps.push_back({{q.x + out->ox, q.y + out->oy, q.z}, {}, {l.color.x, l.color.y, l.color.z}, 0.f, std::clamp(l.radius * 2.2f, 6.f, 45.f), id, {}});
+            }
+        for (const auto& l : sco->lights)
+            if (out->lamps.size() < 4000) {
+                const auto q = move({static_cast<float>(l.position.x), static_cast<float>(l.position.y), static_cast<float>(l.position.z)}, at);
+                const V3 d = l.omni ? V3{} : turn({l.direction.x, l.direction.y, l.direction.z}, at);
+                out->lamps.push_back({{q.x + out->ox, q.y + out->oy, q.z}, d, {l.color.x, l.color.y, l.color.z}, std::clamp(l.size, 0.05f, 6.f), 0.f, id, l.variable});
+            }
         if (in.model && !in.model->parts.empty()) {
             const auto c = move(in.model->centre, in.at);
             out->z_hi = std::max(out->z_hi, c.z + in.model->radius * in.scale);

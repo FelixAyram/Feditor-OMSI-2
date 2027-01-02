@@ -50,6 +50,14 @@ std::shared_ptr<const std::vector<Scripts::Light>> Scripts::lights() const {
     std::lock_guard lk(mu_);
     return lights_;
 }
+std::shared_ptr<const std::vector<Lamp>> Scripts::lit() const {
+    std::lock_guard lk(mu_);
+    return lit_;
+}
+void Scripts::date(int y, int m, int d, int n) {
+    std::lock_guard lk(mu_);
+    date_[0] = y, date_[1] = m, date_[2] = d, date_[3] = n;
+}
 Scripts::Count Scripts::count() const {
     std::lock_guard lk(mu_);
     return count_;
@@ -69,14 +77,16 @@ void Scripts::run() {
             wanted_ = false, eye = eye_;
             fresh = std::exchange(fresh_, false);
             if (fresh) t = std::move(tiles_), tiles_.clear();
+            host_.set_date(date_[0], date_[1], date_[2], date_[3]);
             host_.set_time_of_day(hour_ < 0 ? -1.f : hour_ * 3600.f);
         }
         const auto now = Clock::now();
         try {
             if (fresh) {
-                all_.clear(), models_.clear();
+                all_.clear(), models_.clear(), lamps_.clear();
                 for (const auto& b : t) {
                     all_.insert(all_.end(), b->scripted.begin(), b->scripted.end());
+                    lamps_.insert(lamps_.end(), b->lamps.begin(), b->lamps.end());
                     models_.insert(models_.end(), b->scripted_models.begin(), b->scripted_models.end());
                 }
                 t.clear();
@@ -123,10 +133,19 @@ void Scripts::turn(float dt, const V3& eye) {
         if (!models_[i] || std::hypot(static_cast<float>(o.position.x) - eye.x, static_cast<float>(o.position.y) - eye.y) > k_reach) continue;
         show(o, *models_[i], dt, (*out)[o.id]);
     }
+    auto lit = std::make_shared<std::vector<Lamp>>();
+    for (const auto& l : lamps_) {
+        if (std::hypot(l.at.x - eye.x, l.at.y - eye.y) > (l.glow > 0 ? 420.f : 130.f)) continue;
+        float on = night_ ? 1.f : 0.f;
+        if (!l.variable.empty() && !same(l.variable, "NightlightA") && l.variable != "0") on = std::clamp(host_.float_var(l.object, l.variable), 0.f, 1.f);
+        if (on < 0.02f) continue;
+        lit->push_back(l);
+        lit->back().rgb = l.rgb * on;
+    }
     if (n_ % 300 == 0) std::erase_if(moves_, [&](const auto& m) { return n_ - m.second->used > 300; });
     std::lock_guard lk(mu_);
     count_.objects = static_cast<int>(all_.size()), count_.scripts = scripts, count_.seen = static_cast<int>(out->size());
-    live_ = std::move(out), lights_ = std::move(lamps);
+    lit_ = std::move(lit), live_ = std::move(out), lights_ = std::move(lamps);
 }
 void Scripts::show(const om::MapObjectInst& o, const Model& m, float dt, Live& l) {
     const auto* sco = osco::load_sco(o.sco_path);

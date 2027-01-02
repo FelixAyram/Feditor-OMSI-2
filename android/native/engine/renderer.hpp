@@ -32,6 +32,7 @@ struct Actor {
     const std::vector<float>* vals = nullptr; // of Model::vars
     std::int32_t id = 0;
     bool marked = false;
+    float cabin = 0; // how light it is inside, seen from there
 };
 // What the script of an object of the map shows of it now
 struct Live {
@@ -95,6 +96,8 @@ public:
     bool helpers = true;
     std::shared_ptr<const LiveMap> live;
     Lighting light;
+    std::vector<Lamp> lamps; // lit now: those with `reach` light what is round them (the nearest few), those with `glow` are seen; dir and spot: a cone
+    int most_lamps = 8;
     struct Line {
         V3 a, b;
         std::uint32_t rgba;
@@ -113,12 +116,12 @@ private:
         Model* model = nullptr;
         const Part* part = nullptr;
         std::uint32_t first = 0, count = 0;
-        float near = 0, slide_x = 0, slide_y = 0, fade = 1;
+        float near = 0, slide_x = 0, slide_y = 0, fade = 1, map = 0;
         bool marked = false;
     };
     struct Prog {
         GLuint id = 0;
-        GLint vp = -1, off = -1, color = -1, cut = -1, sun = -1, fog = -1, repeat = -1, size = -1, who = -1, use_mask = -1, slide = -1;
+        GLint vp = -1, off = -1, color = -1, cut = -1, sun = -1, fog = -1, repeat = -1, size = -1, who = -1, use_mask = -1, slide = -1, map = -1;
     };
     bool upload(Model& m);
     void gather(const Camera& cam, const Profile& prof, const std::vector<Actor>& actors);
@@ -129,8 +132,10 @@ private:
     void roads(const Prog& p, int alpha, const V3& eye, bool pick);
     bool sees(const V3& c, float r) const;
     Textures& tex_;
-    Prog lit_, ground_, pick_, sky_, line_;
-    GLuint inst_vbo_ = 0, line_vbo_ = 0, line_vao_ = 0, empty_vao_ = 0, pick_fbo_ = 0, pick_tex_ = 0, pick_depth_ = 0;
+    Prog lit_, ground_, pick_, sky_, line_, glow_, lit_day_, ground_day_, lit_night_, ground_night_;
+    void send_lamps(const Prog& p, const Camera& cam);
+    void glows(const Camera& cam);
+    GLuint inst_vbo_ = 0, line_vbo_ = 0, line_vao_ = 0, glow_vbo_ = 0, glow_vao_ = 0, empty_vao_ = 0, pick_fbo_ = 0, pick_tex_ = 0, pick_depth_ = 0;
     std::map<TileKey, TileGl> tiles_;
     std::vector<TileKey> tile_list_;
     int w_ = 1, h_ = 1;

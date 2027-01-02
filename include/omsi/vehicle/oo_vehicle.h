@@ -500,6 +500,7 @@ int32_t oo_bus_has_key(OoBus* bus, const char* action);
 size_t oo_bus_keys(OoBus* bus, char* buf, size_t cap);
 size_t oo_bus_termini(OoBus* bus, char* buf, size_t cap);
 int32_t oo_bus_set_terminus(OoBus* bus, int32_t i, const char* line);
+int32_t oo_bus_set_date(OoBus* bus, int32_t year, int32_t month, int32_t day);
 size_t oo_ctl_devices(char* buf, size_t cap); /* text, see list_text in controllers.rs; returns the length it needs */
 void oo_ctl_set(const char* device, const char* what, int32_t index, const char* value);
 void oo_ctl_test(const char* device);

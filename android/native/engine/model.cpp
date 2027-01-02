@@ -118,6 +118,11 @@ bool ModelMaker::add(const fs::path& file, const fs::path& owner, const std::vec
     };
     const auto lamp = [&](Part& p, const std::vector<std::string>& slots, std::size_t slot) {
         const auto* c = change_of(mats, slots, slot);
+        if (const auto* mat = material_of(mats, slots, slot); mat && mat->lightmap_texture && !mat->lightmap_texture->empty()) {
+            p.map = picture(file, owner, *mat->lightmap_texture, false);
+            p.map_var = !p.map ? -1 : mat->lightmap_var && !mat->lightmap_var->empty() ? var(*mat->lightmap_var) : vehicle ? -1 : -2;
+            if (p.map_var == -1) p.map = nullptr;
+        }
         if (!c) {
             const auto* mat = vehicle ? nullptr : material_of(mats, slots, slot);
             if (mat && mat->nightmap_texture && !mat->nightmap_texture->empty() && (p.on = picture(file, owner, *mat->nightmap_texture, false))) p.add = true, p.change = -2;

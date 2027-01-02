@@ -18,6 +18,7 @@ struct Route {
         std::int32_t id;
         std::string name;
         float x, y, along; // metres from the beginning of the way
+        float due = -1;    // minutes of the day, with a departure chosen
     };
     std::vector<Stop> stops;
     float length = 0;
@@ -35,7 +36,16 @@ public:
     };
     std::vector<Trip> trips() const; // (empty until timetable_read())
     // Trip i of that list on the map. Nothing: the map is still being read, and some of it is missing
-    std::optional<Route> route(int i) const;
+    // departure: an index into departures(i), -1 none
+    std::optional<Route> route(int i, int departure = -1) const;
+    struct Departure {
+        float at = 0; // minutes of the day
+        std::string line, tour;
+        int days = 0;           // bits: Monday 1 ... Sunday 64, holidays 128
+        std::size_t trip = 0;   // in the timetable
+        int profile = 0;
+    };
+    std::vector<Departure> departures(int i) const;
     // version, percent, streets (points and kind, then x y each), stops (x, y, length of the name, the name): little endian
     std::string picture() const;
 
@@ -57,7 +67,12 @@ private:
     V3 near_;
     mutable std::mutex mu_;
     omsi::tt::TimeTableData tt_;
-    std::vector<std::pair<std::size_t, int>> list_; // trips to offer, and how many tours drive them
+    struct Offer {
+        std::size_t trip;
+        int tours;
+        std::vector<Departure> times;
+    };
+    std::vector<Offer> list_; // trips to offer
     std::unordered_set<std::int32_t> wanted_;
     std::vector<V3> pts_;
     std::vector<Way> ways_;

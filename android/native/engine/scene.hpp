@@ -48,6 +48,8 @@ struct Part {
     std::int16_t change = -1 /* -2: at night */, slide_x = -1, slide_y = -1, fade = -1;
     Texture* on = nullptr;  // while `change` is on: in place of its picture, or (add) its glow over it
     bool add = false;
+    Texture* map = nullptr; // [matl_lightmap]: how the light of the saloon or the desk falls on it, as strong as `map_var` says
+    std::int16_t map_var = -1;
     bool hidden = false;    // not seen until a script says so
 };
 struct Mesh { // vertices and triangles on their way to the card
@@ -98,7 +100,15 @@ struct GroundLayer {
     std::vector<std::uint8_t> mask; // empty: the whole tile
     int mask_w = 0, mask_h = 0;
 };
+// A lamp of an object of the map. glow: what is seen of it, metres across; reach: how far it lights the street
+struct Lamp {
+    V3 at, dir, rgb{1, 1, 1}; // (the map's metres; no direction: every way)
+    float glow = 0, reach = 0;
+    std::int32_t object = 0;
+    std::string variable;
+};
 struct TileBuild {
+    std::vector<Lamp> lamps;
     int gx = 0, gy = 0;
     float ox = 0, oy = 0, size = 300; // its corner in the map's metres
     std::shared_ptr<const om::MapTileData> data;

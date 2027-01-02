@@ -49,26 +49,33 @@ void Plan::run() {
         const auto dir = s_.global().root / "TTData";
         std::error_code ec;
         if (fs::is_directory(dir, ec)) (void)omsi::tt::load_ttdata(dir, d);
-        std::unordered_map<std::string, std::pair<int, std::string>> driven; // by trip: how many tours, and of which line
+        std::unordered_map<std::string, std::vector<Departure>> driven; // by trip
         for (const auto& l : d.lines)
             for (const auto& t : l.tours)
                 for (const auto& q : t.trips) {
-                    auto& e = driven[low(q.trip_name)];
-                    ++e.first;
-                    if (e.second.empty()) e.second = l.name;
+                    Departure e;
+                    e.at = q.departure_minutes, e.line = l.name, e.tour = t.number, e.days = t.day_mask & 0xFF, e.profile = q.profile_index;
+                    driven[low(q.trip_name)].push_back(std::move(e));
                 }
         std::map<std::string, std::size_t> seen; // (the same way under several names: once)
-        std::vector<std::pair<std::size_t, int>> list;
+        std::vector<Offer> list;
         for (std::size_t i = 0; i < d.trips.size(); ++i) {
             auto& t = d.trips[i];
             if (t.stations.size() < 2) continue;
-            const auto e = driven.find(low(t.name));
-            if (t.line.empty() && e != driven.end()) t.line = e->second.second;
+            std::vector<Departure> times;
+            if (const auto e = driven.find(low(t.name)); e != driven.end()) times = std::move(e->second), driven.erase(e);
+            for (auto& q : times) q.trip = i;
+            if (t.line.empty() && !times.empty()) t.line = times[0].line;
             std::string key = t.line + "|" + t.terminus + "|" + low(t.track_name);
             for (const auto& s : t.stations) key += "|" + std::to_string(s.object_id), wanted_.insert(s.object_id);
-            const int n = e == driven.end() ? 0 : e->second.first;
-            if (const auto it = seen.find(key); it != seen.end()) list[it->second].second += n;
-            else seen[key] = list.size(), list.emplace_back(i, n);
+            const auto it = seen.emplace(key, list.size());
+            if (it.second) list.push_back({i, 0, {}});
+            auto& o = list[it.first->second];
+            o.times.insert(o.times.end(), times.begin(), times.end());
+        }
+        for (auto& o : list) {
+            o.tours = static_cast<int>(o.times.size());
+            std::stable_sort(o.times.begin(), o.times.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
         }
         for (const auto& t : d.tracks)
             for (const auto& e : t.entries) wanted_.insert(e.id);
@@ -76,13 +83,13 @@ void Plan::run() {
             for (const auto& e : l.entries) wanted_.insert(e.id);
         const auto number = [](const std::string& s) { return std::strtol(s.c_str(), nullptr, 10); };
         std::stable_sort(list.begin(), list.end(), [&](const auto& a, const auto& b) {
-            const auto &x = d.trips[a.first], &y = d.trips[b.first];
+            const auto &x = d.trips[a.trip], &y = d.trips[b.trip];
             if (x.line != y.line) {
                 const auto m = number(x.line), n = number(y.line);
                 if (m != n) return (m ? m : 1L << 30) < (n ? n : 1L << 30);
                 return x.line < y.line;
             }
-            return a.second > b.second;
+            return a.tours > b.tours;
         });
         std::lock_guard lk(mu_);
         tt_ = std::move(d), list_ = std::move(list);
@@ -187,8 +194,9 @@ void Plan::read(TileKey k) {
 std::vector<Plan::Trip> Plan::trips() const {
     std::lock_guard lk(mu_);
     std::vector<Trip> v;
-    for (const auto& [i, n] : list_) {
-        const auto& t = tt_.trips[i];
+    for (const auto& o : list_) {
+        const auto& t = tt_.trips[o.trip];
+        const int n = o.tours;
         const auto name = [&](const omsi::tt::TripStation& s) {
             if (!s.name.empty()) return s.name;
             for (const auto& b : tt_.busstops)
@@ -199,10 +207,16 @@ std::vector<Plan::Trip> Plan::trips() const {
     }
     return v;
 }
-std::optional<Route> Plan::route(int i) const {
+std::vector<Plan::Departure> Plan::departures(int i) const {
+    std::lock_guard lk(mu_);
+    return i >= 0 && static_cast<std::size_t>(i) < list_.size() ? list_[static_cast<std::size_t>(i)].times : std::vector<Departure>{};
+}
+std::optional<Route> Plan::route(int i, int departure) const {
     std::lock_guard lk(mu_);
     if (i < 0 || static_cast<std::size_t>(i) >= list_.size()) return std::nullopt;
-    const auto& t = tt_.trips[list_[static_cast<std::size_t>(i)].first];
+    const auto& times = list_[static_cast<std::size_t>(i)].times;
+    const Departure* leaves = departure >= 0 && static_cast<std::size_t>(departure) < times.size() ? &times[static_cast<std::size_t>(departure)] : nullptr;
+    const auto& t = tt_.trips[leaves ? leaves->trip : list_[static_cast<std::size_t>(i)].trip];
     const bool all = percent_ >= 100;
     Route r;
     r.line = t.line, r.terminus = t.terminus, r.trip = t.name;
@@ -269,6 +283,16 @@ std::optional<Route> Plan::route(int i) const {
             if (g + 6.f < best || (g < best && at[k] - where < 60.f)) best = g, where = std::max(from, at[k - 1] + (at[k] - at[k - 1]) * u);
         }
         s.along = from = where;
+    }
+    if (leaves && r.stops.size() > 1) { // by the way between; where the profile says a time of its own, that one
+        const auto p = static_cast<std::size_t>(std::max(0, leaves->profile));
+        const auto* prof = t.profiles.empty() ? nullptr : &t.profiles[std::min(p, t.profiles.size() - 1)];
+        const float whole = r.stops.back().along - r.stops.front().along, minutes = prof && prof->minutes > 0 ? prof->minutes : whole / 1000.f * 3.f;
+        for (auto& s : r.stops) s.due = leaves->at + (whole > 1 ? minutes * (s.along - r.stops.front().along) / whole : 0.f);
+        if (prof && r.stops.size() == t.stations.size())
+            for (const auto* own : {&prof->man_arr, &prof->man_dep})
+                for (const auto& [k, m] : *own)
+                    if (k > 0 && static_cast<std::size_t>(k) < r.stops.size()) r.stops[static_cast<std::size_t>(k)].due = leaves->at + m;
     }
     return r;
 }

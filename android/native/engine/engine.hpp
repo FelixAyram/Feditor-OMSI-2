@@ -60,6 +60,7 @@ public:
     Orbit orbit;
     bool free_camera = false; // camera is set by somebody else (driving)
     V3 focus;                 // where tiles are wanted when free_camera
+    std::vector<Lamp> lamps; // of the vehicles, as Renderer::lamps
     std::vector<Actor> actors;
     Fingers* fingers = nullptr;
     void look_at(const V3& p, float dist);

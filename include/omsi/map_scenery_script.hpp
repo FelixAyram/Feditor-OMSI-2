@@ -81,6 +81,7 @@ public:
     void set_traffic_time_scale(float scale) { traffic_time_scale_ = (scale > 0.f) ? scale : 1.f; }
     // The time of day the scripts see, in seconds (the phone's game has an hour of its own); < 0: the computer's clock
     void set_time_of_day(float seconds) { day_sec_ = seconds; }
+    void set_date(int year, int month, int day, int day_of_year) { date_[0] = year, date_[1] = month, date_[2] = day, date_[3] = day_of_year; } // year 0: the computer's
     [[nodiscard]] float traffic_time_scale() const { return traffic_time_scale_; }
 
     [[nodiscard]] bool mesh_visible(const map::MapObjectInst& obj, int sco_mesh_index,
@@ -120,6 +121,7 @@ private:
     std::unordered_map<std::int32_t, std::vector<StopArrival>> schedule_; // by stop, sorted by time
     float now_sec_ = 0.f;
     float day_sec_ = -1.f;
+    int date_[4] = {0, 0, 0, 0};
     bool wants_arrivals_ = false;
     void handle_callback(std::int32_t object_id, std::string_view name, script::OscVM& vm);
 

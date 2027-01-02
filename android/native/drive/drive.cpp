@@ -124,6 +124,7 @@ void Drive::stop() {
     world_ = step_world_ = std::make_shared<Tiles>();
     made_.clear(), asked_.clear(), fed_.clear(), half_fed_.clear(), persons_.clear(), keys_.clear(), f_.clear();
     e_.renderer().helpers = true;
+    e_.lamps.clear();
     e_.hour = -1, e_.renderer().light = {};
     if (e_.free_camera) {
         const V3 p = origin_of(body_);
@@ -269,12 +270,15 @@ void Drive::back_on_road() {
     oo_teleport(bus_, at.x, at.y, at.z, h);
     camera_new_ = clear_due_ = true;
 }
-void Drive::travel(V3 to, float h, bool exact) {
+void Drive::go_at(float x, float y) {
+    if (state_ != State::off && state_ != State::bus) travel({x, y, 0}, e_.orbit.yaw, false, false);
+}
+void Drive::travel(V3 to, float h, bool exact, bool known) {
     settle();
-    start_ = to, start_heading_ = h, start_known_ = true, start_exact_ = exact;
+    start_ = to, start_heading_ = h, start_known_ = known, start_exact_ = exact;
     state_ = State::roads, waited_ = 0;
     if (bus_) oo_tick(bus_, 0.001f, to.x + 2e5f, to.y, to.z, 0, 1, 0); // (heard from far away: nothing)
-    e_.actors.clear();
+    e_.actors.clear(), e_.lamps.clear();
     e_.free_camera = false; // (meanwhile the place is seen from above)
     e_.look_at(to, 90);
     e_.orbit.yaw = h, e_.orbit.tilt = 40;
@@ -287,9 +291,10 @@ bool Drive::go_entry(int i) {
     travel(e_.scene().entry(static_cast<std::size_t>(i)), 2.f * std::atan2(p.rotation_quat.y, p.rotation_quat.w) / k_deg, true);
     return true;
 }
-bool Drive::go_trip(const Plan& plan, int i, bool go) {
+bool Drive::go_trip(const Plan& plan, int i, bool go, int departure) {
+    departure_ = departure;
     if (state_ == State::off) return false;
-    route_.reset(), trip_ = i, trip_travel_ = go, r_.next = -1;
+    route_.reset(), trip_ = i, trip_travel_ = go, r_.next = -1, r_.timed = false;
     plan_ = i < 0 ? nullptr : &plan;
     if (go && i >= 0 && state_ == State::roads) start_ = e_.orbit.at, waited_ = 0;
     return true;
@@ -297,7 +302,7 @@ bool Drive::go_trip(const Plan& plan, int i, bool go) {
 // The trip: its way when the plan has it, and the next stop
 void Drive::follow() {
     if (plan_ && state_ != State::bus) {
-        if (auto r = plan_->route(trip_)) {
+        if (auto r = plan_->route(trip_, departure_)) {
             plan_ = nullptr;
             route_ = std::move(*r), next_ = 0, along_ = 0, been_ = false;
             if (route_->way.size() > 1 && trip_travel_ && !route_->stops.empty()) {
@@ -350,6 +355,7 @@ void Drive::follow() {
     if (next_ < n) {
         const auto& s = route_->stops[static_cast<std::size_t>(next_)];
         r_.stop = s.name, r_.stop_m = std::max(0.f, s.along - along_);
+        if ((r_.timed = s.due >= 0)) r_.late = static_cast<float>(std::remainder(day_s_ + std::max(0.f, r_.stop_m - 15.f) / 9.0 - s.due * 60.0, 86400.0));
     } else r_.stop.clear(), r_.stop_m = -1;
 }
 std::vector<std::string> Drive::signs_now() {
@@ -363,6 +369,41 @@ std::vector<float> Drive::round(float reach) const {
         if (c.look && std::hypot(q.x - p.x, q.y - p.y) < reach) v.push_back(q.x), v.push_back(q.y);
     }
     return v;
+}
+void Drive::set_date(int y, int m, int d) {
+    static constexpr int before[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    m = std::clamp(m, 1, 12), d = std::clamp(d, 1, 31);
+    const bool leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    date_[0] = y, date_[1] = m, date_[2] = d, date_due_ = true;
+    if (e_.scripts()) e_.scripts()->date(y, m, d, before[m - 1] + d + (leap && m > 2 ? 1 : 0));
+}
+// What is lit of the bus and of the cars: their glows, and the light of the bus's own headlights on the street
+void Drive::show_lamps() {
+    e_.lamps.clear();
+    lamps_f_.resize(200 * 10);
+    float* f = lamps_f_.data();
+    const auto take = [&](std::size_t n, bool beam) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const float* q = f + i * 10;
+            Lamp l;
+            l.at = {q[0], q[1], q[2]}, l.dir = {q[3], q[4], q[5]}, l.rgb = {q[6], q[7], q[8]};
+            if (beam) l.reach = r_.high ? 90.f : 55.f, l.rgb = l.rgb * 1.9f;
+            else l.glow = std::clamp(q[9], 0.04f, 2.5f);
+            e_.lamps.push_back(l);
+        }
+    };
+    take(oo_bus_coronas(bus_, f, 64), false);
+    if (const auto n = oo_bus_lamps(bus_, f, 4)) take(n, true);
+    else if (r_.dipped || r_.high) { // (its model says nothing of what they light up)
+        const V3 p = origin_of(body_) + turn({0, 5.8f, 0.9f}, body_), d = turn({0, 1, -0.09f}, body_);
+        const float q[10] = {p.x, p.y, p.z, d.x, d.y, d.z, 1.f, 0.93f, 0.8f, 1.f};
+        std::copy(q, q + 10, f);
+        take(1, true);
+    }
+    if (traffic_) {
+        const V3 p = e_.camera.eye;
+        take(oo_traffic_lamps(traffic_, p.x, p.y, 260.0, f, 200), false);
+    }
 }
 void Drive::clear_way() {
     std::vector<std::uint64_t> there;
@@ -386,7 +427,7 @@ void Drive::read_switches() {
     const float b = var("lights_sw_blinker");
     r_.blink = on({"lights_sw_warnblinker"}) ? 2 : b > 1.5f ? 1 : b > 0.5f ? -1 : 0;
     r_.hand_brake = on({"bremse_feststell"});
-    r_.side = on({"lights_stand"}), r_.dipped = on({"lights_abbl"}), r_.high = on({"lights_fern"}), r_.cabin = on({"cp_licht_unterdeck_sw"});
+    r_.side = on({"lights_stand"}), r_.dipped = on({"lights_abbl", "AI_Light"}), r_.high = on({"lights_fern"}), r_.cabin = on({"cp_licht_unterdeck_sw"});
     const float gear = var("antrieb_getr_aktugang"), want = var("antrieb_getr_gangvorwahl");
     r_.gear = gear < -0.5f ? 'R' : want >= 3.5f || gear > 0.5f ? 'D' : std::isnan(gear) && std::isnan(want) ? 0 : 'N';
     r_.doors = 0;
@@ -607,6 +648,11 @@ void Drive::show_bus() {
     set_origin(at, eye);
     Actor a;
     a.model = mine_->model, a.at = at, a.meshes = &my_meshes_, a.shown = &my_shown_, a.texts = &my_signs_.texts, a.vals = &my_signs_.vals, a.id = -1;
+    if (view_ != 1 && e_.renderer().light.night) {
+        float q[32 * 8];
+        for (std::size_t k = 0, many = oo_bus_interior_lights(bus_, q, 32); k < many; ++k) a.cabin += (q[k * 8 + 4] + q[k * 8 + 5] + q[k * 8 + 6]) * q[k * 8 + 7] * 0.08f;
+        a.cabin = std::max(std::min(a.cabin, 0.6f), r_.cabin ? 0.35f : 0.f);
+    }
     e_.actors.push_back(a);
 }
 void Drive::show_traffic() {
@@ -936,6 +982,7 @@ void Drive::before_draw(float dt) {
         oo_traffic_set_bus(traffic_, bus_);
         if (n_ % 30 == 0) oo_traffic_set_night(traffic_, e_.renderer().light.night ? 1 : 0);
         feed_lights();
+        if (date_due_) date_due_ = false, oo_bus_set_date(bus_, date_[0], date_[1], date_[2]);
         if (clear_due_) clear_way();
         clear_due_ = false;
         oo_meet_traffic(bus_, traffic_, bump_ ? 1 : 0);
@@ -969,6 +1016,7 @@ void Drive::before_draw(float dt) {
     place_camera(dt);
     show_bus();
     if (traffic_) show_traffic();
+    show_lamps();
     if (people_) show_people(paused_ ? 0.f : dt);
 
     // the next step, while this picture is drawn

@@ -297,7 +297,10 @@ void Engine::frame(float dt, GLuint target) {
         }
         scripts_->step(camera.eye, hour, draw_->light.night);
         draw_->live = scripts_->live();
-    } else draw_->live = nullptr;
+        draw_->lamps.clear();
+        if (const auto l = scripts_->lit()) draw_->lamps = *l;
+    } else draw_->live = nullptr, draw_->lamps.clear();
+    draw_->lamps.insert(draw_->lamps.end(), lamps.begin(), lamps.end());
     tex_->upload(1500u << 10);
     draw_->draw(camera, prof_, actors, target);
     if (tex_->bytes() > prof_.texture_bytes) tex_->trim(prof_.texture_bytes * 9 / 10);

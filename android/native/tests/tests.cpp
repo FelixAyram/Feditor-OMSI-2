@@ -355,7 +355,7 @@ static void test_scripts(const fs::path& work, const fs::path& demo) {
     const auto o = work / "omsi/Sceneryobjects/Feditor_Demo";
     put(o / "reloj.sco", "\n[varnamelist]\n1\nscript\\reloj_v.txt\n\n[stringvarnamelist]\n1\nscript\\reloj_s.txt\n\n[script]\n1\nscript\\reloj.osc\n\n[texttexture]\nT_Text\nFeditor_Cartel\n256\n64\n0\n255\n200\n0\n\n"
                         "[texttexture]\n1\nNo_hay_tal_letra\n256\n64\n0\n255\n200\n0\n\n"
-                        "[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n1\n\n[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n0\n\n[mesh]\nparada.o3d\n\n[newanim]\norigin_trans\n0\n0\n0\nanim_rot\nT_Turn\n1\n\n");
+                        "[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n1\n\n[mesh]\ncasa0.o3d\n\n[visible]\nT_On\n0\n\n[mesh]\nparada.o3d\n\n[newanim]\norigin_trans\n0\n0\n0\nanim_rot\nT_Turn\n1\n\n[maplight]\n0\n0\n5\n255\n200\n150\n12\n\n[light_enh]\n0\n0\n5\n255\n200\n150\n0.5\nT_On\n0\n0\n0\n0\n\n");
     put(o / "script/reloj_v.txt", "T_On\nT_Turn\nT_Sum\n"), put(o / "script/reloj_s.txt", "T_Text\nT_Author\n");
     put(o / "script/reloj.osc", "{init}\n\t\"Hola\" (S.$.T_Text)\n{end}\n\n{frame}\n\t(L.L.T_Sum) (L.S.Timegap) + (S.L.T_Sum)\n\t(L.L.T_Sum) 1 > (S.L.T_On)\n\t(L.L.T_Sum) 10 * (S.L.T_Turn)\n{end}\n");
     const auto map = work / "omsi/maps/Feditor_Demo";
@@ -419,8 +419,28 @@ static void test_scripts(const fs::path& work, const fs::path& demo) {
     for (int i = 0; i < 30; ++i) app.frame(0.033f, 0);
     q = d.report();
     CHECK(q.next == 1 && q.stop == "Norte" && std::fabs(q.stop_m - 120) < 8 && q.off_m < 5);
+    app.cmd("drive", "go|at|100|78");
+    for (int i = 0; i < 2000 && (i < 3 || d.state() == Drive::State::roads); ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 0; i < 30; ++i) app.frame(0.033f, 0);
+    q = d.report();
+    std::printf("  taken to %.1f %.1f heading %.1f\n", q.x, q.y, q.heading);
+    CHECK(d.state() == Drive::State::driving && std::hypot(q.x - 100, q.y - 75) < 8 && std::fabs(std::fabs(std::remainder(q.heading, 360.f)) - 90) < 5);
     CHECK(app.cmd("drive", "way").find("Norte") != std::string::npos && app.cmd("drive", "state|200").find("\"round\":[") != std::string::npos);
-    for (const char* hour : {"hour|23", "hour|12"}) app.cmd("drive", hour);
+    // a departure, its timetable, and the lights by night
+    CHECK(app.cmd("departures", "0").find("\"at\":480") != std::string::npos);
+    const auto timed = plan.route(0, 1);
+    CHECK(timed && timed->stops.size() == 2 && timed->stops[0].due == 540.f && std::fabs(timed->stops[1].due - 545.f) < 0.01f);
+    app.cmd("drive", "trip|0|0"), app.cmd("drive", "date|2024|12|25"), app.cmd("drive", "hour|8");
+    for (int i = 0; i < 40; ++i) app.frame(0.033f, 0);
+    q = d.report();
+    CHECK(q.timed && std::fabs(q.late) < 400);
+    app.cmd("drive", "hour|23");
+    d.put(376.5f, 390, 0);
+    app.key("kw_scheinwerfer_toggle", true);
+    for (int i = 0; i < 60; ++i) app.frame(0.033f, 0), std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    app.key("kw_scheinwerfer_toggle", false);
+    CHECK(std::count_if(e.scripts()->lit()->begin(), e.scripts()->lit()->end(), [](const Lamp& l) { return l.object == 990001; }) >= 1);
+    CHECK(d.report().dipped && std::any_of(e.lamps.begin(), e.lamps.end(), [](const Lamp& l) { return l.glow > 0; }) && std::any_of(e.lamps.begin(), e.lamps.end(), [](const Lamp& l) { return l.reach > 0; }));
     app.cmd("drive", "stop");
 #endif
     CHECK(app.cmd("close", "").find("true") != std::string::npos);

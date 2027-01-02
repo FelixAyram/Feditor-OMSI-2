@@ -11,7 +11,7 @@ precision highp float;
 layout(location=0) in vec3 p; layout(location=1) in vec2 uv; layout(location=2) in vec4 n;
 layout(location=3) in vec4 r0; layout(location=4) in vec4 r1; layout(location=5) in vec4 r2; layout(location=6) in highp ivec2 who;
 uniform mat4 u_vp; uniform vec3 u_off; uniform vec4 u_sun; uniform vec4 u_fog; uniform highp vec2 u_slide;
-out highp vec2 v_uv; out mediump vec3 v_light; out mediump float v_fog; out highp vec3 v_rel; flat out highp ivec2 v_who;
+out highp vec2 v_uv; out mediump vec3 v_light; out mediump float v_fog; out highp vec3 v_rel; out mediump vec3 v_n; flat out highp ivec2 v_who;
 void main(){
   vec4 q=vec4(p,1.0);
   vec3 w=vec3(dot(r0,q),dot(r1,q),dot(r2,q))+u_off;
@@ -20,29 +20,47 @@ void main(){
   float k=u_fog.w+u_sun.w*max(d,0.0)+0.10*m.z;
   v_light=vec3(k*1.02,k,k*0.97)+vec3(0.0,0.01,0.03)*(1.0-max(d,0.0));
   float f=clamp((length(w)-u_fog.x)*u_fog.y,0.0,1.0);
-  v_fog=f*f; v_rel=w; v_uv=uv+u_slide; v_who=who;
+  v_n=m; v_fog=f*f; v_rel=w; v_uv=uv+u_slide; v_who=who;
   gl_Position=u_vp*vec4(w,1.0);
 })";
-constexpr const char* k_fs = R"(#version 300 es
-precision mediump float;
+#define LAMPS_GLSL R"(#ifdef LAMPS
+in highp vec3 v_rel; in vec3 v_n;
+uniform highp vec4 u_at[LAMPS]; uniform vec4 u_to[LAMPS]; uniform vec3 u_rgb[LAMPS];
+vec3 lamps(){
+  vec3 s=vec3(0.0);
+  for(int i=0;i<LAMPS;++i){ // (the ones left over have no colour)
+    highp vec3 d=u_at[i].xyz-v_rel; highp float r=length(d); float q=clamp(1.0-r/u_at[i].w,0.0,1.0);
+    vec3 e=vec3(d/max(r,0.01));
+    float k=q*(0.45+0.55*max(dot(v_n,e),0.0)); if(u_to[i].w<=-1.5) k*=q;
+    if(u_to[i].w>-1.5) k*=smoothstep(u_to[i].w,mix(u_to[i].w,1.0,0.75),-dot(e,u_to[i].xyz));
+    s+=u_rgb[i]*k;
+  }
+  return s;
+}
+#else
+vec3 lamps(){ return vec3(0.0); }
+#endif
+)"
+constexpr const char* k_fs = R"(precision mediump float;
 in highp vec2 v_uv; in vec3 v_light; in float v_fog;
-uniform sampler2D u_tex; uniform vec4 u_color; uniform vec3 u_horizon; uniform vec2 u_cut;
+uniform sampler2D u_tex; uniform sampler2D u_mask; uniform vec4 u_color; uniform vec3 u_horizon; uniform vec2 u_cut; uniform float u_map;
 out vec4 o;
-void main(){
+)" LAMPS_GLSL R"(void main(){
   vec4 c=texture(u_tex,v_uv)*u_color;
+  vec3 s=lamps();
   if(c.a<u_cut.x) discard;
-  vec3 l=mix(v_light,vec3(1.0),u_cut.y);
+  vec3 l=mix(v_light+s,vec3(1.0),u_cut.y);
+  if(u_map>0.0) l=min(l+texture(u_mask,v_uv).rgb*u_map,vec3(1.35));
   o=vec4(mix(c.rgb*l,u_horizon,v_fog),c.a);
 })";
-constexpr const char* k_ground_fs = R"(#version 300 es
-precision mediump float;
+constexpr const char* k_ground_fs = R"(precision mediump float;
 in highp vec2 v_uv; in vec3 v_light; in float v_fog;
 uniform sampler2D u_tex; uniform sampler2D u_mask; uniform highp float u_repeat; uniform highp float u_size; uniform float u_use_mask; uniform vec4 u_color; uniform vec3 u_horizon;
 out vec4 o;
-void main(){
+)" LAMPS_GLSL R"(void main(){
   vec3 c=texture(u_tex,v_uv*u_repeat).rgb*u_color.rgb;
   float a=mix(1.0,texture(u_mask,vec2(v_uv.x,u_size-v_uv.y)/u_size).r,u_use_mask);
-  o=vec4(mix(c*v_light,u_horizon,v_fog),a);
+  o=vec4(mix(c*(v_light+lamps()),u_horizon,v_fog),a);
 })";
 constexpr const char* k_pick_fs = R"(#version 300 es
 precision highp float; precision highp int;
@@ -68,6 +86,16 @@ layout(location=0) in vec3 p; layout(location=1) in vec4 c; uniform mat4 u_vp; o
 void main(){ gl_Position=u_vp*vec4(p,1.0); v_c=c; })";
 constexpr const char* k_line_fs = R"(#version 300 es
 precision mediump float; in vec4 v_c; out vec4 o; void main(){ o=v_c; })";
+
+// what is seen of a lamp: a round glow, brightest in its middle
+constexpr const char* k_glow_vs = R"(#version 300 es
+precision highp float;
+layout(location=0) in vec3 p; layout(location=1) in vec4 c; uniform mat4 u_vp; uniform vec2 u_cut; out mediump vec2 v_uv; out mediump vec3 v_c;
+layout(location=2) in vec2 q;
+void main(){ gl_Position=u_vp*vec4(p,1.0); v_uv=q; v_c=c.rgb*c.a*u_cut.x; })";
+constexpr const char* k_glow_fs = R"(#version 300 es
+precision mediump float; in vec2 v_uv; in vec3 v_c; out vec4 o;
+void main(){ float r=1.0-min(length(v_uv),1.0); o=vec4(v_c*(r*r*r*0.8+smoothstep(0.72,0.95,r)),1.0); })";
 
 GLuint compile(const char* vs, const char* fs, std::string& error) {
     const auto one = [&](GLenum kind, const char* src) {
@@ -151,11 +179,14 @@ bool Renderer::start(std::string& error) {
         glUseProgram(p.id);
         const auto at = [&](const char* n) { return glGetUniformLocation(p.id, n); };
         p.vp = at("u_vp"), p.off = at("u_off"), p.color = at("u_color"), p.cut = at("u_cut"), p.sun = at("u_sun"), p.fog = at("u_fog");
-        p.repeat = at("u_repeat"), p.size = at("u_size"), p.who = at("u_who"), p.use_mask = at("u_use_mask"), p.slide = at("u_slide");
+        p.repeat = at("u_repeat"), p.size = at("u_size"), p.who = at("u_who"), p.use_mask = at("u_use_mask"), p.slide = at("u_slide"), p.map = at("u_map");
         glUniform1i(at("u_tex"), 0), glUniform1i(at("u_mask"), 1);
         return p;
     };
-    lit_ = prog(k_vs, k_fs), ground_ = prog(k_vs, k_ground_fs), pick_ = prog(k_vs, k_pick_fs), sky_ = prog(k_sky_vs, k_sky_fs), line_ = prog(k_line_vs, k_line_fs);
+    const std::string head = "#version 300 es\n", many = head + "#define LAMPS 8\n";
+    lit_day_ = prog(k_vs, (head + k_fs).c_str()), ground_day_ = prog(k_vs, (head + k_ground_fs).c_str());
+    lit_night_ = prog(k_vs, (many + k_fs).c_str()), ground_night_ = prog(k_vs, (many + k_ground_fs).c_str());
+    lit_ = lit_day_, ground_ = ground_day_, glow_ = prog(k_glow_vs, k_glow_fs), pick_ = prog(k_vs, k_pick_fs), sky_ = prog(k_sky_vs, k_sky_fs), line_ = prog(k_line_vs, k_line_fs);
     if (!error.empty()) return omsi::log::error("shaders: " + error), false;
     glGenBuffers(1, &inst_vbo_), glGenBuffers(1, &line_vbo_);
     glGenVertexArrays(1, &line_vao_), glGenVertexArrays(1, &empty_vao_);
@@ -164,6 +195,14 @@ bool Renderer::start(std::string& error) {
     glEnableVertexAttribArray(0), glEnableVertexAttribArray(1);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 16, nullptr);
     glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 16, reinterpret_cast<void*>(12));
+    glBindVertexArray(0);
+    glGenBuffers(1, &glow_vbo_), glGenVertexArrays(1, &glow_vao_);
+    glBindVertexArray(glow_vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, glow_vbo_);
+    glEnableVertexAttribArray(0), glEnableVertexAttribArray(1), glEnableVertexAttribArray(2);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, nullptr);
+    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, 24, reinterpret_cast<void*>(12));
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 24, reinterpret_cast<void*>(16));
     glBindVertexArray(0);
     glGenFramebuffers(1, &pick_fbo_), glGenTextures(1, &pick_tex_), glGenRenderbuffers(1, &pick_depth_);
     GLint old = 0;
@@ -181,9 +220,10 @@ bool Renderer::start(std::string& error) {
 }
 void Renderer::stop() {
     drop_tiles();
-    for (const auto& p : {lit_, ground_, pick_, sky_, line_}) glDeleteProgram(p.id);
+    for (const auto& p : {lit_day_, ground_day_, lit_night_, ground_night_, glow_, pick_, sky_, line_}) glDeleteProgram(p.id);
     glDeleteBuffers(1, &inst_vbo_), glDeleteBuffers(1, &line_vbo_);
     glDeleteVertexArrays(1, &line_vao_), glDeleteVertexArrays(1, &empty_vao_);
+    glDeleteBuffers(1, &glow_vbo_), glDeleteVertexArrays(1, &glow_vao_);
     glDeleteFramebuffers(1, &pick_fbo_), glDeleteTextures(1, &pick_tex_), glDeleteRenderbuffers(1, &pick_depth_);
 }
 
@@ -284,6 +324,7 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
     const float per = 2.f / cam.fov;
     std::vector<std::vector<Inst>> by_level;
     std::vector<float> nearest;
+    float cabin = 0; // the light in the vehicle being drawn
     const auto emit = [&](Model& m, const std::vector<Inst>& v, std::size_t lod, float near, bool marked, int only_mesh, const std::vector<Texture*>* texts, const std::vector<float>* vals = nullptr, const Live* live = nullptr) {
         if (v.empty()) return;
         const auto val = [&](std::int16_t k) { return vals && static_cast<std::size_t>(k) < vals->size() ? (*vals)[static_cast<std::size_t>(k)] : 0.f; };
@@ -305,6 +346,7 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
             if (p.slide_y >= 0) it.slide_y = val(p.slide_y);
             const bool on = p.change == -2 ? light.night : p.change >= 0 && val(p.change) > 0.5f;
             if (on && !p.add) it.tex = p.on;
+            it.map = !p.map ? cabin : p.map_var == -2 ? (light.night ? 1.f : 0.f) : std::clamp(val(p.map_var), 0.f, 1.f);
             it.pass = p.alpha == 2 ? (m.layer == Layer::normal ? 4 : 3) : m.layer == Layer::normal ? (p.alpha ? 1 : 0) : 2;
             it.model = &m, it.part = &p, it.first = first, it.count = static_cast<std::uint32_t>(v.size()), it.near = near, it.marked = marked;
             items_.push_back(it);
@@ -397,10 +439,12 @@ void Renderer::gather(const Camera& cam, const Profile& prof, const std::vector<
             o.id = a.id, o.who = static_cast<std::uint32_t>(Kind::none) | 0xFFFFu << 8;
             return o;
         };
+        cabin = a.cabin;
         if (!a.meshes) emit(m, {place(a.at)}, lod, d, a.marked, -1, a.texts, a.vals);
         else
             for (std::size_t k = 0; k < a.meshes->size(); ++k)
                 if (!a.shown || (*a.shown)[k]) emit(m, {place((*a.meshes)[k] * a.at)}, lod, d, a.marked, static_cast<int>(k), a.texts, a.vals);
+        cabin = 0;
     }
     // by pass; the solid things by picture, the see-through ones from far to near
     std::stable_sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) {
@@ -438,6 +482,61 @@ void Renderer::use(const Prog& p, const V3&, float far) {
     glUniform3f(glGetUniformLocation(p.id, "u_horizon"), light.horizon.x, light.horizon.y, light.horizon.z);
     glUniform4f(p.color, 1, 1, 1, 1);
     glUniform2f(p.cut, 0, 0);
+}
+void Renderer::send_lamps(const Prog& p, const Camera& cam) {
+    std::vector<const Lamp*> v;
+    for (const auto& l : lamps)
+        if (l.reach > 0) v.push_back(&l);
+    // those that light most of what is seen: near, and not behind
+    const auto rank = [&](const Lamp* l) { const V3 d = l->at - cam.eye; return l->dir.dot(l->dir) > 0 ? -1.f : d.len() - std::min(20.f, std::max(-20.f, d.dot(cam.dir))); };
+    const auto n = std::min<std::size_t>(v.size(), static_cast<std::size_t>(std::clamp(most_lamps, 0, 8)));
+    std::partial_sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n), v.end(), [&](const Lamp* a, const Lamp* b) { return rank(a) < rank(b); });
+    float at[32]{}, to[32]{}, rgb[24]{};
+    for (int i = 0; i < 8; ++i) at[i * 4 + 3] = 1.f, to[i * 4 + 3] = -2.f;
+    for (std::size_t i = 0; i < n; ++i) {
+        const V3 d = v[i]->at - cam.eye;
+        const bool cone = v[i]->dir.dot(v[i]->dir) > 0;
+        const V3 t = cone ? v[i]->dir.unit() : V3{};
+        at[i * 4] = d.x, at[i * 4 + 1] = d.y, at[i * 4 + 2] = d.z, at[i * 4 + 3] = v[i]->reach;
+        to[i * 4] = t.x, to[i * 4 + 1] = t.y, to[i * 4 + 2] = t.z, to[i * 4 + 3] = cone ? 0.86f : -2.f;
+        rgb[i * 3] = v[i]->rgb.x, rgb[i * 3 + 1] = v[i]->rgb.y, rgb[i * 3 + 2] = v[i]->rgb.z;
+    }
+    glUseProgram(p.id);
+    glUniform4fv(glGetUniformLocation(p.id, "u_at"), 8, at), glUniform4fv(glGetUniformLocation(p.id, "u_to"), 8, to);
+    glUniform3fv(glGetUniformLocation(p.id, "u_rgb"), 8, rgb);
+}
+void Renderer::glows(const Camera& cam) {
+    struct GV {
+        V3 p;
+        std::uint32_t c;
+        float q[2];
+    };
+    std::vector<GV> v;
+    const V3 side = V3{cam.dir.y, -cam.dir.x, 0}.unit(), up = V3{side.y * cam.dir.z - side.z * cam.dir.y, side.z * cam.dir.x - side.x * cam.dir.z, side.x * cam.dir.y - side.y * cam.dir.x}.unit();
+    for (const auto& l : lamps) {
+        if (l.glow <= 0 || v.size() > 6000) continue;
+        const V3 d = l.at - cam.eye;
+        const float far = d.len();
+        if (far < 0.05f || d.dot(cam.dir) < 0) continue;
+        float k = 1;
+        if (l.dir.dot(l.dir) > 0) k = std::clamp(0.15f - d.dot(l.dir.unit()) / far * 1.1f, 0.f, 1.f);
+        if (k < 0.02f) continue;
+        const float r = std::max(l.glow * 0.9f, far * 0.006f);
+        const V3 at = d * (1.f - std::min(0.5f, (0.1f + l.glow * 0.25f) / far)); // (a little before its glass)
+        const auto b = [&](float c) { return static_cast<std::uint32_t>(std::clamp(c, 0.f, 1.f) * 255.f); };
+        const std::uint32_t c = b(l.rgb.x) | b(l.rgb.y) << 8 | b(l.rgb.z) << 16 | b(k) << 24;
+        const auto put = [&](float x, float y) { v.push_back({at + side * (x * r) + up * (y * r), c, {x, y}}); };
+        put(-1, -1), put(1, -1), put(1, 1), put(-1, -1), put(1, 1), put(-1, 1);
+    }
+    if (v.empty()) return;
+    glUseProgram(glow_.id);
+    glUniformMatrix4fv(glow_.vp, 1, GL_FALSE, vp_.m);
+    glUniform2f(glow_.cut, light.night ? 1.f : 0.75f, 0);
+    glBindVertexArray(glow_vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, glow_vbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(v.size() * sizeof(GV)), v.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(v.size()));
+    ++stats_.draws;
 }
 
 void Renderer::roads(const Prog& p, int alpha, const V3& eye, bool pick) {
@@ -478,6 +577,9 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
     matrices(cam, far);
     gather(cam, prof, actors);
     stats_.draws = stats_.triangles = 0, stats_.instances = static_cast<int>(inst_.size()), stats_.tiles = static_cast<int>(tile_list_.size());
+    const bool lamps_on = light.night && most_lamps > 0 && std::any_of(lamps.begin(), lamps.end(), [](const Lamp& l) { return l.reach > 0; });
+    lit_ = lamps_on ? lit_night_ : lit_day_, ground_ = lamps_on ? ground_night_ : ground_day_;
+    if (lamps_on) send_lamps(lit_, cam), send_lamps(ground_, cam);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, w_, h_);
     glDisable(GL_SCISSOR_TEST);
@@ -495,7 +597,7 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
         const Texture* tex = reinterpret_cast<const Texture*>(1);
         bool there = true;
         int culling = -1;
-        float sx = 0, sy = 0;
+        float sx = 0, sy = 0, map = 0;
         for (const auto& it : items_) {
             if (it.pass < from || it.pass > to) continue;
             if (!upload(*it.model)) continue;
@@ -509,12 +611,20 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
             if (cull != culling) (cull ? glEnable : glDisable)(GL_CULL_FACE), culling = cull;
             glUniform2f(lit_.cut, solid ? 0.97f : p.alpha == 1 ? 0.4f : p.alpha == 2 ? 0.02f : 0.f, p.glow || it.pass == 5 ? 1.f : 0.f);
             if (it.slide_x != sx || it.slide_y != sy) glUniform2f(lit_.slide, sx = it.slide_x, sy = it.slide_y);
+            float want = it.pass == 5 ? 0.f : it.map;
+            if (want > 0) {
+                glActiveTexture(GL_TEXTURE1);
+                if (!tex_.bind(p.map, it.near / prof.view) && p.map) want = 0;
+                glActiveTexture(GL_TEXTURE0);
+            }
+            if (want != map) glUniform1f(lit_.map, map = want);
             const float k = there && it.tex ? 1.f : 0.8f;
             if (it.marked) glUniform4f(lit_.color, p.color[0] * 1.25f + 0.25f, p.color[1] * 0.85f + 0.1f, p.color[2] * 0.45f, 1);
             else glUniform4f(lit_.color, p.color[0] * k, p.color[1] * k, p.color[2] * k, it.fade);
             draw_range(it.model->wide, p.first, p.count, it.count);
             ++stats_.draws, stats_.triangles += static_cast<int>(p.count / 3 * it.count);
         }
+        if (map != 0) glUniform1f(lit_.map, 0);
         if (sx != 0 || sy != 0) glUniform2f(lit_.slide, 0, 0);
         glDisable(GL_CULL_FACE);
     };
@@ -581,6 +691,7 @@ void Renderer::draw(const Camera& cam, const Profile& prof, const std::vector<Ac
     items(4, 4);
     glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE); // what glows
     items(5, 5);
+    if (!lamps.empty()) glows(cam), use(lit_, cam.eye, far);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
     if (marked_spline)
         if (const auto it = tiles_.find(marked_tile); it != tiles_.end() && it->second.road_vao) {

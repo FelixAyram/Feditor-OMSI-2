@@ -230,11 +230,20 @@ std::string App::run(const std::string& name, const std::string& arg) {
     if (!e_.opened()) return fail("no map");
     if (name == "drive") return drive(split(arg));
     if (name == "plan") return plan().picture(); // (not JSON: see Plan)
+    if (name == "departures") { // of that trip of `places`: minutes of the day, line, tour, days (bits)
+        Json j;
+        j.obj().arr("list");
+        for (const auto& d : plan().departures(std::atoi(arg.c_str()))) j.obj().put("at", d.at).put("line", d.line).put("tour", d.tour).put("days", d.days).end();
+        return j.end(']').end().str();
+    }
     if (name == "places") { // where one can start: entry points, and the trips of the timetable
         auto& p = plan();
         Json j;
         j.obj().put("ok", true).put("ready", p.timetable_read()).put("percent", p.percent()).arr("entries");
-        for (const auto& q : e_.scene().global().entrypoints) j.put(nullptr, q.name);
+        for (std::size_t i = 0; i < e_.scene().global().entrypoints.size(); ++i) {
+            const auto at = e_.scene().entry(i);
+            j.obj().put("name", e_.scene().global().entrypoints[i].name).put("x", at.x).put("y", at.y).end();
+        }
         j.end(']').arr("trips");
         for (const auto& t : p.trips()) j.obj().put("line", t.line).put("terminus", t.terminus).put("first", t.first).put("last", t.last).put("name", t.name).put("stops", t.stops).put("tours", t.tours).end();
         return j.end(']').end().str();
@@ -354,8 +363,8 @@ void App::key(const std::string& action, bool down) {
     (void)action, (void)down;
 #endif
 }
-// start|<.bus>, stop, state, camera|0 (the next kind) or 1 / -1, ahead, sight|angle %|speed %|home, pause|0 / 1, hour|h, traffic|cars|people, bump|0 / 1,
-// road, repair, has|action..., keys, signs, sign|i|line, paints, paint|name
+// start|<.bus> [|entry|i or |trip|i], stop, state [|metres], camera|0 (the next kind) or 1 / -1, ahead, sight|angle %|speed %|home, pause|0 / 1, hour|h, traffic|cars|people, bump|0 / 1,
+// date|y|m|d, go|entry|i, go|trip|i[|departure], go|at|x|y, trip|i[|departure] (-1: none), way, sky|0 / 1, road, repair, has|action..., keys, signs, sign|i|line, paints, paint|name
 Plan& App::plan() {
     if (drive_off() && plan_ && plan_edits_ != ed_.edits()) plan_ = nullptr; // (the map was changed since)
     if (!plan_) plan_ = std::make_unique<Plan>(e_.scene(), e_.orbit.at), plan_edits_ = ed_.edits();
@@ -372,7 +381,7 @@ std::string App::drive(const std::vector<std::string>& v) {
         if (!drive_.start(bus, fs::path(k_root) / "maps" / omsi::text_path(map_), error)) return fail(error);
         e_.fingers = &drive_;
         if (v.size() > 3 && v[2] == "entry") drive_.go_entry(static_cast<int>(num(v, 3)));
-        else if (v.size() > 3 && v[2] == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 3)), true);
+        else if (v.size() > 3 && v[2] == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 3)), true, static_cast<int>(num(v, 4, -1)));
     } else if (what == "stop") {
         drive_.stop();
         e_.fingers = &ed_;
@@ -406,14 +415,16 @@ std::string App::drive(const std::vector<std::string>& v) {
             j.put("line", r->line).put("terminus", r->terminus).put("length", r->length).arr("way");
             for (const auto& p : r->way) j.put(nullptr, static_cast<double>(std::round(p.x * 10)) / 10).put(nullptr, static_cast<double>(std::round(p.y * 10)) / 10);
             j.end(']').arr("stops");
-            for (const auto& s : r->stops) j.obj().put("name", s.name).put("x", s.x).put("y", s.y).put("along", s.along).end();
+            for (const auto& s : r->stops) j.obj().put("name", s.name).put("x", s.x).put("y", s.y).put("along", s.along).put("due", s.due).end();
             j.end(']');
         }
         return j.end().str();
     } else if (what == "go") {
         const int i = static_cast<int>(num(v, 2, -1));
-        if (v.size() < 3 || !(v[1] == "entry" ? drive_.go_entry(i) : drive_.go_trip(plan(), i, true))) return fail("place");
-    } else if (what == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 1, -1)), false); // (only shown, and followed from here)
+        if (v.size() > 3 && v[1] == "at") drive_.go_at(num(v, 2), num(v, 3)); // the street nearest to there
+        else if (v.size() < 3 || !(v[1] == "entry" ? drive_.go_entry(i) : drive_.go_trip(plan(), i, true, static_cast<int>(num(v, 3, -1))))) return fail("place");
+    } else if (what == "trip") drive_.go_trip(plan(), static_cast<int>(num(v, 1, -1)), false, static_cast<int>(num(v, 2, -1))); // (only shown, and followed from here)
+    else if (what == "date") drive_.set_date(static_cast<int>(num(v, 1)), static_cast<int>(num(v, 2, 1)), static_cast<int>(num(v, 3, 1)));
     else if (what == "sky") drive_.set_sky(num(v, 1, 1) != 0);
     else if (what == "pause") drive_.set_paused(num(v, 1) != 0);
     else if (what == "hour") drive_.set_hour(std::clamp(num(v, 1, 10), 0.f, 23.99f));
@@ -427,7 +438,7 @@ std::string App::drive(const std::vector<std::string>& v) {
     j.put("sound", r.sound).put("cars", r.cars).put("people", r.people).put("riders", r.riders).put("getting_off", r.getting_off).put("lanes", r.lanes).put("view", r.view);
     j.put("step_ms", r.step_ms).put("fps", fps_).put("ms", ms_).put("x", r.x).put("y", r.y).put("z", r.z).put("heading", r.heading).put("hour", r.hour).put("stop", r.stop).put("stop_m", r.stop_m);
     j.put("blink", r.blink).put("gear", r.gear ? std::string(1, r.gear) : std::string()).put("hand_brake", r.hand_brake).put("side", r.side).put("dipped", r.dipped).put("high", r.high);
-    j.put("next", r.next).put("off_m", r.off_m).put("done_m", r.done_m).put("trip", drive_.route() ? drive_.route()->line + "|" + drive_.route()->terminus : std::string());
+    j.put("next", r.next).put("off_m", r.off_m).put("timed", r.timed).put("late", r.late).put("done_m", r.done_m).put("trip", drive_.route() ? drive_.route()->line + "|" + drive_.route()->terminus : std::string());
     if (plan_) j.put("plan", plan_->version()).put("percent", plan_->percent());
     if (v.size() > 1 && what == "state") { // state|metres: and the cars round the bus
         j.arr("round");

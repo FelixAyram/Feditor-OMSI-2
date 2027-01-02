@@ -40,6 +40,8 @@ int main(int argc, char** argv) {
     if (argc > 7) a.cmd("profile", argv[7]);
     std::printf("%s\n%s\n", a.cmd("buses", "").c_str(), a.cmd("open", argv[2]).c_str());
     std::printf("%s\n", a.cmd("drive", std::string("start|") + argv[3]).c_str());
+    const bool lights = argc > 8; // the hour; then it drives with its lights on
+    if (lights) a.cmd("drive", std::string("hour|") + argv[8]);
     const float dt = 1.f / 30;
     double t = 0;
     int shot = 0;
@@ -56,7 +58,7 @@ int main(int argc, char** argv) {
             continue;
         }
         t += dt;
-        if (!off && r.engine && !r.starting && t > 3) off = true, a.axes(0, 0.7f, 0);
+        if (!off && r.engine && !r.starting && t > 3) off = true, a.axes(0, 0.7f, 0), lights ? a.key("kw_scheinwerfer_toggle", true) : void();
         if (off && r.kmh > 35) a.axes(0, 0.1f, 0);
         if (i % 90 == 0) {
             long all = 0, here = 0;

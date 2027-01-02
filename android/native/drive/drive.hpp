@@ -42,9 +42,11 @@ public:
     void set_paused(bool p); // (silent too)
     // where it starts, or is taken to: an entry point of the map (by its number), or the beginning of a trip of the plan
     bool go_entry(int i);
-    bool go_trip(const Plan& plan, int i, bool travel); // travel: taken to its first stop; i < 0: no trip any more
+    void go_at(float x, float y);
+    bool go_trip(const Plan& plan, int i, bool travel, int departure = -1); // travel: taken to its first stop; i < 0: no trip any more
     const Route* route() const { return route_ ? &*route_ : nullptr; }
     void set_sky(bool on) { sky_ = on; } // whether the light goes with the hour
+    void set_date(int y, int m, int d); // (for the scripts of the bus and the map)
     void set_hour(float h) { day_s_ = h * 3600.0; }
     void set_traffic(int cars, bool people) { want_cars_ = cars, want_people_ = people; }
     void put(float x, float y, float heading); // the bus, anywhere
@@ -58,6 +60,8 @@ public:
         std::string stop; // the nearest one ahead
         float stop_m = -1;
         int next = -1; // of the trip's stops; the trip is done when it is past the last one
+        float late = 0; // seconds after the timetable
+        bool timed = false;
         float off_m = 0, done_m = 0; // from the trip's way, and how much of it is driven
         // of its switches: indicators -1 left, 1 right, 2 both; 'D', 'N', 'R' or 0 when it does not say
         int blink = 0;
@@ -117,7 +121,7 @@ private:
     void place_camera(float dt);
     void read_switches();
     std::vector<std::string> signs_now();
-    void travel(V3 to, float heading, bool exact);
+    void travel(V3 to, float heading, bool exact, bool known = true);
     void follow();
     template <class Str, class Var, class Pic> void write_signs(const Look& l, Signs& s, bool words, Str&& str, Var&& var, Pic&& pic);
     void feed_lights();
@@ -153,7 +157,11 @@ private:
     bool start_known_ = false, start_exact_ = false; // whether it is known which way it faces there; exactly there, or on the lane beside
     std::optional<Route> route_;
     const Plan* plan_ = nullptr; // while the trip's way is waited for
-    int trip_ = -1, next_ = 0;
+    int trip_ = -1, next_ = 0, departure_ = -1;
+    int date_[3] = {0, 0, 0};
+    bool date_due_ = false;
+    void show_lamps();
+    std::vector<float> lamps_f_;
     bool trip_travel_ = false, been_ = false;
     float along_ = 0;
     float start_heading_ = 0;

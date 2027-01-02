@@ -24,6 +24,8 @@ public:
         std::int32_t light, phase;
     };
     std::shared_ptr<const std::vector<Light>> lights() const; // what each traffic light of the map shows
+    std::shared_ptr<const std::vector<Lamp>> lit() const; // the lamps of the map that are on, near the eye
+    void date(int y, int m, int d, int of_year);
     struct Count {
         int objects = 0, scripts = 0, seen = 0;
         float ms = 0;
@@ -59,6 +61,9 @@ private:
     std::atomic<bool> night_{false};
     std::shared_ptr<const LiveMap> live_;
     std::shared_ptr<const std::vector<Light>> lights_;
+    std::vector<Lamp> lamps_;
+    std::shared_ptr<const std::vector<Lamp>> lit_;
+    int date_[4] = {0, 0, 0, 0};
     Count count_;
     std::thread t_;
 };

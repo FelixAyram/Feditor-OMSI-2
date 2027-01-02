@@ -634,6 +634,10 @@ void MapSceneryScriptHost::tick(float dt_sec) {
     sys.month = static_cast<float>(local.tm_mon + 1);
     sys.year = static_cast<float>(local.tm_year + 1900);
     sys.day_of_year = static_cast<float>(local.tm_yday + 1);
+    if (date_[0]) {
+        sys.year = static_cast<float>(date_[0]), sys.month = static_cast<float>(date_[1]);
+        sys.day = static_cast<float>(date_[2]), sys.day_of_year = static_cast<float>(date_[3]);
+    }
     for (auto& [_, ctl] : controllers_) advance_controller(ctl, dt_sec);
     for (auto& [_, inst] : scripts_) {
         // openOMSI / Omsi.exe RefreshAmpelParenting: every object runs its script on its OWN
@@ -875,6 +879,10 @@ void MapSceneryScriptHost::tick_near(float dt_sec, float cam_x, float cam_y, flo
     sys.month = static_cast<float>(local.tm_mon + 1);
     sys.year = static_cast<float>(local.tm_year + 1900);
     sys.day_of_year = static_cast<float>(local.tm_yday + 1);
+    if (date_[0]) {
+        sys.year = static_cast<float>(date_[0]), sys.month = static_cast<float>(date_[1]);
+        sys.day = static_cast<float>(date_[2]), sys.day_of_year = static_cast<float>(date_[3]);
+    }
 
     for (auto& [id, inst] : scripts_) {
         if (near_ids.count(id) || near_ids.count(inst.var_owner_id)) {
