@@ -587,8 +587,8 @@ mod tests {
         }
         v.push(OoWildPlace { id: 100, kind: place::SQUARE, x: 25.0, y: 20.0, ..Default::default() });
         for k in 0..6 {
-            v.push(OoWildPlace { id: 200 + k, kind: place::ROOF, x: -50.0 + k as f32 * 20.0, y: 14.0, z: 9.0, heading: 90.0 });
-            v.push(OoWildPlace { id: 300 + k, kind: place::CAR, x: -50.0 + k as f32 * 20.0, y: 3.0, z: 1.45, heading: 90.0 });
+            v.push(OoWildPlace { id: 200 + k, kind: place::ROOF, x: -50.0 + k as f32 * 20.0, y: 14.0, z: 9.0, heading: 90.0, size: 0.0 });
+            v.push(OoWildPlace { id: 300 + k, kind: place::CAR, x: -50.0 + k as f32 * 20.0, y: 3.0, z: 1.45, heading: 90.0, size: 0.0 });
         }
         v
     }

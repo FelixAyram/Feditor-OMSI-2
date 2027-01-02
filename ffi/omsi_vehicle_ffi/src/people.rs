@@ -906,6 +906,18 @@ pub extern "C" fn oo_people_set_dogs(p: *mut OoPeople, share: f32) {
     with_p(p, (), |p| lock(&p.step).folk.dog_share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 })
 }
 
+/// Whose right arm is out just now (oo_wild_arms). While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_arms(p: *mut OoPeople, ids: *const u64, n: usize) {
+    with_p(p, (), |p| {
+        let mut s = lock(&p.step);
+        s.folk.arms.clear();
+        if !ids.is_null() {
+            s.folk.arms.extend(unsafe { std::slice::from_raw_parts(ids, n) }.iter().map(|id| *id as u32));
+        }
+    })
+}
+
 /// The crowd openOMSI is to keep round `centre`.
 fn crowd(s: &mut Sim, t: Option<&OoTraffic>, centre: DVec3) {
     use super::folk::city::{by_hour, by_place, by_weather};

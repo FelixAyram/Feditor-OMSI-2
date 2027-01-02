@@ -1,4 +1,5 @@
-    // What else lives in the streets round the view: birds, the dogs of those who walk one, rats at night (ffi wild/). Who does what is decided there; here: the places
+    // What else lives in the streets round the view: birds, the dogs of those who walk one, rats at night, the leaves that
+    // fall and the litter on the ground (ffi wild/). Who does what is decided there; here: the places
     // of the map they can use, who and what moves near them, and drawing. Every mesh is made once and its copies are kept,
     // so that the renderer draws equal ones together. None of it is saved in the map, nor does anything bump into it.
     //   Switched off: nothing is looked for, nothing is made and nothing runs.
@@ -8,6 +9,11 @@
         bool dogs = true;
         int dogs_share = 100; // % of those the place asks for
         bool rats = true;
+        bool leaves = true;
+        int most_leaves = 60;     // in the air at a time
+        int leaves_amount = 100;  // % on the ground
+        bool litter = true;
+        int litter_amount = 100;  // %
     } wild_opt;
     struct Wild {
         OoWild* sim = nullptr;
@@ -32,7 +38,7 @@
         std::unordered_map<std::int32_t, std::array<float, 4>> tops; // what an object's top is (x y z, 1; 0: nothing to sit on)
         std::vector<std::int32_t> ask;                               // (by id: the one to look at next)
         std::unordered_map<std::string, float> car_tops;             // how high a parked car's roof is
-        std::unordered_map<std::wstring, int> what;                  // of an object's file, by its name: 1 a square's, 2 a bin, 3 a low house
+        std::unordered_map<std::wstring, int> what;                  // of an object's file, by its name: 1 a square's, 2 a bin, 3 a low house; of a tree's picture: 4 it keeps its leaves
         int houses = 0, trees = 0;                                   // met in this round: how much of a place to live in it is
         std::unordered_map<std::int64_t, std::pair<float, double>> ground;
         int ground_left = 0;
@@ -56,8 +62,13 @@
             else if (key == "perros") wild_opt.dogs = v != 0;
             else if (key == "perros_cantidad") wild_opt.dogs_share = (std::clamp)(v, 10, 400);
             else if (key == "ratas") wild_opt.rats = v != 0;
+            else if (key == "hojas") wild_opt.leaves = v != 0;
+            else if (key == "hojas_tope") wild_opt.most_leaves = (std::clamp)(v, 0, 200);
+            else if (key == "hojas_suelo") wild_opt.leaves_amount = (std::clamp)(v, 0, 300);
+            else if (key == "basura") wild_opt.litter = v != 0;
+            else if (key == "basura_cantidad") wild_opt.litter_amount = (std::clamp)(v, 10, 400);
         }
-        if (const char* e = std::getenv("FEDITOR_WILD"); e && *e == '0') wild_opt.birds = wild_opt.dogs = wild_opt.rats = false; // (test: as if it were not there)
+        if (const char* e = std::getenv("FEDITOR_WILD"); e && *e == '0') wild_opt.birds = wild_opt.dogs = wild_opt.rats = wild_opt.leaves = wild_opt.litter = false; // (test: as if it were not there)
     }
     auto wild_clear = [&]() {
         auto& w = wild;
@@ -68,6 +79,7 @@
         w.meshes.clear(), w.places.clear(), w.next.clear(), w.road.clear(), w.road_next.clear(), w.was.clear(), w.tops.clear(), w.ask.clear(), w.ground.clear();
         w.spl_i = w.obj_i = 0, w.scan_t = 0.0, w.houses = w.trees = 0;
         people.dogs = 0.f;
+        people.arms.clear();
     };
     // mesh `k` on the card, hidden
     auto wild_mesh = [&](int k) -> std::size_t {
@@ -107,11 +119,15 @@
             for (const auto& pr : def->profiles)
                 for (const auto& q : pr) lo = (std::min)(lo, q.z), hi = (std::max)(hi, q.z), left = (std::min)(left, q.x), right = (std::max)(right, q.x);
             const bool wire = !def->only_editor && lo < 1e8f && lo > 3.5f && right - left < 1.5f;
+            // the carriageway's two edges, where a pavement goes along: things gather by a kerb
+            float lo_road = 1e9f, up_road = -1e9f;
+            for (const auto& p : def->paths)
+                if (p.typ == 0) lo_road = (std::min)(lo_road, p.lateral - p.width * 0.5f), up_road = (std::max)(up_road, p.lateral + p.width * 0.5f);
             for (float a = 1.f; a < sp.length; a += 4.f) {
                 const std::int64_t key = (static_cast<std::int64_t>(sp.id) << 20) | (static_cast<std::int64_t>(a) << 4);
                 if (wire) {
                     const auto q = spline::evaluate_spline(sp, a, (left + right) * 0.5f, hi);
-                    if (near_by(q.x, q.y, kReach)) w.next.push_back({key + 15, 3, q.x, q.y, q.z, q.heading_rad * 57.29578f});
+                    if (near_by(q.x, q.y, kReach)) w.next.push_back({key + 15, 3, q.x, q.y, q.z, q.heading_rad * 57.29578f, 0.f});
                     continue;
                 }
                 int n = 0;
@@ -122,7 +138,12 @@
                     const auto q = spline::evaluate_spline(sp, a, side, spline::path_shown_height(*def, p));
                     if (!near_by(q.x, q.y, kReach)) continue;
                     if (p.typ == 0) w.road_next.push_back({q.x, q.y});
-                    else w.next.push_back({key + n, 0, q.x, q.y, q.z, q.heading_rad * 57.29578f});
+                    else w.next.push_back({key + n, 0, q.x, q.y, q.z, q.heading_rad * 57.29578f, 0.f});
+                    if (p.typ != 1 || !wild_opt.litter || lo_road > up_road || !near_by(q.x, q.y, 70.f)) continue;
+                    const bool left_side = p.lateral < (lo_road + up_road) * 0.5f;
+                    if (std::fabs(p.lateral - (left_side ? lo_road : up_road)) > 6.f) continue; // (a green strip between them)
+                    const auto k = spline::evaluate_spline(sp, a, left_side ? lo_road - 0.3f : up_road + 0.3f, spline::path_shown_height(*def, p));
+                    w.next.push_back({(key + n) | (1ll << 60), 8, k.x, k.y, k.z, k.heading_rad * 57.29578f, 0.f});
                 }
             }
         }
@@ -134,8 +155,28 @@
             if (!near_by(o.position.x, o.position.y, kReach)) continue;
             const sco::SceneryObject* const sc = sco::peek_sco(o.sco_path);
             if (!sc || editor_deleted_object_ids.count(o.id)) continue;
-            if (sc->tree.valid) ++w.trees;
-            if (sc->only_editor_mesh || sc->tree.valid) continue;
+            if (sc->tree.valid) {
+                ++w.trees;
+                if (!wild_opt.leaves || !near_by(o.position.x, o.position.y, 75.f)) continue;
+                const std::string& pic = !o.tree_texture.empty() ? o.tree_texture : sc->tree.texture;
+                const auto [it, fresh] = w.what.try_emplace(o.sco_path.native() + L"|" + text_path(pic).native(), 0);
+                if (fresh) {
+                    std::string f = path_utf8(o.sco_path.stem()) + " " + pic;
+                    for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    for (const char* q : {"tann", "fichte", "kiefer", "nadel", "conif", "pine", "pino", "spruce", "fir_", "cypre", "cipres", "zypr", "thuja", "eibe", "palm", "abete", "sapin", "cedar", "zeder", "bush", "busch", "hecke", "hedge", "kahl", "dead", "stump"})
+                        if (f.find(q) != f.npos) it->second = 4;
+                }
+                float high = sc->tree.height, ratio = sc->tree.ratio;
+                if (o.obj_type == 4) {
+                    if (o.tree_height > 0.01f) high = o.tree_height;
+                    if (o.tree_aspect > 0.01f) ratio = o.tree_aspect;
+                }
+                if (it->second == 0 && high > 3.f)
+                    w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 5, 6, o.position.x, o.position.y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(o.position.x, o.position.y)),
+                                      (std::clamp)(editor::tree_billboard_width(high, ratio, sc->tree.width, sc->tree.ratio), 1.5f, 16.f), high});
+                continue;
+            }
+            if (sc->only_editor_mesh) continue;
             const auto [it, fresh] = w.what.try_emplace(o.sco_path.native(), 0);
             if (fresh) {
                 std::wstring f = o.sco_path.stem().wstring();
@@ -147,15 +188,15 @@
                 if (it->second == 0 && bins_kind_of(o.sco_path) == 10) it->second = 3;
             }
             if (it->second == 3) ++w.houses;
-            if (it->second == 2) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 3, 5, o.position.x, o.position.y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(o.position.x, o.position.y)), o.rotation_deg.x});
+            if (it->second == 2) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 3, 5, o.position.x, o.position.y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(o.position.x, o.position.y)), o.rotation_deg.x, 0.f});
             if (it->second == 1) {
                 const float h = o.rotation_deg.x / 57.29578f, x = o.position.x + std::sin(h) * 2.5f, y = o.position.y + std::cos(h) * 2.5f;
-                if (!on_road(x, y)) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61), 1, x, y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(x, y)), 0.f});
+                if (!on_road(x, y)) w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61), 1, x, y, sco::world_height(*sc, o.position.z, sample_terrain_editor_xy(x, y)), 0.f, 0.f});
             }
             if (const auto t = w.tops.find(o.id); t == w.tops.end()) {
                 if (w.ask.size() < 400) w.ask.push_back(o.id), w.tops[o.id] = {};
             } else if (t->second[3] > 0.f && std::fabs(t->second[0] - o.position.x) + std::fabs(t->second[1] - o.position.y) < 90.f) {
-                w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 1, 3, t->second[0], t->second[1], t->second[2], o.rotation_deg.x});
+                w.next.push_back({static_cast<std::int64_t>(o.id) * 8 + (1ll << 61) + 1, 3, t->second[0], t->second[1], t->second[2], o.rotation_deg.x, 0.f});
             }
         }
         if (w.spl_i < edit_splines.size() || w.obj_i < edit_objects.size()) return;
@@ -168,12 +209,15 @@
                     const float x = f.rel_x + u * f.size_m, y = f.rel_y + v * f.size_m;
                     const float z = q.h[0] * (1.f - u) * (1.f - v) + q.h[1] * u * (1.f - v) + q.h[2] * (1.f - u) * v + q.h[3] * u * v;
                     if (near_by(x, y, kReach) && z > sample_terrain_editor_xy(x, y) + 0.2f)
-                        w.next.push_back(OoWildPlace{(1ll << 62) + (static_cast<std::int64_t>(q.gx & 0xFFFF) << 24) + (static_cast<std::int64_t>(q.gy & 0xFFFF) << 8) + k, 2, x, y, z, 0.f});
+                        w.next.push_back(OoWildPlace{(1ll << 62) + (static_cast<std::int64_t>(q.gx & 0xFFFF) << 24) + (static_cast<std::int64_t>(q.gy & 0xFFFF) << 8) + k, 2, x, y, z, 0.f, 0.f});
                 }
             }
         }
         for (const auto& [id, b] : bins.all)
-            if (near_by(b.at._41, b.at._42, kReach)) w.next.push_back({id * 8 + (1ll << 61) + 4, 5, b.at._41, b.at._42, b.at._43, 0.f});
+            if (near_by(b.at._41, b.at._42, kReach)) w.next.push_back({id * 8 + (1ll << 61) + 4, 5, b.at._41, b.at._42, b.at._43, 0.f, 0.f});
+        if (wild_opt.litter)
+            for (const auto& [id, p] : parked_stops)
+                if (near_by(p[0], p[1], 75.f)) w.next.push_back({static_cast<std::int64_t>(id) * 8 + (1ll << 61) + 6, 7, p[0], p[1], sample_terrain_editor_xy(p[0], p[1]) + p[2], 0.f, 0.f});
         // (one in twenty five in the middle of a city, one in four where there are houses, gardens and trees)
         people.dogs = wild_opt.dogs ? (0.04f + 0.11f * (std::min)(w.houses / 12.f, 1.f) + 0.1f * (std::min)(w.trees / 40.f, 1.f)) * wild_opt.dogs_share * 0.01f : 0.f;
         w.houses = w.trees = 0;
@@ -202,7 +246,7 @@
     };
     auto wild_frame = [&](float dt) {
         auto& w = wild;
-        const int what = (wild_opt.birds ? 1 : 0) | (wild_opt.dogs ? 2 : 0) | (wild_opt.rats ? 4 : 0);
+        const int what = (wild_opt.birds ? 1 : 0) | (wild_opt.dogs ? 2 : 0) | (wild_opt.rats ? 4 : 0) | (wild_opt.litter ? 8 : 0) | (wild_opt.leaves ? 16 : 0);
         const bool want = what != 0 && !cfg.beamng && !cfg.global.root.empty() && oo_ready();
         const std::string map = want ? path_utf8(cfg.global.root) : std::string();
         if (w.sim && (!want || map != w.map)) wild_clear();
@@ -230,7 +274,7 @@
                     if (fresh)
                         if (const auto z = renderer.pick_surface_hit_z(pc.x, pc.y, pc.z + 3.2f, 0.f, 0.f, -1.f)) it->second = *z - pc.z;
                     if (it->second > 0.9f && it->second < 3.f)
-                        s_all.push_back({static_cast<std::int64_t>(id) * 8 + (1ll << 61) + 2, 4, pc.x, pc.y, pc.z + it->second, pc.heading});
+                        s_all.push_back({static_cast<std::int64_t>(id) * 8 + (1ll << 61) + 2, 4, pc.x, pc.y, pc.z + it->second, pc.heading, 0.f});
                 }
                 oo_wild_places(w.sim, s_all.data(), s_all.size());
             }
@@ -276,8 +320,12 @@
         v.x = ex, v.y = ey, v.z = ez, v.dt = dt, v.hour = st.sim_hour, v.month = st.sim_month;
         v.rain = wp.precip != 0 ? wp.precip_intensity : 0.f;
         v.wind_x = wind.dir_x * wind.strength_ms, v.wind_y = wind.dir_y * wind.strength_ms;
-        v.what = high ? 0 : what;
+        // (snow covers what lies on the ground)
+        const bool snow = std::string_view(omsi::gfx::texture_season_state().season_dir).starts_with("WinterSnow");
+        v.what = high ? 0 : snow ? what & 7 : what;
         v.most_birds = wild_opt.most_birds;
+        v.most_leaves = wild_opt.most_leaves, v.leaves = wild_opt.leaves_amount * 0.01f;
+        v.most_litter = 240, v.litter = wild_opt.litter_amount * 0.01f;
         // the ground in squares of 25 cm, a few new ones a picture
         w.ground_left = 12;
         if (w.ground.size() > 20000) w.ground.clear();
@@ -302,6 +350,8 @@
                 return (*static_cast<const std::function<bool(float, float, float, float&)>*>(user))(x, y, z, *out) ? 1 : 0;
             },
             const_cast<void*>(static_cast<const void*>(&ground)), w.out.data(), w.out.size());
+        people.arms.resize(16);
+        people.arms.resize(oo_wild_arms(w.sim, people.arms.data(), people.arms.size()));
         // which of the copies of a mesh shows which of them does not matter
         int make = 3;
         for (auto& [k, m] : w.meshes) m.used = 0;
@@ -379,10 +429,28 @@
         }
         done |= ImGui::Checkbox(i18n::tr_lit("Ratas de noche"), &o.rats);
         tip(i18n::tr_lit("Muy pocas, cerca de los tachos y contenedores. Se esconden si alguien se acerca."));
+        done |= ImGui::Checkbox(i18n::tr_lit("Hojas de los árboles"), &o.leaves);
+        tip(i18n::tr_lit("Caen según la época del año y el viento, y quedan debajo de los árboles. En otoño hay muchas; en verano, casi ninguna."));
+        if (o.leaves) {
+            ImGui::SetNextItemWidth(260.f);
+            ImGui::SliderInt(i18n::tr_lit("Hojas en el aire como máximo"), &o.most_leaves, 0, 200, "%d", ImGuiSliderFlags_AlwaysClamp);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SetNextItemWidth(260.f);
+            ImGui::SliderInt(i18n::tr_lit("Hojas en el suelo (%)"), &o.leaves_amount, 0, 300, "%d", ImGuiSliderFlags_AlwaysClamp);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        }
+        done |= ImGui::Checkbox(i18n::tr_lit("Basura en la calle"), &o.litter);
+        tip(i18n::tr_lit("Papeles, latas, vasos y bolsas, más cerca de cordones, paradas y tachos. Algunos peatones tiran cosas al piso y otros usan el tacho. No choca con nada y no se guarda en el mapa."));
+        if (o.litter) {
+            ImGui::SetNextItemWidth(260.f);
+            ImGui::SliderInt(i18n::tr_lit("Cantidad de basura (%)"), &o.litter_amount, 10, 400, "%d", ImGuiSliderFlags_AlwaysClamp);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        }
         ImGui::PopID();
         if (done) {
             std::ofstream f(wild_file(), std::ios::trunc);
-            f << "pajaros=" << (o.birds ? 1 : 0) << "\npajaros_tope=" << o.most_birds << "\nperros=" << (o.dogs ? 1 : 0) << "\nperros_cantidad=" << o.dogs_share << "\nratas=" << (o.rats ? 1 : 0) << "\n";
+            f << "pajaros=" << (o.birds ? 1 : 0) << "\npajaros_tope=" << o.most_birds << "\nperros=" << (o.dogs ? 1 : 0) << "\nperros_cantidad=" << o.dogs_share << "\nratas=" << (o.rats ? 1 : 0) << "\nhojas=" << (o.leaves ? 1 : 0)
+              << "\nhojas_tope=" << o.most_leaves << "\nhojas_suelo=" << o.leaves_amount << "\nbasura=" << (o.litter ? 1 : 0) << "\nbasura_cantidad=" << o.litter_amount << "\n";
         }
     };
     wild_options_ref = [&]() { wild_options(); };

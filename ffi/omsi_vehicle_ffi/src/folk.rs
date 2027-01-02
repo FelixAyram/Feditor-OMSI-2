@@ -239,6 +239,8 @@ pub struct Fx {
     pub into: f32,
     /// the lead of a dog in the right hand
     pub lead: bool,
+    /// the right arm out: it lets go of something
+    pub drops: bool,
 }
 
 /// The driver on foot.
@@ -302,6 +304,8 @@ pub struct Folk {
     dt: f32,
     /// Which share of those who stroll has a dog with them, and who does (each asked once: nobody's dog comes or goes).
     pub dog_share: f32,
+    /// whose right arm is out just now: something is thrown away (wild::litter)
+    pub arms: HashSet<u32>,
     dogs: HashMap<u32, bool>,
     /// How long the player's bus has stood (s).
     still: f32,
@@ -1175,7 +1179,10 @@ impl Folk {
 
     /// Drawn beyond the pose. None: nothing of the kind.
     pub fn fx(&self, q: &Person, time: f64) -> Option<Fx> {
-        let f = self.fx_alone(q, time);
+        let mut f = self.fx_alone(q, time);
+        if !self.arms.is_empty() && self.arms.contains(&q.id) && q.place == Place::Ground && f.as_ref().is_none_or(|f| f.prop == 0 && !f.sit) {
+            f.get_or_insert_default().drops = true;
+        }
         // (on the ground, on their feet: no dog hangs in a bus)
         let falls = self.more.fallen.contains_key(&q.id) || self.lives.get(&q.id).is_some_and(|l| l.body.is_some());
         if !self.dogs.get(&q.id).copied().unwrap_or(false) || q.place != Place::Ground || falls || self.busy.contains_key(&q.id) {
@@ -1520,6 +1527,9 @@ pub fn pose(rig: &Rig, bones: &mut Bones, f: &Fx, id: u32, time: f64) {
             forearm(rig, bones, 0, Vec3::new(0.05, 0.8, 0.5));
         }
         _ => {}
+    }
+    if f.drops {
+        arm(rig, bones, 1, Vec3::new(0.55, 0.6, -0.55), 1.0);
     }
     if f.lead {
         // (a little ahead and out, pulled to and fro)

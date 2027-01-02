@@ -57,7 +57,7 @@ The furniture of the story's houses (`assets/houses`) comes from third-party mod
 editor by the scripts in `tools/house`. Each piece, its author, its licence and its original is listed in
 `assets/houses/creditos.txt`.
 
-The birds, dogs and rats of the streets (`ffi/omsi_vehicle_ffi/src/wild`) are this project's own work, made by its code: no third-party
+The birds, dogs, rats, leaves and litter of the streets (`ffi/omsi_vehicle_ffi/src/wild`) are this project's own work, made by its code: no third-party
 model, texture or sound.
 
 The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts

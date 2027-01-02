@@ -604,6 +604,7 @@ int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, eac
    after a minute with its doors open at a stop nobody else gets on */
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
 void oo_people_set_dogs(OoPeople* p, float share); /* while no step runs: which share of those who stroll has a dog */
+void oo_people_set_arms(OoPeople* p, const uint64_t* ids, size_t n); /* while no step runs: whose arm is out (oo_wild_arms) */
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
    ordinary street at noon, more or fewer by the place, the hour and the weather */
 void oo_people_set_city(OoPeople* p, float rain, int32_t snow, int32_t police, int32_t by_town);
@@ -620,8 +621,9 @@ typedef struct OoWildView {
     float rain;           /* 0..1 */
     float wind_x, wind_y; /* m/s */
     int32_t month;
-    int32_t what;         /* the sum of 1 birds, 2 dogs, 4 rats */
-    int32_t most_birds;
+    int32_t what;         /* the sum of 1 birds, 2 dogs, 4 rats, 8 litter, 16 leaves */
+    int32_t most_birds, most_leaves, most_litter; /* at a time; the leaves in the air */
+    float leaves, litter; /* how much lies on the ground, 1 as usual */
 } OoWildView;
 typedef struct OoWildMover {
     uint64_t id;
@@ -629,11 +631,13 @@ typedef struct OoWildMover {
     float wide, lon, speed;  /* half across, half along (m), m/s */
     int32_t kind;            /* 0 somebody on foot, 1 a vehicle, 2 somebody with a dog (where they are in this picture) */
 } OoWildMover;
-/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car, 5 a bin */
+/* kind: 0 a pavement, 1 a square or a park, 2 water, 3 something high to sit on, 4 the roof of a parked car, 5 a bin,
+   6 a tree that sheds its leaves, 7 a bus stop, 8 the edge of a pavement */
 typedef struct OoWildPlace {
     int64_t id;
     int32_t kind;
-    float x, y, z, heading;
+    float x, y, z, heading; /* of a tree: how wide its crown is */
+    float size;             /* ... and how high it is */
 } OoWildPlace;
 typedef struct OoWildThing {
     int32_t mesh;
@@ -648,6 +652,7 @@ OoWild* oo_wild_create(void);
 void oo_wild_destroy(OoWild* w);
 void oo_wild_places(OoWild* w, const OoWildPlace* p, size_t n); /* all of them near the view, each time */
 size_t oo_wild_frame(OoWild* w, const OoWildView* view, const OoWildMover* movers, size_t n, OoWildGroundFn ground, void* user, OoWildThing* out, size_t cap);
+size_t oo_wild_arms(OoWild* w, uint64_t* out, size_t cap); /* who lets go of something just now: for oo_people_set_arms */
 /* mesh k, 8 floats a vertex; sizes: vertices, indices, parts, written when `caps` are enough. 0: there is none */
 int32_t oo_wild_mesh(int32_t k, float* v, uint32_t* i, OoWildPart* parts, const size_t* caps, size_t* sizes);
 

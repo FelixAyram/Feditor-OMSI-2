@@ -4,6 +4,8 @@
 
 mod birds;
 mod dogs;
+mod leaves;
+mod litter;
 mod rats;
 mod shape;
 
@@ -15,6 +17,8 @@ use std::ffi::c_void;
 pub const BIRDS: i32 = 1;
 pub const DOGS: i32 = 2;
 pub const RATS: i32 = 4;
+pub const LITTER: i32 = 8;
+pub const LEAVES: i32 = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -29,9 +33,15 @@ pub struct OoWildView {
     pub wind_x: f32,
     pub wind_y: f32,
     pub month: i32,
-    /// what there is to be: the sum of 1 birds, 2 dogs, 4 rats
+    /// what there is to be: the sum of 1 birds, 2 dogs, 4 rats, 8 litter, 16 leaves
     pub what: i32,
+    /// so many at a time: birds, leaves in the air, pieces of litter that lie about
     pub most_birds: i32,
+    pub most_leaves: i32,
+    pub most_litter: i32,
+    /// how much lies on the ground, 1 as usual
+    pub leaves: f32,
+    pub litter: f32,
 }
 
 /// Somebody on foot or a vehicle near the view.
@@ -62,8 +72,10 @@ pub struct OoWildPlace {
     pub x: f32,
     pub y: f32,
     pub z: f32,
-    /// degrees
+    /// degrees; of a tree: how wide its crown is (m)
     pub heading: f32,
+    /// of a tree: how high it is (m)
+    pub size: f32,
 }
 
 pub mod place {
@@ -77,6 +89,12 @@ pub mod place {
     pub const CAR: i32 = 4;
     /// a bin or a container
     pub const BIN: i32 = 5;
+    /// a tree that sheds its leaves
+    pub const TREE: i32 = 6;
+    /// a bus stop
+    pub const STOP: i32 = 7;
+    /// the edge of a pavement, where things gather
+    pub const KERB: i32 = 8;
 }
 
 #[repr(C)]
@@ -175,6 +193,8 @@ pub struct OoWild {
     birds: birds::Birds,
     dogs: dogs::Dogs,
     rats: rats::Rats,
+    litter: litter::Litter,
+    leaves: leaves::Leaves,
     movers: Vec<OoWildMover>,
     out: Vec<OoWildThing>,
 }
@@ -207,6 +227,18 @@ impl OoWild {
         } else {
             self.birds.clear();
         }
+        if view.what & LITTER != 0 {
+            self.litter.step(&a);
+            self.litter.show(&a, &mut self.out);
+        } else {
+            self.litter.clear();
+        }
+        if view.what & LEAVES != 0 {
+            self.leaves.step(&a);
+            self.leaves.show(&a, &mut self.out);
+        } else {
+            self.leaves.clear();
+        }
         &self.out
     }
 }
@@ -218,6 +250,9 @@ fn mesh(k: i32) -> Option<Shape> {
         1000..1900 => dogs::mesh(k - 1000),
         1900..2000 => dogs::lead(k - 1900),
         2000..2100 => rats::mesh(k - 2000),
+        3000..3100 => litter::mesh(k - 3000),
+        3100..3200 => leaves::one(k - 3100),
+        3200..3300 => leaves::patch(k - 3200),
         _ => None,
     }
 }
@@ -251,6 +286,18 @@ pub extern "C" fn oo_wild_places(w: *mut OoWild, p: *const OoWildPlace, n: usize
         if !p.is_null() {
             w.places.extend_from_slice(unsafe { std::slice::from_raw_parts(p, n) });
         }
+    })
+}
+
+/// Whose arm is out just now, to drop something or put it into a bin (for oo_people_set_arms): how many, as many as fit.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_wild_arms(w: *mut OoWild, out: *mut u64, cap: usize) -> usize {
+    with(w, 0, |w| {
+        let n = if out.is_null() { 0 } else { w.litter.arms.len().min(cap) };
+        for (k, id) in w.litter.arms.keys().take(n).enumerate() {
+            unsafe { *out.add(k) = *id };
+        }
+        n
     })
 }
 

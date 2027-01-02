@@ -48,6 +48,7 @@
         bool limits_sent = false;
         int asks_sent = -1;      // what oo_people_set_folk was last told of who drives
         float dogs = 0.f;        // which share of those who stroll has a dog (mod_wildlife)
+        std::vector<std::uint64_t> arms; // ... and who lets go of something just now
         OoPeopleView view{};     // (written while no step runs, read by the step)
         double day_s = 0.0;
         float owed = 0.f;        // time not stepped yet, without traffic
@@ -384,6 +385,7 @@
             oo_people_set_city(p.sim, wp.precip != 0 ? wp.precip_intensity : 0.f, wp.precip == 2 ? 1 : 0, people_opt.police, people_opt.by_town ? 1 : 0);
         }
         oo_people_set_dogs(p.sim, p.dogs);
+        oo_people_set_arms(p.sim, p.arms.data(), p.arms.size());
         if (p.map_due) {
             p.map_due = false;
             std::vector<OoPeopleStop> stops;
