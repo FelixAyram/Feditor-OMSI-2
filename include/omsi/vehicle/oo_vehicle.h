@@ -88,7 +88,7 @@ int32_t oo_wheel_flank(OoBus* bus, int32_t i, float* out8);
    frame (right, ahead, up, from the hub); returns 1 when any moved */
 int32_t oo_wheel_bend(OoBus* bus, int32_t i, float drawn, float* points, size_t n);
 /* the tyres' own sounds (ffi tyre_sound.rs), before every oo_tick: on, how loud 0..1, the ear inside the bus 0..1 and how open that is.
-   A wheel's ground when known: OMSI's [surface] number (8 metal, 9 wood), how coarse and how pitted 0..1 */
+   A wheel's ground when known: OMSI's [surface] number (8 metal, 9 wood, 10 paving slabs, 11 a grate or a lid), how coarse and how pitted 0..1 */
 void oo_tyre_sound(OoBus* bus, int32_t on, float volume, float cabin, float open);
 void oo_tyre_surface(OoBus* bus, int32_t i, int32_t kind, float coarse, float holes);
 int32_t oo_tyre_state(OoBus* bus, int32_t i, float* temperature, int32_t* sounds); /* 0: no such wheel */

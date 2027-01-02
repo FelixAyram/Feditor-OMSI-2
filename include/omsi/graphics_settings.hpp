@@ -53,6 +53,7 @@ struct GraphicsSettings {
     bool material_maps = true;  // the _nn / _height / _orm ... files of the textures that have them are drawn
     bool window_rooms = false;  // rooms behind the windows of the houses, found in their night textures, each with its own lamp
     bool wall_shapes = false;   // windows set back, joints, cobbles and ledges in relief near by, read out of the textures
+    bool surface_detect = true; // what has depth, and how much, by what the texture shows (surface_kind.hpp); off: every one alike
     bool simple_shading = false; // short pixel shaders: no relief, no material maps, plain light in the trees
     bool fixed_reflections = true; // the picture OMSI's glass and paint mirror ([matl_envmap])
     bool edge_fog = true;       // the loaded edge dissolves in the horizon
@@ -109,7 +110,7 @@ struct GraphicsSettings {
                upscale == o.upscale && upscale_sharpen == o.upscale_sharpen && dynamic_scale == o.dynamic_scale &&
                dynamic_scale_min == o.dynamic_scale_min && aniso == o.aniso && ao == o.ao && bloom == o.bloom && sharpen == o.sharpen && style == o.style &&
                brightness == o.brightness && shadow_size == o.shadow_size && edge_fog == o.edge_fog &&
-               relief == o.relief && material_maps == o.material_maps && window_rooms == o.window_rooms && wall_shapes == o.wall_shapes && simple_shading == o.simple_shading && fixed_reflections == o.fixed_reflections && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
+               relief == o.relief && material_maps == o.material_maps && window_rooms == o.window_rooms && wall_shapes == o.wall_shapes && surface_detect == o.surface_detect && simple_shading == o.simple_shading && fixed_reflections == o.fixed_reflections && color_filter == o.color_filter && color_filter_amount == o.color_filter_amount && text_scale == o.text_scale &&
                mirrors == o.mirrors && mirror_shadows == o.mirror_shadows && mirror_distance == o.mirror_distance &&
                mirror_px == o.mirror_px && mirror_hz == o.mirror_hz && mirror_min_px == o.mirror_min_px &&
                live_reflections == o.live_reflections && reflect_px == o.reflect_px && reflect_every == o.reflect_every &&

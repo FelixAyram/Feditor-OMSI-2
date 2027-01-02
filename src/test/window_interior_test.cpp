@@ -1,5 +1,6 @@
 // The windows' rooms and the shape of walls and streets (window_finder.hpp, relief_finder.hpp, window_hlsl.inc,
 // relief_hlsl.inc) without the editor: draws a small scene of textured rectangles with the very same shader code.
+// (The rooms are the drawn ones here: assets/rooms/rooms.dds is not loaded.)
 // window_interior_test <scene.txt> <out.ppm> <night 0..1> <seconds> [relief 0..1] [rooms 0/1]
 //   tex <albedo.rgba> <w> <h> [<night.rgba> <w> <h>]     raw RGBA8, numbered from 0
 //   quad <tex> <corner xyz> <along u xyz> <along v xyz> <u0 v0 u1 v1>
@@ -21,6 +22,7 @@
 
 using Microsoft::WRL::ComPtr;
 static const char* const kShared =
+#include "gfx/dx12/o3d/window_rooms_hlsl.inc"
 #include "gfx/dx12/o3d/window_hlsl.inc"
 #include "gfx/dx12/o3d/relief_hlsl.inc"
     ;
@@ -36,6 +38,8 @@ cbuffer C : register(b0) {
     float4 gEye, gRight, gUp, gFwd; // w: tan of half the view, x and y
     float4 gSun, gLamp[8];
 };
+#define gSunDir gSun.xyz
+#define gSunColor (float3(1.15, 1.04, 0.88) * gSun.w)
 void UvFrame(float3 N, float3 dp1, float3 dp2, float2 dx, float2 dy, out float3 T, out float3 B) {
     const float3 r1 = cross(dp2, N), r2 = cross(N, dp1);
     const float det = dot(dp1, r1);
@@ -87,7 +91,7 @@ float4 ps(V i) : SV_TARGET {
         const float d2 = dot(l, l);
         lit += base * float3(1.0, 0.74, 0.42) * (gLamp[k].w * gNightBlend * 9.0 / (6.0 + d2)) * saturate(0.15 + 0.85 * dot(N, l) * rsqrt(d2)) * ao;
     }
-    lit = lerp(lit, lit * 0.25 + room.day, room.k * 0.85);
+    lit = lerp(lit, lit * 0.25 + room.day + room.sun * sun, room.k * 0.85);
     // the panes mirror a little of the sky
     const float3 r = reflect(normalize(i.rel), Ng);
     lit += Sky(r) * room.k * (0.04 + 0.5 * pow(1.0 - saturate(dot(Ng, -normalize(i.rel))), 4.0));

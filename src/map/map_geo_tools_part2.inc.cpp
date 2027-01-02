@@ -807,6 +807,7 @@ void apply_vista_kv(EditorUiSettings& s, const std::string& key, const std::stri
         else if (key == "gfx_pbr") g.material_maps = i != 0;
         else if (key == "gfx_window_rooms") g.window_rooms = i != 0;
         else if (key == "gfx_wall_shapes") g.wall_shapes = i != 0;
+        else if (key == "gfx_surface_detect") g.surface_detect = i != 0;
         // (a second chain: the compiler takes no more than 128 of them in one)
         if (key == "gfx_sharpen") g.sharpen = in(0.f, 1.f);
         else if (key == "gfx_style") g.style = (std::min)(i, omsi::kPictureStyleCount - 1);
@@ -962,6 +963,7 @@ bool write_editor_ui_cfg(const std::filesystem::path& path, const EditorUiSettin
     out << "gfx_pbr=" << (ui.gfx.material_maps ? 1 : 0) << "\r\n";
     out << "gfx_window_rooms=" << (ui.gfx.window_rooms ? 1 : 0) << "\r\n";
     out << "gfx_wall_shapes=" << (ui.gfx.wall_shapes ? 1 : 0) << "\r\n";
+    out << "gfx_surface_detect=" << (ui.gfx.surface_detect ? 1 : 0) << "\r\n";
     out << "gfx_sharpen=" << ui.gfx.sharpen << "\r\n";
     out << "gfx_style=" << ui.gfx.style << "\r\n";
     out << "gfx_color_filter=" << ui.gfx.color_filter << "\r\n";

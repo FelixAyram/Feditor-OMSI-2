@@ -1725,7 +1725,7 @@ R"(
             lit += nm * 1.6;
         } else {
             // (the pane keeps some of its own picture over the room: dirt, reflections painted on it)
-            lit = lerp(lit, lit * 0.25 + room.day, room.k * 0.85);
+            lit = lerp(lit, lit * 0.25 + room.day + room.sun * sunSh, room.k * 0.85);
             [branch] if (room.k > 0.0) { // and mirrors a little of the sky, more so seen aslant
                 const float3 ev = normalize(pin.rel), pn = normalize(pin.normal);
                 const float fz = pow(1.0 - saturate(abs(dot(pn, ev))), 4.0);
@@ -2846,7 +2846,7 @@ R"(
             lit += nm * 1.6;
         } else {
             // (the pane keeps some of its own picture over the room: dirt, reflections painted on it)
-            lit = lerp(lit, lit * 0.25 + room.day, room.k * 0.85);
+            lit = lerp(lit, lit * 0.25 + room.day + room.sun * sunSh, room.k * 0.85);
             [branch] if (room.k > 0.0) { // and mirrors a little of the sky, more so seen aslant
                 const float3 ev = normalize(pin.rel), pn = normalize(pin.normal);
                 const float fz = pow(1.0 - saturate(abs(dot(pn, ev))), 4.0);
@@ -3545,6 +3545,7 @@ struct HelloO3dRenderer::Impl {
         bool valid = false;         // there is a picture from the last full frame
         bool failed = false;
     } road_mirror;
+    std::shared_ptr<struct RoomPictures> room_pictures; // the photographed rooms behind the windows (room_pictures.cpp)
     StreetWaterGpu street_water; // the rain's water on the streets (street_water.cpp)
     static constexpr std::uint32_t kFramesInFlight = HelloO3dRenderer::kFrameCount;
     std::uint8_t* shadow_cb_base_cpu = nullptr;
@@ -3819,6 +3820,9 @@ inline float sun_clouded(const HelloO3dRenderer::Impl& d) {
     return t * t * (3.f - 2.f * t);
 }
 void upload_street_water(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame);
+// the photographed rooms (room_pictures.cpp): their view, null while there are none; their only copy to the card
+void bind_room_pictures(HelloO3dRenderer::Impl& d);
+void upload_room_pictures(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd);
 void draw_street_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame);
 void street_water_measured(HelloO3dRenderer::Impl& d, std::uint32_t frame, const UINT64* stamps, double freq);
 void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,

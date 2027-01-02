@@ -26,6 +26,17 @@ struct ReliefMap {
 };
 constexpr float kReliefMapDepth = 0.1275f; // metres from B = 255 to B = 0
 
+// What is known of the picture beforehand (surface_kind.hpp), in metres. Untold: all of it as the picture suggests.
+struct ReliefHint {
+    bool told = false;
+    bool stones = false;  // its dark lines part stones in no courses
+    bool joints = true;   // false: they are colour - cracks, tar, leaves
+    float joint = 0.f;    // how deep the gaps are; 0: as the picture suggests
+    float uneven = 0.f;   // between one stone and the next
+    float grain = 0.f;    // between the light and the dark places of loose ground
+    float step = 0.f;     // each course lies this much over the next one up the roof
+};
+
 namespace relief_detail {
 using Plane = std::vector<float>;
 struct Size {
@@ -110,7 +121,7 @@ inline float repeats(const Plane& a, int lo, int hi, int& period) {
 
 // day: w x h x 4; night (may be null) nw x nh x 4 with its windows. Empty rgba: nothing worth a map.
 inline ReliefMap find_relief(const std::uint8_t* day, int w, int h, const std::uint8_t* night, int nw, int nh,
-                             const std::vector<WindowRect>& windows, int edge = 0) {
+                             const std::vector<WindowRect>& windows, int edge = 0, const ReliefHint& hint = {}) {
     using namespace relief_detail;
     ReliefMap out;
     if (!day || w < 32 || h < 32) return out;
@@ -186,7 +197,8 @@ inline ReliefMap find_relief(const std::uint8_t* day, int w, int h, const std::u
                 share[i] = static_cast<float>(q) / static_cast<float>(m);
             }
             std::sort(share.begin(), share.end());
-            return share[static_cast<std::size_t>(n) * 88u / 100u];
+            // (thin joints far apart are few of the rows: known to be joints, those few are enough)
+            return share[static_cast<std::size_t>(n) * (hint.told && hint.joint > 0.f && hint.joints ? 95u : 88u) / 100u];
         };
         float is = pr > 0 ? step01(0.30f, 0.52f, a) * step01(0.52f, 0.70f, unbroken(true)) : 0.f;
         if (pc > 0) is = (std::max)(is, step01(0.42f, 0.65f, b) * step01(0.55f, 0.75f, unbroken(false)));
@@ -214,7 +226,10 @@ inline ReliefMap find_relief(const std::uint8_t* day, int w, int h, const std::u
         size /= static_cast<float>(cells.size());
         soft /= static_cast<float>(cells.size());
         // (gaps between stones are dark: 0.3 and more. The grain of asphalt and concrete is as dense, but under 0.17)
-        if (windows.empty() && soft > 0.22f && m > 0.18f && m < 0.50f && lo > 0.6f * m && hi < 1.6f * m && size > 5.5f && size < big / 8.f) {
+        const bool seen = soft > 0.22f && m > 0.18f && m < 0.50f && lo > 0.6f * m && hi < 1.6f * m && size > 5.5f && size < big / 8.f;
+        // (named so, fainter ones will do)
+        const bool faint = hint.told && hint.stones && soft > 0.06f && m > 0.08f && m < 0.55f && size > 4.f;
+        if (windows.empty() && (!hint.told || hint.stones) && (seen || faint)) {
             cobbles = true;
             for (auto& c : cells) { c.is = (std::max)(c.is, 0.9f); c.sign = 1.f; }
         }
@@ -279,7 +294,7 @@ inline ReliefMap find_relief(const std::uint8_t* day, int w, int h, const std::u
             const float is = cell_mix(x, y, [](const Cell& c) { return c.is; }), sg = cell_mix(x, y, [](const Cell& c) { return c.sign * c.is; });
             const float v = sg >= 0.f ? dark[i] : light[i];
             const float ref = (std::max)(0.05f, 1.3f * cell_mix(x, y, [](const Cell& c) { return c.soft; }));
-            J[i] = (std::max)(step01(0.25f, 1.f, v / ref) * is, slab[i]);
+            J[i] = hint.joints ? (std::max)(step01(0.25f, 1.f, v / ref) * is, slab[i]) : 0.f;
             const float du = U[i] - Um[i], dv = V[i] - Vm[i];
             const float odd = (std::max)(std::abs(L[i] - Lm[i]) - 0.35f * std::sqrt(dev[i]), 1.8f * std::sqrt(du * du + dv * dv));
             paint[i] = step01(0.07f, 0.16f, odd) * (1.f - is) * (1.f - slab[i]);
@@ -543,20 +558,79 @@ inline ReliefMap find_relief(const std::uint8_t* day, int w, int h, const std::u
 
     // --- all of it in metres below the plane the wall is drawn in
     Plane depth(s.n());
-    const float joint = cobbles ? 0.026f : slabs > 0 ? 0.009f : 0.013f, uneven = cobbles ? 0.007f : slabs > 0 ? 0.002f : 0.0035f;
+    const float joint = hint.told && hint.joint > 0.f ? hint.joint : cobbles ? 0.026f : slabs > 0 ? 0.009f : 0.013f;
+    const float uneven = hint.told && hint.joint > 0.f ? hint.uneven : cobbles ? 0.007f : slabs > 0 ? 0.002f : 0.0035f;
+    // loose ground: what is dark lies low. Against the light round it, so a stain or a wheel track digs no hole
+    Plane loose;
+    if (hint.grain >= 0.002f) {
+        const int near_ = (std::max)(4, big / 40);
+        const Plane fine = blur(L, s, hint.grain > 0.008f ? 1 : 0), mean = blur(L, s, near_);
+        Plane sq(s.n());
+        for (std::size_t i = 0; i < s.n(); ++i) sq[i] = (fine[i] - mean[i]) * (fine[i] - mean[i]);
+        sq = blur(sq, s, near_);
+        loose.resize(s.n());
+        for (std::size_t i = 0; i < s.n(); ++i) {
+            const float sd = std::sqrt(sq[i]);
+            // (an even patch stays even: its faint noise is none of the ground's)
+            loose[i] = hint.grain * step01(-1.7f, 1.7f, (mean[i] - fine[i]) / (sd + 0.004f)) * step01(0.006f, 0.030f, sd);
+        }
+    }
+    // roof tiles: every course rises towards its lower edge, which lies on the one below it and throws the dark line
+    std::vector<float> lap(static_cast<std::size_t>(s.h), 0.f);
+    if (hint.step > 0.f && windows.empty()) {
+        std::vector<float> dim(static_cast<std::size_t>(s.h), 0.f);
+        for (int y = 0; y < s.h; ++y)
+            for (int x = 0; x < s.w; ++x) dim[y] += (std::min)(dark[s.at(x, y)], 0.25f) / static_cast<float>(s.w);
+        int period = 0;
+        const float even = repeats(dim, 3, s.h / 3, period);
+        for (const int parts : {6, 5, 4, 3, 2}) { // (every fourth course comes back as well as every one)
+            const int p = (period + parts / 2) / parts;
+            if (p < 5) continue;
+            float near_ = 0.f, mean_ = 0.f, var = 0.f;
+            for (const float v : dim) mean_ += v / static_cast<float>(s.h);
+            for (const float v : dim) var += (v - mean_) * (v - mean_);
+            for (int q = p - 1; q <= p + 1; ++q) {
+                float c = 0.f;
+                for (int y = 0; y + q < s.h; ++y) c += (dim[y] - mean_) * (dim[y + q] - mean_);
+                near_ = (std::max)(near_, c / (std::max)(var, 1e-9f) * static_cast<float>(s.h) / static_cast<float>(s.h - q));
+            }
+            if (near_ > 0.7f * even) {
+                period = p;
+                break;
+            }
+        }
+        if (even > 0.35f && period > 3) {
+            std::vector<int> edges; // the darkest row of each course
+            int y = static_cast<int>(std::max_element(dim.begin(), dim.begin() + period) - dim.begin());
+            while (y < s.h) {
+                edges.push_back(y);
+                int next = y + period;
+                for (int q = (std::max)(y + 1, y + period - period / 5); q <= y + period + period / 5 && q < s.h; ++q)
+                    if (next >= s.h || dim[q] > dim[next]) next = q;
+                y = next;
+            }
+            for (int q = 0; q < s.h; ++q) { // how far up from the edge below, in courses
+                const auto below = std::lower_bound(edges.begin(), edges.end(), q);
+                const int b = below != edges.end() ? *below : edges.back() + period, a = below != edges.begin() ? *(below - 1) : b - period;
+                lap[q] = hint.step * (std::clamp)(static_cast<float>(b - q) / static_cast<float>((std::max)(1, b - a)), 0.f, 1.f);
+            }
+        }
+    }
+    const bool laps = std::any_of(lap.begin(), lap.end(), [](float v) { return v > 0.f; });
     const Plane near_joint = blur(grow(J, s, (std::max)(2, big / 40)), s, 2); // (a bare wall stays as it is)
     for (std::size_t i = 0; i < s.n(); ++i) {
         jsum += J[i] > 0.4f ? 1.0 : 0.0;
         psum += paint[i] > 0.5f ? 1.0 : 0.0;
         const float cut_ = cobbles ? 0.35f * J[i] + 0.65f * stone[i] : 0.65f * J[i] + 0.35f * stone[i] * near_joint[i];
-        const float wall = (joint * cut_ + uneven * lie[i] * (1.f - J[i])) * (1.f - paint[i] * (1.f - J[i])) + (out.ledges > 0 ? 0.030f * (1.f - ledge[i]) : 0.f);
+        const float wall = (joint * cut_ + uneven * lie[i] * (1.f - J[i]) + (loose.empty() ? 0.f : loose[i] * (1.f - J[i]))) * (1.f - paint[i] * (1.f - J[i])) +
+                           lap[i / static_cast<std::size_t>(s.w)] + (out.ledges > 0 ? 0.030f * (1.f - ledge[i]) : 0.f);
         const float win = (out.ledges > 0 ? 0.030f : 0.f) + 0.062f + 0.026f * glass[i];
         depth[i] = wall + (win - wall) * hole[i];
     }
     out.joints = static_cast<float>(jsum / static_cast<double>(s.n()));
     out.paint = static_cast<float>(psum / static_cast<double>(s.n()));
     out.windows = windows.size();
-    if (out.joints < 0.02f && slabs == 0 && out.windows == 0 && out.ledges == 0 && out.paint < 0.03f) return out;
+    if (hint.grain < 0.002f && !laps && out.joints < 0.02f && slabs == 0 && out.windows == 0 && out.ledges == 0 && out.paint < 0.03f) return out;
 
     // light in the hollows: how much lower than what lies round it
     const Plane round1 = blur(depth, s, (std::max)(2, big / 170)), round2 = blur(depth, s, (std::max)(4, big / 70));

@@ -9,10 +9,16 @@
 //   pane, paneK = the relief map's own glass and how much to trust it (it is sharper, and only there near by)
 //   nm = the night texture there (another window's for one that is dark in it)
 //   k = how much of the room shows (0: no window), day / glow = its colour by daylight / by its lamp, on = lamp 0 / 1
+//   sun = what the sun adds that comes in through this window, still to be taken times the sun's shadow on the wall
+//
+// Most rooms are photographs of real ones (t12, tools/room_panoramas.py; window_rooms_hlsl.inc says which are kitchens,
+// shops ... and which of their walls may be the one across from the window). Until they are loaded, or without the file,
+// every room is a drawn one: plain walls and solid boxes.
 R"(
+Texture2DArray gRooms : register(t12);
 struct WinLook {
     float k, on;
-    float3 day, glow;
+    float3 day, glow, sun;
     float3 nm; // the night picture it wears
 };
 uint3 WinMix(uint3 v) { // (pcg3d, Jarzynski & Olano)
@@ -40,6 +46,12 @@ float WinLimb(float2 p, float2 a, float2 b, float ra, float rb) {
     const float2 v = (ap - ab * h) / r;
     const float q = dot(v, v);
     return q < 1.0 ? 0.42 + 0.50 * sqrt(1.0 - q) + 0.16 * v.y - 0.10 * v.x : 0.0;
+}
+// the photographed room at n, a place on its walls with the room as the cube -1..1; z goes away from the window
+float3 WinPhoto(float3 n, int room, uint turn, float flip, float spread) {
+    const float l = length(n);
+    const float2 at = float2(atan2(n.x * flip, n.z) * 0.1591549 + 0.25 * (float)turn, 0.5 - 0.5 * n.y / l);
+    return gRooms.SampleLevel(gSampler, float3(at.x, clamp(at.y, 0.004, 0.996), (float)room), max(0.0, log2(max(spread * 163.0 / l, 1e-4)))).rgb;
 }
 // a person standing there, m = metres from between the feet; how = what they are doing
 void WinPerson(float2 m, float3 how, float3 skin, float3 hair, float3 top, float3 legs, bool dummy, inout float in_, inout float3 fc) {
@@ -118,8 +130,8 @@ WinLook WindowLook(float2 uv, float2 dx, float2 dy, float3 N, float3 rel, float3
         float2 hs = 0.5 * float2(abs(dot(Pu, X)) * sr.x + abs(dot(Pv, X)) * sr.y, abs(dot(Pu, Y)) * sr.x + abs(dot(Pv, Y)) * sr.y);
         [branch] if (min(hs.x, hs.y) > 0.17 && hs.x < 30.0 && hs.y < 12.0) {
             float2 p = -float2(dot(off, X), dot(off, Y));
-            // a strip of glass is several rooms, a tall one several floors
-            const float2 n = max(1.0, round(hs * 2.0 / float2(2.9, 3.2)));
+            // a strip of glass is several rooms, a tall one several floors; a shop's front is one room up to 9 m
+            const float2 n = max(1.0, round(hs * 2.0 / float2(hs.y > 1.05 && hs.y < 2.3 ? 6.0 : 2.9, 3.2)));
             const float2 cell = 2.0 * hs / n, i = clamp(floor((p + hs) / cell), 0.0, n - 1.0);
             p = p + hs - (i + 0.5) * cell;
             hs = 0.5 * cell;
@@ -136,7 +148,19 @@ WinLook WindowLook(float2 uv, float2 dx, float2 dy, float3 N, float3 rel, float3
             // shop, a tiny one a bathroom; the rest are homes
             const bool tall = hs.y > 1.05;
             const float what = WinRnd(key, 9u).x;
-            const int kind = tall ? 5 : n.x > 2.5 ? 4 : (hs.x < 0.42 && hs.y < 0.5) ? 3 : what < 0.42 ? 0 : what < 0.70 ? 1 : 2;
+            const int kind = tall ? (hs.x < 0.75 && what < 0.5 ? 6 : 5) : n.x > 2.5 ? 4 : (hs.x < 0.42 && hs.y < 0.5) ? 3 : hs.x < 0.55 && what > 0.9 ? 6 : what < 0.42 ? 0 : what < 0.70 ? 1 : 2;
+            // (6: a stairwell or a hall, behind a narrow tall window; only photographed)
+            uint rw, rh, rn;
+            gRooms.GetDimensions(rw, rh, rn);
+            int pic = -1;
+            uint turn4 = 0u;
+            const float3 h5 = WinRnd(key, 60u);
+            if (rn >= 38u && kind != 3) {
+                const int2 some = kRoomKind[kind > 2 ? kind - 1 : kind];
+                pic = some.x + min((int)(h5.x * (float)some.y), some.y - 1);
+                const uint backs = kRoomBacks[pic];
+                turn4 = (backs >> (2u * (uint)(h5.y * (float)(backs >> 8u)))) & 3u;
+            }
             const float3 lo = float3(-hs.x - 0.15 - 1.1 * h2.x, -hs.y - (tall ? 0.04 : 0.85), 0.0);
             const float3 hi = float3(hs.x + 0.15 + 1.1 * h2.y, hs.y + 0.28, (kind > 3 ? 4.5 : 2.8) + 2.6 * h2.z);
             const float3 e = normalize(rel);
@@ -165,6 +189,13 @@ WinLook WindowLook(float2 uv, float2 dx, float2 dy, float3 N, float3 rel, float3
                 return o;
             }
             float3 col = wall;
+            const float pxa = min(length(rdx), length(rdy)); // metres a pixel covers at the pane
+            const float side = h2.x > 0.5 ? 1.0 : -1.0;
+            [branch] if (pic >= 0) {
+                const float3 hw = 0.5 * (hi - lo);
+                                col = WinPhoto((q - lo - hw) / hw, pic, turn4, h5.z > 0.5 ? 1.0 : -1.0, pxa * (1.0 + t / max(length(rel), 0.5)) / hw.y);
+                col *= lerp(1.0, wall * 1.3, 0.22); // (one room in two houses has not the same paint)
+            } else {
             if (t == tt.y) {
                 if (dd.y > 0.0) {
                     const bool tube = kind > 3 && frac(q.z / 1.6) < 0.12 && abs(frac(q.x / 1.7) - 0.5) < 0.38;
@@ -195,7 +226,6 @@ WinLook WindowLook(float2 uv, float2 dx, float2 dy, float3 N, float3 rel, float3
 )"
 R"(
             // --- what stands in it, as solid boxes
-            const float side = h2.x > 0.5 ? 1.0 : -1.0;
             int goods = 0;
             [branch] if (kind == 0) { // a living room
                 const float cx = mid + side * 0.12 * wd, z = D * (0.52 + 0.2 * h4.y);
@@ -250,21 +280,23 @@ R"(
                 WinCrate(s0, inv, float3(mid - side * 0.3 * wd - 0.5, F, 1.4), float3(mid - side * 0.3 * wd + 0.5, F + 1.0, 1.95), wood * 1.2, t, col);
                 if (t < was) goods = 0;
             }
-            const float3 qh = s0 + dd * t;
             if (goods > 0) { // books and files, or what a shop sells, in rows
+                const float3 qh = s0 + dd * t;
                 const float2 g = float2(qh.x + qh.z + 20.0, qh.y - F) / (goods == 1 ? float2(0.055, 0.36) : float2(0.16, 0.42));
                 const float3 bk = WinRnd(key + uint3((uint)g.x, (uint)g.y, 5u), 20u);
                 col = frac(g.y) < 0.09 ? (goods == 1 ? wood : 0.75) : (frac(g.y) < 0.55 + 0.35 * bk.x && frac(g.x) > 0.06) ? 0.10 + 0.62 * lerp(bk, dot(bk, 0.333), goods == 1 ? 0.55 : 0.45) : (goods == 1 ? wood * 0.35 : 0.30);
             }
+            }
             // flat pictures across the room: a plant or a lamp, people, dummies in a shop's window
             const float zf = kind == 5 ? 0.55 : D * (0.30 + 0.22 * h4.y);
-            [branch] if (zf < qh.z && kind != 3) {
+            [branch] if (zf < dd.z * t && kind != 3 && kind != 6) {
                 const float2 g = s0.xy + dd.xy * (zf * inv.z) - float2(0.0, F + (kind == 5 ? 0.35 : 0.0));
                 float3 fc = 0.0;
                 float in_ = 0.0;
                 if (kind < 3) {
                     const float2 l = g - float2(side > 0.0 ? hi.x - 0.45 : lo.x + 0.45, 0.0);
-                    [branch] if (h2.y > 0.45) {
+                    [branch] if (pic >= 0 && h4.z < 0.45) { // (the photograph has furniture of its own)
+                    } else if (h2.y > 0.45) {
                         if (WinBox(l, float2(-0.014, 0.0), float2(0.014, 1.4)) > 0.0 || length(l * float2(1.0, 4.0)) < 0.14) { in_ = 1.0; fc = 0.16 * (1.0 - 20.0 * l.x); }
                         const float half_ = 0.13 + 0.34 * (1.62 - l.y);
                         if (abs(l.x) < half_ && l.y > 1.32 && l.y < 1.62) { in_ = 1.0; fc = float3(0.9, 0.82, 0.66) * (0.55 + 0.45 * sqrt(1.0 - l.x * l.x / (half_ * half_)) + 1.2 * o.on * (1.0 - 1.4 * abs(l.y - 1.45))); }
@@ -293,21 +325,60 @@ R"(
             const float3 cn = min(abs(qq - lo), abs(hi - qq));
             const float crn = 0.62 + 0.38 * smoothstep(0.0, 0.35, min(cn.x, min(cn.y, zq > hi.z - 0.01 ? 1.0 : hi.z - zq)));
             dl *= crn; nl *= crn;
+            if (pic >= 0) { // (the photograph has the shade of its corners already)
+                dl = (0.84 * exp(-0.17 * zq) + 0.12) * lerp(1.0, crn, 0.35);
+                nl = 1.15 * lerp(1.0, crn, 0.35);
+            }
             // curtains and blinds, a hand's breadth behind the glass
             const float2 cp = s0.xy + dd.xy * (0.09 / dd.z);
             const float open_ = h3.y < 0.25 ? 1.0 : h3.y > 0.93 ? 0.0 : 0.45 + 0.5 * h3.z;
+            bool cloth_ = false; // (a curtain or a blind hangs between the eye and the room)
             if (kind == 3) { // frosted glass
                 col = lerp(float3(0.78, 0.84, 0.86), col, 0.25) * (0.94 + 0.06 * sin(cp.x * 190.0) * sin(cp.y * 170.0));
-            } else if (kind == 5) {
+            } else if (kind > 4) {
             } else if (h2.z < 0.7 && kind != 4) {
                 if (abs(cp.x) > hs.x * open_ && open_ < 0.99) {
-                    const float3 cc = h4.x < 0.5 ? float3(0.86, 0.82, 0.74) : lerp(h4, float3(0.6, 0.55, 0.5), 0.5);
+                    const float3 cc = h4.x < 0.5 ? float3(0.86, 0.82, 0.74) : lerp(h4, float3(0.6, 0.55, 0.5), 0.62);
                     col = cc * (0.72 + 0.28 * sin(cp.x * 62.0 + 2.0 * sin(cp.x * 17.0)));
-                    dl = 0.55; nl = 0.55;
+                    dl = 0.55; nl = 0.55; cloth_ = true;
                 }
             } else if (cp.y > hs.y * (2.0 * open_ - 1.0) * -1.0 && open_ < 0.99) {
-                col = float3(0.80, 0.78, 0.72) * (frac(cp.y / 0.06) < 0.2 ? 0.55 : 1.0);
-                dl = 0.55; nl = 0.50;
+                col = float3(0.80, 0.78, 0.72) * lerp(frac(cp.y / 0.06) < 0.2 ? 0.55 : 1.0, 0.91, saturate(pxa * 60.0 - 0.3));
+                dl = 0.55; nl = 0.50; cloth_ = true;
+            }
+            // the sun through the window: back from the place seen along the light to the pane. Where it comes through
+            // glass there it is a lit patch, with the shadow of the bars (the night texture knows them) and the curtains
+            const float3 Ls = normalize(gSunDir);
+            const float sn = dot(Ls, Nf);
+            [branch] if (sn > 0.03 && viewZ < 90.0 && kind != 3 && gSunColor.g > 0.02) {
+                const float2 run = float2(dot(Ls, X), dot(Ls, Y)) / sn;
+                float s_ = 0.0;
+                if (cloth_) s_ = 0.45 * sn; // (it glows, lit from behind)
+                else {
+                    const float2 g = qq.xy + run * qq.z;
+                    const float soft = 0.010 + 0.011 * qq.z * sqrt(1.0 + dot(run, run));
+                    const float2 in2 = saturate((hs - abs(g)) / soft + 0.5);
+                    s_ = in2.x * in2.y;
+                    [branch] if (s_ > 0.0) {
+                        float nw, nh;
+                        gNormalMap.GetDimensions(nw, nh);
+                        const float3 away = X * (g.x - p.x) + Y * (g.y - p.y);
+                        const float2 at = f + (any(abs(s - r0) > 1e-5) ? s - r0 : 0.0) + float2(dot(T, away), dot(B, away));
+                        const float3 bar = gNormalMap.SampleLevel(gSampler, at, max(0.0, log2(max(soft * length(T) * nw, 1e-3)))).rgb;
+                        s_ *= smoothstep(0.08, 0.26, max(bar.r, max(bar.g, bar.b)));
+                        if (kind < 5 && open_ < 0.99) {
+                            if (h2.z < 0.7 && kind != 4) s_ *= lerp(0.10, 1.0, saturate((hs.x * open_ - abs(g.x)) / soft + 0.5));
+                            else s_ *= lerp(0.45, 1.0, saturate((-hs.y * (2.0 * open_ - 1.0) - g.y) / soft + 0.5));
+                        }
+                        const float3 Lr = float3(dot(Ls, X), dot(Ls, Y), sn);
+                        s_ *= t == tt.y ? (dd.y < 0.0 ? max(Lr.y, 0.0) : 0.0) : t == tt.z ? sn : t == tt.x ? saturate(dd.x > 0.0 ? -Lr.x : Lr.x) : 0.5;
+                    }
+                    // and the room is lighter round that patch
+                    const float far_ = run.y > 0.0 ? min(-F / max(run.y, 0.05), 0.8 * hi.z) : 0.8 * hi.z;
+                    const float3 pt = float3(-run.x * far_, max(-run.y * far_, F), far_);
+                    s_ = s_ * 1.1 + 0.16 * smoothstep(0.03, 0.4, sn) * exp(-0.45 * length(qq - pt));
+                }
+                o.sun = col * gSunColor * (s_ * saturate((90.0 - viewZ) / 50.0));
             }
             const float fine = saturate((90.0 - viewZ) / 50.0);
             o.day = lerp(mean, col * dl, fine) * max(gAmbientScale, 0.03);

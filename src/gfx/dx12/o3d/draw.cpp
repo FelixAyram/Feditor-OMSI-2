@@ -1079,6 +1079,7 @@ void HelloO3dRenderer::populate_command_list() {
     fr.command_list->SetGraphicsRootSignature(d.root_signature.Get());
     fr.command_list->SetDescriptorHeaps(1, heaps);
     upload_street_water(d, fr.command_list.Get(), frame_index_);
+    upload_room_pictures(d, fr.command_list.Get());
     // Partition CB ring per in-flight frame so frame N cannot stomp frame N-1 matrices/textures.
     {
         const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;

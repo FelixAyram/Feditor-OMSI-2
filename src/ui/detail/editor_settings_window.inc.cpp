@@ -490,8 +490,14 @@ void draw_options_editor(const MapEditorImGuiArgs& args) {
         changed |= check(i18n::tr_lit("Profundidad de paredes y calles"), &g.wall_shapes,
                          i18n::tr_lit("De cerca, las ventanas se ven hundidas y los ladrillos, adoquines, baldosas y molduras tienen volumen y sombra.\n"
                                       "Sale de la textura misma; los carteles y la pintura quedan planos."));
+        ImGui::BeginDisabled(!g.wall_shapes && !g.material_maps);
+        changed |= check(i18n::tr_lit("Detección realista del material"), &g.surface_detect,
+                         i18n::tr_lit("Reconoce qué es cada textura (adoquín, ladrillo, teja, ripio, baldosa, cordón...) por su nombre y su dibujo y le da "
+                                      "la profundidad real de ese material.\nCarteles, vidrios, árboles, personas y pintura quedan planos. Apagado: todas igual, como antes.\n"
+                                      "Para corregir una textura: Herramientas > Relieve, nivel 0."));
+        ImGui::EndDisabled();
         changed |= check(i18n::tr_lit("Interiores en las ventanas"), &g.window_rooms,
-                         i18n::tr_lit("Detrás de cada ventana se ve una habitación distinta, y cada una prende y apaga su luz.\n"
+                         i18n::tr_lit("Detrás de cada ventana se ve una habitación distinta, con el sol que entra, y cada una prende y apaga su luz.\n"
                                       "Las ventanas se detectan por la textura de noche del edificio."));
         ImGui::EndDisabled();
 

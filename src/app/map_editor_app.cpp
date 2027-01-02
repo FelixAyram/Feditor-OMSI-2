@@ -3,6 +3,7 @@
 #include "omsi/fs_cow.hpp"
 #include "omsi/disk_stats.hpp"
 #include "omsi/path_utf8.hpp"
+#include "omsi/surface_kind.hpp"
 #include "omsi/vfs_overlay.hpp"
 #include "beamng/bng_assets.hpp"
 #include "beamng/bng_roads.hpp"

@@ -254,6 +254,8 @@ add_library(omsi_core
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
     src/gfx/dx12/o3d/street_water.cpp
+    src/gfx/dx12/o3d/room_pictures.cpp
+    src/material/surface_kind.cpp
     src/gfx/dx12/o3d/tree_crown.cpp
     src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
