@@ -1,3 +1,350 @@
+diff --git a/crates/omsi-sim/src/ai_traffic/control.rs b/crates/omsi-sim/src/ai_traffic/control.rs
+index e3cedfd..43b3ca9 100644
+--- a/crates/omsi-sim/src/ai_traffic/control.rs
++++ b/crates/omsi-sim/src/ai_traffic/control.rs
+@@ -242,6 +242,25 @@ impl TrafficSim {
+             .collect()
+     }
+ 
++    /// (Feditor) The own shapes of the vehicles so near, where they are known: they go with `boxes`.
++    pub fn shapes(&self, near: DVec3, radius: f64) -> Vec<crate::hull_store::Placed> {
++        let mut out = Vec::new();
++        for c in &self.cars {
++            // (a two-wheeler is its rider and frame, as `boxes` has it)
++            if c.rider.is_some() || (c.vehicle.position - near).length() > radius || c.tow.is_some_and(|w| w.by == super::tow::Puller::Player) {
++                continue;
++            }
++            let id = (-2 - c.id as i64, c.vehicle.physics.mass_kg);
++            let own = (&c.vehicle.ty, c.vehicle.position, c.vehicle.body_heading());
++            for (ty, at, heading) in std::iter::once(own).chain(c.vehicle.trailers.iter().map(|t| (&t.ty, t.position, t.body_heading()))) {
++                if let (Some(bb), Some(h)) = (ty.def.bounding_box, crate::hull_store::of(&ty.def.path)) {
++                    out.push(crate::hull_store::Placed::new(h, id, bb, at, heading));
++                }
++            }
++        }
++        out
++    }
++
+     /// Deliver the player's moving-vehicle contacts to the AI cars so their collision
+     /// scripts and per-instance damage visuals respond to the same impact.
+     pub fn player_impacts(&mut self, impacts: Vec<crate::vehicle::DynamicImpact>) {
+diff --git a/crates/omsi-sim/src/hull.rs b/crates/omsi-sim/src/hull.rs
+index 2665d82..4bca02c 100644
+--- a/crates/omsi-sim/src/hull.rs
++++ b/crates/omsi-sim/src/hull.rs
+@@ -198,7 +198,49 @@ pub fn from_triangles(tris: &[[Vec3; 3]], bb: [f32; 6]) -> Vec<Hull> {
+     out
+ }
+ 
++/// The shortest way out of `b` for the convex outline `a`: how deep, which way, and where they meet.
++fn way_out(a: &[DVec2], b: &[DVec2], axes: impl Iterator<Item = DVec2>) -> Option<(f64, DVec2)> {
++    let span = |pts: &[DVec2], x: DVec2| pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.dot(x)), hi.max(p.dot(x))));
++    let mut best: Option<(f64, DVec2)> = None;
++    for x in axes {
++        let ((min_a, max_a), (min_b, max_b)) = (span(a, x), span(b, x));
++        if max_a <= min_b || max_b <= min_a {
++            return None;
++        }
++        let (d, n) = if max_b - min_a < max_a - min_b { (max_b - min_a, x) } else { (max_a - min_b, -x) };
++        if best.is_none_or(|b| d < b.0) {
++            best = Some((d, n));
++        }
++    }
++    best
++}
++
++fn edges(pts: &[DVec2]) -> impl Iterator<Item = DVec2> + '_ {
++    (0..pts.len()).filter_map(|i| {
++        let e = pts[(i + 1) % pts.len()] - pts[i];
++        (e.length_squared() > 1e-6).then(|| DVec2::new(e.y, -e.x).normalize())
++    })
++}
++
+ impl WorldHull {
++    /// The box `b` as an outline.
++    pub fn of_box(b: &Obb) -> WorldHull {
++        WorldHull { pts: b.corners().to_vec(), z0: b.z0, z1: b.z1, soft: false }
++    }
++
++    /// How the outline touches another one (as [`Obb::contact`]).
++    pub fn meets(&self, o: &WorldHull) -> Option<Contact> {
++        if self.z1 <= o.z0 || o.z1 <= self.z0 {
++            return None;
++        }
++        let at = *o.pts.first()?;
++        let local = |p: &[DVec2]| p.iter().map(|p| *p - at).collect::<Vec<DVec2>>();
++        let (mine, theirs) = (local(&self.pts), local(&o.pts));
++        let (depth, normal) = way_out(&mine, &theirs, edges(&mine).chain(edges(&theirs)))?;
++        let point = centroid(&clip(&theirs, &mine)).unwrap_or_else(|| theirs.iter().sum::<DVec2>() / theirs.len() as f64) + at;
++        Some(Contact { normal, depth, point, z0: self.z0.max(o.z0), z1: self.z1.min(o.z1) })
++    }
++
+     /// How the outline touches the obstacle `o` (as [`Obb::contact`]).
+     pub fn contact(&self, o: &Obb) -> Option<Contact> {
+         if self.z1 <= o.z0 || o.z1 <= self.z0 {
+@@ -207,24 +249,7 @@ impl WorldHull {
+         let at = o.center;
+         let mine: Vec<DVec2> = self.pts.iter().map(|p| *p - at).collect();
+         let box_: [DVec2; 4] = o.corners().map(|p| p - at);
+-        let span = |pts: &[DVec2], a: DVec2| pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.dot(a)), hi.max(p.dot(a))));
+-        let mut best: Option<(f64, DVec2)> = None;
+-        let n = mine.len();
+-        let edges = (0..n).filter_map(|i| {
+-            let e = mine[(i + 1) % n] - mine[i];
+-            (e.length_squared() > 1e-6).then(|| DVec2::new(e.y, -e.x).normalize())
+-        });
+-        for a in o.axes().into_iter().chain(edges) {
+-            let ((min_a, max_a), (min_b, max_b)) = (span(&mine, a), span(&box_, a));
+-            if max_a <= min_b || max_b <= min_a {
+-                return None;
+-            }
+-            let (d, n) = if max_b - min_a < max_a - min_b { (max_b - min_a, a) } else { (max_a - min_b, -a) };
+-            if best.is_none_or(|b| d < b.0) {
+-                best = Some((d, n));
+-            }
+-        }
+-        let (depth, normal) = best?;
++        let (depth, normal) = way_out(&mine, &box_, o.axes().into_iter().chain(edges(&mine)))?;
+         let point = centroid(&clip(&box_, &mine)).map(|p| p + at).unwrap_or(o.center);
+         Some(Contact { normal, depth, point, z0: self.z0.max(o.z0), z1: self.z1.min(o.z1) })
+     }
+@@ -234,15 +259,23 @@ impl WorldHull {
+ /// heights are those of all the outlines that touch: a wall stops the whole front, not the
+ /// one band of it that happens to be furthest in.
+ pub fn touch(hulls: &[WorldHull], o: &Obb) -> Option<(Contact, bool)> {
++    deepest(hulls.iter().filter_map(|h| Some((h.contact(o)?, h.soft))))
++}
++
++/// The same between two bodies that both have outlines of their own.
++pub fn touch_shape(hulls: &[WorldHull], theirs: &[WorldHull]) -> Option<(Contact, bool)> {
++    deepest(hulls.iter().flat_map(|h| theirs.iter().filter_map(|o| Some((h.meets(o)?, h.soft || o.soft)))))
++}
++
++fn deepest(touches: impl Iterator<Item = (Contact, bool)>) -> Option<(Contact, bool)> {
+     let mut best: Option<(Contact, bool)> = None;
+-    for h in hulls {
+-        let Some(c) = h.contact(o) else { continue };
++    for (c, is_soft) in touches {
+         best = Some(match best {
+-            None => (c, h.soft),
++            None => (c, is_soft),
+             Some((b, soft)) => {
+                 let (z0, z1) = (b.z0.min(c.z0), b.z1.max(c.z1));
+-                let take = (soft && !h.soft) || (soft == h.soft && c.depth > b.depth);
+-                let (c, s) = if take { (c, h.soft) } else { (b, soft) };
++                let take = (soft && !is_soft) || (soft == is_soft && c.depth > b.depth);
++                let (c, s) = if take { (c, is_soft) } else { (b, soft) };
+                 (Contact { z0, z1, ..c }, s)
+             }
+         });
+diff --git a/crates/omsi-sim/src/hull_store.rs b/crates/omsi-sim/src/hull_store.rs
+new file mode 100644
+index 0000000..032ba4c
+--- /dev/null
++++ b/crates/omsi-sim/src/hull_store.rs
+@@ -0,0 +1,190 @@
++//! (Feditor) The shapes of the traffic's vehicles for collisions, worked out once for each model and by a thread
++//! of their own: the outlines of `hull`, from the meshes as the file has them, while those are still at hand
++//! (an AI model keeps no vertices). Nobody waits for them: until a model's are there its box does.
++//!
++//! They cost nothing on the road either. The player's vehicle goes by the boxes, and only where it comes
++//! within `NEAR` of one are the outlines of the two looked at (`RigidBody::collide`).
++
++use crate::hull::{from_triangles, Hull, WorldHull};
++use glam::{DVec2, DVec3, Vec3};
++use parking_lot::Mutex;
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::sync::mpsc::{channel, Sender};
++use std::sync::{Arc, LazyLock};
++
++/// How far outside its box a vehicle's own shape is asked already (m): its mirrors reach out of it.
++pub const NEAR: f64 = 0.3;
++/// Nobody needs the shape of a vehicle further away than this from the player's (m).
++pub const REACH: f64 = 25.0;
++
++type Tris = Vec<[Vec3; 3]>;
++type Job = (PathBuf, Tris, [f32; 6]);
++
++#[derive(Default)]
++struct Store {
++    /// None: being worked out, or nothing came of it.
++    known: HashMap<PathBuf, Option<Arc<Vec<Hull>>>>,
++    to: Option<Sender<Job>>,
++}
++
++static STORE: LazyLock<Mutex<Store>> = LazyLock::new(Default::default);
++
++/// Work out the shape of the model `file`, once. `tris` is asked for its triangles only if it is new.
++pub fn prepare(file: &Path, bb: [f32; 6], tris: impl FnOnce() -> Tris) {
++    {
++        let mut s = STORE.lock();
++        if s.known.contains_key(file) {
++            return;
++        }
++        s.known.insert(file.to_path_buf(), None);
++    }
++    let mut job = (file.to_path_buf(), tris(), bb);
++    let mut s = STORE.lock();
++    for _ in 0..2 {
++        if s.to.is_none() {
++            let (to, from) = channel::<Job>();
++            let run = move || {
++                for (file, tris, bb) in from {
++                    let hulls = std::panic::catch_unwind(|| from_triangles(&tris, bb)).unwrap_or_default();
++                    if !hulls.is_empty() {
++                        STORE.lock().known.insert(file, Some(Arc::new(hulls)));
++                    }
++                }
++            };
++            if std::thread::Builder::new().name("formas".into()).spawn(run).is_err() {
++                return; // (the boxes do)
++            }
++            s.to = Some(to);
++        }
++        match s.to.as_ref().map(|to| to.send(job)) {
++            Some(Err(back)) => (job, s.to) = (back.0, None),
++            _ => return,
++        }
++    }
++}
++
++/// The shape of the model `file`, once it is there.
++pub fn of(file: &Path) -> Option<Arc<Vec<Hull>>> {
++    STORE.lock().known.get(file)?.clone()
++}
++
++/// Is a mesh of this file rain, a light cone or a shadow: drawn round the body and nothing to run into?
++pub fn is_air(file: &str) -> bool {
++    let file = file.to_ascii_lowercase();
++    ["shadow", "schatten", "regen", "rain", "lichtkegel", "lightcone", "schein", "beam", "reflex"].iter().any(|w| file.contains(w))
++}
++
++/// Does a mesh from `lo` to `hi` lie so far out of the `[boundingbox]` that it is no part of the body?
++pub fn is_outside(lo: Vec3, hi: Vec3, bb: [f32; 6]) -> bool {
++    let (half, mid) = (Vec3::new(bb[0], bb[1], bb[2]) * 0.5, Vec3::new(bb[3], bb[4], bb[5]));
++    let reach = Vec3::new(crate::hull::REACH, crate::hull::REACH, 0.6);
++    (lo - mid).cmplt(-half - reach).any() || (hi - mid).cmpgt(half + reach).any()
++}
++
++/// A vehicle's shape where it stands.
++#[derive(Debug, Clone)]
++pub struct Placed {
++    pub hulls: Arc<Vec<Hull>>,
++    /// The number its boxes carry (`Obb::id`); a coupled part has the same one, and its boxes lie nearer to it.
++    pub id: i64,
++    /// And their weight (kg): an open door has the car's number too, and is a box of its own.
++    pub mass: f32,
++    pub at: DVec3,
++    /// Degrees.
++    pub heading: f64,
++    /// The middle of its box.
++    pub mid: DVec2,
++}
++
++impl Placed {
++    pub fn new(hulls: Arc<Vec<Hull>>, (id, mass): (i64, f32), bb: [f32; 6], at: DVec3, heading: f64) -> Placed {
++        let (s, c) = heading.to_radians().sin_cos();
++        let (x, y) = (bb[3] as f64, bb[4] as f64);
++        Placed { hulls, id, mass, at, heading, mid: DVec2::new(at.x + x * c + y * s, at.y - x * s + y * c) }
++    }
++
++    pub fn world(&self) -> Vec<WorldHull> {
++        let (s, c) = self.heading.to_radians().sin_cos();
++        let put = |h: &Hull| WorldHull {
++            pts: h.pts.iter().map(|p| DVec2::new(self.at.x + p.x as f64 * c + p.y as f64 * s, self.at.y - p.x as f64 * s + p.y as f64 * c)).collect(),
++            z0: self.at.z + h.z0 as f64,
++            z1: self.at.z + h.z1 as f64,
++            soft: h.soft,
++        };
++        self.hulls.iter().map(put).collect()
++    }
++}
++
++/// Whose box `o` is, of `shapes`.
++pub fn whose(shapes: &[Placed], o: &crate::collision::Obb) -> Option<usize> {
++    if o.mass <= 0.0 || o.id > -2 {
++        return None;
++    }
++    let near = |p: &Placed| (p.mid - o.center).length_squared();
++    (0..shapes.len()).filter(|&k| shapes[k].id == o.id && shapes[k].mass == o.mass).min_by(|&a, &b| near(&shapes[a]).total_cmp(&near(&shapes[b])))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::collision::Obb;
++    use crate::hull::touch_shape;
++
++    /// A car whose bonnet narrows to a point at its nose.
++    fn wedge() -> Vec<[Vec3; 3]> {
++        let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
++        let mut t = Vec::new();
++        for (a, b) in [((-0.9, -2.2), (0.9, -2.2)), ((0.9, -2.2), (0.9, 1.0)), ((0.9, 1.0), (0.1, 2.2)), ((0.1, 2.2), (-0.1, 2.2)), ((-0.1, 2.2), (-0.9, 1.0)), ((-0.9, 1.0), (-0.9, -2.2))] {
++            let (p, q, r, s) = (at(a.0, a.1, 0.3), at(b.0, b.1, 0.3), at(b.0, b.1, 1.4), at(a.0, a.1, 1.4));
++            t.push([p, q, r]);
++            t.push([p, r, s]);
++        }
++        t
++    }
++    const BB: [f32; 6] = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++
++    #[test]
++    fn a_model_s_shape_is_worked_out_once_and_nobody_waits_for_it() {
++        let file = Path::new("prueba/hull_store/cuna.sco");
++        assert!(of(file).is_none());
++        prepare(file, BB, wedge);
++        prepare(file, BB, || panic!("asked for again"));
++        let t = std::time::Instant::now();
++        while of(file).is_none() {
++            assert!(t.elapsed().as_secs() < 10, "it never came");
++            std::thread::sleep(std::time::Duration::from_millis(2));
++        }
++        // one nothing comes of: the box stays
++        let none = Path::new("prueba/hull_store/nada.sco");
++        prepare(none, BB, Vec::new);
++        std::thread::sleep(std::time::Duration::from_millis(30));
++        assert!(of(none).is_none());
++    }
++
++    #[test]
++    fn the_corner_of_the_box_is_air_where_the_body_is_round() {
++        let hulls = Arc::new(from_triangles(&wedge(), BB));
++        let car = Placed::new(hulls, (-9, 1000.0), BB, DVec3::new(4.0e6, 100.0, 0.0), 90.0);
++        let post = |x: f64, y: f64| {
++            let mut o = Obb::point(DVec3::new(4.0e6 + x, 100.0 + y, 0.0), 0.1);
++            o.z1 = 2.0;
++            [WorldHull::of_box(&o)]
++        };
++        // (it points east: its nose at x 2.2, its right side at y -0.9)
++        assert!(touch_shape(&post(2.1, -0.8), &car.world()).is_none(), "beside the nose");
++        let (c, soft) = touch_shape(&post(2.25, 0.0), &car.world()).expect("the nose itself");
++        assert!(!soft && c.normal.x > 0.9 && c.depth < 0.1, "{c:?}");
++        assert!(touch_shape(&post(-1.0, -0.95), &car.world()).is_some_and(|t| t.0.normal.y < -0.9), "its side");
++    }
++
++    #[test]
++    fn a_coupled_part_s_boxes_are_its_own() {
++        let h = Arc::new(from_triangles(&wedge(), BB));
++        let s = [Placed::new(h.clone(), (-9, 1000.0), BB, DVec3::ZERO, 0.0), Placed::new(h, (-9, 1000.0), BB, DVec3::new(0.0, -6.0, 0.0), 0.0)];
++        let b = |y: f64, id: u64| Obb::point(DVec3::new(0.0, y, 0.0), 0.5).moving(DVec2::ZERO, 1000.0, id);
++        assert_eq!((whose(&s, &b(1.5, 7)), whose(&s, &b(-5.0, 7)), whose(&s, &b(1.5, 8))), (Some(0), Some(1), None));
++        assert_eq!(whose(&s, &Obb::point(DVec3::ZERO, 0.5)), None, "a wall is a box");
++        assert_eq!(whose(&s, &Obb::point(DVec3::ZERO, 0.5).moving(DVec2::ZERO, 45.0, 7)), None, "and an open door");
++    }
++}
+diff --git a/crates/omsi-sim/src/lib.rs b/crates/omsi-sim/src/lib.rs
+index 370cfe9..eecdd11 100644
+--- a/crates/omsi-sim/src/lib.rs
++++ b/crates/omsi-sim/src/lib.rs
+@@ -12,6 +12,7 @@ pub mod handover;
+ pub mod host;
+ pub mod htmltex;
+ pub mod hull;
++pub mod hull_store;
+ pub mod ibis;
+ pub mod image_decode;
+ pub mod human;
 diff --git a/crates/omsi-sim/src/people/model.rs b/crates/omsi-sim/src/people/model.rs
 index 88a4683..a1523ae 100644
 --- a/crates/omsi-sim/src/people/model.rs
@@ -209,3 +556,282 @@ index 09688c3..c4bd30d 100644
              crowd_walking: None,
              nature: None,
              to_stop: HashSet::new(),
+diff --git a/crates/omsi-sim/src/rigid/body.rs b/crates/omsi-sim/src/rigid/body.rs
+index eb93657..7f606a7 100644
+--- a/crates/omsi-sim/src/rigid/body.rs
++++ b/crates/omsi-sim/src/rigid/body.rs
+@@ -52,7 +52,7 @@ impl RigidBody {
+         let inv_min_turn_radius = if def.inv_min_turn_radius > 0.0 { def.inv_min_turn_radius } else { max_steer_deg.to_radians().tan() / s };
+         let springs: f32 = def.axles.iter().map(|a| 2.0 * if a.spring > 0.0 { a.spring } else { 150.0 }).sum();
+         let body_freq = (springs / (mass / 1000.0)).max(0.0).sqrt();
+-        RigidBody { mass, inertia, cog, position: DVec3::ZERO, orientation: Quat::IDENTITY, velocity: Vec3::ZERO, omega: Vec3::ZERO, wheels, wheel_axle, steer_deg: 0.0, kappa: 0.0, max_steer_deg, rot_pnt_long: def.rot_pnt_long, inv_min_turn_radius, body_freq, holding: true, rolling_resistance: if def.rolling_resistance > 0.0 { def.rolling_resistance } else { 0.008 * mass * 9.81 }, accel_body: Vec3::ZERO, friction: 0.85, wheel_impacts: Vec::new(), coupled: Vec::new(), spawned_inside: None, wheel_walls: true, hulls: std::sync::Arc::default(), aero: realism::Aero::of(def.bounding_box.map(|b| [b[0], b[1], b[2]]), mass), air_density: realism::air_density(20.0, 0.0), wind: Vec3::ZERO, wetness: 0.0, road_s: 0.0, realistic: realistic_default(), volume: Vec::new(), volume_steer: 0.0, volume_rev: 0, size: def.bounding_box.map(|b| Vec3::new(b[0], b[1], b[2])).filter(|b| (1.5..=4.5).contains(&b.x) && (3.0..=30.0).contains(&b.y) && (1.0..=5.0).contains(&b.z)), file_inertia: inertia, car: None }
++        RigidBody { mass, inertia, cog, position: DVec3::ZERO, orientation: Quat::IDENTITY, velocity: Vec3::ZERO, omega: Vec3::ZERO, wheels, wheel_axle, steer_deg: 0.0, kappa: 0.0, max_steer_deg, rot_pnt_long: def.rot_pnt_long, inv_min_turn_radius, body_freq, holding: true, rolling_resistance: if def.rolling_resistance > 0.0 { def.rolling_resistance } else { 0.008 * mass * 9.81 }, accel_body: Vec3::ZERO, friction: 0.85, wheel_impacts: Vec::new(), coupled: Vec::new(), spawned_inside: None, wheel_walls: true, hulls: std::sync::Arc::default(), shapes: std::sync::Arc::default(), aero: realism::Aero::of(def.bounding_box.map(|b| [b[0], b[1], b[2]]), mass), air_density: realism::air_density(20.0, 0.0), wind: Vec3::ZERO, wetness: 0.0, road_s: 0.0, realistic: realistic_default(), volume: Vec::new(), volume_steer: 0.0, volume_rev: 0, size: def.bounding_box.map(|b| Vec3::new(b[0], b[1], b[2])).filter(|b| (1.5..=4.5).contains(&b.x) && (3.0..=30.0).contains(&b.y) && (1.0..=5.0).contains(&b.z)), file_inertia: inertia, car: None }
+     }
+ 
+     /// Place the body at rest with its wheels on the ground plane at `origin.z`: heading
+@@ -181,6 +181,14 @@ impl RigidBody {
+         b
+     }
+ 
++    /// The box `me` of the body grown by as far as its own shape may reach out of it.
++    fn reach_box(&self, me: &Obb) -> Obb {
++        let mut far = *me;
++        far.half += glam::DVec2::splat(self.hull_reach() as f64);
++        (far.z0, far.z1) = (far.z0 - 0.6, far.z1 + 0.6);
++        far
++    }
++
+     /// The body's own outlines where it stands (none without `hulls`).
+     fn world_hulls(&self) -> Vec<crate::hull::WorldHull> {
+         let origin = self.origin();
+@@ -950,8 +958,11 @@ impl RigidBody {
+         let mut answered: Vec<usize> = Vec::new();
+         {
+             let me = self.body_box(bb);
+-            let shape = self.world_hulls();
+-            let touching: Vec<i64> = obstacles.iter().enumerate().filter(|(i, o)| o.id >= 0 && o.mass <= 0.0 && !skip(*i) && if shape.is_empty() { me.contact(o).is_some() } else { crate::hull::touch(&shape, o).is_some() }).map(|(_, o)| o.id).collect();
++            // (Feditor: by the boxes first; the body's own outlines only for what comes near them)
++            let far = self.reach_box(&me);
++            let shape = std::cell::OnceCell::new();
++            let touches = |o: &Obb| if self.hulls.is_empty() { me.contact(o).is_some() } else { far.overlaps(o) && crate::hull::touch(shape.get_or_init(|| self.world_hulls()), o).is_some() };
++            let touching: Vec<i64> = obstacles.iter().enumerate().filter(|(i, o)| o.id >= 0 && o.mass <= 0.0 && !skip(*i) && touches(o)).map(|(_, o)| o.id).collect();
+             match self.spawned_inside.as_mut() {
+                 None => self.spawned_inside = Some(touching),
+                 // (once out of one, it counts again)
+@@ -960,25 +971,39 @@ impl RigidBody {
+         }
+         let inside = self.spawned_inside.clone().unwrap_or_default();
+         let start_position = self.position;
++        // (Feditor) the vehicles whose own shape is known, and those answered already: one of them is several
++        // boxes, and one crash
++        let shapes = self.shapes.clone();
++        let of: Vec<Option<usize>> = obstacles.iter().map(|o| crate::hull_store::whose(&shapes, o)).collect();
++        let mut theirs: Vec<Option<Vec<crate::hull::WorldHull>>> = vec![None; shapes.len()];
++        let mut met: Vec<usize> = Vec::new();
+         for _ in 0..4 {
+             let me = self.body_box(bb);
+-            let shape = self.world_hulls();
+-            let mut far = me;
+-            far.half += glam::DVec2::splat(self.hull_reach() as f64);
+-            (far.z0, far.z1) = (far.z0 - 0.6, far.z1 + 0.6);
++            let shape = std::cell::OnceCell::new();
++            let far = self.reach_box(&me);
+             let mut deepest: Option<(usize, crate::collision::Contact, bool)> = None;
+             for (i, o) in obstacles.iter().enumerate() {
+                 if skip(i) || answered.contains(&i) || (o.id >= 0 && inside.contains(&o.id)) {
+                     continue;
+                 }
+-                let (c, soft) = if shape.is_empty() {
++                let (c, soft) = if let Some(k) = of[i] {
++                    let mut near = *o;
++                    near.half += glam::DVec2::splat(crate::hull_store::NEAR);
++                    near.z1 += crate::hull_store::NEAR;
++                    if met.contains(&k) || !far.overlaps(&near) {
++                        continue;
++                    }
++                    let mine = shape.get_or_init(|| if self.hulls.is_empty() { vec![crate::hull::WorldHull::of_box(&me)] } else { self.world_hulls() });
++                    let Some(t) = crate::hull::touch_shape(mine, theirs[k].get_or_insert_with(|| shapes[k].world())) else { continue };
++                    t
++                } else if self.hulls.is_empty() {
+                     let Some(c) = me.contact(o) else { continue };
+                     (c, false)
+                 } else {
+                     if !far.overlaps(o) {
+                         continue;
+                     }
+-                    let Some(t) = crate::hull::touch(&shape, o) else { continue };
++                    let Some(t) = crate::hull::touch(shape.get_or_init(|| self.world_hulls()), o) else { continue };
+                     t
+                 };
+                 // An obstacle with no number (its box at NaN) gives a NaN depth that no test
+@@ -999,6 +1024,7 @@ impl RigidBody {
+             }
+             let Some((i, c, soft)) = deepest else { break };
+             answered.push(i);
++            met.extend(of[i]);
+             let o = &obstacles[i];
+             let n = Vec3::new(c.normal.x as f32, c.normal.y as f32, 0.0);
+             // A wall as tall as the vehicle stops it at the height of its centre of gravity (a
+diff --git a/crates/omsi-sim/src/rigid/mod.rs b/crates/omsi-sim/src/rigid/mod.rs
+index b25dc7c..7683a3f 100644
+--- a/crates/omsi-sim/src/rigid/mod.rs
++++ b/crates/omsi-sim/src/rigid/mod.rs
+@@ -554,6 +554,9 @@ pub struct RigidBody {
+     pub wheel_walls: bool,
+     /// The body's own shape for collisions (see [`crate::hull`]); empty = the `[boundingbox]`.
+     pub hulls: std::sync::Arc<Vec<crate::hull::Hull>>,
++    /// (Feditor) The own shapes of the moving obstacles about it (see [`crate::hull_store`]); one that is not
++    /// among them is its box.
++    pub shapes: std::sync::Arc<Vec<crate::hull_store::Placed>>,
+     /// How the air meets the vehicle (see [`realism::Aero`]), its density (kg/m³) and the
+     /// wind (world, m/s).
+     pub aero: realism::Aero,
+diff --git a/crates/omsi-sim/src/rigid/tests.rs b/crates/omsi-sim/src/rigid/tests.rs
+index dc8f580..77a4b9e 100644
+--- a/crates/omsi-sim/src/rigid/tests.rs
++++ b/crates/omsi-sim/src/rigid/tests.rs
+@@ -1384,3 +1384,35 @@ fn nan_obstacle_leaves_the_bus_alone() {
+     }
+     assert!(rb.position.is_finite() && rb.velocity.is_finite(), "{:?}", rb.position);
+ }
++
++/// (Feditor) The boxes only tell who is near: a car whose own shape is known is met where its body is, once, though
++/// it is several boxes; and not at all in the empty corner of its box.
++#[test]
++fn a_car_s_own_shape_decides_once_its_box_is_near() {
++    use crate::{hull::Hull, hull_store::Placed};
++    let def = bus();
++    let bb: [f32; 6] = [2.5, 11.0, 2.8, 0.0, 0.0, 1.7];
++    let cbb = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++    // a car with a pointed nose, seen from above
++    let pts = [[-0.9, -2.2], [0.9, -2.2], [0.9, 0.5], [0.1, 2.2], [-0.1, 2.2], [-0.9, 0.5]].map(glam::Vec2::from_array).to_vec();
++    let shape = std::sync::Arc::new(vec![Hull { pts, z0: 0.3, z1: 1.4, soft: false }]);
++    let hits = |x: f64, y: f64, known: bool| {
++        let at = DVec3::new(x, y, 0.0);
++        let whole = Obb::from_box(cbb, at, 180.0).moving(glam::DVec2::ZERO, 1000.0, 7);
++        let front = Obb::from_box([1.8, 1.1, 1.2, 0.0, 1.65, 0.8], at, 180.0).moving(glam::DVec2::ZERO, 1000.0, 7);
++        let mut rb = RigidBody::from_definition(&def, &[]);
++        rb.place(DVec3::ZERO, 0.0);
++        rb.velocity = Vec3::new(0.0, 5.0, 0.0);
++        if known {
++            rb.shapes = std::sync::Arc::new(vec![Placed::new(shape.clone(), (-9, 1000.0), cbb, at, 180.0)]);
++        }
++        rb.collide(bb, &[whole, front], &|_| false, 1.0 / 30.0).len()
++    };
++    // it comes towards the bus: the corners of the two boxes in each other, its nose clear of the bus
++    let corner = (1.25 + 0.9 - 0.1, 5.5 + 2.2 - 0.1);
++    assert!(hits(corner.0, corner.1, false) > 0, "the boxes touch");
++    assert_eq!(hits(corner.0, corner.1, true), 0, "the bodies do not");
++    // its nose in the bus: one crash
++    assert_eq!(hits(0.3, 5.5 + 2.2 - 0.1, true), 1);
++    assert_eq!(hits(0.3, 20.0, true), 0);
++}
+diff --git a/crates/omsi-sim/src/rigid/thread.rs b/crates/omsi-sim/src/rigid/thread.rs
+index c7330ef..1c49e1e 100644
+--- a/crates/omsi-sim/src/rigid/thread.rs
++++ b/crates/omsi-sim/src/rigid/thread.rs
+@@ -50,6 +50,8 @@ pub struct StepInput {
+     pub wind: Vec3,
+     pub wheel_walls: bool,
+     pub hulls: Arc<Vec<crate::hull::Hull>>,
++    /// (Feditor) Those of the moving `boxes` whose own shape is known.
++    pub shapes: Arc<Vec<crate::hull_store::Placed>>,
+     pub coupled: Vec<CoupledPart>,
+     pub bounding_box: Option<[f32; 6]>,
+     pub collision: Option<Arc<CollisionWorld>>,
+@@ -77,6 +79,7 @@ impl StepInput {
+             wind: Vec3::ZERO,
+             wheel_walls: false,
+             hulls: Arc::default(),
++            shapes: Arc::default(),
+             coupled: Vec::new(),
+             bounding_box: None,
+             collision: None,
+@@ -377,6 +380,7 @@ fn run(shared: &Shared) {
+             rb.wind = inp.wind;
+             rb.wheel_walls = inp.wheel_walls;
+             rb.hulls = inp.hulls.clone();
++            rb.shapes = inp.shapes.clone();
+             rb.coupled.clone_from(&inp.coupled);
+             for (i, w) in rb.wheels.iter_mut().enumerate() {
+                 w.spring_factor = inp.springs.get(i).copied().unwrap_or(1.0);
+diff --git a/crates/omsi-sim/src/vehicle/damage.rs b/crates/omsi-sim/src/vehicle/damage.rs
+index 144f337..fc04b9d 100644
+--- a/crates/omsi-sim/src/vehicle/damage.rs
++++ b/crates/omsi-sim/src/vehicle/damage.rs
+@@ -65,22 +65,16 @@ impl VehicleInstance {
+     pub fn set_precise_collision(&mut self, on: bool) -> usize {
+         self.hulls = Arc::default();
+         let (true, Some(bb)) = (on, self.ty.def.bounding_box) else { return 0 };
+-        let half = Vec3::new(bb[0], bb[1], bb[2]) * 0.5;
+-        let mid = Vec3::new(bb[3], bb[4], bb[5]);
+-        let reach = Vec3::new(crate::hull::REACH, crate::hull::REACH, 0.6);
+         let mut tris: Vec<[Vec3; 3]> = Vec::new();
+         for (i, mesh) in self.ty.meshes.iter().enumerate() {
+             let Some(def) = self.ty.model.meshes.get(mesh.def_index) else { continue };
+-            let file = def.file.to_ascii_lowercase();
+-            // rain, light cones and shadows are drawn round the body and are nothing to run into
+-            let air = ["shadow", "schatten", "regen", "rain", "lichtkegel", "lightcone", "schein", "beam", "reflex"];
+-            if def.is_shadow || !mesh.skin.is_empty() || air.iter().any(|w| file.contains(w)) || self.mesh_props.get(i).is_some_and(|p| !p.visible) {
++            if def.is_shadow || !mesh.skin.is_empty() || crate::hull_store::is_air(&def.file) || self.mesh_props.get(i).is_some_and(|p| !p.visible) {
+                 continue;
+             }
+             // (as modelled: doors shut, wheels straight)
+             let p = &mesh.data.positions;
+             let Some((lo, hi)) = p.iter().fold(None, |b: Option<(Vec3, Vec3)>, q| Some(b.map_or((*q, *q), |(lo, hi)| (lo.min(*q), hi.max(*q))))) else { continue };
+-            if (lo - mid).cmplt(-half - reach).any() || (hi - mid).cmpgt(half + reach).any() {
++            if crate::hull_store::is_outside(lo, hi, bb) {
+                 continue;
+             }
+             for t in mesh.data.indices.chunks_exact(3) {
+diff --git a/crates/omsi-sim/src/vehicle/drive.rs b/crates/omsi-sim/src/vehicle/drive.rs
+index ffeb967..90d4fc5 100644
+--- a/crates/omsi-sim/src/vehicle/drive.rs
++++ b/crates/omsi-sim/src/vehicle/drive.rs
+@@ -417,6 +417,7 @@ impl VehicleInstance {
+         inp.waters.clone_from(&self.host.waters);
+         inp.wheel_walls = self.wheel_walls;
+         inp.hulls = self.hulls.clone();
++        inp.shapes = self.dynamic_shapes.clone();
+         inp.coupled = std::mem::take(&mut rb.coupled);
+         inp.bounding_box = self.ty.def.bounding_box;
+         inp.collision = self.collision.clone();
+@@ -491,6 +492,7 @@ impl VehicleInstance {
+                 };
+             rb.wheel_walls = self.wheel_walls;
+             rb.hulls = self.hulls.clone();
++            rb.shapes = self.dynamic_shapes.clone();
+             let rail_turns: Option<Vec<(f32, f32)>> = self.on_rails().then(|| rb.wheels.iter().map(|w| (w.rotation_deg, w.turned)).collect());
+             rb.step(dt, m_wheel, brakes, steer, probe);
+             for (w, (r, t)) in rb.wheels.iter_mut().zip(rail_turns.into_iter().flatten()) {
+diff --git a/crates/omsi-sim/src/vehicle/instance.rs b/crates/omsi-sim/src/vehicle/instance.rs
+index b9a6ea4..15c77cf 100644
+--- a/crates/omsi-sim/src/vehicle/instance.rs
++++ b/crates/omsi-sim/src/vehicle/instance.rs
+@@ -279,6 +279,7 @@ impl VehicleInstance {
+             skin_plans: SkinPlans::default(),
+             collision: None,
+             dynamic_boxes: Vec::new(),
++            dynamic_shapes: Arc::default(),
+             dynamic_impacts: Vec::new(),
+             damage_dents: Vec::new(),
+             broken_glass: Vec::new(),
+diff --git a/crates/omsi-sim/src/vehicle/mod.rs b/crates/omsi-sim/src/vehicle/mod.rs
+index 743f1e8..4a3647b 100644
+--- a/crates/omsi-sim/src/vehicle/mod.rs
++++ b/crates/omsi-sim/src/vehicle/mod.rs
+@@ -163,6 +163,8 @@ pub struct VehicleInstance {
+     pub collision: Option<Arc<crate::collision::CollisionWorld>>,
+     /// Moving obstacles (AI vehicles) for this frame, set by the app.
+     pub dynamic_boxes: Vec<crate::collision::Obb>,
++    /// (Feditor) The own shapes of the nearest of them, where they are known (see [`crate::hull_store`]).
++    pub dynamic_shapes: Arc<Vec<crate::hull_store::Placed>>,
+     /// Contacts with moving vehicles, handed back to traffic after the player's physics step.
+     pub dynamic_impacts: Vec<DynamicImpact>,
+     /// New dents waiting for their per-instance render mesh to be updated.
+diff --git a/crates/omsi-sim/src/vehicle/types.rs b/crates/omsi-sim/src/vehicle/types.rs
+index c7a7b33..4720d4f 100644
+--- a/crates/omsi-sim/src/vehicle/types.rs
++++ b/crates/omsi-sim/src/vehicle/types.rs
+@@ -617,6 +617,21 @@ impl VehicleType {
+             }
+         }
+         if !keep_meshes {
++            // (Feditor) its own shape for collisions, by another thread, before its vertices go
++            if let Some(bb) = def.bounding_box.filter(|_| !def.is_rail()) {
++                crate::hull_store::prepare(&def.path, bb, || {
++                    let body = |(m, b): &(&VehicleMesh, &(Vec3, Vec3))| {
++                        m.skin.is_empty() && b.1.x > b.0.x && !crate::hull_store::is_outside(b.0, b.1, bb) && model.meshes.get(m.def_index).is_none_or(|d| !d.is_shadow && !crate::hull_store::is_air(&d.file))
++                    };
++                    let corner = |m: &VehicleMesh, i: u32| m.data.positions.get(i as usize).copied();
++                    meshes
++                        .iter()
++                        .zip(&mesh_boxes)
++                        .filter(body)
++                        .flat_map(|(m, _)| m.data.indices.chunks_exact(3).filter_map(move |t| Some([corner(m, t[0])?, corner(m, t[1])?, corner(m, t[2])?])))
++                        .collect()
++                });
++            }
+             // a `[smoothskin]` mesh (the bellows of an articulated bus, `[setbone]`-bound to
+             // the joint's dummies) keeps its vertices and its bones even for an AI copy: it
+             // is reshaped as the joint turns (`scene::own_skinned_meshes`), which needs the

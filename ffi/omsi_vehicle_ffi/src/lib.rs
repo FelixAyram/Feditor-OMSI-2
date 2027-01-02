@@ -729,6 +729,8 @@ pub extern "C" fn oo_meet_traffic(bus: *mut OoBus, t: *mut traffic::OoTraffic, o
     with_bus(bus, (), |b| {
         let hits = b.v.take_dynamic_impacts();
         b.v.dynamic_boxes = traffic::meet(t, b.v.position, on != 0, hits);
+        // (their own shapes too, worked out once for each model, for where the boxes come near: with the bus's own)
+        b.v.dynamic_shapes = Arc::new(if on != 0 && !b.v.hulls.is_empty() { traffic::shapes(t, b.v.position) } else { Vec::new() });
     })
 }
 

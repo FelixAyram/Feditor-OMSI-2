@@ -1363,6 +1363,10 @@ pub(crate) fn meet(t: *mut OoTraffic, at: DVec3, on: bool, hits: Vec<omsi_sim::v
     })
 }
 
+pub(crate) fn shapes(t: *mut OoTraffic, at: DVec3) -> Vec<omsi_sim::hull_store::Placed> {
+    with_t(t, Vec::new(), |t| t.sim.shapes(at, omsi_sim::hull_store::REACH))
+}
+
 /// Every car and towed section as the box it is, turned: its middle x, y, the height it stands at, its forward
 /// x, y, half length, half width, speed along that in m/s (8 floats each, at most `cap`). The editor's bus
 /// autopilot drives round them.
