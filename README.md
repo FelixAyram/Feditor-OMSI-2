@@ -26,6 +26,8 @@
 
 Feditor is free and open source, and it stays that way. If it saves you hours, a coffee keeps the work going. [Other ways to help](#support-feditor)
 
+**Monthly goal: 100 USD for Feditor's AI.** Feditor was my dream, and it's free for everyone, always. I make it on my own with the help of an AI that costs me 100 USD a month. If 20 people give 5, the month is covered. If you can't, show your map and say what you made it with: that helps just as much ❤️
+
 <a id="top-supporters"></a>
 
 ### Top Supporters
