@@ -51,7 +51,7 @@ bool Gen::keep_place(const std::string& stem, places::Model&& m, V2d c, const st
 bool Gen::make_place(std::size_t ai, bool open) {
     const Area& a = areas[ai];
     const auto& t = *a.tags;
-    const bool roof = tag(t, "amenity") == "bus_station" && tag(t, "building") == "roof", train = tag(t, "building") == "train_station";
+    const bool roof = places::is_bus_hall(t), train = tag(t, "building") == "train_station";
     if (!(open ? roof : train) || opt.decor <= 0 || !places::ready() || !a.holes.empty()) return false;
     const V2d c = (a.lo + a.hi) * 0.5;
     TileKey key;

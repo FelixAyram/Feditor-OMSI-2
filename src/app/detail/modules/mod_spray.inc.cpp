@@ -380,11 +380,11 @@
                 bool exists = false;
                 for (const auto& it : cat.items)
                     if (it.path == path) exists = true;
-                if (!exists) cat.items.push_back({path, path.filename().string(), true, 1.f});
+                if (!exists) cat.items.push_back({path, omsi::path_utf8(path.filename()), true, 1.f});
                 ui::save_editor_docks(sp);
                 // Pick stays on until the user toggles it off.
-                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: agregado ") + path.filename().string() + omsi::ui::i18n::tr_lit(" (pick activo)"));
-                log::info("SPRAY_PICK_3D " + path.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: agregado ") + omsi::path_utf8(path.filename()) + omsi::ui::i18n::tr_lit(" (pick activo)"));
+                log::info("SPRAY_PICK_3D " + omsi::path_utf8(path));
             } else
                 panel.set_status(omsi::ui::i18n::tr_lit("Aerosol: no se encontró un SCO bajo el cursor"));
         }

@@ -1107,12 +1107,12 @@
             std::unordered_set<std::string> seen_c;
             for (const auto& s : splines) {
                 if (s.inst.sli_path.empty()) continue;
-                if (seen_s.insert(s.inst.sli_path.lexically_normal().string()).second)
+                if (seen_s.insert(omsi::path_utf8(s.inst.sli_path.lexically_normal())).second)
                     slis.push_back(s.inst.sli_path);
             }
             for (const auto& o : objects) {
                 if (o.o.sco_path.empty()) continue;
-                if (seen_c.insert(o.o.sco_path.lexically_normal().string()).second) scos.push_back(o.o.sco_path);
+                if (seen_c.insert(omsi::path_utf8(o.o.sco_path.lexically_normal())).second) scos.push_back(o.o.sco_path);
             }
             if (slis.size() >= 2) {
                 omsi::for_each_quiet(slis.begin(), slis.end(), [](const std::filesystem::path& p) {

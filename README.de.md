@@ -28,6 +28,17 @@
 
 Feditor ist kostenlos und Open Source – und das bleibt auch so. Wenn es Ihnen Stunden spart, können Sie sich mit einer Tasse Kaffee die Arbeit erleichtern. [Weitere Möglichkeiten zur Unterstützung](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Top-Unterstützer
+
+Vielen Dank, dass Sie Feditor am Laufen halten:
+
+| | Unterstützer | Betrag | Projekt / Web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felix' Mutter** ❤️<br><sub>für Claude Max haha, Weihnachten 2026</sub> | **100 USD** | Keine |
+| 🥈 | **Hristofor**<br><sub>über Ko-fi</sub> | **5 USD** | Keine |
+
 </div>
 
 > **Neu: Karten können jetzt in beide Richtungen zwischen OMSI 2 und Proton Bus konvertiert werden.** Importieren Sie Ihre OMSI-Karte mit Straßen, Buslinien, Haltestellen, Personen und Verkehr in den Proton Bus Simulator oder importieren Sie eine Proton-Karte nach OMSI und bearbeiten Sie das Terrain. [Entdecken Sie die Neuerungen.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor ist ein kostenloser Open-Source-Karteneditor für OMSI 2. Er öffnet Ihr
 
 Keine Werbung, keine Konten, keine kostenpflichtige Version. Sie benötigen Windows 10 oder 11 und eine eigene Kopie von OMSI 2. Der einzige offizielle Download befindet sich auf der Seite [„Releases“](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Auf dieser Seite:** [Neu in Version 1.48](#new-in-148) · [Funktionen](#what-you-can-do) · [Installation](#download-and-install) · [Systemvoraussetzungen](#system-requirements) · [Steuerung](#controls) · [Leistung](#performance-reaching-60-fps) · [FAQ](#faq) · [Aus Quellcode kompilieren](#building-from-source)
+**Auf dieser Seite:** [Neu in Version 1.49](#new-in-149) · [Funktionen](#what-you-can-do) · [Installation](#download-and-install) · [Systemvoraussetzungen](#system-requirements) · [Steuerung](#controls) · [Leistung](#performance-reaching-60-fps) · [FAQ](#faq) · [Aus Quellcode kompilieren](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Neu in Version 1.49
+
+- **Deine Geschichte auf der Karte.** Laufe, nimm Aufträge am Handy an, bestelle ein Auto oder Motorrad, halte ein Taxi an oder nimm den Bus. Kaufe ein Haus, geh hinein, koche, schlafe und streiche die Zimmer.
+- **Bessere erzeugte Straßen.** Jede Straße behält eine gemessene Breite, enge Kurven lassen langen Bussen Platz, und Feditor schlägt Haltebuchten vor: ein Klick genügt.
+- **Eigene KI verbinden (MCP).** Sie kann eine Karte, ein Haus oder Details erstellen, Bilder machen und Probefahrten durchführen. Standardmäßig aus, Änderungen warten auf deine Zustimmung.
+- **Gemeinsam online spielen (experimentell).** Neuer Sitzungsbildschirm und Handynachrichten. Fehlt dir der Bus des anderen, siehst du seine Form.
+- **Karten und Busse umwandeln.** Karten und Busse zwischen OMSI 2 und Proton Bus, in beide Richtungen.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor ist und bleibt kostenlos. Wenn es Ihnen stundenlange Arbeit erspart und 
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-Code"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 Adress-QR-Code">
 
 Spenden sind freiwillig und schalten keine Vorteile frei: Jeder erhält denselben Editor. Vielen Dank!
-
-<a id="top-supporters"></a>
-
-### Top-Unterstützer
-
-Vielen Dank, dass Sie Feditor am Laufen halten:
-
-- **Hristofor**
-- **Felix' Mutter** ❤️ — 100 USD, Weihnachten 2026
 
 <a id="contact-and-suggestions"></a>
 

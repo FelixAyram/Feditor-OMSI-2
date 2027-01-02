@@ -229,4 +229,56 @@ std::vector<Put> scattered(const std::vector<Way>& ways, const std::vector<Stand
     return out;
 }
 
+std::pair<float, float> off_line(const std::vector<XY>& line, float x, float y) {
+    if (line.empty()) return {1e9f, 0.f};
+    if (line.size() == 1) return {std::hypot(x - line[0][0], y - line[0][1]), 0.f};
+    float best = 1e9f, where = 0.f, gone = 0.f;
+    for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+        const float dx = line[i + 1][0] - line[i][0], dy = line[i + 1][1] - line[i][1], len = std::hypot(dx, dy);
+        const float t = len > 1e-4f ? (std::clamp)(((x - line[i][0]) * dx + (y - line[i][1]) * dy) / (len * len), 0.f, 1.f) : 0.f;
+        if (const float d = std::hypot(x - line[i][0] - dx * t, y - line[i][1] - dy * t); d < best) best = d, where = gone + t * len;
+        gone += len;
+    }
+    return {best, gone > 1e-4f ? where / gone : 0.f};
+}
+
+bool shape_ground(std::vector<float>& heights, float size, float x0, float y0, const GroundShape& g, const std::function<float(float, float)>& was) {
+    constexpr int n = 61;
+    if (heights.size() < static_cast<std::size_t>(n * n) || g.at.empty() || !(g.radius > 0.f) || !(size > 0.f)) return false;
+    const float step = size / (n - 1);
+    const float r = (std::max)(g.radius, step * 0.75f); // (the ground is a grid: a narrower one could fall between its points)
+    float lx = 1e9f, hx = -1e9f, ly = 1e9f, hy = -1e9f;
+    for (const auto& p : g.at) lx = (std::min)(lx, p[0]), hx = (std::max)(hx, p[0]), ly = (std::min)(ly, p[1]), hy = (std::max)(hy, p[1]);
+    const auto from = [&](float v) { return (std::clamp)(static_cast<int>(std::ceil(v / step)), 0, n); };
+    const auto upto = [&](float v) { return (std::clamp)(static_cast<int>(std::floor(v / step)), -1, n - 1); };
+    bool changed = false;
+    for (int j = from(ly - r - y0); j <= upto(hy + r - y0); ++j)
+        for (int i = from(lx - r - x0); i <= upto(hx + r - x0); ++i) {
+            const float x = x0 + static_cast<float>(i) * step, y = y0 + static_cast<float>(j) * step;
+            const auto [d, along] = off_line(g.at, x, y);
+            if (d >= r) continue;
+            float& h = heights[static_cast<std::size_t>(j * n + i)];
+            const float before = h;
+            // (a hill is round; what is levelled or smoothed is so to 0.6 of its reach and then comes down to what is there)
+            const float u = d / r, hill = (1.f - u * u) * (1.f - u * u), e = (std::clamp)((1.f - u) / 0.4f, 0.f, 1.f), flat = e * e * (3.f - 2.f * e);
+            switch (g.kind) {
+            case GroundShape::Kind::raise: h += g.metres * hill; break;
+            case GroundShape::Kind::lower: h -= g.metres * hill; break;
+            case GroundShape::Kind::level: h += (g.metres + (g.metres_end - g.metres) * along - h) * flat; break;
+            case GroundShape::Kind::smooth: {
+                float sum = 0.f, all = 0.f;
+                for (int b = -2; b <= 2; ++b)
+                    for (int a = -2; a <= 2; ++a) {
+                        const float w = 1.f / static_cast<float>(1 + a * a + b * b);
+                        sum += w * was(x + static_cast<float>(a) * step, y + static_cast<float>(b) * step), all += w;
+                    }
+                h += (sum / all - h) * flat;
+                break;
+            }
+            }
+            changed = changed || std::fabs(h - before) > 1e-4f;
+        }
+    return changed;
+}
+
 } // namespace omsi::assistant

@@ -359,7 +359,8 @@ bool Vfs::mount_folder(const std::filesystem::path& folder, int priority, std::s
         e.size = it->file_size(ec);
         e.real_name = (prefix == "/" ? std::string("/") : prefix + "/") + rel_s;
         e.loose_rel = rel_s;
-        add_entry(normalize(e.real_name), std::move(e), priority);
+        std::string key = normalize(e.real_name); // (before e is moved: the order of arguments is the compiler's)
+        add_entry(std::move(key), std::move(e), priority);
         ++added;
     }
     mounts_.push_back({folder, false, priority, added});
@@ -609,7 +610,7 @@ std::string Vfs::resolve_shape(std::string_view path, std::string_view base_dir)
     return {};
 }
 
-std::filesystem::path find_beamng_install() {
+std::filesystem::path find_steam_game(const char* folder, std::initializer_list<const char*> marks) {
     std::vector<std::filesystem::path> libs;
 #ifdef _WIN32
     wchar_t buf[MAX_PATH]{};
@@ -637,11 +638,13 @@ std::filesystem::path find_beamng_install() {
 #endif
     std::error_code ec;
     for (const auto& l : libs) {
-        const auto cand = l / "steamapps" / "common" / "BeamNG.drive";
-        if (std::filesystem::exists(cand / "gameengine.zip", ec) || std::filesystem::exists(cand / "content", ec)) return cand;
+        const auto cand = l / "steamapps" / "common" / folder;
+        for (const char* m : marks)
+            if (std::filesystem::exists(cand / m, ec)) return cand;
     }
     return {};
 }
+std::filesystem::path find_beamng_install() { return find_steam_game("BeamNG.drive", {"gameengine.zip", "content"}); }
 
 std::filesystem::path find_beamng_user_folder() {
 #ifdef _WIN32

@@ -8,7 +8,8 @@
         bool at_first = true;        // poner el bus en la primera parada al empezar
         bool set_clock = true;       // al empezar, poner el reloj del mapa en la hora de salida del viaje
         std::vector<omsi::duty::Choice> list;
-        std::vector<std::string> line_names; // las líneas del mapa, sin repetir
+        std::vector<std::string> line_names; // las líneas del mapa, sin repetir; las del tráfico al final
+        std::size_t own_lines = 0;   // cuántas son para manejar (las demás las deja el mapa sólo para la IA)
         std::string line;            // la línea elegida (paso 1)
         bool chosen = false;         // ... y si hay una (vacía: fuera de servicio)
         std::string day, from, to;   // su día (.ttl) y su recorrido
@@ -97,6 +98,7 @@
         bool on = false, near_it = false;
         float pad_pedal = 0.f; // a controller's throttle or brake (mod_controllers)
         bool hold = false; // standing at the first stop, its brake on until the driver touches a pedal
+        bool itself = false; // the AI drives the trip (asked for by mod_assistant_mcp)
         double since = 0.0, tried = 0.0;
         std::string trip;
         std::size_t index = 0;
@@ -186,7 +188,7 @@
         duty_place.on = false;
         duty_place.hold = true;
         static const bool drive = std::getenv("FEDITOR_DUTY_DRIVE") != nullptr; // (test: the AI drives the trip)
-        if (drive && trip_load(duty_place.index)) {
+        if ((drive || duty_place.itself) && trip_load(duty_place.index)) {
             ai_trip.next = 0; // (it stands at the first stop with its doors open, then goes on)
             trip_stand(*omsi_bus);
             autopilot = BusAutopilot{};
@@ -299,7 +301,7 @@
             fg->AddRectFilled(ImVec2(p.x - 16.f, p.y - 8.f), ImVec2(p.x + ts.x + 16.f, p.y + ts.y + 8.f), back, 8.f);
             fg->AddText(ImGui::GetFont(), size, p, ink, s.c_str());
         };
-        if (bus_alighting > 0)
+        if (bus_alighting > 0 && !(play_shared.on && panel.imgui_state().gfx.minimap)) // (playing, the map says it: a bell on the stop)
             sign(std::string(omsi::ui::i18n::tr_lit("Parada solicitada")) + "  (" + std::to_string(bus_alighting) + ")", 96.f, IM_COL32(196, 32, 32, 230), IM_COL32(255, 255, 255, 255));
         if (duty_end.shown >= 0.0 && glfwGetTime() - duty_end.shown < 10.0)
             sign(std::string(omsi::ui::i18n::tr_lit("Viaje terminado")) + (duty_end.where.empty() ? "" : "  -  " + duty_end.where), 144.f, IM_COL32(24, 110, 60, 230), IM_COL32(255, 255, 255, 255));
@@ -377,6 +379,14 @@
         for (const auto& c : duty_ui.list) duty_ui.line_names.push_back(c.number);
         std::sort(duty_ui.line_names.begin(), duty_ui.line_names.end(), duty_less);
         duty_ui.line_names.erase(std::unique(duty_ui.line_names.begin(), duty_ui.line_names.end()), duty_ui.line_names.end());
+        {
+            std::unordered_set<std::string> own;
+            for (const auto& c : duty_ui.list)
+                if (!c.ai_only) own.insert(c.number);
+            const auto mid = std::stable_partition(duty_ui.line_names.begin(), duty_ui.line_names.end(), [&](const std::string& l) { return own.count(l) > 0; });
+            duty_ui.own_lines = static_cast<std::size_t>(mid - duty_ui.line_names.begin());
+            if (duty_ui.own_lines == 0) duty_ui.own_lines = duty_ui.line_names.size(); // (un mapa que no marca ninguna: no dice nada)
+        }
         duty_ui.pick = -1;
         duty_ui.chosen = duty_ui.chosen && std::find(duty_ui.line_names.begin(), duty_ui.line_names.end(), duty_ui.line) != duty_ui.line_names.end();
         if (!duty_ui.chosen && duty_ui.line_names.size() == 1) duty_ui.line = duty_ui.line_names.front(), duty_ui.chosen = true;
@@ -445,7 +455,11 @@
         ImGui::SetNextItemWidth(260.f);
         ImGui::InputTextWithHint("##duty_qline", omsi::ui::i18n::tr_lit("buscar línea"), duty_ui.q_line, sizeof duty_ui.q_line);
         step(omsi::ui::i18n::tr_lit("Línea"), duty_ui.chosen ? line_text(duty_ui.line) : none, static_cast<int>(duty_ui.line_names.size()),
-             [&](int i) { const std::string s = line_text(duty_ui.line_names[at(i)]); return contains_ci(s, duty_ui.q_line) ? s : std::string(); },
+             [&](int i) {
+                 const std::string s = line_text(duty_ui.line_names[at(i)]);
+                 if (!contains_ci(s, duty_ui.q_line)) return std::string();
+                 return at(i) < duty_ui.own_lines ? s : s + "  ·  " + omsi::ui::i18n::tr_lit("sólo de la IA");
+             },
              [&](int i) { return duty_ui.chosen && duty_ui.line_names[at(i)] == duty_ui.line; },
              [&](std::size_t i) { duty_ui.line = duty_ui.line_names[i], duty_ui.chosen = true, duty_ui.q_trip[0] = 0, duty_pick_line(); });
         if (duty_ui.chosen) {

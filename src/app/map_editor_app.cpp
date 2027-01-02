@@ -19,6 +19,9 @@
 #include "omsi/assistant_places.hpp"
 #include "omsi/assistant_model.hpp"
 #include "omsi/map_assistant.hpp"
+#include "app/play_photo.hpp"
+#include "omsi/trip_planner.hpp"
+#include "omsi/house_gen.hpp"
 #include "omsi/mcp.hpp"
 #include "omsi/object_lists.hpp"
 #include "ui/monitors.hpp"
@@ -52,6 +55,10 @@
 #include "app/crash_report.hpp"
 #include "omsi/editor_version.hpp"
 #include "omsi/coop_session.hpp"
+#include "omsi/online/shape.hpp"
+#include "omsi/online/tail.hpp"
+#include "omsi/own_building.hpp"
+#include "omsi/vehicle_tune.hpp"
 #include <map>
 #include <set>
 #include "omsi/map_packager.hpp"
@@ -353,7 +360,7 @@ struct MapEditorFrameProfiler {
         if (file.is_open()) {
             file << "Feditor frame profiler\n";
             file << "version=motorv68\n";
-            file << "file=" << path.string() << "\n";
+            file << "file=" << omsi::path_utf8(path) << "\n";
             file << "format=MAPPERF60; averages/maxima over 60 frames; active_ms=total-present\n";
             file << "hitch_tags=SPIKING|THROTTLED|LOAD_SLOW create|upload|io|apply\n";
             file.flush();
@@ -655,7 +662,7 @@ int run_map_editor_app(MapEditorConfig cfg, world::World world) {
     MapEditorFrameProfiler frame_profiler{};
     frame_profiler.open();
     omsi::LoadGovernor::global().target_frame_ms = 1000.0 / 60.0;
-    log::info("frame profiler log: " + frame_profiler.path.string());
+    log::info("frame profiler log: " + omsi::path_utf8(frame_profiler.path));
     MainLoadTrace boot_trace;
     boot_trace.start(frame_profiler.file.is_open() ? &frame_profiler.file : nullptr);
 #include "detail/map_editor_run_setup_01.inc.cpp"

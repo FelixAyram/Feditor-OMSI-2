@@ -87,6 +87,8 @@ bool paint_omsi_ground_layer_mask_polygon(const std::filesystem::path& map_path,
                                                                 const std::filesystem::path& omsi_root,
                                                                 float size_meters, int out_px = 512);
 [[nodiscard]] std::filesystem::path ground_paint_bmp_path(const std::filesystem::path& map_path);
+// Looking only: the baked pictures go to this folder instead of beside the map (empty = beside it). Before any tile loads.
+void set_ground_paint_folder(const std::filesystem::path& folder);
 
 [[nodiscard]] std::vector<float> make_flat_terrain_heights(float height);
 

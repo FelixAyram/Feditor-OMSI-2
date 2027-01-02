@@ -26,15 +26,10 @@ void bus_choose(const pb::BusFile& b) {
     std::snprintf(t.name, sizeof(t.name), "%s", pb::clean_name(path_utf8(b.file.stem())).c_str());
 }
 
-void draw_bus_tab(bool busy) {
+void draw_bus_tab(bool busy, int which) { // (which: 0 from Proton to OMSI, 1 the other way)
     auto& s = st();
     auto& t = bus_tab();
-    ImGui::BeginDisabled(busy);
-    const int was = t.way;
-    ImGui::RadioButton(tr_lit("De Proton Bus a OMSI"), &t.way, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton(tr_lit("De OMSI a Proton Bus"), &t.way, 1);
-    ImGui::EndDisabled();
+    const int was = std::exchange(t.way, which);
     if (was != t.way) t.pick.clear(), t.look = {}, t.name[0] = 0;
     const auto way = static_cast<std::size_t>(t.way);
     const auto root = omsi_root_for_merge();

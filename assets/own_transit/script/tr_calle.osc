@@ -1,6 +1,16 @@
 '	Puertas, luces de cola y pantografo de los vehiculos de transporte de Feditor
 
 {macro:tr_todo}
+	(L.L.tr_cd) (L.L.tr_vd) = !
+	{if}
+		(L.L.tr_od) 0.5 < (S.L.tr_od)
+		(L.L.tr_cd) (S.L.tr_vd)
+	{endif}
+	(L.L.tr_ci) (L.L.tr_vi) = !
+	{if}
+		(L.L.tr_oi) 0.5 < (S.L.tr_oi)
+		(L.L.tr_ci) (S.L.tr_vi)
+	{endif}
 	(L.L.AI_Scheduled_AtStation) 0.5 > (L.L.Velocity) abs 0.8 < &&
 	{if}
 		(L.L.AI_Scheduled_AtStation_Side) 1.5 > (S.L.tr_x)
@@ -63,17 +73,28 @@
 {end}
 
 {trigger:bus_doorfront0}
-	(L.L.tr_od) 0.5 < (S.L.tr_od)
+	(L.L.tr_cd) 1 + (S.L.tr_cd)
 {end}
 
 {trigger:bus_dooraft}
-	(L.L.tr_oi) 0.5 < (S.L.tr_oi)
+	(L.L.tr_ci) 1 + (S.L.tr_ci)
 {end}
 
 {frame}
 	(M.L.tr_todo)
+	(L.L.Brake) 0.05 > (S.L.AI_Brakelight)
 '	Traccion para quien maneja (el trolebus usa la suya y de aca solo el sentido)
 	1 (S.L.engine_on)
+	(L.L.tr_fase) (L.S.Timegap) + (S.L.tr_fase)
+	(L.L.tr_fase) 0.7 >
+	{if}
+		0 (S.L.tr_fase)
+	{endif}
+	(L.L.tr_bl) 0.5 >
+	{if}
+		(L.L.tr_bl) 2 = ! (L.L.tr_fase) 0.35 < && (S.L.tr_guino_L)
+		(L.L.tr_bl) 1.5 > (L.L.tr_fase) 0.35 < && (S.L.tr_guino_R)
+	{endif}
 	1 (L.L.tr_marcha) - (S.L.Trolley_Direction)
 	(L.L.tr_marcha) 0 <
 	{if}
@@ -124,4 +145,37 @@
 
 {trigger:ai_scheduled_settarget}
 	(L.$.SetLineTo) $RemoveSpaces " " $+ (L.L.AI_target_index) 0 (M.V.GetTerminusString) $RemoveSpaces $+ (S.$.tr_cartel)
+{end}
+
+{trigger:kw_scheinwerfer_toggle}
+	(L.L.AI_Light) 0.5 < (S.L.AI_Light)
+	(L.L.AI_Light) (S.L.AI_Interiorlight)
+{end}
+
+{trigger:kw_standlicht_toggle}
+	(L.L.AI_Light) 0.5 < (S.L.AI_Light)
+{end}
+
+{trigger:cp_licht_unterdeck_toggle}
+	(L.L.AI_Interiorlight) 0.5 < (S.L.AI_Interiorlight)
+{end}
+
+{trigger:horn}
+	(T.L.ev_AI_Horn)
+{end}
+
+{trigger:kw_blinker_links}
+	(L.L.tr_bl) 1 = ! (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_rechts}
+	(L.L.tr_bl) 2 = ! 2 * (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_warn}
+	(L.L.tr_bl) 3 = ! 3 * (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_aus}
+	0 (S.L.tr_bl)
 {end}

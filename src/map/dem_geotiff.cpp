@@ -162,6 +162,8 @@ bool write_local_file(const std::filesystem::path& path, const std::vector<std::
 
 bool http_range(const std::wstring& url, std::uint64_t first, std::uint64_t last,
                 std::vector<std::uint8_t>& out, std::string& err) {
+    if (last > first && last - first > 1500000)
+        if (out = http::http_get_part(url, first, last - first + 1); !out.empty()) return true;
     std::wostringstream hdr;
     hdr << L"Range: bytes=" << first << L'-' << last << L"\r\n";
     const auto resp = http::http_get(url, hdr.str());

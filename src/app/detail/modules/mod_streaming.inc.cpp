@@ -327,11 +327,11 @@
     auto o3d_assets_ready = [](const std::filesystem::path& p) -> bool {
         if (p.empty()) return true;
         std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
-        return s_o3d_assets.ready.count(p.lexically_normal().string()) != 0;
+        return s_o3d_assets.ready.count(omsi::path_utf8(p.lexically_normal())) != 0;
     };
     auto submit_o3d_assets = [o3d_assets_root](const std::filesystem::path& p, const std::filesystem::path& sco_path) {
         if (p.empty()) return;
-        const auto key = p.lexically_normal().string();
+        const auto key = omsi::path_utf8(p.lexically_normal());
         {
             std::lock_guard<std::mutex> lk(s_o3d_assets.mu);
             if (s_o3d_assets.ready.count(key) || !s_o3d_assets.inflight.insert(key).second) return;
@@ -409,7 +409,7 @@
                     if (sco && sco->tree.valid) {
                         want(sco_path, !tree_texture.empty() ? tree_texture : sco->tree.texture);
                     } else if (sco) {
-                        std::filesystem::path base; // (the .sco's own maps are looked for from a mesh, as when it is created)
+                        std::filesystem::path base, x_base; // (the .sco's own maps are looked for from a mesh, as when it is created)
                         for (const auto& mr : sco->meshes) {
                             if (mr.mesh_file.empty()) continue;
                             if (mr.is_o3d) {
@@ -418,11 +418,13 @@
                                 if (const auto m = o3d::load_mapped_shared(mr.mesh_file); m && m->valid())
                                     for (const auto& mat : m->mesh().parse_materials()) want(mr.mesh_file, mat.texture);
                             } else if (const auto xf = omsi::xfile::load_x_file(mr.mesh_file)) {
+                                if (x_base.empty()) x_base = mr.mesh_file;
                                 for (const auto& part : xf->parts)
                                     if (!want(mr.mesh_file, part.texture_filename)) want(sco_path, part.texture_filename);
                             }
                         }
                         (void)sco::sco_faces_turned(*sco, sco_path); // (asked for when it is created)
+                        if (base.empty()) base = x_base;
                         if (!base.empty())
                             for (const auto& m : sco->materials) {
                                 want(base, m.diffuse_texture);
@@ -605,7 +607,7 @@
                 std::unordered_set<std::string> seen;
                 for (const auto& in : ins) {
                     if (in.inst.sli_path.empty()) continue;
-                    const auto k = in.inst.sli_path.lexically_normal().string();
+                    const auto k = omsi::path_utf8(in.inst.sli_path.lexically_normal());
                     if (seen.insert(k).second) slis.push_back(in.inst.sli_path);
                 }
                 std::sort(slis.begin(), slis.end());
@@ -1954,7 +1956,7 @@
         if (spawn_ms >= 8.0) {
             log::warn("STREAM_SPAWN_SLOW id=" + std::to_string(o.id) + " ms=" +
                       std::to_string(spawn_ms) + " tile=" + std::to_string(tgx) + "," +
-                      std::to_string(tgy) + " sco=" + o.sco_path.filename().string());
+                      std::to_string(tgy) + " sco=" + omsi::path_utf8(o.sco_path.filename()));
         }
     };
 
@@ -2216,17 +2218,17 @@
                     const omsi::BelowNormal quiet;
                     for (auto& [path, tile] : payload) {
                         if (!ws || ws->actual_dir.empty()) {
-                            omsi::log::warn("persist tile async refused (no workspace) " + path.string());
+                            omsi::log::warn("persist tile async refused (no workspace) " + omsi::path_utf8(path));
                             continue;
                         }
                         std::filesystem::path write_path = map::workspace_overlay_write_path(*ws, path);
                         if (write_path.empty()) {
-                            omsi::log::warn("persist tile async refused " + path.string());
+                            omsi::log::warn("persist tile async refused " + omsi::path_utf8(path));
                             continue;
                         }
                         const auto read_fb = map::workspace_tile_map_for_read(&*ws, path);
                         if (!map::write_tile_map_file(write_path, tile, omsi, read_fb))
-                            omsi::log::warn("persist tile async failed " + write_path.string());
+                            omsi::log::warn("persist tile async failed " + omsi::path_utf8(write_path));
                     }
                     done = true;
                 });
@@ -2562,7 +2564,7 @@
                     ++stream_i;
                     continue;
                 }
-                const auto stem = pm.source_path.stem().string();
+                const auto stem = omsi::path_utf8(pm.source_path.stem());
                 if (stem == "empty_lod" || stem == "empty") {
                     ++stream_i;
                     continue;
@@ -2591,7 +2593,7 @@
                     continue;
                 }
                 auto wcost_peek = estimate_stream_mesh_cost(pm, matl);
-                const std::string mesh_key = pm.source_path.string();
+                const std::string mesh_key = omsi::path_utf8(pm.source_path);
                 {
                     const auto mesh_admit = gov.admit(
                         frame_budget,
@@ -2651,7 +2653,7 @@
                     // (the object's .sco when the prepared mesh does not say it: sync_object_gpu tells the meshes of a
                     //  replaced .sco apart by this name)
                     sp.label = "id=" + std::to_string(pm.object_id) + " " +
-                               (!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename().string();
+                               omsi::path_utf8((!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename());
                     if (obj) {
                         const auto [rx, ry] = tile_rel(pm.tile_grid_x, pm.tile_grid_y);
                         bool abs_z = false;
@@ -2700,7 +2702,7 @@
                               " ms=" + std::to_string(dt) + " est=" + std::to_string(wcost_peek.est_ms) +
                               " slice=" + std::to_string(frame_budget.target_ms) +
                               " kb=" + std::to_string(wcost_peek.bytes / 1024) + " " +
-                              pm.source_path.filename().string());
+                              omsi::path_utf8(pm.source_path.filename()));
                 bytes_used += static_cast<std::size_t>(wcost_peek.bytes);
                 // [PERF] Hard-abort: if a single mesh took more than 2× the hard budget,
                 // stop immediately so the renderer can present the frame. This distributes
@@ -2710,7 +2712,7 @@
                     log::warn("STREAM_HARD_ABORT phase=UploadMeshes frame=" + std::to_string(g_editor_frame_id) +
                               " ms=" + std::to_string(dt) +
                               " budget=" + std::to_string(frame_budget.cpu_ms_hard) +
-                              " " + pm.source_path.filename().string());
+                              " " + omsi::path_utf8(pm.source_path.filename()));
                     break;
                 }
                 if (wcost_peek.is_clone) {
@@ -3253,7 +3255,10 @@
             std::size_t n = 0, waiting = 0;
             // What is not read yet is passed over and stays where it is in the queue; the look over it goes on in the next
             // picture where it stopped, some hundreds a picture.
-            const std::size_t most_looks = covered ? stream_new_objects.size() : std::size_t{300};
+            // (one look at each is all a picture can use: with the disk slow, the last hundred were gone over a hundred times
+            //  in every one of them, 8 ms of it)
+            const std::size_t most_looks = covered ? stream_new_objects.size() - (std::min)(stream_i, stream_new_objects.size())
+                                                   : std::size_t{300};
             for (std::size_t looks = 0; stream_i < stream_new_objects.size() && looks < most_looks; ++looks) {
                 if ((looks & 31u) == 31u && !budget_ok()) break;
                 if (stream_scan < stream_i || stream_scan >= stream_new_objects.size()) stream_scan = stream_i;
@@ -3538,7 +3543,7 @@
                               std::to_string(g_editor_frame_id) + " ms=" + std::to_string(dt) +
                               " est=" + std::to_string(sc.est_ms) +
                               " slice=" + std::to_string(frame_budget.target_ms) +
-                              " kb=" + std::to_string(sc.bytes / 1024) + " " + sp->sli_path.filename().string());
+                              " kb=" + std::to_string(sc.bytes / 1024) + " " + omsi::path_utf8(sp->sli_path.filename()));
                 bytes_used += static_cast<std::size_t>(sc.bytes);
                 // [PERF] Hard-abort: spline mesh uploads can exceed estimate by 10-100×
                 // when geometry is complex. Break immediately to protect frame time.

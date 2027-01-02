@@ -767,6 +767,34 @@ bool sw_create_water_precip_pipelines(HelloO3dRenderer::Impl& d) {
 
 // Builds one mesh for all visible water tiles (world space, 8x8 cells per tile, both sides via CULL_NONE).
 void HelloO3dRenderer::set_water_quads(const WaterQuad* quads, std::uint32_t count) {
+    constexpr std::uint32_t kSeg = 8;
+    std::vector<float> verts;
+    std::vector<std::uint32_t> inds;
+    if (!quads) count = 0;
+    verts.reserve(static_cast<std::size_t>(count) * (kSeg + 1) * (kSeg + 1) * 5);
+    inds.reserve(static_cast<std::size_t>(count) * kSeg * kSeg * 6);
+    for (std::uint32_t q = 0; q < count; ++q) {
+        const WaterQuad& wq = quads[q];
+        const std::uint32_t base = static_cast<std::uint32_t>(verts.size() / 5);
+        for (std::uint32_t j = 0; j <= kSeg; ++j)
+            for (std::uint32_t i = 0; i <= kSeg; ++i) {
+                const float u = static_cast<float>(i) / kSeg;
+                const float v = static_cast<float>(j) / kSeg;
+                const float z = wq.h[0] * (1.f - u) * (1.f - v) + wq.h[1] * u * (1.f - v) +
+                                wq.h[2] * (1.f - u) * v + wq.h[3] * u * v;
+                verts.insert(verts.end(), {wq.origin_x + u * wq.size_m, wq.origin_y + v * wq.size_m, z, u, v});
+            }
+        for (std::uint32_t j = 0; j < kSeg; ++j)
+            for (std::uint32_t i = 0; i < kSeg; ++i) {
+                const std::uint32_t a = base + j * (kSeg + 1) + i, b = a + 1, c = a + (kSeg + 1), dd = c + 1;
+                inds.insert(inds.end(), {a, c, b, b, c, dd});
+            }
+    }
+    set_water_mesh(verts.data(), static_cast<std::uint32_t>(verts.size() / 5), inds.data(), static_cast<std::uint32_t>(inds.size()));
+}
+
+void HelloO3dRenderer::set_water_mesh(const float* xyzuv, std::uint32_t n_verts, const std::uint32_t* inds, std::uint32_t n_inds) {
+    static_assert(sizeof(WaterVertex) == 5 * sizeof(float));
     if (impl_) scene_dirty(*impl_, "set_water_quads");
     if (!impl_) return;
     auto& d = *impl_;
@@ -781,34 +809,11 @@ void HelloO3dRenderer::set_water_quads(const WaterQuad* quads, std::uint32_t cou
     sw.water_vb.Reset();
     sw.water_ib.Reset();
     sw.water_index_count = 0;
-    if (!quads || count == 0) return;
-
-    constexpr std::uint32_t kSeg = 8;
-    std::vector<WaterVertex> verts;
-    std::vector<std::uint32_t> inds;
-    verts.reserve(static_cast<std::size_t>(count) * (kSeg + 1) * (kSeg + 1));
-    inds.reserve(static_cast<std::size_t>(count) * kSeg * kSeg * 6);
-    for (std::uint32_t q = 0; q < count; ++q) {
-        const WaterQuad& wq = quads[q];
-        const std::uint32_t base = static_cast<std::uint32_t>(verts.size());
-        for (std::uint32_t j = 0; j <= kSeg; ++j)
-            for (std::uint32_t i = 0; i <= kSeg; ++i) {
-                const float u = static_cast<float>(i) / kSeg;
-                const float v = static_cast<float>(j) / kSeg;
-                const float z = wq.h[0] * (1.f - u) * (1.f - v) + wq.h[1] * u * (1.f - v) +
-                                wq.h[2] * (1.f - u) * v + wq.h[3] * u * v;
-                verts.push_back({wq.origin_x + u * wq.size_m, wq.origin_y + v * wq.size_m, z, u, v});
-            }
-        for (std::uint32_t j = 0; j < kSeg; ++j)
-            for (std::uint32_t i = 0; i < kSeg; ++i) {
-                const std::uint32_t a = base + j * (kSeg + 1) + i, b = a + 1, c = a + (kSeg + 1), dd = c + 1;
-                inds.insert(inds.end(), {a, c, b, b, c, dd});
-            }
-    }
-    const UINT vb_bytes = static_cast<UINT>(verts.size() * sizeof(WaterVertex));
-    const UINT ib_bytes = static_cast<UINT>(inds.size() * sizeof(std::uint32_t));
-    sw.water_vb = sw_upload_buffer(d, verts.data(), vb_bytes);
-    sw.water_ib = sw_upload_buffer(d, inds.data(), ib_bytes);
+    if (!xyzuv || !inds || n_verts == 0 || n_inds == 0) return;
+    const UINT vb_bytes = static_cast<UINT>(n_verts * sizeof(WaterVertex));
+    const UINT ib_bytes = static_cast<UINT>(n_inds * sizeof(std::uint32_t));
+    sw.water_vb = sw_upload_buffer(d, xyzuv, vb_bytes);
+    sw.water_ib = sw_upload_buffer(d, inds, ib_bytes);
     if (!sw.water_vb || !sw.water_ib) {
         sw.water_vb.Reset();
         sw.water_ib.Reset();
@@ -820,7 +825,7 @@ void HelloO3dRenderer::set_water_quads(const WaterQuad* quads, std::uint32_t cou
     sw.water_ibv.BufferLocation = sw.water_ib->GetGPUVirtualAddress();
     sw.water_ibv.Format = DXGI_FORMAT_R32_UINT;
     sw.water_ibv.SizeInBytes = ib_bytes;
-    sw.water_index_count = static_cast<std::uint32_t>(inds.size());
+    sw.water_index_count = n_inds;
 }
 
 void draw_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,

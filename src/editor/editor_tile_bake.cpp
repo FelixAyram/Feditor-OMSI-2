@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/editor_tile_bake.hpp"
 #include "ui/i18n.hpp"
 
@@ -33,7 +34,7 @@ std::string lower_ascii(std::string s) {
 bool name_has_carpark_tag(const sco::SceneryObject& sco) {
     // Keep as loose SCO: content that declares carpark_p in path strings / scripts is rare;
     // primary exclusion is special kinds + filename heuristics.
-    const auto low = lower_ascii(sco.sco_path.filename().string());
+    const auto low = lower_ascii(omsi::path_utf8(sco.sco_path.filename()));
     if (low.find("carpark") != std::string::npos) return true;
     return false;
 }
@@ -204,7 +205,7 @@ bool write_part_sco(const std::filesystem::path& sco_path, const std::filesystem
     std::ofstream sco(sco_path);
     if (!sco) return false;
     sco << "[friendlyname]\nTile bake part\n\n";
-    sco << "[mesh]\n" << o3d_rel.string() << "\n\n";
+    sco << "[mesh]\n" << omsi::path_utf8(o3d_rel) << "\n\n";
     for (const auto& block : acc.matl_alpha_lines) sco << block << "\n";
     for (const auto& p : paths) {
         sco << "[path]\n";
@@ -270,8 +271,8 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
     // Refuse if already baked products dominate the object list
     int bake_hits = 0;
     for (const auto& o : req.objects) {
-        if (is_tile_bake_product_name(o.sco_path.filename().string()) ||
-            is_tile_bake_product_name(o.sco_path.parent_path().filename().string()))
+        if (is_tile_bake_product_name(omsi::path_utf8(o.sco_path.filename())) ||
+            is_tile_bake_product_name(omsi::path_utf8(o.sco_path.parent_path().filename())))
             ++bake_hits;
     }
     if (bake_hits > 0 && bake_hits * 2 >= static_cast<int>(req.objects.size()) && !req.objects.empty()) {
@@ -293,7 +294,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
     const auto out_dir = unique_sli_bake_dir(req.out_parent, req.stem.empty() ? "tile_bake" : req.stem);
     std::filesystem::create_directories(out_dir, ec);
     result.out_dir = out_dir;
-    prog_log(progress, "out_dir=" + out_dir.string());
+    prog_log(progress, "out_dir=" + omsi::path_utf8(out_dir));
 
     // Assign instances to cells by XY
     std::vector<CellWork> work(cells.size());
@@ -346,7 +347,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
 
         for (const map::MapObjectInst* op : cw.objects) {
             if (!op) continue;
-            if (is_tile_bake_product_name(op->sco_path.filename().string())) {
+            if (is_tile_bake_product_name(omsi::path_utf8(op->sco_path.filename()))) {
                 ++obj_skip;
                 continue;
             }
@@ -354,7 +355,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             std::string reason;
             if (sco_excluded(sco, reason)) {
                 ++obj_skip;
-                prog_log(progress, "skip " + op->sco_path.filename().string() + " (" + reason + ")");
+                prog_log(progress, "skip " + omsi::path_utf8(op->sco_path.filename()) + " (" + reason + ")");
                 continue;
             }
             float world[16];
@@ -411,7 +412,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
                             part.sub_part++;
                             // retry append
                             if (!append_transformed_mesh(acc, mapped->mesh(), world, &err)) {
-                                prog_log(progress, "drop mesh still over limit " + mesh_path.filename().string());
+                                prog_log(progress, "drop mesh still over limit " + omsi::path_utf8(mesh_path.filename()));
                                 continue;
                             }
                         } else {
@@ -434,7 +435,7 @@ TileBakeResult bake_tile(const TileBakeRequest& req, TileBakeProgress* progress)
             const auto sli_dir = out_dir / stem;
             auto sli_res = bake_splines_to_sco(pack, req.omsi_root, sli_dir, stem);
             if (sli_res.error.empty() && !sli_res.o3d_path.empty()) {
-                prog_log(progress, "sli bake " + sli_res.o3d_path.filename().string() +
+                prog_log(progress, "sli bake " + omsi::path_utf8(sli_res.o3d_path.filename()) +
                                        " verts=" + std::to_string(sli_res.vertex_count));
                 // If object mesh empty, use spline bake as the part
                 if (acc.mesh.vertices.empty()) {

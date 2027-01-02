@@ -127,6 +127,9 @@ bool read_recipe(const fs::path& f, Recipe& r) {
             if (int v = 0; s >> v) r.opt.world_ground = (std::clamp)(v, 0, 1);
         } else if (k == "splines") {
             r.opt.pack = line_rest(line);
+        } else if (k == "propias") {
+            const auto v = line_parts(line);
+            if (v.size() > 3) r.opt.walk_picture = v[1], r.opt.walk_m = static_cast<float>(std::atof(v[2].c_str())), r.opt.rail_picture = v[3];
         } else if (k == "bus") {
             r.whole.bus = line_rest(line);
         } else if (k == "trafico") {
@@ -347,6 +350,7 @@ static void put_options(std::ostream& o, const Options& opt, int world) {
     o << "mapa " << opt.paint << ' ' << opt.textures << ' ' << opt.nearby_lines << ' ' << opt.max_nearby << ' ' << opt.real_times << ' ' << opt.headway_min << ' ' << opt.first_hour << ' '
       << opt.last_hour << ' ' << opt.max_tiles << ' ' << opt.decor << ' ' << opt.side << ' ' << opt.own_ground << ' ' << world << '\n';
     if (!opt.pack.empty()) o << "splines " << one_line(opt.pack) << '\n';
+    if (!opt.walk_picture.empty() || !opt.rail_picture.empty()) o << "propias \t" << one_line(opt.walk_picture) << '\t' << opt.walk_m << '\t' << one_line(opt.rail_picture) << '\n';
     o << "bus " << one_line(opt.bus) << '\n';
     if (!opt.ai_map.empty()) o << "trafico \t" << one_line(opt.ai_map) << '\t' << one_line(opt.ai_depot) << '\n';
     if (!opt.train.empty() || !opt.tram.empty()) o << "trenes \t" << one_line(opt.train) << '\t' << one_line(opt.tram) << '\n';
@@ -378,7 +382,9 @@ bool Gen::write_recipe() const {
     for (const auto& r : routes) {
         if (r.nearby) continue;
         o << "recorrido";
-        for (const auto n : r.nodes) o << ' ' << n;
+        auto way = r.nodes;
+        without_bay_nodes(way); // (they are put in again: RouteEdits::stop_bays)
+        for (const auto n : way) o << ' ' << n;
         o << '\n';
     }
     for (const auto& [a, b] : apart) o << "separadas " << a << ' ' << b << '\n';
@@ -903,6 +909,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     far_lights = rec.far_lights;
     pal = rec.pal;
     pal.style = kept_style(lib_dir); // (null: a map made before there were any)
+    if (!opt.walk_picture.empty()) pal.style = with_walk(pal.style, opt.omsi_root, opt.omsi_root / fs::u8path(opt.walk_picture), opt.walk_m);
     pal.pack = SplinePack::read(opt.omsi_root, opt.pack);
     hong_kong = pal.style && pal.style->cc == "HK";
     british = hong_kong || (pal.style && pal.style->cc == "GB");
@@ -933,6 +940,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         fs::path d = base / n;
         for (int k = 2; fs::exists(d, ec); ++k) d = base / (n + "_" + std::to_string(k));
         sco_dir = d;
+        if (!opt.rail_picture.empty()) lay_rail_picture(sco_dir / "texture", opt.omsi_root / fs::u8path(opt.rail_picture));
         stage = opt.omsi_root / ".feditor" / ("ampliar_" + std::to_string(GetCurrentProcessId()) + "_" + n);
         fs::remove_all(stage, ec);
         fs::create_directories(stage / "map", ec);
@@ -1030,6 +1038,8 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
 
     job.set(tr_lit("Armando la red de calles"));
     apply_edits(osm, opt.edits, left_hand);
+    auto lines = rec.routes;
+    cut_street_bays(lines); // (the same ones as when the map was made: its streets have to meet the new ones)
     find_under();
     turns = read_turn_rules(osm);
     std::map<std::pair<std::int64_t, std::int64_t>, double> wide;
@@ -1044,7 +1054,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
     int rails_laid = 0;
     const auto rails = ground_rails(osm, fr, rails_laid);
     // a map with the line's own streets only: who adds a tile beside them wants that tile's streets, or it would be empty
-    RouteEdits edits = opt.edits;
+    RouteEdits edits = road;
     if (opt.only_route)
         for (const auto& [id, w] : osm.ways) {
             if (!drivable(w.tags) || side_way(w.tags) || tag(w.tags, "tunnel") == "yes") continue;
@@ -1059,15 +1069,16 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         }
         if (hong_kong && opt.buildings && opt.hk_3d_buildings) load_hk_buildings(boxes);
     const std::function<void()> make_net = [&] {
-        net = build_network(osm, fr, rec.routes, opt.only_route ? -1.0 : opt.corridor_m, left_hand, [&](const Edge& e) {
+        net = build_network(osm, fr, lines, opt.only_route ? -1.0 : opt.corridor_m, left_hand, [&](const Edge& e) {
             const auto [it, fresh] = wide.try_emplace({e.osm.front(), e.osm.back()}, 0.0);
             if (fresh) it->second = measure(e);
             return it->second;
         }, apart, near_data, &edits);
         set_mouths();
         net.rails_laid = rails_laid;
-        solve_levels(net, [&](V2d p) { return height(p); }, to_pass_over(rails));
-        lay_pieces(net, [&](V2d p) { return height(p); });
+        const auto bed = at_the_rails(rails); // (the ground, and the railway's height where a street crosses one)
+        solve_levels(net, bed, to_pass_over(rails));
+        lay_pieces(net, bed);
         fit_to_old();
     };
     // (the map's own street files are not touched: made apart, and only the kinds it did not have are put beside them)
@@ -1189,6 +1200,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
         add_hong_kong(t);
         add_piers(t);
         add_edges(t);
+        add_isles(t);
         if (opt.trees) add_green(t);
         add_corner_things(t);
         if (job.cancelled()) return;

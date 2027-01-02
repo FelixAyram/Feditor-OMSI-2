@@ -123,6 +123,11 @@ if (bng_rt) {
                     // a level-only material is not there, so every near LOD fell back to alphaRef 127 and to the
                     // sub's own solid colour, which is what made foliage opaque and props flat as the camera
                     // got close.
+                    if (pr.texture_path.empty() && pr.mask_path.empty() && !mt && !s.material.empty()) {
+                        static std::unordered_set<std::string> told;
+                        if (told.size() < 60 && told.insert(s.material).second)
+                            log::warn("beamng material without a picture: " + s.material + " in " + shape);
+                    }
                     if (pr.texture_path.empty() && pr.mask_path.empty() && !pr.has_solid) {
                         // No albedo at all for this LOD: draw the material colour instead of the white 1x1
                         // placeholder (only ever happens with a broken/missing material entry).
@@ -356,7 +361,7 @@ if (bng_rt) {
             if (d <= d_keep) {
                 if (rb.chunk != static_cast<std::size_t>(-1)) {
                     if (!rb.visible) {
-                        renderer.set_chunk_visible(rb.chunk, true);
+                        renderer.set_chunk_visible(rb.chunk, rb.kind == 0);
                         rb.visible = true;
                     }
                     // BeamNG DecalRoad.distanceFade [start, range]: alpha fades out instead of vanishing
@@ -446,6 +451,27 @@ if (bng_rt) {
                     bng_upload_ribbon(ridx, mesh);
                 }
             }
+        }
+    }
+    // the water there is now, for the water pass (drawn like the rest it was a flat blue sheet)
+    {
+        static std::uint64_t water_was = 0;
+        std::uint64_t sig = 1469598103934665603ull;
+        for (std::size_t i = 0; i < R.ribbons.size(); ++i)
+            if (const auto& rb = R.ribbons[i]; rb.kind >= 1 && rb.visible && !rb.failed && rb.chunk != static_cast<std::size_t>(-1))
+                for (const std::uint64_t k : {static_cast<std::uint64_t>(i), static_cast<std::uint64_t>(rb.chunk)}) sig = (sig ^ k) * 1099511628211ull;
+        if (sig != water_was) {
+            water_was = sig;
+            std::vector<float> v;
+            std::vector<std::uint32_t> idx;
+            for (const auto& rb : R.ribbons) {
+                if (rb.kind < 1 || !rb.visible || rb.failed || rb.chunk == static_cast<std::size_t>(-1)) continue;
+                const auto base = static_cast<std::uint32_t>(v.size() / 5);
+                for (const auto& q : rb.water.vertices) v.insert(v.end(), {q.position[0], q.position[1], q.position[2], q.uv[0], q.uv[1]});
+                for (const auto k : rb.water.indices) idx.push_back(base + k);
+            }
+            renderer.set_water_mesh(v.data(), static_cast<std::uint32_t>(v.size() / 5), idx.data(), static_cast<std::uint32_t>(idx.size()));
+            log::info("beamng water: " + std::to_string(idx.size() / 3) + " triangles");
         }
     }
     // ── 3b-bis) decals (main.decals.json): quads per 64 m cell + type, built on workers ────────────────

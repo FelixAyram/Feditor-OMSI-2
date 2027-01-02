@@ -110,9 +110,9 @@ void draw_preview3d_mesh(HDC dc, CreatorState* st) {
         for (const auto& mesh : meshes) {
             const gfx::dx12::CpuRgbaImage* tex = nullptr;
             if (!mesh.texture_path.empty()) {
-                const std::string tex_name = mesh.texture_path.generic_string();
+                const std::string tex_name = omsi::path_utf8(mesh.texture_path.generic_wstring());
                 tex = preview_tex_pixels(st, tex_name);
-                if (!tex) tex = preview_tex_pixels(st, mesh.texture_path.filename().string());
+                if (!tex) tex = preview_tex_pixels(st, omsi::path_utf8(mesh.texture_path.filename()));
             }
             for (std::size_t ti = 0; ti + 2 < mesh.indices.size(); ti += 3) {
                 const std::uint32_t ia = mesh.indices[ti];

@@ -11,7 +11,7 @@ ACA = os.path.dirname(os.path.abspath(__file__)); SR = 22050; PRUEBA = "--prueba
 SAL = os.path.join(os.path.abspath(sys.argv[2]), "own_cars") if PRUEBA else os.path.abspath(os.path.join(ACA, "..", "..", "assets", "own_cars"))
 BLENDER = os.environ.get("BLENDER", "C:/Program Files/Blender Foundation/Blender 3.0/blender.exe")
 VARS = "nivel puerta_0 puerta_1 puerta_2 puerta_3 puerta_3_sale asiento_0 asiento_1 asiento_2 asiento_3 ver_0 ver_1 ver_2 ver_3 guino_L guino_R".split()
-PRESUPUESTO = (13000, 3200, 900, 300)                                                          # triangulos por nivel, lleno de gente
+PRESUPUESTO = (13000, 3200, 1000, 300)                                                          # triangulos por nivel, lleno de gente
 def txt(p, s): p = os.path.join(SAL, p); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w", encoding="cp1252", newline="\r\n").write(s)
 carpeta = lambda t: {"clasico": "clasicos", "taxi": "taxis", "furgoneta": "furgonetas"}.get(t.clase, "todos")
 

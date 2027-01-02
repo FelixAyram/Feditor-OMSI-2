@@ -2,6 +2,7 @@
 // shapes in prefab space. Nested prefabs are composed with their parent transform.
 #include "beamng/bng_level.hpp"
 
+#include "beamng/bng_torque.hpp"
 #include "beamng/bng_vfs.hpp"
 
 #include <cctype>
@@ -66,18 +67,6 @@ bool read_mat3_any(const JsonValue& v, Mat3& out) {
     for (int r = 0; r < 3; ++r)
         for (int c = 0; c < 3; ++c) out[static_cast<std::size_t>(r * 3 + c)] = m[c * 3 + r];
     return true;
-}
-
-Mat3 axis_angle_deg(float ax, float ay, float az, float deg) {
-    const float len = std::sqrt(ax * ax + ay * ay + az * az);
-    if (len < 1e-6f) return mat3_identity();
-    ax /= len;
-    ay /= len;
-    az /= len;
-    const float a = deg * 0.01745329252f, c = std::cos(a), s = std::sin(a), t = 1.f - c;
-    return {t * ax * ax + c,      t * ax * ay - s * az, t * ax * az + s * ay,
-            t * ax * ay + s * az, t * ay * ay + c,      t * ay * az - s * ax,
-            t * ax * az - s * ay, t * ay * az + s * ax, t * az * az + c};
 }
 
 // TorqueScript object: new Class(name) { key = "value"; new Child() { ... }; };
@@ -214,7 +203,7 @@ std::vector<PrefabChild> load_prefab(const Vfs& vfs, const std::string& file, co
             read_mat3_any(tmp, rot);
         } else if (const auto v2 = get("rotation"); !v2.empty()) {
             float ax = 0, ay = 0, az = 1, deg = 0;
-            if (std::sscanf(v2.c_str(), "%f %f %f %f", &ax, &ay, &az, &deg) == 4) rot = axis_angle_deg(ax, ay, az, deg);
+            if (std::sscanf(v2.c_str(), "%f %f %f %f", &ax, &ay, &az, &deg) == 4) rot = mat3_from_torque_rotation(ax, ay, az, deg);
         }
         add_obj(o.cls, pos, rot, sc, get("shapename"), get("filename"));
         for (const auto& k : o.kids) walk(k);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -78,6 +79,8 @@ private:
 
 // Install / user folder discovery.
 std::filesystem::path find_beamng_install();      // Steam libraries
+// A game's folder in the Steam libraries: the one with any of those files in it; empty when there is none
+std::filesystem::path find_steam_game(const char* folder, std::initializer_list<const char*> marks);
 std::filesystem::path find_beamng_user_folder();  // %LOCALAPPDATA%\BeamNG\BeamNG.drive.ini userFolder (+ "current")
 
 } // namespace bng

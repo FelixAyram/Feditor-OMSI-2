@@ -5,6 +5,7 @@
     bool coop_walk_active = false;
     bool coop_walk_edit = false;   // F7 walk-edit: the crosshair picks / places as the mouse does in the editor
     bool walk_from_vehicle = false; // got out of a vehicle: F7 only gets back into one
+    bool walk_too_fast = false;     // F7 while moving: why it does nothing, told by mod_story where it is seen while playing
     std::function<bool()> coop_walk_playing = [] { return false; }; // (the story is on: mod_story)
     bool coop_walk_cursor = false; // E: mouse cursor for the interface, the view stops turning
 
@@ -29,7 +30,14 @@
     };
     auto coop_rel = [&](const std::filesystem::path& p) -> std::string {
         std::error_code ec;
-        auto r = std::filesystem::relative(p, cfg.omsi_root, ec);
+        // (by its name first: relative() follows links, and a Vehicles kept on another disc is no longer under OMSI then)
+        std::filesystem::path r;
+        {
+            std::wstring f = p.lexically_normal().native(), d = cfg.omsi_root.lexically_normal().native();
+            while (!d.empty() && (d.back() == L'\\' || d.back() == L'/')) d.pop_back();
+            if (!d.empty() && f.size() > d.size() + 1 && (f[d.size()] == L'\\' || f[d.size()] == L'/') && _wcsnicmp(f.c_str(), d.c_str(), d.size()) == 0) r = f.substr(d.size() + 1);
+        }
+        if (r.empty()) r = std::filesystem::relative(p, cfg.omsi_root, ec);
         // UTF-8 on the wire (path_text gives ANSI when it fits: invalid UTF-8 for the receiver)
         std::string s = omsi::wide_to_utf8((ec || r.empty() ? p : r).native());
         for (char& c : s)
@@ -38,7 +46,11 @@
     };
     auto coop_abs = [&](const std::string& rel) -> std::filesystem::path {
         const std::filesystem::path p(omsi::utf8_to_wide(rel)); // never throws (u8path does on bad bytes)
-        return p.is_absolute() ? p : cfg.omsi_root / p;
+        // (it comes from another computer: under OMSI's folder, or none)
+        if (rel.empty() || p.has_root_path() || rel.find(':') != std::string::npos) return {};
+        for (const auto& q : p)
+            if (q == L"..") return {};
+        return cfg.omsi_root / p;
     };
 
     // ===== serialization (unit separator 0x1f between fields) =====
@@ -70,13 +82,17 @@
         f.push_back(cur);
         return f;
     };
-    auto fnum = [](const std::string& s) { return std::strtof(s.c_str(), nullptr); };
+    auto fnum = [](const std::string& s) { // (nor what is not a number, nor one out of any map)
+        const float v = std::strtof(s.c_str(), nullptr);
+        return std::isfinite(v) ? (std::clamp)(v, -1.0e6f, 1.0e6f) : 0.f;
+    };
     auto inum = [](const std::string& s) { return static_cast<std::int32_t>(std::strtol(s.c_str(), nullptr, 10)); };
     auto coop_deser_obj = [&](std::int32_t id, const std::string& d, map::MapObjectInst& o) -> bool {
         const auto f = coop_split(d);
         if (f.size() < 17) return false;
         o.id = id;
         o.sco_path = coop_abs(f[0]);
+        if (o.sco_path.empty()) return false;
         float ex = 0.f, ey = 0.f;
         coop_from_tile(inum(f[1]), inum(f[2]), fnum(f[3]), fnum(f[4]), ex, ey);
         o.position.x = ex;
@@ -87,7 +103,7 @@
         o.rotation_deg.z = fnum(f[8]);
         o.flags = inum(f[9]);
         o.obj_type = inum(f[10]);
-        o.tree_texture = f[11];
+        o.tree_texture = coop_abs(f[11]).empty() ? std::string() : f[11]; // (a name, not a path to anywhere)
         o.tree_height = fnum(f[12]);
         o.tree_aspect = fnum(f[13]);
         o.varparent_id = inum(f[14]);
@@ -118,6 +134,7 @@
         if (f.size() < 24) return false;
         sp.id = id;
         sp.sli_path = coop_abs(f[0]);
+        if (sp.sli_path.empty()) return false;
         float ex = 0.f, ey = 0.f;
         coop_from_tile(inum(f[1]), inum(f[2]), fnum(f[3]), fnum(f[4]), ex, ey);
         sp.position.x = ex;
@@ -125,7 +142,7 @@
         sp.position.z = fnum(f[5]);
         sp.heading_deg = fnum(f[6]);
         const float fk = static_cast<float>(map::tile_fit(cfg.global, inum(f[2])).k());
-        sp.length = (std::max)(0.01f, fnum(f[7]) * fk);
+        sp.length = (std::clamp)(fnum(f[7]) * fk, 0.01f, 10000.f);
         sp.radius = fnum(f[8]) * fk;
         sp.start_grad = fnum(f[9]);
         sp.end_grad = fnum(f[10]);
@@ -800,6 +817,10 @@
             std::vector<std::size_t> chunks; // its own meshes: no obstacle to who pushes it
         } cart;
     } walk;
+    // Stands on something that moves (the step of a lorry, mod_refuse): where, and which way that looks; false: no more
+    std::function<bool(float[3], float&)> walk_ride;
+    float walk_ride_h = 0.f;
+    bool walk_rides = false; // (did so the frame before)
     auto coop_walk_enter = [&]() {
         if (coop_walk_active || bus_drive_active) return;
         float ex = 0.f, ey = 0.f, ez = 0.f;
@@ -849,9 +870,15 @@
         camera.phi = 1.1f;
         camera.reset_mouse();
         av_hide(coop_self_av);
+        player_body.on = false;
         panel.set_status(omsi::ui::i18n::tr_lit("Modo peaton: salida"));
     };
 #include "mod_walk_body.inc.cpp"
+    // What a gamepad or joystick asks of the walker this frame (mod_controllers, which reads them with the set-up of Ajustes)
+    struct WalkPad {
+        bool on = false, run = false;
+        float side = 0.f, ahead = 0.f, turn = 0.f, look = 0.f; // -1..1
+    } walk_pad;
     auto coop_walk_tick = [&](float dt) {
         if (!coop_walk_active) return;
         if (bus_drive_active || (!play_shared.on && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)) {
@@ -861,7 +888,8 @@
         if (play_shared.menu) return; // (Escape's menu: standing still)
         // E: the mouse cursor for the interface (the view stops turning), E again: back to looking around
         {
-            const bool e = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS && !ImGui::GetIO().WantTextInput;
+            // (playing it is Alt: E gets into the vehicle)
+            const bool e = glfwGetKey(window, play_shared.on ? GLFW_KEY_LEFT_ALT : GLFW_KEY_E) == GLFW_PRESS && !ImGui::GetIO().WantTextInput;
             if (e && !walk_e_was) {
                 coop_walk_cursor = !coop_walk_cursor;
                 glfwSetInputMode(window, GLFW_CURSOR, coop_walk_cursor ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
@@ -891,7 +919,14 @@
         if (key(GLFW_KEY_A) || arrow(GLFW_KEY_LEFT)) side -= 1.f;
         bool run = key(GLFW_KEY_LEFT_SHIFT) || key(GLFW_KEY_RIGHT_SHIFT);
         // a gamepad: left stick walks (pressed in, runs), right stick looks
-        if (GLFWgamepadstate gp; !deaf && !coop_walk_cursor)
+        if (walk_pad.on) {
+            if (!deaf && !coop_walk_cursor) {
+                side += walk_pad.side, ahead += walk_pad.ahead;
+                run = run || walk_pad.run;
+                walk.yaw = wrap_pi(walk.yaw + walk_pad.turn * 2.6f * dt);
+                walk.pitch = std::clamp(walk.pitch + walk_pad.look * 1.8f * dt, -1.45f, 1.45f);
+            }
+        } else if (GLFWgamepadstate gp; !deaf && !coop_walk_cursor) // (one that only GLFW knows)
             for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_4; ++j) {
                 if (!glfwJoystickIsGamepad(j) || !glfwGetGamepadState(j, &gp)) continue;
                 const auto dead = [](float v) { return std::fabs(v) < 0.18f ? 0.f : (v - (v > 0.f ? 0.18f : -0.18f)) / 0.82f; };
@@ -906,7 +941,19 @@
         float mvx = fx * ahead + rx * side, mvy = fy * ahead + ry * side;
         if (const float ml = std::hypot(mvx, mvy); ml > 1.f) mvx /= ml, mvy /= ml;
         story_shared.running = run && std::hypot(mvx, mvy) > 0.1f;
-        walk_body(mvx, mvy, run, key(GLFW_KEY_SPACE), dt);
+        float ride_p[3]{}, ride_h = 0.f;
+        if (walk_ride && walk_ride(ride_p, ride_h)) {
+            if (walk_rides) walk.yaw = wrap_pi(walk.yaw + wrap_pi(ride_h - walk_ride_h));
+            walk_rides = true, walk_ride_h = ride_h;
+            walk.x = ride_p[0], walk.y = ride_p[1], walk.z = ride_p[2];
+            walk.vx = walk.vy = walk.vz = walk.lift = walk.air = 0.f, walk.on_ground = true;
+            story_shared.running = false;
+            coop_self_av.x = walk.x, coop_self_av.y = walk.y, coop_self_av.z = walk.z; // (stands: its legs do not run with the lorry)
+            coop_self_av.vx = coop_self_av.vy = coop_self_av.vz = 0.f;
+        } else {
+            walk_ride = nullptr, walk_rides = false;
+            walk_body(mvx, mvy, run, key(GLFW_KEY_SPACE), dt);
+        }
         // first-person camera: eye in the head, looking along yaw / pitch
         const float cp = std::cos(walk.pitch);
         const float dxw = std::sin(walk.yaw) * cp, dyw = std::cos(walk.yaw) * cp, dzw = std::sin(walk.pitch);
@@ -1046,10 +1093,23 @@
         std::memcpy(coop_self_av.color, coop.profile().color, sizeof(coop_self_av.color));
         coop_self_av.push += ((walk.cart.on ? 1.f : 0.f) - coop_self_av.push) * (std::min)(1.f, dt * 7.f);
         av_step(coop_self_av, walk.x, walk.y, walk.z + walk.lift, walk.yaw, walk.pitch, true, walk.air > 0.12f, dt);
+        if (walk.air <= 0.12f) street_water.walks(~std::uint64_t{0}, walk.x, walk.y, walk.z);
         coop_self_av.x = walk.x; // no lag on the own body
         coop_self_av.y = walk.y;
         coop_self_av.z = walk.z + walk.lift;
         if (walk.cart.on) coop_self_av.body_yaw = walk.cart.yaw, coop_self_av.body_yaw_v = 0.f;
+#ifdef OO_BODY_API
+        if (people.sim && !people.leaving) {
+            auto& q = player_body;
+            q.on = true, q.sit = play_shared.riding && walk_ride;
+            q.x = walk.x, q.y = walk.y, q.z = walk.z + walk.lift, q.yaw = walk.cart.on ? walk.cart.yaw : q.sit ? walk_ride_h : walk.yaw;
+            q.speed = q.sit || walk_ride ? 0.f : walk.vx * std::sin(walk.yaw) + walk.vy * std::cos(walk.yaw);
+            if (const float all = std::hypot(walk.vx, walk.vy); !q.sit && !walk_ride && std::fabs(q.speed) < all * 0.5f) q.speed = all; // (sideways: it steps too)
+            av_hide(coop_self_av);
+            return;
+        }
+#endif
+        player_body.on = false;
         av_draw(coop_self_av, false);
     };
 
@@ -1079,7 +1139,7 @@
         {
             // F7 or Vista > Modo peaton toggles first person
             static bool f7_was = false;
-            const bool f7 = glfwGetKey(window, GLFW_KEY_F7) == GLFW_PRESS && !ImGui::GetIO().WantTextInput && !play_shared.menu;
+            const bool f7 = (glfwGetKey(window, GLFW_KEY_F7) == GLFW_PRESS || play_shared.get) && !ImGui::GetIO().WantTextInput && !play_shared.menu;
             auto& stp = panel.imgui_state();
             // the bus: F7 while driving gets off when it stands (< 5 km/h); F7 next to it gets back in
             auto bus_kmh = [&]() {
@@ -1155,6 +1215,7 @@
                 stp.walk_toggle_request = false;
                 if (bus_kmh() >= 5.f) {
                     panel.set_status(omsi::ui::i18n::tr_lit("Detene el bus (menos de 5 km/h) para bajarte con F7"));
+                    walk_too_fast = true;
                 } else {
                     // get off on the right (the doors' side), next to the middle of the bus
                     const auto& b = *omsi_bus;
@@ -1174,6 +1235,8 @@
                         panel.set_status(omsi::ui::i18n::tr_lit("Bajaste: F7 al lado del vehículo para volver a subir"));
                     }
                 }
+            } else if (f7_edge && play_shared.riding) {
+                stp.walk_toggle_request = false; // (mod_ride: E gets in and out of it, as a passenger)
             } else if (f7_edge && coop_walk_active && !walk_hold_bus && near_bus()) {
                 stp.walk_toggle_request = false;
                 coop_walk_exit();
@@ -1480,7 +1543,13 @@
                 }
             float x = 0.f, y = 0.f;
             coop_from_tile(p.gx, p.gy, p.lx, p.ly, x, y);
-            av_step(a, x, y, p.lz, p.yaw, p.pitch, p.walking, p.airborne, dt);
+            float z = p.lz, yaw = p.yaw;
+            if (online_stand(p.user, x, y, z, yaw) == 2) { // (it drives)
+                a.seen = false;
+                continue;
+            }
+            av_step(a, x, y, z, yaw, p.pitch, p.walking, p.airborne, dt);
+            if (p.walking && !p.airborne) street_water.walks((std::uint64_t{1} << 63) | (std::hash<std::decay_t<decltype(p.user)>>{}(p.user) >> 1), x, y, z);
             av_draw(a, true);
         }
         for (auto& [id, a] : coop_avatars)
@@ -1543,6 +1612,7 @@
     };
     // Session UI: a tab of the side panel ("Sesion", between Tile and Objeto) instead of floating windows.
     auto draw_coop_session_tab = [&]() {
+        if (online_lobby()) return; // (mod_online_lobby)
         auto& st = panel.imgui_state();
         auto& ui = *coop_ui;
         auto& prof = coop.profile();
@@ -1951,7 +2021,7 @@
 
         // ---- chat widget (bottom left, Roblox style): tabs Sala + direct chats, minimizes to a bar
         //      that blinks while there are unread messages ----
-        const bool any_chat = role != omsi::coop::Role::None || !ui.dm_open.empty();
+        const bool any_chat = !play_shared.on && (role != omsi::coop::Role::None || !ui.dm_open.empty()); // (playing: the phone's)
         if (any_chat) {
             std::vector<std::string> chans{""};
             for (const auto& g : ui.dm_open) chans.push_back(g);

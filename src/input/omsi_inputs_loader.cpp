@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/inputs.hpp"
 
 #include "omsi/logger.hpp"
@@ -86,7 +87,7 @@ std::optional<std::vector<KeyboardBinding>> load_keyboard_cfg(const std::filesys
     }
     flush_entry();
 
-    omsi::log::info("inputs: loaded " + std::to_string(out.size()) + " bindings from " + path.string());
+    omsi::log::info("inputs: loaded " + std::to_string(out.size()) + " bindings from " + omsi::path_utf8(path));
     return out;
 }
 

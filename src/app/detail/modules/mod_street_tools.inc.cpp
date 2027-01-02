@@ -436,7 +436,7 @@
         int n = 0;
         for (const auto& o : edit_objects) {
             if (std::hypot(o.position.x - x, o.position.y - y) > r || o.id == junc.preview_obj || o.id == junc.edit_obj) continue;
-            const auto key = o.sco_path.string();
+            const auto key = omsi::path_utf8(o.sco_path);
             const bool live = lc.by_path.count(key) != 0;
             if (live && !all && lc.adapt) continue; // (it does so by itself)
             if (!live) {
@@ -739,6 +739,7 @@
         char q[400];
         std::snprintf(q, sizeof q, "[out:json][timeout:30];(node[highway=bus_stop](%.6f,%.6f,%.6f,%.6f);node[public_transport=platform][bus=yes](%.6f,%.6f,%.6f,%.6f););out;", a->first,
                       a->second, b->first, b->second, a->first, a->second, b->first, b->second);
+        routegen::keep_answers_in(cfg.omsi_root / ".feditor" / "osm" / "busquedas"); // (what the servers asked for before Feditor was closed)
         auto n = st.net_stops = std::make_shared<StreetTools::Net>();
         std::thread([n, q = std::string(q)] {
             const auto t = routegen::overpass_quick(q, n->err);
@@ -1321,6 +1322,7 @@
         std::snprintf(q, sizeof q, "[out:json][timeout:30];relation[type=route][route~\"^(bus|trolleybus|tram|minibus)$\"][ref~\"^%s[A-Z]?$\"](%.4f,%.4f,%.4f,%.4f);out tags;", ref.c_str(),
                       a->first - 0.1, a->second - 0.12, a->first + 0.1, a->second + 0.12);
         st.lines.clear();
+        routegen::keep_answers_in(cfg.omsi_root / ".feditor" / "osm" / "busquedas");
         auto n = st.net_find = std::make_shared<StreetTools::Net>();
         std::thread([n, q = std::string(q)] {
             const auto t = routegen::overpass_quick(q, n->err);
@@ -1427,7 +1429,7 @@
         for (const auto& o : edit_objects) {
             if (std::none_of(e.begin(), e.end(), [&](const auto& p) { return std::hypot(p[0] - o.position.x, p[1] - o.position.y) < 45.f; })) continue;
             At a{((o.position.x - ax) * (bx - ax) + (o.position.y - ay) * (by - ay)) / far_, o.position.x, o.position.y, o.id, {}, std::make_shared<editor::JunctionParams>()};
-            if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) a.ids = it->second.ids, *a.prm = it->second.prm;
+            if (const auto it = lc.by_path.find(omsi::path_utf8(o.sco_path)); it != lc.by_path.end()) a.ids = it->second.ids, *a.prm = it->second.prm;
             else {
                 const auto* sc = sco::load_sco(o.sco_path);
                 int lost = 0;
@@ -1629,7 +1631,7 @@
                     LiveCross::Entry e;
                     int lost = 0;
                     bool ok = true;
-                    if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) e = it->second;
+                    if (const auto it = lc.by_path.find(omsi::path_utf8(o.sco_path)); it != lc.by_path.end()) e = it->second;
                     else ok = junc_note_of(o, e.prm, e.ids, lost) && lost == 0 && e.ids.size() >= 2;
                     if (!t.ids.empty()) e.ids = t.ids;
                     if (t.prm) e.prm = *t.prm;
@@ -2036,7 +2038,7 @@
         }
         if (dm::header(D::CopyKind, i18n::tr_lit("Tipo y forma"))) {
             const auto kind = st_kind();
-            ImGui::TextWrapped("%s", kind.empty() ? i18n::tr_lit("Copiá el tipo de una calle o elegí un .sli en el catálogo.") : kind.stem().string().c_str());
+            ImGui::TextWrapped("%s", kind.empty() ? i18n::tr_lit("Copiá el tipo de una calle o elegí un .sli en el catálogo.") : omsi::path_utf8(kind.stem()).c_str());
             ImGui::BeginDisabled(which.empty());
             if (left(D::CopyKind, i18n::tr_lit("Copiar el de la elegida"))) st.kind = edit_splines[static_cast<std::size_t>(which.front())].sli_path;
             ImGui::BeginDisabled(kind.empty());

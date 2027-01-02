@@ -35,6 +35,7 @@ struct Site {
 // False: the outline is none for it, and the building stays as any other.
 bool terminal(Model& m, const Site& s);     // walls all along the outline, a front with its arch, a glazed hall behind
 bool town_station(Model& m, const Site& s); // two storeys, hipped roof, an awning over the platform
+[[nodiscard]] bool is_bus_hall(const Tags& t); // a bus station's own building, low enough for streets to go under a roof there
 bool bus_roof(Model& m, const Site& s);     // a roof on columns, streets under it; street(): no column nearer than 0.6 m
 
 [[nodiscard]] bool ready(); // is the kit there?

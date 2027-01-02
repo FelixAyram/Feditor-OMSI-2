@@ -28,6 +28,17 @@
 
 A Feditor ingyenes és nyílt forráskódú, és ez így is marad. Ha órákat takarít meg vele, egy kávé segít a munkában. [További lehetőségek a segítségnyújtásra](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Kiemelt támogatók
+
+Köszönöm, hogy működteted a Feditort:
+
+| | Támogató | Összeg | Projekt / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felix anyukája** ❤️<br><sub>Claude Maxra, haha, 2026 karácsonya</sub> | **100 USD** | Nincs |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | Nincs |
+
 </div>
 
 > **Újdonság: térképek konvertálása az OMSI 2 és a Proton Bus között, mindkét irányban.** Vidd magaddal az OMSI térképedet a Proton Bus Simulatorba az utcáival, buszjárataival, buszmegállóival, embereivel és forgalmával együtt, vagy hozz be egy Proton térképet az OMSI-ba, és szerkesztheted a tereptárgyait. [Nézd meg az újdonságokat!](README.md#new-in-146)
@@ -36,9 +47,19 @@ A Feditor egy ingyenes, nyílt forráskódú térképszerkesztő az OMSI 2-höz.
 
 Nincsenek hirdetések, nincsenek fiókok, nincs fizetős kiadás. Windows 10 vagy 11 rendszerre és az OMSI 2 saját példányára van szükséged. Az egyetlen hivatalos letöltési lehetőség a [Kiadások](https://github.com/FelixAyram/Feditor-OMSI-2/releases) oldal.
 
-**Ezen az oldalon:** [Újdonságok az 1.48-as verzióban](#new-in-148) · [Mit tehetsz](#what-you-can-do) · [Telepítés](#download-and-install) · [Követelmények](#system-requirements) · [Vezérlők](#controls) · [Teljesítmény](#performance-reaching-60-fps) · [GYIK](#faq) · [Fordítás forráskódból](#building-from-source)
+**Ezen az oldalon:** [Újdonságok az 1.49-as verzióban](#new-in-149) · [Mit tehetsz](#what-you-can-do) · [Telepítés](#download-and-install) · [Követelmények](#system-requirements) · [Vezérlők](#controls) · [Teljesítmény](#performance-reaching-60-fps) · [GYIK](#faq) · [Fordítás forráskódból](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Újdonságok az 1.49-es verzióban
+
+- **A te történeted a térképen.** Gyalogolj, vállalj munkát a telefonon, hívj autót vagy motort, ints le egy taxit vagy szállj buszra. Vegyél házat, menj be, főzz, aludj és fesd ki a szobákat.
+- **Jobb generált utcák.** Minden utca egyetlen mért szélességet tart, az éles kanyarokban elférnek a hosszú buszok, és a Feditor javasolja a buszöblöket: egy kattintással elfogadod.
+- **Csatlakoztasd a saját MI-det (MCP).** Készíthet térképet, házat vagy részleteket, fotókat és próbautat. Alapból ki van kapcsolva, a változások a jóváhagyásodra várnak.
+- **Közös online játék (kísérleti).** Új munkamenet-képernyő és üzenetek a telefonon. Ha nincs meg a másik busza, az alakját látod.
+- **Térképek és buszok átalakítása.** Térképek és buszok az OMSI 2 és a Proton Bus között, mindkét irányba.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ A Feditor ingyenes, és ingyenes is marad. Ha több órányi munkát takarít me
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-kód"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 cím QR-kód">
 
 Az adományozás nem kötelező, és semmit sem old fel: mindenki ugyanazt a szerkesztőt kapja. Köszönjük!
-
-<a id="top-supporters"></a>
-
-### Kiemelt támogatók
-
-Köszönöm, hogy működteted a Feditort:
-
-- **Hristofor**
-- **Felix anyukája** ❤️ — 100 USD, 2026 karácsonya
 
 <a id="contact-and-suggestions"></a>
 

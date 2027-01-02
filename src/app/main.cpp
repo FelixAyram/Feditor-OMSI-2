@@ -191,7 +191,7 @@ std::optional<std::filesystem::path> find_o3d_by_name(const std::filesystem::pat
         std::error_code ec;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(root, ec)) {
             if (ec || !entry.is_regular_file()) continue;
-            if (entry.path().filename().string() == filename) return entry.path();
+            if (omsi::path_utf8(entry.path().filename()) == filename) return entry.path();
         }
     }
     return std::nullopt;
@@ -307,12 +307,12 @@ static int selftest_restore_points(const std::filesystem::path& cfg, const std::
     check(ws.has_value(), "edit copy created");
     if (!ws) return 1;
     const auto live = omsi::map::workspace_live_map_dir(*ws);
-    check(ws->actual_dir.parent_path().filename() == ".feditor", "edit copy outside maps\\: " + ws->actual_dir.string());
+    check(ws->actual_dir.parent_path().filename() == ".feditor", "edit copy outside maps\\: " + omsi::path_utf8(ws->actual_dir));
     rep << "pending at open: " << omsi::map::workspace_pending_changes(*ws) << "\n";
     std::filesystem::path tile;
     for (const auto& e : std::filesystem::directory_iterator(live))
         if (e.path().extension() == ".map") { tile = e.path().filename(); break; }
-    check(!tile.empty(), "tile found " + tile.string());
+    check(!tile.empty(), "tile found " + omsi::path_utf8(tile));
     const std::string v0 = read_all(live / tile);
     auto edit = [&](const std::string& tag) {
         const auto p = ws->actual_dir / tile;
@@ -425,7 +425,7 @@ int main(int argc, char** argv) {
     omsi::gfx::backend::select_early();
 #endif
 
-    omsi::log::info("log file: " + omsi::log::log_path().string());
+    omsi::log::info("log file: " + omsi::path_utf8(omsi::log::log_path()));
     omsi::crash_report::note("main boot");
 
     std::filesystem::path omsi_root = find_omsi_root();
@@ -696,7 +696,7 @@ int main(int argc, char** argv) {
             }
         }
         game_opts = debug_cube ? omsi::options::OmsiOptions{} : omsi::options::load_options(omsi_root);
-        if (!debug_cube) omsi::log::info("omsi_root: " + omsi_root.string());
+        if (!debug_cube) omsi::log::info("omsi_root: " + omsi::path_utf8(omsi_root));
         omsi_ready = true;
         return true;
     };
@@ -775,7 +775,7 @@ int main(int argc, char** argv) {
             sel.confirmed = true;
             have_bng_switch = false;
             selection = sel;
-            omsi::log::info("beamng -> OMSI map: " + bng_switch_map.string());
+            omsi::log::info("beamng -> OMSI map: " + omsi::path_utf8(bng_switch_map));
             break;
         }
 
@@ -787,7 +787,7 @@ int main(int argc, char** argv) {
                 if (std::filesystem::exists(candidate)) cfg = candidate;
             }
             if (!std::filesystem::exists(cfg)) {
-                omsi::log::error("map not found: " + map_path.string());
+                omsi::log::error("map not found: " + omsi::path_utf8(map_path));
                 omsi::log::shutdown();
                 return 2;
             }
@@ -798,7 +798,7 @@ int main(int argc, char** argv) {
             sel.confirmed = true;
             sel.view_only = cli_view_only;
             selection = sel;
-            omsi::log::info("editor map path: " + cfg.string() + (cli_view_only ? " [VIEW-ONLY]" : ""));
+            omsi::log::info("editor map path: " + omsi::path_utf8(cfg) + (cli_view_only ? " [VIEW-ONLY]" : ""));
             break;
         }
         if (launch_map >= 0) {
@@ -956,6 +956,16 @@ int main(int argc, char** argv) {
         if (!std::filesystem::exists(map_cfg) && std::filesystem::exists(live / "global.cfg")) map_cfg = live / "global.cfg";
     }
     bool view_only = selection->view_only || cli_view_only;
+    // A map another window is editing opens to look at only: the two would share one edit copy.
+    const auto look_only_if_open = [&] {
+        if (view_only || omsi::vfs::under_root(map_cfg) || !omsi::map::map_open_in_other_window(map_cfg)) return;
+        omsi::log::warn("map open in another window of the editor, view-only here: " + omsi::path_text(map_cfg));
+        view_only = true;
+        if (!std::getenv("OMSI_UI_SCRIPT"))
+            omsi::ui::dark::message_box(nullptr, omsi::ui::i18n::tr_litw(L"Este mapa ya está abierto en otra ventana de Feditor.\n\nAcá se abre sólo para mirar, así no se pierden los cambios de la otra."),
+                                        L"Feditor", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+    };
+    look_only_if_open();
     if (view_only) {
 #ifdef _WIN32
         _putenv_s("OMSI_LOAD_TURBO", "1");
@@ -965,15 +975,15 @@ int main(int argc, char** argv) {
         boot_progress(0.05f, omsi::ui::i18n::tr_lit("Modo solo visualización — sin copiar workspace…"));
         omsi::log::info("VIEW-ONLY: skipping ensure_editor_map_workspace (no robocopy *_actual); "
                         "mutations will be blocked. map=" +
-                        map_cfg.string());
+                        omsi::path_utf8(map_cfg));
     } else {
         boot_progress(0.05f, omsi::ui::i18n::tr_lit("Preparando workspace del mapa…"));
         if (auto ws = omsi::map::ensure_editor_map_workspace(map_cfg, boot_progress)) {
             current_ws = *ws;
             offer_recovered(*ws);
             map_cfg = ws->actual_global_cfg;
-            omsi::log::info("editor using map_actual=" + ws->actual_dir.string() +
-                            " (original never written: " + ws->original_dir.string() + ")");
+            omsi::log::info("editor using map_actual=" + omsi::path_utf8(ws->actual_dir) +
+                            " (original never written: " + omsi::path_utf8(ws->original_dir) + ")");
         }
     }
     std::size_t entry_index = selection->entrypoint_index;
@@ -996,7 +1006,7 @@ int main(int argc, char** argv) {
         const auto global = omsi::map::load_global_map(map_cfg);
         if (!global) {
             boot_loading.close();
-            omsi::log::error("reload global.cfg failed: " + map_cfg.string());
+            omsi::log::error("reload global.cfg failed: " + omsi::path_utf8(map_cfg));
             omsi::log::shutdown();
             return 2;
         }
@@ -1178,16 +1188,17 @@ int main(int argc, char** argv) {
                 omsi_root = switch_omsi;
                 omsi::options::save_omsi_root(omsi_root);
                 game_opts = omsi::options::load_options(omsi_root);
-                omsi::log::info("editor switch omsi_root=" + omsi_root.string());
+                omsi::log::info("editor switch omsi_root=" + omsi::path_utf8(omsi_root));
             }
             map_cfg = switch_map;
             entry_index = switch_entry;
             prompt_entrypoint = false; // launcher already chose entrypoint
             current_ws.reset();
             session_wc_anchor.reset();
+            look_only_if_open();
             if (view_only) {
                 boot_progress(0.05f, omsi::ui::i18n::tr_lit("Modo solo visualización — sin copiar workspace…"));
-                omsi::log::info("VIEW-ONLY switch: no robocopy, map=" + map_cfg.string());
+                omsi::log::info("VIEW-ONLY switch: no robocopy, map=" + omsi::path_utf8(map_cfg));
             } else if (omsi::vfs::under_root(map_cfg)) {
                 // co-op guest: the host's version lives in RAM, nothing is copied or linked on disk
                 boot_progress(0.05f, omsi::ui::i18n::tr_lit("Version del anfitrion en RAM…"));
@@ -1200,13 +1211,13 @@ int main(int argc, char** argv) {
                     map_cfg = ws->actual_global_cfg;
                     if (!std::filesystem::exists(map_cfg)) {
                         const auto live = omsi::map::workspace_live_map_dir(*ws) / "global.cfg";
-                        omsi::log::warn("switch missing actual global.cfg, falling back to " + live.string());
+                        omsi::log::warn("switch missing actual global.cfg, falling back to " + omsi::path_utf8(live));
                         if (std::filesystem::exists(live)) map_cfg = live;
                     }
-                    omsi::log::info("editor switch → map_actual=" + ws->actual_dir.string());
+                    omsi::log::info("editor switch → map_actual=" + omsi::path_utf8(ws->actual_dir));
                 }
             }
-            omsi::log::info("reloading map: " + map_cfg.string() + " entry=" + std::to_string(entry_index) +
+            omsi::log::info("reloading map: " + omsi::path_utf8(map_cfg) + " entry=" + std::to_string(entry_index) +
                             (view_only ? " [VIEW-ONLY]" : " [EDIT]"));
             continue;
         }

@@ -8,7 +8,9 @@
         int page = 0;          // of the menu: 0 its list, 1 help, 2 the games, 3 leaving with unsaved changes
         bool was_paused = false, cursor = false; // before the menu
         bool fresh = false;    // the page has just come: its first button gets the arrows
-        bool with_story = false;
+        bool with_story = true;
+        bool begin = false;    // «Conducir»: as soon as the place is there
+        bool keys = true;      // the keys, in the corner
         bool helpers = true, helper_lanes = true; // whether the editor showed its [onlyeditor] things, for the way back
         double since = 0.0, lost = -1.0;
         bool gamepad = false;
@@ -197,7 +199,7 @@
             ImGui::Dummy(ImVec2(w - pad * 2.f, ch));
             ImGui::Spacing();
             ImGui::Checkbox(i18n::tr_lit("Con la historia: plata, hambre, casa y vehículos propios (el trabajo siempre la usa)"), &play.with_story);
-            ImGui::TextDisabled("%s", i18n::tr_lit("Jugando: Ctrl+T abre el celular, F7 sube y baja del vehículo, Esc pausa y abre el menú."));
+            ImGui::TextDisabled("%s", i18n::tr_lit("Jugando: Tab abre el celular, Enter sube y baja del vehículo, Esc pausa y abre el menú."));
             if (ImGui::Button(i18n::tr_lit("Cancelar"), ImVec2(fs * 9.f, fs * 2.f))) cancel = true;
             cancel = cancel || (!ImGui::GetIO().WantTextInput && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)));
         }
@@ -206,6 +208,125 @@
         ImGui::PopStyleVar(3);
         if (go >= 0) play_enter(go);
         else if (cancel) play.choosing = false;
+    };
+    // Where to begin: the map's entry points, asked when a map is opened and by «Conducir»
+    struct PlaySpots {
+        bool open = false, ready = false, here = false, fresh = false;
+        std::size_t entry = 0; // of the map that is being opened
+        ui::map_hub::Request req;
+        std::vector<std::pair<std::size_t, std::string>> list;
+        std::string map;
+        char find[64] = {};
+    } play_spots;
+    const auto play_spots_fill = [&](const std::vector<map::EntryPoint>& v, std::string name) {
+        play_spots.list.clear();
+        for (std::size_t i = 0; i < v.size(); ++i) play_spots.list.emplace_back(i, v[i].name.empty() ? std::to_string(v[i].id) : omsi::text::on_screen(v[i].name));
+        play_spots.map = std::move(name), play_spots.find[0] = 0;
+        play_spots.open = play_spots.fresh = true;
+    };
+    auto play_spots_ask = [&](ui::map_hub::Request& req) { // true: it waits for the answer
+        play_spots.entry = 0;
+        if (ui::ui_auto_active() || req.global_cfg.empty()) return false;
+        const auto g = map::load_global_map(req.global_cfg);
+        if (!g || g->entrypoints.size() < 2) return false;
+        play_spots.req = req, play_spots.here = false;
+        play_spots_fill(g->entrypoints, omsi::path_utf8(req.global_cfg.parent_path().filename()));
+        return true;
+    };
+    auto play_draw_spots = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float fs = ImGui::GetFontSize(), w = (std::min)(fs * 34.f, vp->Size.x * 0.94f);
+        play_shade(0.55f);
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(w, 0.f), ImGuiCond_Always);
+        const bool fresh = std::exchange(play_spots.fresh, false);
+        if (fresh) ImGui::SetNextWindowFocus();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(fs * 1.4f, fs * 1.2f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, fs);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, fs * 0.6f);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(24, 27, 34, 250));
+        int go = -1;
+        bool cancel = false, modes = false;
+        if (ImGui::Begin("##play_spots", nullptr, kPlayWin)) {
+            if (ImFont* f = ui::ui_font_title()) ImGui::PushFont(f);
+            ImGui::TextUnformatted(i18n::tr_lit("¿Dónde empezás?"));
+            if (ui::ui_font_title()) ImGui::PopFont();
+            ImGui::TextDisabled("%s", play_spots.map.c_str());
+            ImGui::SetNextItemWidth(-1.f);
+            if (fresh) ImGui::SetKeyboardFocusHere();
+            ImGui::InputTextWithHint("##find", i18n::tr_lit("Buscar"), play_spots.find, sizeof(play_spots.find));
+            const std::string want = omsi::assistant::fold(play_spots.find);
+            if (ImGui::BeginChild("##list", ImVec2(0.f, (std::min)(fs * 24.f, vp->Size.y * 0.5f)))) {
+                for (const auto& [i, name] : play_spots.list) {
+                    if (!want.empty() && omsi::assistant::fold(name).find(want) == std::string::npos) continue;
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable(name.c_str(), false, 0, ImVec2(0.f, fs * 1.7f))) go = static_cast<int>(i);
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndChild();
+            if (ImGui::Button(i18n::tr_lit("Cancelar"), ImVec2(fs * 9.f, fs * 2.f))) cancel = true;
+            if (play_spots.here) {
+                ImGui::SameLine();
+                if (ImGui::Button(i18n::tr_lit("Acá donde estoy"), ImVec2(fs * 11.f, fs * 2.f))) go = -2;
+                ImGui::SameLine();
+                if (ImGui::Button(i18n::tr_lit("Otros modos"), ImVec2(fs * 9.f, fs * 2.f))) modes = true;
+            }
+            cancel = cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
+        if (go == -1 && !cancel && !modes) return;
+        play_spots.open = false;
+        if (cancel) play_spots.req = {};
+        else if (modes) play.choosing = play.fresh = true;
+        else if (!play_spots.here) play_spots.entry = static_cast<std::size_t>(go), play_spots.ready = true;
+        else {
+            if (go >= 0 && static_cast<std::size_t>(go) < cfg.global.entrypoints.size()) teleport_camera_to_entrypoint(cfg.global.entrypoints[static_cast<std::size_t>(go)], "play");
+            play.begin = true, play.since = glfwGetTime();
+        }
+    };
+    // The keys, see-through in the upper right corner: F10 (or a click with the cursor) folds them
+    auto play_draw_keys = [&]() {
+        namespace i18n = omsi::ui::i18n;
+        if (story.phone || ui::ui_auto_active()) return;
+        auto& io = ImGui::GetIO();
+        const bool driving = bus_drive_active;
+        if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F10, false)) play.keys = !play.keys;
+        const std::pair<const char*, const char*> foot[] = {
+            {"WASD", i18n::tr_lit("Caminar")}, {"Shift", i18n::tr_lit("Correr")}, {"E", i18n::tr_lit("Subir al vehículo")}, {"E...", i18n::tr_lit("Mantener: parar un taxi")}, {"Tab", i18n::tr_lit("Celular")},
+            {"Alt", i18n::tr_lit("Cursor")}, {"1 2 3 4", i18n::tr_lit("Responder")}, {"F12", i18n::tr_lit("Foto")}, {"Esc", i18n::tr_lit("Menú")}};
+        const std::pair<const char*, const char*> wheel[] = {
+            {i18n::tr_lit("Flechas"), i18n::tr_lit("Manejar")}, {"Enter", i18n::tr_lit("Bajar")}, {"Tab", i18n::tr_lit("Celular")},
+            {"1 2 3 4", i18n::tr_lit("Responder")}, {"P", i18n::tr_lit("Pausa")}, {"Esc", i18n::tr_lit("Menú y teclas del vehículo")}};
+        const auto* rows = driving ? wheel : foot;
+        const int n = driving ? static_cast<int>(std::size(wheel)) : static_cast<int>(std::size(foot));
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float fs = ImGui::GetFontSize(), line = fs * 1.35f, pad = fs * 0.6f;
+        float kw = 0.f, tw = 0.f;
+        for (int i = 0; i < n; ++i) kw = (std::max)(kw, ImGui::CalcTextSize(rows[i].first).x), tw = (std::max)(tw, ImGui::CalcTextSize(rows[i].second).x);
+        const std::string title = std::string(i18n::tr_lit("Controles")) + "  F10";
+        const float w = play.keys ? (std::max)(kw + tw + pad * 3.f, ImGui::CalcTextSize(title.c_str()).x + pad * 4.f) : ImGui::CalcTextSize(title.c_str()).x + pad * 4.f;
+        const float h = line + pad * 0.6f + (play.keys ? line * static_cast<float>(n) + pad * 0.6f : 0.f);
+        // (under the map when that is in this corner)
+        const auto& g = panel.imgui_state().gfx;
+        const float top = g.minimap && g.minimap_x > 0.6f && g.minimap_y < 0.3f ? g.minimap_px + fs * 8.f : fs;
+        const ImVec2 p(vp->Pos.x + vp->Size.x - w - fs, vp->Pos.y + top);
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(14, 16, 21, play.keys ? 150 : 110), fs * 0.5f);
+        dl->AddText(ImVec2(p.x + pad, p.y + pad * 0.5f), IM_COL32(236, 239, 245, 235), title.c_str());
+        const ImVec2 m(p.x + w - pad * 1.3f, p.y + pad * 0.5f + fs * 0.55f);
+        const float a = fs * 0.26f, s = play.keys ? -1.f : 1.f;
+        dl->AddTriangleFilled(ImVec2(m.x - a, m.y - a * s * 0.6f), ImVec2(m.x + a, m.y - a * s * 0.6f), ImVec2(m.x, m.y + a * s * 0.8f), IM_COL32(236, 239, 245, 220));
+        if (play.keys)
+            for (int i = 0; i < n; ++i) {
+                const float y = p.y + line + pad * 0.6f + line * static_cast<float>(i);
+                dl->AddText(ImVec2(p.x + pad, y), IM_COL32(255, 205, 92, 240), rows[i].first);
+                dl->AddText(ImVec2(p.x + pad * 2.f + kw, y), IM_COL32(226, 230, 238, 225), rows[i].second);
+            }
+        if (const ImVec2 c = io.MousePos; !io.WantCaptureMouse && (!coop_walk_active || coop_walk_cursor) && ImGui::IsMouseClicked(0) && c.x > p.x && c.x < p.x + w && c.y > p.y && c.y < p.y + line + pad * 0.6f) play.keys = !play.keys;
     };
     // Escape's menu
     auto play_draw_menu = [&]() {
@@ -252,13 +373,13 @@
             case 1: {
                 title(i18n::tr_lit("Ayuda"));
                 const std::pair<const char*, const char*> rows[] = {
-                    {"Ctrl+T", i18n::tr_lit("Celular (en el mando: Back)")},
-                    {"F7", i18n::tr_lit("Bajar del vehículo detenido, y subir al que está al lado")},
+                    {"Tab", i18n::tr_lit("Celular (en el mando: Back)")},
+                    {"Enter, E, F7", i18n::tr_lit("Bajar del vehículo detenido, y subir al que está al lado")},
                     {"WASD, Shift", i18n::tr_lit("A pie: caminar y correr")},
-                    {"E", i18n::tr_lit("A pie: mostrar u ocultar el cursor")},
+                    {"Alt", i18n::tr_lit("A pie: mostrar u ocultar el cursor")},
                     {i18n::tr_lit("Flechas"), i18n::tr_lit("Manejar. Con el celular abierto y el vehículo quieto, moverse por el celular")},
                     {"Enter / Backspace", i18n::tr_lit("En el celular: elegir / volver (en el mando: A / B)")},
-                    {"Ctrl+1, 2, 3", i18n::tr_lit("Responder a pasajeros y pedidos")},
+                    {"1, 2, 3, 4", i18n::tr_lit("Responder a pasajeros y pedidos")},
                     {"P", i18n::tr_lit("Pausa mientras manejás")},
                     {"Esc", i18n::tr_lit("Pausa y este menú (en el mando: Start)")},
                 };
@@ -348,11 +469,32 @@
         }
     };
 
+    std::future<std::filesystem::path> play_photo_done;
     auto play_frame = [&]() {
         namespace i18n = omsi::ui::i18n;
         auto& io = ImGui::GetIO();
         const double now = glfwGetTime();
         if (cfg.beamng) return;
+        // a photo (the phone's camera, or F12): the interface goes away for it, then the picture, then it is back
+        if (play_shared.on && !play_shared.photo && !io.WantTextInput && !ui::ui_auto_active() && ImGui::IsKeyPressed(ImGuiKey_F12, false)) play_shared.photo = 6;
+        if (play_photo_done.valid() && play_photo_done.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto p = play_photo_done.get();
+            story_note(p.empty() ? std::string(i18n::tr_lit("La foto no se pudo guardar.")) : std::string(i18n::tr_lit("Foto guardada en Imágenes")) + " \\ Feditor \\ " + omsi::path_utf8(p.filename()), p.empty() ? 2 : 1);
+        }
+        if (play_shared.photo > 0) {
+            if (const int at = --play_shared.photo; at == 3 && !play_photo_done.valid())
+                if (const auto dir = omsi::app::photo_folder(); !dir.empty()) {
+                    SYSTEMTIME t{};
+                    GetLocalTime(&t);
+                    char name[64];
+                    std::snprintf(name, sizeof(name), "%04d-%02d-%02d %02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+                    const auto bmp = dir / (std::string(name) + ".bmp"), jpg = dir / (std::string(name) + ".jpg");
+                    renderer.set_pending_screenshot(bmp);
+                    play_photo_done = std::async(std::launch::async, [bmp, jpg] { return omsi::app::photo_to_jpg(bmp, jpg) ? jpg : std::filesystem::path(); });
+                    log::info("play: a photo");
+                }
+            return;
+        }
         if (const int go = std::exchange(play_wants, -1); go == 4) play_leave();
         else if (go >= 0) play_enter(go);
         // (test: FEDITOR_PLAY=<0..3>, that way of playing 8 s after the map is there)
@@ -369,11 +511,12 @@
             play_enter(play_resume);
             play_resume = -1;
         }
-        if (play_resume == -3 && !stream_busy() && boot_hidden_frames <= 0 && !panel.imgui_state().busy_overlay) {
+        // «Conducir» is the story, on foot where it was said (the other ways: «Modos» in the phone)
+        if ((play_resume == -3 || (play.begin && now - play.since > 0.4)) && !play_shared.on && !stream_busy() && boot_hidden_frames <= 0 && !panel.imgui_state().busy_overlay) {
             if (!story.loaded) story_load();
-            play.choosing = play.fresh = true;
-            play.with_story = story.on;
-            play_resume = -1;
+            play.with_story = true, play.begin = false;
+            play_enter(0);
+            if (play_resume == -3) play_resume = -1;
         }
         if (ui::take_play_request() && !play_shared.on) {
             const char* why = save_job_active          ? i18n::tr_lit("Esperá a que termine de guardar.")
@@ -383,11 +526,15 @@
             if (why) panel.set_status(why);
             else {
                 if (!story.loaded) story_load();
-                play.choosing = play.fresh = true;
-                play.with_story = story.on;
+                play.with_story = true, play_spots.here = true;
+                play_spots_fill(cfg.global.entrypoints, omsi::path_utf8(cfg.global.root.filename()));
             }
         }
+        if (play_spots.open) play_draw_spots();
         if (play.choosing) play_draw_choose();
+        play_shared.get = play_shared.on && !play_shared.riding && !play_shared.near_use && !play_shared.menu && !story.phone && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt &&
+                          (glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS || (coop_walk_active && !bus_drive_active && glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS));
+        if (play_shared.on && !play_shared.menu) play_draw_keys();
         if (play_shared.on) {
             if (s_play_again > -2) s_play_again = play_shared.mode;
             if (play_shared.menu) {
@@ -405,11 +552,11 @@
             } else {
                 play.lost = -1.0;
             }
-            // the keys that matter, for a while
-            if (const double age = now - play.since; play_shared.on && !play_shared.menu && !story.phone && age < 14.0) {
+            // (the keys that matter are in the corner: play_draw_keys)
+            if (const double age = now - play.since; play_shared.on && !play_shared.menu && !story.phone && !play.keys && age < 14.0) {
                 const float k = static_cast<float>((std::min)(1.0, (std::min)(age * 2.0, 14.0 - age)));
                 const ImGuiViewport* vp = ImGui::GetMainViewport();
-                const char* t = bus_drive_active ? i18n::tr_lit("Ctrl+T celular  ·  F7 bajar  ·  Esc menú") : i18n::tr_lit("Ctrl+T celular  ·  F7 subir al vehículo de al lado  ·  E cursor  ·  Esc menú");
+                const char* t = bus_drive_active ? i18n::tr_lit("Tab celular  ·  Enter bajar  ·  Esc menú") : i18n::tr_lit("Tab celular  ·  E subir al vehículo de al lado  ·  Alt cursor  ·  Esc menú");
                 const ImVec2 ts = ImGui::CalcTextSize(t), p(vp->Pos.x + (vp->Size.x - ts.x) * 0.5f, vp->Pos.y + vp->Size.y - ts.y - 34.f);
                 ImDrawList* dl = ImGui::GetBackgroundDrawList();
                 dl->AddRectFilled(ImVec2(p.x - 14.f, p.y - 7.f), ImVec2(p.x + ts.x + 14.f, p.y + ts.y + 7.f), IM_COL32(16, 18, 24, static_cast<int>(200.f * k)), 10.f);
@@ -417,7 +564,7 @@
             }
         }
         // the pad goes over the interface only while there is something of the game's to choose in it
-        const bool pad = play.choosing || play_shared.menu || play_shared.phone_keys;
+        const bool pad = play.choosing || play_spots.open || play_shared.menu || play_shared.phone_keys;
         if (pad != play.gamepad) {
             play.gamepad = pad;
             if (pad) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;

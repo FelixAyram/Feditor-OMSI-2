@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "third_party/imgui_gl3/imgui_impl_opengl3.h"
 #include "gfx/gl/gl_mirror.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
@@ -46,7 +47,7 @@ namespace {
 // whenever the exe was started from another folder. Keep it next to the exe like omsi_f4_editor.cfg.
 void pin_imgui_ini_next_to_exe() {
     static std::string s_ini_path;
-    s_ini_path = (omsi::options::editor_ui_prefs_path().parent_path() / "imgui.ini").string();
+    s_ini_path = omsi::path_utf8((omsi::options::editor_ui_prefs_path().parent_path() / "imgui.ini"));
     ImGui::GetIO().IniFilename = s_ini_path.c_str();
 }
 
@@ -463,7 +464,7 @@ void ui_auto_load() {
     if (g_auto_on) {
         std::error_code ec;
         std::filesystem::create_directories(g_auto_dir, ec);
-        log::info("UI automation: " + std::to_string(g_auto.size()) + " steps -> " + g_auto_dir.string());
+        log::info("UI automation: " + std::to_string(g_auto.size()) + " steps -> " + omsi::path_utf8(g_auto_dir));
     }
 }
 
@@ -576,8 +577,9 @@ void ui_auto_frame() {
         } else {
             ++g_auto_phase;
             if (g_auto_phase == 3 || (s.op == "dblclick" && g_auto_phase == 5)) io.AddMouseButtonEvent(btn, true), ui_auto_view_button(btn, true);
-            if (g_auto_phase == 4 || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false), ui_auto_view_button(btn, false);
-            if (g_auto_phase > (s.op == "dblclick" ? 7 : 5)) next();
+            // (a click is held two frames: with a slow one the press and the release came in the same poll and the 3D view saw neither)
+            if (g_auto_phase == (s.op == "dblclick" ? 4 : 5) || (s.op == "dblclick" && g_auto_phase == 6)) io.AddMouseButtonEvent(btn, false), ui_auto_view_button(btn, false);
+            if (g_auto_phase > (s.op == "dblclick" ? 7 : 6)) next();
         }
     } else if (s.op == "down" || s.op == "up" || s.op == "mdown" || s.op == "mup" || s.op == "rdown" || s.op == "rup") { // press and hold / let go at a point (drags: down, move..., up)
         ImVec2 p;

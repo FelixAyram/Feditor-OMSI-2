@@ -159,7 +159,7 @@ void log_model_cfg_summary(const omsi::model_cfg::ModelCfgDocument& cfg) {
     const auto* lod = omsi::model_cfg::primary_lod(cfg);
     if (!lod) return;
     log::info("=== model.cfg dump ===");
-    log::info("path: " + cfg.cfg_path.string());
+    log::info("path: " + omsi::path_utf8(cfg.cfg_path));
     log::info("tex_detail_factor=" + std::to_string(cfg.tex_detail_factor));
     log::info("ctc_packs=" + std::to_string(cfg.ctc_packs.size()) + " cti_files=" +
               std::to_string(cfg.cti_files.size()) + " ctc_textures=" + std::to_string(cfg.ctc_textures.size()));
@@ -199,13 +199,13 @@ int run_hello_model_cfg_app(const std::filesystem::path& model_cfg_path, const s
     if (!std::filesystem::exists(resolved, ec) && !omsi_root.empty() && resolved.is_relative())
         resolved = omsi_root / resolved;
     if (!std::filesystem::exists(resolved, ec)) {
-        log::error("model.cfg not found: " + model_cfg_path.string());
+        log::error("model.cfg not found: " + omsi::path_utf8(model_cfg_path));
         return 2;
     }
 
     auto cfg = omsi::model_cfg::load_model_cfg(resolved);
     if (!cfg) {
-        log::error("failed to parse model.cfg: " + resolved.string());
+        log::error("failed to parse model.cfg: " + omsi::path_utf8(resolved));
         return 2;
     }
 
@@ -328,25 +328,25 @@ int run_hello_bus_app(const std::filesystem::path& bus_path, const std::filesyst
     if (!std::filesystem::exists(resolved_bus, ec) && !omsi_root.empty() && resolved_bus.is_relative())
         resolved_bus = omsi_root / resolved_bus;
     if (!std::filesystem::exists(resolved_bus, ec)) {
-        log::error("bus file not found: " + bus_path.string());
+        log::error("bus file not found: " + omsi::path_utf8(bus_path));
         return 2;
     }
 
     const auto bus_doc = omsi::bus::load_bus(resolved_bus);
     if (!bus_doc) {
-        log::error("failed to parse bus: " + resolved_bus.string());
+        log::error("failed to parse bus: " + omsi::path_utf8(resolved_bus));
         return 2;
     }
 
     auto model_cfg_path = omsi::bus::resolve_model_cfg_path(*bus_doc);
     if (!std::filesystem::exists(model_cfg_path, ec)) {
-        log::error("model.cfg not found for bus: " + model_cfg_path.string());
+        log::error("model.cfg not found for bus: " + omsi::path_utf8(model_cfg_path));
         return 2;
     }
 
     auto cfg = omsi::model_cfg::load_model_cfg(model_cfg_path);
     if (!cfg) {
-        log::error("failed to parse model.cfg: " + model_cfg_path.string());
+        log::error("failed to parse model.cfg: " + omsi::path_utf8(model_cfg_path));
         return 2;
     }
 
@@ -362,7 +362,7 @@ int run_hello_bus_app(const std::filesystem::path& bus_path, const std::filesyst
         for (const auto& pack : cfg->ctc_packs) {
             if (pack.cti_files.empty()) continue;
             for (const auto& p : pack.cti_files) {
-                const auto stem = p.stem().string();
+                const auto stem = omsi::path_utf8(p.stem());
                 if (stem.find("ASEAG") != std::string::npos || stem.find("aseag") != std::string::npos) {
                     cti_pick = p;
                     break;

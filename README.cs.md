@@ -28,6 +28,17 @@
 
 Feditor je zdarma s otevřeným zdrojovým kódem a tak to i zůstane. Pokud vám to ušetří hodiny, káva vám pomůže udržet práci v chodu. [Další způsoby, jak pomoci](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Největší podporovatelé
+
+Děkuji, že Feditor funguje:
+
+| | Podporovatel | Částka | Projekt / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felixova matka** ❤️<br><sub>na Claude Max haha, Vánoce 2026</sub> | **100 USD** | Žádný |
+| 🥈 | **Hristofor**<br><sub>přes Ko-fi</sub> | **5 USD** | Žádný |
+
 </div>
 
 > **Novinka: převod map mezi OMSI 2 a Proton Bus, oběma směry.** Vezměte si svou mapu z OMSI do Proton Bus Simulatoru s ulicemi, autobusovými linkami, zastávkami, lidmi a dopravou, nebo si přeneste mapu z Protonu do OMSI a upravte její terén. [Podívejte se, co je nového.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor je bezplatný editor map s otevřeným zdrojovým kódem pro OMSI 2. Ote
 
 Žádné reklamy, žádné účty, žádná placená edice. Potřebujete Windows 10 nebo 11 a vlastní kopii OMSI 2. Jediné oficiální stažení je na stránce [s vydáními](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Na této stránce:** [Novinky ve verzi 1.48](#new-in-148) · [Co můžete dělat](#what-you-can-do) · [Instalace](#download-and-install) · [Požadavky](#system-requirements) · [Ovládání](#controls) · [Výkon](#performance-reaching-60-fps) · [Často kladené otázky](#faq) · [Kompilace ze zdrojového kódu](#building-from-source)
+**Na této stránce:** [Novinky ve verzi 1.49](#new-in-149) · [Co můžete dělat](#what-you-can-do) · [Instalace](#download-and-install) · [Požadavky](#system-requirements) · [Ovládání](#controls) · [Výkon](#performance-reaching-60-fps) · [Často kladené otázky](#faq) · [Kompilace ze zdrojového kódu](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Novinky ve verzi 1.49
+
+- **Tvůj příběh na mapě.** Choď pěšky, ber zakázky v telefonu, objednej auto nebo motorku, zastav taxi nebo jeď autobusem. Kup dům, vejdi, vař, spi a maluj pokoje.
+- **Lepší generované ulice.** Každá ulice má jednu změřenou šířku, ostré zatáčky dají místo dlouhým autobusům a Feditor navrhuje zálivy: přijmeš je kliknutím.
+- **Připoj vlastní AI (MCP).** Umí vytvořit mapu, dům či detaily, fotit a udělat zkušební jízdu. Výchozí stav je vypnuto a změny čekají na tvůj souhlas.
+- **Hraní online spolu (experimentální).** Nová obrazovka relace a zprávy v telefonu. Když nemáš autobus druhého, vidíš jeho tvar.
+- **Převést mapy a autobusy.** Mapy a autobusy mezi OMSI 2 a Proton Bus, oběma směry.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor je zdarma a zdarma i zůstane. Pokud vám ušetří hodiny práce a chce
 <img src="docs/assets/donate-binance.png" width="160" alt="QR kód Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="QR kód adresy USDT BEP20">
 
 Darování je dobrovolné a nic neodemyká: všichni dostanou stejného editora. Děkujeme!
-
-<a id="top-supporters"></a>
-
-### Největší podporovatelé
-
-Děkuji, že Feditor funguje:
-
-- **Hristofor**
-- **Felixova matka** ❤️ — 100 USD, Vánoce 2026
 
 <a id="contact-and-suggestions"></a>
 

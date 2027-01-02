@@ -69,6 +69,22 @@
     // VIEW-ONLY: no workspace, no mutations (place/move/delete/save/undo/autofill/trim/creator…).
     // Selection, camera, rails, catalog, "Ver en .map" (read) remain enabled.
     const bool view_only = cfg.view_only;
+    {
+        // looking only writes nothing in the map's folder: the baked ground goes beside the program, emptied each time
+        std::filesystem::path paint_dir;
+        if (view_only) {
+            wchar_t exe_path[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+            paint_dir = std::filesystem::path(exe_path).parent_path() / "ground_preview";
+            std::error_code ec;
+            std::filesystem::create_directories(paint_dir, ec);
+            std::vector<std::filesystem::path> old;
+            for (std::filesystem::directory_iterator it(paint_dir, ec), end; !ec && it != end; it.increment(ec))
+                if (it->path().extension() == ".bmp") old.push_back(it->path());
+            for (const auto& p : old) std::filesystem::remove(p, ec);
+        }
+        editor::set_ground_paint_folder(paint_dir);
+    }
     auto block_if_view_only = [&](const char* action) -> bool {
         if (!view_only) return false;
         const std::string msg = std::string(omsi::ui::i18n::tr_lit("Modo solo visualización — ")) + action + " bloqueado";
@@ -109,16 +125,16 @@
     bool pending_visual_texture_reload = false;
 
     editor_log::init();
-    editor_log::event("SESSION", "map=\"" + cfg.global.friendly_name + "\" log=" + editor_log::session_path().string() +
+    editor_log::event("SESSION", "map=\"" + cfg.global.friendly_name + "\" log=" + omsi::path_utf8(editor_log::session_path()) +
                                      (view_only ? " VIEW_ONLY" : ""));
     if (view_only) editor_log::event("VIEW_ONLY", "mutations blocked; no *_actual workspace");
-    log::info("editor session log: " + editor_log::session_path().string());
-    log::info("engine log file: " + log::log_path().string());
+    log::info("editor session log: " + omsi::path_utf8(editor_log::session_path()));
+    log::info("engine log file: " + omsi::path_utf8(log::log_path()));
     {
         const auto cmd_log = editor_log::session_path().parent_path() / "editor_command_log.txt";
-        omsi::editor::CommandManager::Get().InitializeLog(cmd_log.string());
+        omsi::editor::CommandManager::Get().InitializeLog(omsi::path_utf8(cmd_log));
         omsi::editor::CommandManager::Get().Note("SESSION", cfg.global.friendly_name);
-        log::info("editor command log: " + cmd_log.string());
+        log::info("editor command log: " + omsi::path_utf8(cmd_log));
     }
     {
         omsi::HardwareProfile::global().calibrate(cfg.global.global_cfg_path.parent_path());
@@ -163,6 +179,7 @@
         std::size_t most = 0, least = static_cast<std::size_t>(-1);
         bool placed = false; // the objects are in
         bool over = false;
+        std::chrono::steady_clock::time_point all_in{}; // the streets as well: their textures have 20 s from then on
     } boot_wait;
     boot_trace.mark("glfw_window");
 
@@ -634,7 +651,7 @@
         const auto layout = map::build_map_tile_layout(cfg.global);
         if (const auto* m = layout.find_grid(tile_gx, tile_gy)) tile_size_m = m->size_meters;
     }
-    log::info("editor tile=" + tile_path.filename().string() + " grid=(" + std::to_string(tile_gx) + "," +
+    log::info("editor tile=" + omsi::path_utf8(tile_path.filename()) + " grid=(" + std::to_string(tile_gx) + "," +
               std::to_string(tile_gy) + ") size_m=" + std::to_string(tile_size_m) +
               " (tt-viewer: 611.5*cos(lat); classic=300)");
 
@@ -648,13 +665,13 @@
     const auto terrain = editor::build_local_terrain_tile(tile_path, groundtex, cfg.omsi_root, tile_size_m,
                                                           cfg.global.ground_textures);
     if (!terrain) {
-        log::error("terrain build failed: " + tile_path.string());
+        log::error("terrain build failed: " + omsi::path_utf8(tile_path));
         return 4;
     }
     log::info("editor terrain verts=" + std::to_string(terrain->mesh.vertices.size()) +
               " tris=" + std::to_string(terrain->mesh.indices.size() / 3) +
               " size_m=" + std::to_string(terrain->size_meters) + " step=" + std::to_string(terrain->step_meters) +
-              " tex=" + terrain->texture_path.filename().string());
+              " tex=" + omsi::path_utf8(terrain->texture_path.filename()));
     boot_trace.mark("terrain_mesh_cpu");
 
     // Editor tile at (0,0); world origin for the tile is still logged for .map↔world checks.
@@ -821,12 +838,12 @@
 #endif
     if (tile_dbg.enabled) {
         log::info("TILE_DEBUG enabled (OMSI_TILE_DEBUG=1) — resumen cada ~1s en pestaña Tile; log en " +
-                  log::log_path().string());
+                  omsi::path_utf8(log::log_path()));
         panel.imgui_set_tool(ui::EditorTool::Tile);
         tile_frame_empty_pool_dirty = true;
     }
     if (sco_path_debug_enabled()) {
-        log::info("PATH_DEBUG enabled (OMSI_PATH_DEBUG=1) — pathdbg en " + log::log_path().string());
+        log::info("PATH_DEBUG enabled (OMSI_PATH_DEBUG=1) — pathdbg en " + omsi::path_utf8(log::log_path()));
     }
     std::uint64_t editor_frame_serial = 0;
     map::ActiveTileAtWorld cached_stream_tile_frame{};
@@ -880,6 +897,7 @@
     std::unordered_map<std::int32_t, std::size_t> spline_attach_obj_to_entry;
     // Session tombstones: stream reload reads .map from disk — block re-merge of deleted ids.
     std::unordered_set<std::int32_t> editor_deleted_object_ids;
+    std::unordered_set<std::int32_t> game_hidden_ids; // not drawn while playing: a home stands in their place (mod_house)
     std::unordered_set<std::int32_t> editor_deleted_spline_ids;
     std::unordered_map<std::int64_t, std::vector<std::size_t>> tile_local_spline_edit_idx;
     std::vector<map::GlobalSplineIndexEntry> global_spline_index =
@@ -1097,7 +1115,7 @@
         if (const auto* m = world.tile_layout().find_grid(tile.grid_x, tile.grid_y)) size_m = m->size_meters;
         auto heights = editor::load_terrain_heights(tile.path);
         if (!heights) {
-            log::warn("terrain heights missing for place: " + tile.path.filename().string());
+            log::warn("terrain heights missing for place: " + omsi::path_utf8(tile.path.filename()));
             continue;
         }
         const auto [rx, ry] = tile_rel(tile.grid_x, tile.grid_y);
@@ -1301,15 +1319,15 @@
                                            mesh.indices.data(),
                                            static_cast<std::uint32_t>(mesh.indices.size()),
                                            terr->texture_path, 0u)) {
-            log::warn("terrain append fail " + tile.path.filename().string());
+            log::warn("terrain append fail " + omsi::path_utf8(tile.path.filename()));
             continue;
         }
         const std::size_t chunk = renderer.chunk_count() - 1;
         const auto wt = store_world_transposed(XMMatrixTranslation(rx, ry, 0.f));
         renderer.set_chunk_world_matrix(chunk, wt.data());
         register_terrain_chunk(chunk, tile.grid_x, tile.grid_y);
-        log::info("terrain place " + tile.path.filename().string() + " rel=(" + std::to_string(rx) + "," +
-                  std::to_string(ry) + ") tex=" + terr->texture_path.filename().string());
+        log::info("terrain place " + omsi::path_utf8(tile.path.filename()) + " rel=(" + std::to_string(rx) + "," +
+                  std::to_string(ry) + ") tex=" + omsi::path_utf8(terr->texture_path.filename()));
     }
 
     input::LunaCamera spawn_preview_cam{};
@@ -1360,7 +1378,7 @@
     std::size_t spawn_total = 0;
     for (const auto& pm : world.meshes()) {
         if (!pm.o3d || !pm.o3d->valid()) continue;
-        const auto stem = pm.source_path.stem().string();
+        const auto stem = omsi::path_utf8(pm.source_path.stem());
         if (stem == "empty_lod" || stem == "empty") continue;
         const map::MapObjectInst* obj0 = find_object(world, pm.object_id);
         if (obj0) {
@@ -1408,7 +1426,7 @@
             std::size_t n_o3d = 0;
             for (const auto& m : meshes) {
                 if (m.source.empty()) continue;
-                if (!seen_o3d.insert(m.source.lexically_normal().string()).second) continue;
+                if (!seen_o3d.insert(omsi::path_utf8(m.source.lexically_normal())).second) continue;
                 const auto p = m.source;
                 omsi::JobSystem::global().submit(
                     [p]() { o3d::prepared_vertex_cache().ensure_path(p); }, omsi::JobSystem::Priority::High);
@@ -1544,7 +1562,7 @@
         return k;
     };
     auto o3d_path_key = [](const std::filesystem::path& p) {
-        auto s = p.lexically_normal().string();
+        auto s = omsi::path_utf8(p.lexically_normal());
         for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return s;
     };
@@ -1597,7 +1615,7 @@
             }
         }
         if (!xf || xf->parts.empty()) {
-            log::warn("SPAWN x-fail id=" + std::to_string(inst_id) + " mesh=" + mesh_ref.mesh_file.string());
+            log::warn("SPAWN x-fail id=" + std::to_string(inst_id) + " mesh=" + omsi::path_utf8(mesh_ref.mesh_file));
             return false;
         }
         bool any_part = false;
@@ -1622,9 +1640,9 @@
             if (!part.texture_filename.empty() && tex.empty()) {
                 static int x_tex_miss = 0;
                 if (x_tex_miss < 24) {
-                    log::warn("x tex miss mesh=" + mesh_ref.mesh_file.filename().string() + " part=" +
+                    log::warn("x tex miss mesh=" + omsi::path_utf8(mesh_ref.mesh_file.filename()) + " part=" +
                               std::to_string(pi) + " name=\"" + part.texture_filename + "\" sco=" +
-                              sco_path.filename().string());
+                              omsi::path_utf8(sco_path.filename()));
                     ++x_tex_miss;
                 }
             }
@@ -1640,6 +1658,16 @@
                     maps.envmap_strength = bind.mat->envmap_strength;
                 }
             }
+            if (tt_idx < 0 && !tex.empty()) { // (as upload_mesh_gpu: its own night map, its light map, the `night` folder)
+                if (bind.mat && bind.mat->nightmap_texture)
+                    maps.nightmap_path = resolve_x_tex(mesh_ref.mesh_file, sco_path, *bind.mat->nightmap_texture);
+                if (maps.nightmap_path.empty() && bind.light) {
+                    maps.nightmap_path = resolve_x_tex(mesh_ref.mesh_file, sco_path, *bind.light->lightmap_texture);
+                    maps.lightmap = !maps.nightmap_path.empty();
+                }
+                if (maps.nightmap_path.empty()) maps.nightmap_path = gfx::dx12::night_picture_of(tex);
+            }
+            const bool x_maps = !maps.transmap_path.empty() || !maps.nightmap_path.empty();
             const bool x_emis = part.emissive_rgb[0] > 0.f || part.emissive_rgb[1] > 0.f || part.emissive_rgb[2] > 0.f;
             const std::string xkey = o3d_path_key(mesh_ref.mesh_file) + "|" + std::to_string(pi) + "|" +
                                      o3d_path_key(tex) + "|" + std::to_string(static_cast<int>(amode)) +
@@ -1647,7 +1675,9 @@
                                      (sco.render_priority == sco::ScoRenderPriority::Presurface ? "|pre" : "") +
                                      (maps.transmap_path.empty() ? std::string{}
                                                                  : "|t" + o3d_path_key(maps.transmap_path) + "|" + o3d_path_key(maps.envmap_path) +
-                                                                       "|" + std::to_string(maps.envmap_strength));
+                                                                       "|" + std::to_string(maps.envmap_strength)) +
+                                     (maps.nightmap_path.empty() ? std::string{}
+                                                                 : (maps.lightmap ? "|l" : "|n") + o3d_path_key(maps.nightmap_path));
             std::optional<std::size_t> chunk_opt;
             if (tt_idx < 0) {
                 if (const auto it = x_gpu_proto.find(xkey); it != x_gpu_proto.end())
@@ -1659,7 +1689,7 @@
                                                    part.indices.data(),
                                                    static_cast<std::uint32_t>(part.indices.size()), tex, amode,
                                                    tt_idx, solid, x_emis ? part.emissive_rgb : nullptr,
-                                                   maps.transmap_path.empty() ? nullptr : &maps))
+                                                   x_maps ? &maps : nullptr))
                     continue;
                 const std::size_t chunk = renderer.chunk_count() - 1;
                 if (tt_idx < 0) remember_gpu_proto(x_gpu_proto, xkey, chunk);
@@ -1677,7 +1707,7 @@
             sp.parent_id = parent_id;
             sp.tile_gx = tgx;
             sp.tile_gy = tgy;
-            sp.label = "id=" + std::to_string(inst_id) + " [x] " + sco_path.filename().string();
+            sp.label = "id=" + std::to_string(inst_id) + " [x] " + omsi::path_utf8(sco_path.filename());
             sp.tx = tx;
             sp.ty = ty;
             sp.tz = tz;
@@ -1720,12 +1750,12 @@
                     deformed = std::move(*dv);
                     vert_override = &deformed;
                 } else {
-                    log::warn("crossingH deform failed mesh=" + src_path.filename().string() + " sco=" +
-                              sco_path.filename().string());
+                    log::warn("crossingH deform failed mesh=" + omsi::path_utf8(src_path.filename()) + " sco=" +
+                              omsi::path_utf8(sco_path.filename()));
                 }
             } else {
-                log::warn("crossingH base missing mesh=" + src_path.filename().string() + " sco=" +
-                          sco_path.filename().string() + " base=" + sco->crossing_height_deformation_mesh);
+                log::warn("crossingH base missing mesh=" + omsi::path_utf8(src_path.filename()) + " sco=" +
+                          omsi::path_utf8(sco_path.filename()) + " base=" + sco->crossing_height_deformation_mesh);
             }
         }
         // Crossing height is per upload — never clone/share proto (flat cache poisons streamed tiles).
@@ -1734,8 +1764,8 @@
             const std::size_t chunk = renderer.chunk_count() - 1;
             char max_dz_buf[32] = {};
             std::snprintf(max_dz_buf, sizeof(max_dz_buf), "%.4f", deform_stats.max_abs_dz);
-            log::info("crossingH upload mesh=" + src_path.filename().string() + " sco=" +
-                      sco_path.filename().string() + " hits=" + std::to_string(deform_stats.hit_verts) + "/" +
+            log::info("crossingH upload mesh=" + omsi::path_utf8(src_path.filename()) + " sco=" +
+                      omsi::path_utf8(sco_path.filename()) + " hits=" + std::to_string(deform_stats.hit_verts) + "/" +
                       std::to_string(deform_stats.total_verts) + " max_dz=" + max_dz_buf);
             return chunk;
         }
@@ -1788,7 +1818,7 @@
         for (std::size_t mesh_idx = 0; mesh_idx < sco.meshes.size(); ++mesh_idx) {
             const auto& mesh_ref = sco.meshes[mesh_idx];
             if (mesh_ref.is_o3d) {
-                const auto stem = mesh_ref.mesh_file.stem().string();
+                const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
                 if (stem == "empty_lod" || stem == "empty") continue;
                 auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file);
                 if (!mapped || !mapped->valid()) continue;
@@ -1814,7 +1844,7 @@
                 sp.tile_gx = tgx;
                 sp.tile_gy = tgy;
                 sp.label = "id=" + std::to_string(inst_id) + " " + std::string(tag) + " " +
-                           sco_path.filename().string();
+                           omsi::path_utf8(sco_path.filename());
                 sp.tx = wf._41;
                 sp.ty = wf._42;
                 sp.tz = wf._43;
@@ -1840,7 +1870,7 @@
                     XMFLOAT4X4 mf{};
                     DirectX::XMStoreFloat4x4(&mf, mesh_world);
                     log::info("splineAttachGPU spawn id=" + std::to_string(inst_id) + " sco=" +
-                              sco_path.filename().string() + " mesh=" + mesh_ref.mesh_file.filename().string() +
+                              omsi::path_utf8(sco_path.filename()) + " mesh=" + omsi::path_utf8(mesh_ref.mesh_file.filename()) +
                               " kind=o3d chunk=" + std::to_string(chunk) + " tile=(" + std::to_string(tgx) + "," +
                               std::to_string(tgy) + ") pose=(" + std::to_string(wf._41) + "," +
                               std::to_string(wf._42) + "," + std::to_string(wf._43) + ") gpuPivot=(" +
@@ -1855,7 +1885,7 @@
                         XMFLOAT4X4 mf{};
                         DirectX::XMStoreFloat4x4(&mf, world_m);
                         log::info("splineAttachGPU spawn id=" + std::to_string(inst_id) + " sco=" +
-                                  sco_path.filename().string() + " mesh=" + mesh_ref.mesh_file.filename().string() +
+                                  omsi::path_utf8(sco_path.filename()) + " mesh=" + omsi::path_utf8(mesh_ref.mesh_file.filename()) +
                                   " kind=x tile=(" + std::to_string(tgx) + "," + std::to_string(tgy) + ") pose=(" +
                                   std::to_string(wf._41) + "," + std::to_string(wf._42) + "," +
                                   std::to_string(wf._43) + ") gpuPivot=(" + std::to_string(mf._41) + "," +
@@ -1880,7 +1910,7 @@
         if (sco.meshes.size() > 8) matl_index.emplace(sco);
         for (const auto& mesh_ref : sco.meshes) {
             if (!mesh_ref.is_o3d) continue;
-            const auto stem = mesh_ref.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") continue;
             if (sco::should_deform_crossing_mesh(sco, mesh_ref.mesh_file)) continue; // (each its own)
             const auto matl = sco_matl_cfg(sco, mesh_ref.mesh_file, matl_index ? &*matl_index : nullptr);
@@ -1912,7 +1942,7 @@
     for (const auto& pm : world.meshes()) {
         if (defer_boot_gpu) break;
         if (!pm.o3d || !pm.o3d->valid()) continue;
-        const auto stem = pm.source_path.stem().string();
+        const auto stem = omsi::path_utf8(pm.source_path.stem());
         if (stem == "empty_lod" || stem == "empty") continue;
         const map::MapObjectInst* obj_skip = find_object(world, pm.object_id);
         if (!obj_skip) continue; // [attachObj] / spline-row mesh: hung on its parent by the editor itself
@@ -1926,7 +1956,7 @@
         }
         const auto chunk_opt = append_or_clone_o3d(*pm.o3d, pm.source_path, matl, pm.sco_path);
         if (!chunk_opt) {
-            log::warn("append_o3d failed: " + pm.source_path.filename().string());
+            log::warn("append_o3d failed: " + omsi::path_utf8(pm.source_path.filename()));
             continue;
         }
         note_spawn_item();
@@ -1952,7 +1982,7 @@
         sp.tile_gy = pm.tile_grid_y;
         // (the object's .sco when the prepared mesh does not say it: sync_object_gpu goes by this name)
         sp.label = "id=" + std::to_string(pm.object_id) + " " +
-                   (!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename().string();
+                   omsi::path_utf8((!pm.sco_path.empty() || !obj ? pm.sco_path : obj->sco_path).filename());
             if (obj) {
             const auto [rx, ry] = tile_rel(pm.tile_grid_x, pm.tile_grid_y);
             bool abs_z = false;
@@ -2050,7 +2080,7 @@
                 editor::tree_billboard_width(height, aspect, sco->tree.width, sco->tree.ratio);
 
             const std::string tex_name = !obj.tree_texture.empty() ? obj.tree_texture : sco->tree.texture;
-            const std::string tex_key = obj.sco_path.string() + "|" + tex_name;
+            const std::string tex_key = omsi::path_utf8(obj.sco_path) + "|" + tex_name;
             std::filesystem::path tex_resolved;
             if (const auto it = tree_tex_cache.find(tex_key); it != tree_tex_cache.end()) {
                 tex_resolved = it->second;
@@ -2066,7 +2096,7 @@
 
             // OMSI TKachelForest: one mesh per texture, instance scale in matrix (TreePostCalc).
             std::size_t chunk = 0;
-            const std::string proto_key = tex_resolved.lexically_normal().string();
+            const std::string proto_key = omsi::path_utf8(tex_resolved.lexically_normal());
             bool have_chunk = false;
             if (const auto it = tree_gpu_proto.find(proto_key); it != tree_gpu_proto.end()) {
                 if (auto c = renderer.clone_chunk(it->second)) {
@@ -2105,7 +2135,7 @@
             sp.chunk = chunk;
             sp.tile_gx = tile.grid_x;
             sp.tile_gy = tile.grid_y;
-            sp.label = "id=" + std::to_string(obj.id) + " [tree] " + obj.sco_path.filename().string();
+            sp.label = "id=" + std::to_string(obj.id) + " [tree] " + omsi::path_utf8(obj.sco_path.filename());
             sp.tx = obj.position.x + rx;
             sp.ty = obj.position.y + ry;
             sp.tz = obj.position.z + th;
@@ -2223,11 +2253,11 @@
         const sco::SceneryObject* sco = cached_sco(o.sco_path);
         if (!sco) {
             log::warn("spawn GPU miss id=" + std::to_string(o.id) + " sco missing " +
-                      o.sco_path.filename().string());
+                      omsi::path_utf8(o.sco_path.filename()));
             if (!o.sco_path.empty())
                 mark_missing_asset(false, o.id, o.position.x, o.position.y,
                                    o.position.z + sample_terrain_editor_xy(o.position.x, o.position.y),
-                                   o.sco_path.filename().string());
+                                   omsi::path_utf8(o.sco_path.filename()));
             return;
         }
         // [splineAttachement] objects hold the spline's world Z already (trees on a spline came here
@@ -2245,7 +2275,7 @@
             const float width =
                 editor::tree_billboard_width(height, aspect, sco->tree.width, sco->tree.ratio);
             const std::string tex_name = !o.tree_texture.empty() ? o.tree_texture : sco->tree.texture;
-            const std::string tex_key = o.sco_path.string() + "|" + tex_name;
+            const std::string tex_key = omsi::path_utf8(o.sco_path) + "|" + tex_name;
             std::filesystem::path tex_resolved;
             if (const auto it = tree_tex_cache.find(tex_key); it != tree_tex_cache.end()) {
                 tex_resolved = it->second;
@@ -2259,7 +2289,7 @@
                 return;
             }
             std::size_t chunk = 0;
-            const std::string proto_key = tex_resolved.lexically_normal().string();
+            const std::string proto_key = omsi::path_utf8(tex_resolved.lexically_normal());
             bool ok = false;
             if (const auto it = tree_gpu_proto.find(proto_key); it != tree_gpu_proto.end()) {
                 if (auto c = renderer.clone_chunk(it->second)) {
@@ -2290,7 +2320,7 @@
             sp.alive = true;
             sp.is_tree = true;
             sp.tree_tex = proto_key;
-            sp.label = "id=" + std::to_string(o.id) + " [tree] " + o.sco_path.filename().string(); // (sync_object_gpu goes by it)
+            sp.label = "id=" + std::to_string(o.id) + " [tree] " + omsi::path_utf8(o.sco_path.filename()); // (sync_object_gpu goes by it)
             sp.half_xy = width * 0.5f;
             sp.height = height;
             const XMMATRIX world_m =
@@ -2988,7 +3018,7 @@
             for (char& c : rel)
                 if (c == '/') c = '\\';
             while (!rel.empty() && (rel.front() == '\\' || rel.front() == '/')) rel.erase(rel.begin());
-            const std::string key = sco_path.lexically_normal().string() + "|" + rel;
+            const std::string key = omsi::path_utf8(sco_path.lexically_normal()) + "|" + rel;
             {
                 std::lock_guard<std::mutex> lk(path_resolve_mu);
                 if (const auto it = path_resolve_cache.find(key); it != path_resolve_cache.end()) {
@@ -3275,7 +3305,7 @@
                         static int tt_logged = 0;
                         if (tt_logged < 8) {
                             log::info("texttexture id=" + std::to_string(obj->id) + " sco=" +
-                                      obj->sco_path.filename().string() + " font=" + tt.font_name +
+                                      omsi::path_utf8(obj->sco_path.filename()) + " font=" + tt.font_name +
                                       " text=\"" + txt + "\" " + std::to_string(img->width) + "x" +
                                       std::to_string(img->height));
                             ++tt_logged;
@@ -3329,7 +3359,7 @@
                     static int ft_miss = 0;
                     if (ft_miss < 12) {
                         log::warn("matl_freetex missing id=" + std::to_string(obj->id) + " file=\"" + tex +
-                                  "\" sco=" + obj->sco_path.filename().string());
+                                  "\" sco=" + omsi::path_utf8(obj->sco_path.filename()));
                         ++ft_miss;
                     }
                     continue;
@@ -3480,7 +3510,7 @@
                 model_cfg::ModelCfgLod lod{};
                 for (const auto& m : sco->meshes) {
                     model_cfg::ModelCfgMeshEntry e{};
-                    e.mesh_file = m.mesh_file.string();
+                    e.mesh_file = omsi::path_utf8(m.mesh_file);
                     e.animations = m.animations;
                     lod.meshes.push_back(std::move(e));
                 }
@@ -3768,7 +3798,7 @@
             else if (auto p2 = gfx::dx12::resolve_texture_path(entry_sco, xm->texture_filename, cfg.omsi_root))
                 entry_tex = *p2;
         }
-        if (!xm) log::warn("entrypoint_bus.x missing: " + entry_x.string());
+        if (!xm) log::warn("entrypoint_bus.x missing: " + omsi::path_utf8(entry_x));
         // Do NOT draw entrypoint .x from global.cfg — the tile [object] .sco owns the mesh.
         // Drawing here caused duplicate models that blocked picking the real map object.
         entry_chunks.clear();

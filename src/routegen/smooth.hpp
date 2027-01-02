@@ -15,6 +15,10 @@ namespace omsi::routegen {
 // drawn round a corner, or over to a bus station's lane, in a few metres nobody could drive. False: nothing changed.
 bool open_bends(std::vector<V2d>& p, double r, double most);
 
+// The same for a bend that cutting its corner does not open, a hairpin above all: it grows outward as well as inward. Its
+// ends stay where they are. False: nothing changed.
+bool round_out(std::vector<V2d>& p, double r, double most);
+
 // Two streets that only meet each other, p ending where q begins: a bend right there is made a curve that takes a bit of
 // each (they meet in its middle). False when there is none, or it is a corner.
 bool round_joint(std::vector<V2d>& p, std::vector<V2d>& q);

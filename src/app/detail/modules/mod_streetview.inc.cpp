@@ -250,7 +250,7 @@ auto draw_streetview = [&]() {
                       std::to_string(sp[(kV / 2) * (kU + 1) + kU / 2].y) + ") eye=(" + std::to_string(cx) + "," +
                       std::to_string(cy) + "," + std::to_string(cz) + ") pano=(" + std::to_string(s_sv.px) + "," +
                       std::to_string(s_sv.py) + ") links=" + std::to_string(pn.links.size()) + " op=" +
-                      std::to_string(s_sv.opacity) + " img=" + pn.image.filename().string() + " " +
+                      std::to_string(s_sv.opacity) + " img=" + omsi::path_utf8(pn.image.filename()) + " " +
                       std::to_string(pn.image_w) + "x" + std::to_string(pn.image_h) + " vtx=" +
                       std::to_string(dl->VtxBuffer.Size) + " heading=" + std::to_string(heading) +
                       (pn.links.empty() ? std::string() : " link0=" + std::to_string(pn.links[0].bearing_deg)));

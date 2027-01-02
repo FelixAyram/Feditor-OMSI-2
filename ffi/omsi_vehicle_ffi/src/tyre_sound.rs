@@ -46,6 +46,9 @@ struct Clips {
     pits: Arc<Clip>,
     squeal: Arc<Clip>,
     thump: Arc<Clip>,
+    /// Water pushed aside by a wheel that stands in it, and the splash as it goes in.
+    slosh: Arc<Clip>,
+    plunge: Arc<Clip>,
 }
 
 fn band(seconds: usize, low: f32, high: f32, seed: u32) -> Vec<f32> {
@@ -97,6 +100,21 @@ fn make_clips() -> Clips {
     let mut thump = thumps(RATE / 3, 1, &[(52.0, 0.035, 1.0), (118.0, 0.016, 0.7)], (0.005, 0.6), 0.0, 0.0, 0x3956_C25B);
     thump.rotate_left(RATE / 6);
     loop_low(&mut thump, 1500.0);
+    let mut slosh = band(4, 950.0, 130.0, 0x59F1_11F1);
+    let n = slosh.len() as f32;
+    for (i, x) in slosh.iter_mut().enumerate() {
+        let t = i as f32 / n * std::f32::consts::TAU;
+        *x *= 0.55 + 0.25 * (t * 13.0 + 1.1 * (t * 5.0).sin()).sin() + 0.20 * (t * 31.0).sin();
+    }
+    let slosh = add(slosh, &band(4, 3200.0, 900.0, 0x923F_82A4), 0.22);
+    let plunge: Vec<f32> = add(band(1, 1400.0, 90.0, 0xAB1C_5ED5), &band(1, 5200.0, 1500.0, 0xD807_AA98), 0.45)
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let t = i as f32 / RATE as f32;
+            x * (t / 0.018).min(1.0) * (-t / 0.17).exp() * (1.0 - t).max(0.0)
+        })
+        .collect();
     Clips {
         hum: to_clip(hum, 0.8),
         roar: to_clip(roar, 0.9),
@@ -108,6 +126,8 @@ fn make_clips() -> Clips {
         pits: to_clip(pits, 0.9),
         squeal: to_clip(squeal, 0.6),
         thump: to_clip(thump, 0.95),
+        slosh: to_clip(slosh, 0.85),
+        plunge: to_clip(plunge, 0.9),
     }
 }
 
@@ -183,6 +203,14 @@ fn mix(share: &[f32; SURFACES], r: &Rolling) -> Mix {
     ]
 }
 
+/// Loudness and pitch of the water a wheel pushes, `depth` m of it: nothing in what only wets the tread, the louder and
+/// the lower the deeper.
+fn in_water(depth: f32, kmh: f32) -> (f32, f32) {
+    let deep = ((depth - 0.012) / 0.14).clamp(0.0, 1.0);
+    let v = kmh / 30.0;
+    (0.95 * deep.sqrt() * v.powf(0.9).min(1.6), (0.85 + 0.25 * v - 0.25 * deep).clamp(0.6, 1.35))
+}
+
 /// The temperature after `dt` s: bending warms it (the more the softer and the more loaded), sliding a lot, the air
 /// cools it. About 35 degrees over the air at 80 km/h, reached in a quarter of an hour.
 fn heat(temp: f32, air: f32, kmh: f32, load: f32, pressure: f32, slide_ms: f32, wet: f32, dt: f32) -> f32 {
@@ -206,6 +234,10 @@ struct Wheel {
     slab: f32,
     layers: [Layer; 9],
     heard: f32,
+    water: Layer,
+    /// How deep it stood, eased: what it stands in over that is the step into a pool.
+    waded: f32,
+    splashed: f32,
 }
 
 impl Default for Wheel {
@@ -224,6 +256,9 @@ impl Default for Wheel {
             slab: 0.0,
             layers: Default::default(),
             heard: 0.0,
+            water: Default::default(),
+            waded: 0.0,
+            splashed: 0.0,
         }
     }
 }
@@ -249,6 +284,7 @@ impl TyreSound {
     pub(crate) fn stop(&mut self, audio: &AudioEngine) {
         for w in &mut self.wheels {
             w.layers.iter_mut().for_each(|l| l.stop(audio));
+            w.water.stop(audio);
             w.travel = None;
         }
     }
@@ -306,6 +342,10 @@ impl TyreSound {
             let knock = w.travel.replace(travel).map_or(0.0, |was| (travel - was) / dt);
             w.rest = (w.rest - dt).max(0.0);
             w.heard += ((wheel.on_ground as i32 as f32) - w.heard) * ease(dt, 0.05);
+            let depth = wheel.water_now.max(0.0);
+            let into = depth - w.waded;
+            w.waded += into * ease(dt, 0.35);
+            w.splashed = (w.splashed - dt).max(0.0);
             let Some(c) = made else { continue };
 
             let r = Rolling {
@@ -315,7 +355,7 @@ impl TyreSound {
                 temp: w.temp,
                 coarse: w.coarse,
                 holes: w.holes,
-                wet,
+                wet: wet.max((depth / 0.006).min(1.0)), // (a puddle on a road that has dried)
                 slide: ((slip.hypot(angle.sin()) - 0.09) / 0.35).clamp(0.0, 1.0) * (kmh / 12.0).min(1.0),
             };
             let at = Some(match tyre {
@@ -327,6 +367,13 @@ impl TyreSound {
             let moving = ((kmh - 0.6) / 3.0).clamp(0.0, 1.0) * w.heard;
             for ((layer, clip), (gain, pitch)) in w.layers.iter_mut().zip(all).zip(mix(&w.share, &r)) {
                 layer.play(audio, clip, say(gain * moving, pitch), &h, dt);
+            }
+            let (gain, pitch) = in_water(depth, kmh);
+            w.water.play(audio, &c.slosh, say(gain * moving, pitch), &h, dt);
+            if into > 0.025 && kmh > 6.0 && w.splashed <= 0.0 {
+                w.splashed = 0.45;
+                let gain = (into / 0.10).min(1.0).sqrt() * (kmh / 35.0).clamp(0.15, 1.2);
+                once(audio, c.plunge.clone(), say(gain, (1.15 - 2.0 * into).clamp(0.7, 1.15)), &h);
             }
             // a step: harder tyres knock harder and higher
             if knock > 0.42 && load > 1.15 && kmh > 2.0 && w.rest <= 0.0 {
@@ -347,6 +394,7 @@ impl TyreSound {
         if !self.on {
             for w in &mut self.wheels {
                 w.layers.iter_mut().for_each(|l| l.stop(audio));
+                w.water.stop(audio);
             }
         }
     }
@@ -392,7 +440,7 @@ pub extern "C" fn oo_tyre_state(bus: *mut OoBus, i: i32, out_temp: *mut f32, out
                 *out_temp = w.temp;
             }
             if !out_sounds.is_null() {
-                *out_sounds = w.layers.iter().filter(|l| l.playing()).count() as i32;
+                *out_sounds = (w.layers.iter().filter(|l| l.playing()).count() + w.water.playing() as usize) as i32;
             }
         }
         1
@@ -471,7 +519,7 @@ mod tests {
     #[test]
     fn the_loops_close() {
         let c = make_clips();
-        for (k, c) in [&c.hum, &c.roar, &c.stones, &c.gravel, &c.soft, &c.metal, &c.wet, &c.pits, &c.squeal].into_iter().enumerate() {
+        for (k, c) in [&c.hum, &c.roar, &c.stones, &c.gravel, &c.soft, &c.metal, &c.wet, &c.pits, &c.squeal, &c.slosh].into_iter().enumerate() {
             let (v, n) = (&c.samples, c.samples.len());
             let step = |a: i16, b: i16| (a as i32 - b as i32).abs();
             let most = v.windows(2).map(|w| step(w[0], w[1])).max().unwrap();
@@ -480,5 +528,19 @@ mod tests {
         let t = &c.thump.samples;
         let peak = (0..t.len()).max_by_key(|i| (t[*i] as i32).abs()).unwrap();
         assert!(peak < t.len() / 8, "the thump comes at once: {peak} of {}", t.len());
+        let p = &c.plunge.samples;
+        let peak = (0..p.len()).max_by_key(|i| (p[*i] as i32).abs()).unwrap();
+        assert!(peak < p.len() / 5 && (p[p.len() - 1] as i32).abs() < 200, "the splash comes at once and dies away: {peak}");
+    }
+
+    #[test]
+    fn deep_water_is_heard_by_its_depth() {
+        assert_eq!(in_water(0.0, 40.0).0, 0.0);
+        assert_eq!(in_water(0.008, 40.0).0, 0.0, "a wet road has its own sound");
+        assert!(in_water(0.05, 30.0).0 > 0.3 && in_water(0.15, 30.0).0 > in_water(0.05, 30.0).0);
+        assert!(in_water(0.15, 30.0).1 < in_water(0.05, 30.0).1, "deeper sounds lower");
+        assert!(in_water(0.15, 5.0).0 < in_water(0.15, 30.0).0 * 0.4 && in_water(0.15, 0.0).0 == 0.0);
+        let most = in_water(9.0, 300.0);
+        assert!(most.0 < 1.7 && most.1.is_finite());
     }
 }

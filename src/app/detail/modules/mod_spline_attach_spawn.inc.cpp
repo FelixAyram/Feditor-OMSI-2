@@ -456,7 +456,7 @@
                 if (aged || retries >= 120) {
                     s_first_defer.erase(entry_i);
                     log::warn("SA give up id=" + std::to_string(inst_id) + " sco=" +
-                              entry.att.sco_path.filename().string() + " (parent spline unresolved)");
+                              omsi::path_utf8(entry.att.sco_path.filename()) + " (parent spline unresolved)");
                     sa_spawn_retry_count.erase(entry_i);
                     return SaSpawnResult::Skip;
                 }
@@ -508,19 +508,19 @@
         const sco::SceneryObject* child_sco = cached_sco(entry.att.sco_path);
         if (!child_sco || child_sco->meshes.empty()) {
             log::warn("splineAttach sco missing id=" + std::to_string(inst_id) + " " +
-                      entry.att.sco_path.string());
+                      omsi::path_utf8(entry.att.sco_path));
             return SaSpawnResult::Skip;
         }
         for (const auto& mesh_ref : child_sco->meshes) {
             if (!mesh_ref.is_o3d) continue;
-            const auto stem = mesh_ref.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") continue;
             if (o3d::prepared_vertex_cache().ready(mesh_ref.mesh_file)) continue;
             if (o3d_gpu_proto.find(o3d_path_key(mesh_ref.mesh_file)) != o3d_gpu_proto.end()) continue;
             auto& cache = o3d::prepared_vertex_cache();
             if (cache.failed(mesh_ref.mesh_file)) {
                 log::warn("SA skip id=" + std::to_string(inst_id) + " o3d failed " +
-                          mesh_ref.mesh_file.filename().string());
+                          omsi::path_utf8(mesh_ref.mesh_file.filename()));
                 sa_spawned_entries.insert(entry_i);
                 sa_mesh_defer_count.erase(entry_i);
                 return SaSpawnResult::Skip;
@@ -531,7 +531,7 @@
             const int mesh_tries = ++sa_mesh_defer_count[entry_i];
             if (mesh_tries >= 180) {
                 log::warn("SA give up id=" + std::to_string(inst_id) + " o3d not ready " +
-                          mesh_ref.mesh_file.filename().string() + " try=" + std::to_string(mesh_tries));
+                          omsi::path_utf8(mesh_ref.mesh_file.filename()) + " try=" + std::to_string(mesh_tries));
                 sa_spawned_entries.insert(entry_i);
                 sa_mesh_defer_count.erase(entry_i);
                 return SaSpawnResult::Skip;
@@ -602,7 +602,7 @@
         if (spawned_any) {
             sa_spawned_entries.insert(entry_i);
             if (inst_id == 14355)
-                log::info("splineAttach watch id=14355 ok sco=" + entry.att.sco_path.filename().string() +
+                log::info("splineAttach watch id=14355 ok sco=" + omsi::path_utf8(entry.att.sco_path.filename()) +
                           " splineId=" + std::to_string(parent_spline->id));
         } else {
             clear_sa_spawns_for_entry(entry_i);
@@ -612,7 +612,7 @@
 
     auto sa_entry_map_name = [&](const EditSplineAttachmentEntry& e) -> std::string {
         for (const auto& t : world.tiles()) {
-            if (t.grid_x == e.tile_gx && t.grid_y == e.tile_gy) return t.path.filename().string();
+            if (t.grid_x == e.tile_gx && t.grid_y == e.tile_gy) return omsi::path_utf8(t.path.filename());
         }
         return "tile_" + std::to_string(e.tile_gx) + "_" + std::to_string(e.tile_gy) + ".map";
     };
@@ -620,7 +620,7 @@
         if (ei >= edit_spline_attachments.size()) return "ei=?";
         const auto& e = edit_spline_attachments[ei];
         return "id=" + std::to_string(e.att.instance_id) + " map=" + sa_entry_map_name(e) +
-               " sco=" + e.att.sco_path.filename().string() + " tile=(" + std::to_string(e.tile_gx) + "," +
+               " sco=" + omsi::path_utf8(e.att.sco_path.filename()) + " tile=(" + std::to_string(e.tile_gx) + "," +
                std::to_string(e.tile_gy) + ")";
     };
 
@@ -719,10 +719,10 @@
     };
 
     auto request_sa_respawn_for_sco = [&](const std::filesystem::path& path) {
-        const auto want = path.lexically_normal().string();
+        const auto want = omsi::path_utf8(path.lexically_normal());
         std::vector<std::size_t> indices;
         for (std::size_t i = 0; i < edit_spline_attachments.size(); ++i) {
-            if (edit_spline_attachments[i].att.sco_path.lexically_normal().string() != want) continue;
+            if (omsi::path_utf8(edit_spline_attachments[i].att.sco_path.lexically_normal()) != want) continue;
             indices.push_back(i);
         }
         if (!indices.empty()) request_sa_entries_respawn(indices);

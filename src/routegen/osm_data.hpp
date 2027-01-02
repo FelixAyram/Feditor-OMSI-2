@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <map>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -41,6 +42,7 @@ struct OsmData {
     std::unordered_map<std::int64_t, ONode> nodes;
     std::unordered_map<std::int64_t, OWay> ways;
     std::unordered_map<std::int64_t, ORelation> rels;
+    std::map<EditSeg, int> bays; // stretches with a bay for buses (bus_bays.hpp): 1 on the left, 2 on the right, from the smaller id to the other
 };
 struct Box {
     double s = 0, w = 0, n = 0, e = 0;
@@ -53,6 +55,7 @@ bool parse_osm_json(const std::string& text, OsmData& d);
 [[nodiscard]] bool osm_stale(const std::filesystem::path& kept);
 void ask_osm_again();
 [[nodiscard]] std::string overpass(const std::string& query, std::string& err, const Job* job, int rounds = 4);
+[[nodiscard]] std::string overpass_raced(const std::string& query, std::string& err, const Job* job, int rounds = 4); // put to a second server when the first is slow
 // "" while some query server may be asked. When all of them asked to be left alone: until what time, to show.
 [[nodiscard]] std::string servers_rest();
 // The answers to searches (a city, a line) are kept in this folder.
@@ -64,6 +67,13 @@ void keep_answers_in(const std::filesystem::path& dir);
 // Streets, buildings, trees, water... inside the boxes. cache: reply files kept there.
 [[nodiscard]] bool fetch_features(const std::vector<Box>& boxes, OsmData& d, const std::filesystem::path& cache,
                                   std::string& err, Job& job, const std::function<void(int, int)>& progress);
+
+// A station drawn in pieces, one of them only as "a building": one that shares a wall with the station's own and is as big as a
+// hall is the station's too. (Constitucion's concourse was a block of flats, balconies and all.) How many there were.
+int station_halls(OsmData& d);
+// Where buses turn round and wait (a terminal's loop, a station's forecourt): a service road of theirs, one way, with stops on
+// it, and nobody counted its lanes. One bus stands at the kerb and the next goes past it: two lanes, not a busway's one. How many ways.
+int bus_yards(OsmData& d);
 
 // The places a city's name may mean (one per country and region, the best known first).
 struct CityHit {

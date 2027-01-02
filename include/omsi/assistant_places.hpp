@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -57,5 +58,19 @@ struct Block { // only what is in the block of a spot, no farther than that
                                       const std::vector<Standing>& there, const std::optional<Block>& in, int most, std::uint32_t seed);
 // Here and there over a block, about `step` m apart.
 [[nodiscard]] std::vector<Put> scattered(const std::vector<Way>& ways, const std::vector<Standing>& there, const Block& in, float step, int most, std::uint32_t seed);
+
+// The ground itself, along a line (or round one point), in one go: what is asked for in metres is what it gets.
+struct GroundShape {
+    enum class Kind { raise, lower, level, smooth } kind = Kind::raise;
+    std::vector<std::array<float, 2>> at; // the line
+    float radius = 20.f;                  // as far as it reaches to each side
+    float metres = 1.f;                   // raise, lower: by how much in the middle. level: the height at the line's start,
+    float metres_end = 1.f;               // and at its end: a ramp between them
+};
+// How far (x, y) is from the line, and how far along it that is (0..1).
+[[nodiscard]] std::pair<float, float> off_line(const std::vector<std::array<float, 2>>& line, float x, float y);
+// A tile's 61 x 61 heights, its corner at (x0, y0). was: the height of a point before, also past the tile's edge (two tiles
+// that share an edge get the same there). False: nothing of it changes.
+bool shape_ground(std::vector<float>& heights, float size, float x0, float y0, const GroundShape& g, const std::function<float(float, float)>& was);
 
 } // namespace omsi::assistant

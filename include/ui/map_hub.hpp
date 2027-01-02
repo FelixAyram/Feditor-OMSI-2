@@ -40,6 +40,8 @@ void open_disk_window();
 void draw_disk_window();
 // Maps to and from Proton Bus Simulator (proton_window.cpp)
 void open_proton_window(bool import);
+// The same window by what is converted: maps or buses, into OMSI or out of it
+void open_convert_window(bool buses, bool to_omsi = true);
 void draw_proton_window();
 [[nodiscard]] bool proton_window_open();
 // <OMSI>\maps of the browser (its own OMSI folder if one was chosen there)

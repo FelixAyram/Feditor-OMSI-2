@@ -32,7 +32,8 @@ struct LevelInfo {
     std::string source;        // zip or folder it came from
 };
 
-std::vector<LevelInfo> discover_levels(const Vfs& vfs);
+// old_format: also levels whose scene is a .mis (see bng_torque.hpp).
+std::vector<LevelInfo> discover_levels(const Vfs& vfs, bool old_format = false);
 
 // Spawn object names found by streaming the scene files (main/**/items.level.json, or items.level.json at the
 // level root when there is no main/): SpawnSphere, PlayerSpawn, BeamNGWorldSpawn and TSStatic whose name contains

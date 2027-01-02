@@ -22,6 +22,13 @@ struct LaneEdit { // per OSM way, along / against its nodes' order; -1: as the m
     bool operator==(const LaneEdit&) const = default;
 };
 
+struct StopBay { // has the stop here a bay in the street for its buses (bus_bays.hpp)?
+    double lat = 0, lon = 0;
+    int dir = 0; // where they go, degrees from the north
+    int is = 1;  // 0 the user says no, 1 the user says yes
+    bool operator==(const StopBay&) const = default;
+};
+
 struct RouteEdits {
     std::set<EditSeg> add;      // generated although the generator would leave them out
     std::set<EditSeg> drop;     // not generated (never the line's own streets)
@@ -40,6 +47,7 @@ struct RouteEdits {
     int near_depots = 2;
     [[nodiscard]] bool finds_depots() const { return near_depots == 1 || (near_depots == 2 && depot.size() < 2 && more_depots.empty()); }
     std::map<std::string, std::string> bays;             // a terminal's bay for a line's way: bay_key(ref, to, stop) -> "4" (stop_bays.hpp)
+    std::vector<StopBay> stop_bays;                      // what was said of the lines' stops; of the others the aerial photo decides
     std::set<EditSeg> depot_add;                         // which of `add` are there for its ways
     std::set<std::pair<int, int>> depot_tiles;           // the same of add_tiles
     bool cycleways = true;                               // bike lanes as OpenStreetMap has them

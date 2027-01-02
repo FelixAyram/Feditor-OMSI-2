@@ -4,7 +4,7 @@
 // The streets nobody generates where an added bridge or viaduct passes over them: it has to be up there all the same.
 void Gen::find_under() {
     unders.clear();
-    if (opt.edits.add.empty()) return;
+    if (road.add.empty()) return;
     const auto at = [&](std::int64_t id, V2d& p) {
         const auto it = osm.nodes.find(id);
         if (it == osm.nodes.end()) return false;
@@ -20,7 +20,7 @@ void Gen::find_under() {
     for (const auto& [id, w] : osm.ways) {
         if (!drivable(w.tags) || set(w.tags, "tunnel") || !(set(w.tags, "bridge") || std::atoi(tag(w.tags, "layer").c_str()) > 0)) continue;
         for (std::size_t i = 0; i + 1 < w.nodes.size(); ++i)
-            if (V2d a, b; opt.edits.add.count(edit_seg(w.nodes[i], w.nodes[i + 1])) && at(w.nodes[i], a) && at(w.nodes[i + 1], b)) up.push_back(box(a, b));
+            if (V2d a, b; road.add.count(edit_seg(w.nodes[i], w.nodes[i + 1])) && at(w.nodes[i], a) && at(w.nodes[i + 1], b)) up.push_back(box(a, b));
     }
     if (up.empty()) return;
     for (const auto& [id, w] : osm.ways) {
@@ -55,7 +55,7 @@ std::vector<std::vector<V2d>> Gen::to_pass_over(const std::vector<std::vector<V2
 // street or a crossing is they stop at the kerb and go on at the other one.
 void Gen::lay_bikes() {
     bikes = {};
-    auto whole = bike_paths(osm, fr, opt.edits);
+    auto whole = bike_paths(osm, fr, road);
     {
         std::set<std::int64_t> had;
         for (const auto& e : whole) had.insert(e.way);
@@ -196,7 +196,7 @@ void Gen::put_bikes(map::MapTileData& t) const {
 
 // Where nothing is to be built: the stretches chosen in the preview and, without side_houses, the added streets.
 void Gen::index_bare() {
-    const auto& ed = opt.edits;
+    const auto& ed = road;
     bare_at.clear();
     lived_at.clear();
     if (net.outer.empty() && ed.no_house.empty() && (ed.side_houses || ed.add.empty())) return;

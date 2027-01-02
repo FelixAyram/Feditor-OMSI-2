@@ -49,7 +49,7 @@
                                 }
                             char lab[256]{};
                             std::snprintf(lab, sizeof(lab), "SCO %d  %s", static_cast<int>(id),
-                                          o ? o->sco_path.filename().string().c_str() : "?");
+                                          o ? omsi::path_utf8(o->sco_path.filename()).c_str() : "?");
                             push_id(id, 0, lab);
                         }
                         for (const auto id : sel_snap_spl_ids) {
@@ -61,20 +61,20 @@
                                 }
                             char lab[256]{};
                             std::snprintf(lab, sizeof(lab), "SLI %d  %s", static_cast<int>(id),
-                                          s ? s->sli_path.filename().string().c_str() : "?");
+                                          s ? omsi::path_utf8(s->sli_path.filename()).c_str() : "?");
                             push_id(id, 1, lab);
                         }
                         std::unordered_map<std::string, int> sco_counts, sli_counts;
                         for (const auto id : sel_snap_obj_ids)
                             for (const auto& o : edit_objects)
                                 if (o.id == id) {
-                                    ++sco_counts[o.sco_path.lexically_normal().string()];
+                                    ++sco_counts[omsi::path_utf8(o.sco_path.lexically_normal())];
                                     break;
                                 }
                         for (const auto id : sel_snap_spl_ids)
                             for (const auto& s : edit_splines)
                                 if (s.id == id) {
-                                    ++sli_counts[s.sli_path.lexically_normal().string()];
+                                    ++sli_counts[omsi::path_utf8(s.sli_path.lexically_normal())];
                                     break;
                                 }
                         for (const auto& kv : sco_counts)
@@ -158,7 +158,7 @@
                                 const std::filesystem::path fp = omsi::text_path(row.path);
                                 char lab[320]{};
                                 std::snprintf(lab, sizeof(lab), "%s  %s  (%d)##sf_p_%llx",
-                                              row.kind == 0 ? "SCO" : "SLI", fp.filename().string().c_str(),
+                                              row.kind == 0 ? "SCO" : "SLI", omsi::path_utf8(fp.filename()).c_str(),
                                               row.count, static_cast<unsigned long long>(ph));
                                 if (ImGui::Checkbox(lab, &row.checked)) {
                                     if (!row.checked) {
@@ -166,13 +166,13 @@
                                             for (const auto id : sel_snap_obj_ids)
                                                 for (const auto& o : edit_objects)
                                                     if (o.id == id &&
-                                                        o.sco_path.lexically_normal().string() == row.path)
+                                                        omsi::path_utf8(o.sco_path.lexically_normal()) == row.path)
                                                         remove_obj_id(o.id);
                                         } else {
                                             for (const auto id : sel_snap_spl_ids)
                                                 for (const auto& s : edit_splines)
                                                     if (s.id == id &&
-                                                        s.sli_path.lexically_normal().string() == row.path)
+                                                        omsi::path_utf8(s.sli_path.lexically_normal()) == row.path)
                                                         remove_spl_id(s.id);
                                         }
                                     } else {
@@ -180,13 +180,13 @@
                                             for (const auto id : sel_snap_obj_ids)
                                                 for (const auto& o : edit_objects)
                                                     if (o.id == id &&
-                                                        o.sco_path.lexically_normal().string() == row.path)
+                                                        omsi::path_utf8(o.sco_path.lexically_normal()) == row.path)
                                                         add_obj_id(o.id);
                                         } else {
                                             for (const auto id : sel_snap_spl_ids)
                                                 for (const auto& s : edit_splines)
                                                     if (s.id == id &&
-                                                        s.sli_path.lexically_normal().string() == row.path)
+                                                        omsi::path_utf8(s.sli_path.lexically_normal()) == row.path)
                                                         add_spl_id(s.id);
                                         }
                                     }

@@ -250,13 +250,13 @@
                                           if (ws && !ws->actual_dir.empty()) {
                                               write_path = map::workspace_overlay_write_path(*ws, t.path);
                                               if (write_path.empty()) {
-                                                  log::warn("async persist refused " + t.path.string());
+                                                  log::warn("async persist refused " + omsi::path_utf8(t.path));
                                                   return;
                                               }
                                               read_fb = map::workspace_tile_map_for_read(&*ws, t.path);
                                           }
                                           if (!map::write_tile_map_file(write_path, t, omsi_root, read_fb)) {
-                                              log::warn("async persist tile failed " + write_path.string());
+                                              log::warn("async persist tile failed " + omsi::path_utf8(write_path));
                                           }
                                           } catch (const std::exception& ex) {
                                               log::warn(std::string("group settle tile: ") + ex.what());

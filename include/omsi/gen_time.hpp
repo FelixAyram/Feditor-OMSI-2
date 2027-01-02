@@ -41,6 +41,20 @@ struct GenTime {
     return t;
 }
 
+// What a line would take before its streets are known, from its length alone: the tiles a way 90 m wide goes over, and
+// some nine crossings on each (33 to 119 tiles on four maps made: within a fifth of their tiles, a third of their crossings).
+// km: the longest way there is of each line; more_km: its others, which share most of its tiles.
+[[nodiscard]] inline GenWork rough_work(double km, double more_km, double lat, int most, bool photos) {
+    GenWork w;
+    if (km <= 0) return w;
+    const double side = 0.6115 * (std::max)(0.2, std::cos(lat * 3.14159265358979 / 180)); // (a tile, in km)
+    w.tiles = static_cast<int>(std::ceil((1.46 * km + 0.18 * more_km) / side));
+    if (most > 0) w.tiles = (std::min)(w.tiles, most);
+    w.crossings = static_cast<int>(w.tiles * 9.4);
+    w.photos = photos ? w.tiles : 0;
+    return w;
+}
+
 // The factor after a map that was said to take `said` seconds (with the old factor in it) and took `took`.
 [[nodiscard]] inline double gen_learn(double learned, double said, double took) {
     if (said < 1 || took < 1) return learned;

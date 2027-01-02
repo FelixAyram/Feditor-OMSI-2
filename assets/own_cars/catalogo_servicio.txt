@@ -1,5 +1,5 @@
 Feditor, vehiculos de servicio (tools/own_cars/arma_servicio.py). El mismo formato que catalogo.txt
-coche ambulancia_a.ovh ambulancia 1.9571 4.8976 2.3083 3.1352 1.658 0.3507 1980 110 150 62000 200 12858 3028 1680 310
+coche ambulancia_a.ovh ambulancia 1.9571 4.8976 2.3083 3.1352 1.658 0.3507 1980 110 150 62000 200 12858 3028 1852 310
 es Ambulancia
 en Ambulance
 asiento -0.4022 0.9879 0.9674 0 20 0
@@ -7,14 +7,14 @@ asiento 0.4022 0.9879 0.9674 0 20 1
 puerta 0 -0.8667 1.755 0 1.02 0.45 1.845 -1 62 0
 puerta 1 0.8697 1.755 0 1.02 0.45 1.845 1 62 0
 puerta 3 0.8714 0.735 0 1.315 0.45 1.845 1 62 1.265
-coche grua_a.ovh grua 1.9282 5.5555 1.9723 3.1614 1.5868 0.3563 2700 120 140 38000 120 12667 3032 1649 230
+coche grua_a.ovh grua 1.9282 5.5555 1.9723 3.1614 1.5868 0.3563 2700 120 140 38000 120 12667 3032 1814 230
 es Grúa de auxilio
 en Breakdown truck
 asiento -0.3781 0.5632 0.875 0 20 0
 asiento 0.3781 0.5632 0.875 0 20 1
 puerta 0 -0.7931 1.215 0 0.94 0.7 1.5384 -1 62 0
 puerta 1 0.7943 1.215 0 0.94 0.7 1.5384 1 62 0
-coche patrullero_a.ovh patrullero 1.6157 4.3506 1.4799 2.6977 1.398 0.2977 1240 95 195 26000 85 12468 3034 1803 230
+coche patrullero_a.ovh patrullero 1.6157 4.3506 1.4799 2.6977 1.398 0.2977 1240 95 195 26000 85 12468 3034 1952 230
 es Patrullero sedán
 en Police saloon
 asiento -0.4234 0.0672 0.589 0 20 0
@@ -25,7 +25,7 @@ puerta 0 -0.7499 0.96 0 1.16 0.275 1.1543 -1 62 0
 puerta 1 0.7502 0.96 0 1.16 0.275 1.1543 1 62 0
 puerta 2 -0.748 -0.18 0 1.08 0.3 1.1543 -1 62 0
 puerta 3 0.7483 -0.18 0 1.08 0.3 1.1543 1 62 0
-coche patrullero_b.ovh patrullero 1.7313 4.29 1.5202 2.6743 1.4361 0.3265 1320 84 175 31000 100 12815 3034 1804 230
+coche patrullero_b.ovh patrullero 1.7313 4.29 1.5202 2.6743 1.4361 0.3265 1320 84 175 31000 100 12815 3034 1960 230
 es Patrullero todoterreno
 en Police SUV
 asiento -0.4115 0.1675 0.549 0 20 0
@@ -36,21 +36,21 @@ puerta 0 -0.7542 0.89 0 1.04 0.365 1.1858 -1 62 0
 puerta 1 0.754 0.89 0 1.04 0.365 1.1858 1 62 0
 puerta 2 -0.7713 -0.15 0 1.03 0.365 1.1858 -1 62 0
 puerta 3 0.7711 -0.15 0 1.03 0.365 1.1858 1 62 0
-coche recolector_a.ovh recolector 2.5 8.91 3.45 4.85 2.06 0.5 14500 176 90 145000 465 7873 3206 1093 276
+coche recolector_a.ovh recolector 2.5 8.91 3.45 4.85 2.06 0.5 14500 176 90 145000 465 7873 3206 1238 276
 es Recolector de carga trasera
 en Rear-loading refuse truck
 asiento -0.62 3.15 1.56 0 10 0
 asiento 0.62 3.15 1.56 0 10 1
 puerta 0 -1.2 4.15 0 0.98 1.03 2.62 -1 62 0
 puerta 1 1.2 4.15 0 0.98 1.03 2.62 1 62 0
-coche recolector_b.ovh recolector 2.5 9.4 3.7 5.6 2.06 0.5 16500 206 90 198000 635 7785 3134 1085 276
+coche recolector_b.ovh recolector 2.5 9.4 3.7 5.6 2.06 0.5 16500 206 90 198000 635 7785 3134 1224 276
 es Recolector de carga lateral
 en Side-loading refuse truck
 asiento -0.62 3.5 1.56 0 10 0
 asiento 0.62 3.5 1.56 0 10 1
 puerta 0 -1.2 4.5 0 0.98 1.03 2.62 -1 62 0
 puerta 1 1.2 4.5 0 0.98 1.03 2.62 1 62 0
-coche taxi_b.ovh taxi 1.7285 4.5338 1.4175 2.5961 1.4479 0.2977 1180 82 190 12500 40 12871 3033 1766 218
+coche taxi_b.ovh taxi 1.7285 4.5338 1.4175 2.5961 1.4479 0.2977 1180 82 190 12500 40 12871 3033 1908 218
 es Taxi mediano con reloj
 en Mid-size metered taxi
 asiento -0.3302 -0.0077 0.5732 0 20 0

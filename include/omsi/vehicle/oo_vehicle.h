@@ -231,6 +231,9 @@ int32_t oo_traffic_car_driver(OoTraffic* t, uint64_t id, float* out6);
 int32_t oo_traffic_car_errand(OoTraffic* t, uint64_t id, int32_t* out2);
 /* how hard it rains (0..1; snow counts as 1): the cars go slower and keep further apart */
 void oo_traffic_set_rain(OoTraffic* t, float rain);
+/* where deep water lies on the streets, n times x, y, height of its surface, depth (m), instead of the last call's: the
+   cars slow down for it */
+void oo_traffic_set_deep(OoTraffic* t, const float* spots, size_t n);
 /* how many of a hundred cars get a flat tyre (0..20) */
 void oo_traffic_set_flats(OoTraffic* t, float pct);
 /* the player's own breakdown truck. A car for him within `radius` m of x, y (not `near_` m or less from it): one that
@@ -588,6 +591,15 @@ int32_t oo_people_fare_at(OoPeople* p);
 #define OO_CREW_API 1
 void oo_people_crew(OoPeople* p, int32_t k, int32_t what, double x, double y, double z, double heading, float pace, int32_t hands);
 int32_t oo_people_crew_at(OoPeople* p, int32_t k, uint32_t* who);
+/* the player's own body, one of the map's people, in the picture of this very frame: call it before oo_people_picture, every
+   frame. on: 0 none, 1 whole, 2 without the head (the camera is in it). human: 0 .. _humans - 1, -1 a grown-up, always the
+   same on a map. The feet at x, y, z looking `heading` (degrees); speed m/s, below 0 backwards; sit 1: seated, and x, y, z is
+   where the hip meets the seat. Its OoPerson has the id OO_BODY_ID and bus UINT64_MAX. Nobody steps aside for it: that is
+   oo_people_me */
+#define OO_BODY_API 1
+#define OO_BODY_ID 0x7FFFFFFEu
+void oo_people_body(OoPeople* p, int32_t on, int32_t human, double x, double y, double z, double heading, float speed, int32_t sit);
+int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, each figure in each of its clothes */
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions); /* while no step runs */
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an
    ordinary street at noon, more or fewer by the place, the hour and the weather */

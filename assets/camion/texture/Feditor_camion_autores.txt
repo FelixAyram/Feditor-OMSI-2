@@ -1,0 +1,6 @@
+Feditor_camion: lorries parked in the yards.
+Trailer frame, floor and rails: modified from "Auto mezzanine deck trailer" by 3D (@scratchi)
+https://sketchfab.com/3d-models/auto-mezzanine-deck-trailer-6ca42681c69845caabe58ddda39ab348
+Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/
+Changes: only the trailer itself was used (no cargo, signs or tractor); small parts removed; curtains, doors, wheels, lights, shading and paint added.
+Tractor, wheels, curtains, doors and textures: Feditor's own work.

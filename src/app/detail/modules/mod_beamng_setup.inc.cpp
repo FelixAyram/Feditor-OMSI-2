@@ -52,6 +52,7 @@ struct BngRibbon {
     float render_priority = 10.f; // DecalRoad.renderPriority: draw order inside a job batch
     // Road polylines (x, y, half width) of DecalRoad / River: ground cover is discarded over them (Root E).
     std::vector<float> node_xy;
+    bng::RibbonMesh water; // kind 1 to 3: what the water pass draws in its place
 };
 // Decals (main.decals.json) drawn as quads: one chunk per decal type and 64 m cell, built on worker threads
 struct BngDecalCell {
@@ -635,6 +636,12 @@ auto bng_upload_ribbon = [&](int ridx, bng::RibbonMesh& mesh) {
         return;
     }
     rb.chunk = renderer.chunk_count() - 1;
+    if (rb.kind >= 1) { // (the chunk only serves to click on it)
+        rb.water = std::move(mesh);
+        rb.visible = true;
+        renderer.set_chunk_visible(rb.chunk, false);
+        return;
+    }
     // decal roads: depth-biased over the ground, alpha blended, no Z write (like OMSI on-surface decals)
     if (rb.kind == 0) renderer.set_chunk_render_phase(rb.chunk, gfx::dx12::WorldRenderPhase::OnSurface, false, true);
     renderer.set_chunk_visible(rb.chunk, true);
@@ -706,9 +713,10 @@ if (cfg.beamng && cfg.beamng->level && cfg.beamng->vfs) {
     gfx::dx12::set_virtual_file_provider(
         +[](const std::string& p) {
             const auto* v = bng::active_vfs();
-            return v && v->exists(p);
+            return p == bng::kPalettePath || (v && v->exists(p));
         },
         +[](const std::string& p, std::vector<std::uint8_t>& out) {
+            if (p == bng::kPalettePath) return out = bng::palette_picture(), true;
             const auto* v = bng::active_vfs();
             if (!v) return false;
             auto b = v->read(p);

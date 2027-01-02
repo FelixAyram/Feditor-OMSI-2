@@ -55,4 +55,42 @@ inline bool open_or_slim(std::vector<V2d>& p, RoadClass& c) {
     return fit_bends(c, b, length) || open;
 }
 
+// Round a bend a bus' tail comes in closer than its front: a lane is broader there by about half its wheelbase squared over
+// the radius. Decimetres more for each lane, in halves of a metre; 0 where the lanes do.
+[[nodiscard]] inline int bend_extra(const RoadClass& c, double radius) {
+    const int n = c.fwd + c.back;
+    if (n < 1 || radius > 60) return 0;
+    const double need = 2.55 + 0.5 + 28.0 / (std::max)(radius, 8.0) - c.lane_dm * 0.1;
+    int dm = (std::clamp)(static_cast<int>(std::ceil(need * 2 - 0.3)) * 5, 0, 20);
+    while (dm > 0 && c.road_half() + 0.05 * n * dm > radius - 1.0) dm -= 5; // (its inner edge stays a curve)
+    return dm;
+}
+// The street as it is round that bend: its kerbs further apart, and as much less sidewalk, so that no house is in the way.
+[[nodiscard]] inline RoadClass round_bend(RoadClass c, int dm) {
+    c.lane_dm += dm;
+    for (int* side : {&c.side_l_dm, &c.side_r_dm})
+        if (*side > 10) *side = (std::max)(10, *side - (c.fwd + c.back) * dm / 2);
+    return c;
+}
+struct Bend { // where a street is broader, along it
+    double from = 0, to = 0;
+    int dm = 0;
+};
+[[nodiscard]] inline std::vector<Bend> broad_bends(const std::vector<V2d>& p, const RoadClass& c) {
+    std::vector<Bend> out;
+    if (p.size() < 3) return out;
+    double s = 0;
+    for (const Arc& a : fit_arcs(p, 0.12)) {
+        const double r = std::fabs(a.r), at = s;
+        s += a.len;
+        if (r == 0 || a.len < 0.35 * r || a.len < 4) continue; // (20 degrees of it at least)
+        const int dm = bend_extra(c, r);
+        if (!dm) continue;
+        // (one after another, as a mountain road has them: broad all the way)
+        if (!out.empty() && at - out.back().to < 120) out.back().to = s, out.back().dm = (std::max)(out.back().dm, dm);
+        else out.push_back({at, s, dm});
+    }
+    return out;
+}
+
 } // namespace omsi::routegen

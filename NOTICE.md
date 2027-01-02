@@ -28,6 +28,16 @@ geometry, sound mixing, OMSI script semantics) are ported from or based on
 **openOMSI** — https://github.com/openOMSI-org/openOMSI — licensed under the GNU AGPL-3.0.
 Ported files say so in a header comment.
 
+The reader and writer of Euro Truck Simulator 2 maps (`src/ets2`) follow how these projects read the game's files:
+**scs-parser-rs** by Yugveer06 (https://github.com/Yugveer06/scs-parser-rs, GPL-3.0) and **maps** by truckermudgeon
+(https://github.com/truckermudgeon/maps, GPL-3.0) for the sectors and the archives, and **ts-map** by dariowouters
+(https://github.com/dariowouters/ts-map, MIT) for the older versions of the sectors;
+**ConverterPIX** by mwl4 (https://github.com/mwl4/ConverterPIX, LGPL-3.0) for the models, and SCS Software's own **Blender Tools**
+(https://github.com/SCSSoftware/BlenderTools, GPL-2.0 or later) for the text files its Conversion Tools take (models, collisions and
+crossings). `src/ets2/cityhash.cpp` is the 64-bit part of
+Google's **CityHash** (MIT; its text is in the file). TruckLib by sk-zk (GPL-2.0 only) and the map-docs wiki were read to understand
+the format; no code of them is used. No file of SCS Software is part of this program.
+
 The editor's drivable bus runs **openOMSI's own vehicle simulation, unmodified**: the
 `third_party/openOMSI` git submodule is compiled into `omsi_vehicle_ffi.dll` by
 `ffi/omsi_vehicle_ffi` (a thin C ABI, `include/omsi/vehicle/oo_vehicle.h`). Its source is the
@@ -36,6 +46,16 @@ openOMSI repository at the pinned submodule commit.
 The AI traffic's sounds (`ffi/omsi_vehicle_ffi/src/traffic_audio.rs`) began as a port of openOMSI's `traffic_audio.rs`. The
 wind, cobbles, motorbike engine, sirens, air brake and brake squeal it adds are computed in that file from noise and tones:
 no recording is used, so there is nothing to credit or license.
+
+The lorries parked in the map generator's yards (`assets/camion`) use the frame, floor and rails of the trailer of "Auto mezzanine deck
+trailer" by 3D (@scratchi), https://sketchfab.com/3d-models/auto-mezzanine-deck-trailer-6ca42681c69845caabe58ddda39ab348, Creative
+Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: only the trailer itself was used (no cargo, signs or
+tractor), small parts were removed, and curtains, doors, wheels, lights, shading and paint were added. The tractor, wheels, curtains,
+doors and textures are this project's own work, made by `tools/camion`.
+
+The furniture of the story's houses (`assets/houses`) comes from third-party models under free licences, converted for the
+editor by the scripts in `tools/house`. Each piece, its author, its licence and its original is listed in
+`assets/houses/creditos.txt`.
 
 The motorbikes, scooters, bicycles and electric kick scooters of the traffic (`assets/two_wheels`: models, textures, scripts
 and sounds) are this project's own work, made by the scripts in `tools/two_wheels`: no third-party model, photograph or
@@ -76,6 +96,11 @@ building outlines © OpenStreetMap contributors, **Overture Maps Foundation**, M
 **GlobalBuildingAtlas** (Zhu et al., Technical University of Munich, https://doi.org/10.14459/2025mp1782307; CC BY-NC 4.0: not for
 commercial use), read from its public copy at Source Cooperative with the zstd decoder in `third_party/zstd` (Meta, BSD licence). The offline street backups are Geofabrik's extracts of OpenStreetMap (ODbL).
 
+The small network that looks for bus bays in an aerial picture (`assets/bays/bays.net`, `src/routegen/bus_bays.*`) was trained for
+Feditor with labels from © OpenStreetMap contributors (ODbL) and open aerial pictures: **PDOK** Luchtfoto (Netherlands, CC BY 4.0),
+**IGN** BD ORTHO (France, Licence Ouverte 2.0), **swisstopo** SWISSIMAGE (Switzerland, open data, source: Federal Office of Topography
+swisstopo) and **PNOA**, © Instituto Geográfico Nacional de España (CC BY 4.0). None of those pictures is included.
+
 Which shops there are, and of what trade (`src/routegen/shop_*`): © OpenStreetMap contributors (ODbL) and, where those are few, the
 places of the **Overture Maps Foundation** (https://overturemaps.org): Meta, Microsoft and others (CDLA-Permissive-2.0), Foursquare
 (Apache-2.0), AllThePlaces (CC0-1.0). Only their trade, position, confidence and whether they are open are used, never a name. The
@@ -98,10 +123,19 @@ Where a country or a city publishes better measurements, a new map uses them (`s
 - Lines of other years: the history of **OpenStreetMap** and **OpenHistoricalMap** (https://www.openhistoricalmap.org), and old
   GTFS files kept by the **Mobility Database**; each belongs to the agency that published it.
 
+From versions of Feditor that others made and published under the same licence (GNU AGPL-3.0): the NeTEx timetable reader
+(`src/routegen/netex_import.*`) and the guards against very large or broken street data (`graph.cpp`, `turns.cpp`, `smooth.cpp`,
+`route_map_gen_mouths.inc.cpp`, `route_preview_window.cpp`) are from **Feditor Renew** by Technicolor789
+(https://github.com/Technicolor789/Feditor-OMSI-2_Renew); the measured sidewalk widths follow spotteurdu932's fork
+(https://github.com/spotteurdu932/Feditor-OMSI-2); two fixes to attached objects are Shiko215's.
+
 The street tools (`src/editor/street_*.cpp`,
 `src/app/detail/modules/mod_street_tools.inc.cpp`, `mod_street_more.inc.cpp`: level crossings with their lights, barriers and bell, humps, ends of
 streets, garage entrances, Metrobus, bridges, stops, green wave...) are ported from or follow **OpenAgus / openMapper** —
 https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GNU AGPL-3.0.
+
+The layout of BeamNG's `.cdae` files (`src/beamng_convert/cdae.cpp`) was learnt from **Blender_BeamNG_CDAE** by Paul Hirch —
+https://github.com/Grille/Blender_BeamNG_CDAE — MIT. No code of it is included.
 
 ## Third-party components
 
@@ -111,6 +145,7 @@ https://github.com/agustinrichettajuan-collab/OpenAgus — licensed under the GN
 | Dear ImGui | MIT |
 | miniaudio | Public domain / MIT-0 |
 | miniz | MIT |
+| bcdec (Sergii Kudlai) | MIT |
 | SMAA | MIT |
 | AMD FidelityFX Super Resolution 1.0 (`third_party/fsr1`, unmodified; Copyright (c) 2021 Advanced Micro Devices, Inc.) | MIT |
 | ECC (`third_party/ECC`) | MIT |

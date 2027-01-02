@@ -185,6 +185,7 @@ void share_lifts(std::vector<std::vector<double>>& lift, const std::vector<doubl
 
 // The streets within `corridor` of the routes (their node sequences are always kept), as edges between crossings.
 // corridor < 0: the routes' own streets only, with the first metres of those that meet them.
+int one_width(std::vector<Edge>& edges); // (graph.cpp) a street's measured width, the same for all its blocks
 Network build_network(const OsmData& d, const Frame& fr, const std::vector<std::vector<std::int64_t>>& routes, double corridor,
                       bool left_hand, const std::function<double(const Edge&)>& measure,
                       const std::set<std::pair<std::int64_t, std::int64_t>>& apart = {}, // (short streets, by their end nodes, that keep their two crossings)

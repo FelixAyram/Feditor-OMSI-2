@@ -28,6 +28,17 @@
 
 Feditor는 무료 오픈 소스 소프트웨어이며, 앞으로도 그럴 것입니다. Feditor 덕분에 시간을 많이 절약할 수 있다면, 커피 한 잔 값 정도만 지불해도 Feditor의 지속적인 발전에 도움이 됩니다. [그 외에도 도움을 줄 수 있는 방법들이 있습니다.](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### 최고 지지자
+
+Feditor를 계속 운영해 주셔서 감사합니다.
+
+| | 후원자 | 금액 | 프로젝트 / 웹 |
+|:---:|:---|---:|:---:|
+| 🥇 | **펠릭스의 어머니** ❤️<br><sub>Claude Max용 ㅎㅎ, 2026년 크리스마스</sub> | **100 USD** | 없음 |
+| 🥈 | **Hristofor**<br><sub>Ko-fi</sub> | **5 USD** | 없음 |
+
 </div>
 
 > **새로운 기능: OMSI 2와 Proton Bus 시뮬레이터 간의 맵 변환이 양방향으로 가능합니다.** OMSI 맵을 Proton Bus 시뮬레이터로 가져와 거리, 버스 노선, 버스 정류장, 사람, 교통 상황 등을 그대로 유지하거나, Proton 맵을 OMSI로 가져와 지형을 편집할 수 있습니다. [새로운 기능을 확인해 보세요.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor는 OMSI 2용 무료 오픈 소스 맵 편집기입니다. 맵을 있는 
 
 광고도 없고, 계정도 필요 없고, 유료 버전도 없습니다. Windows 10 또는 11과 OMSI 2 사본이 필요합니다. 공식 다운로드는 [릴리스](https://github.com/FelixAyram/Feditor-OMSI-2/releases) 페이지에서만 가능합니다.
 
-**이 페이지 내용:** [1.48 버전의 새로운 기능](#new-in-148) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
+**이 페이지 내용:** [1.49 버전의 새로운 기능](#new-in-149) · [할 수 있는 작업](#what-you-can-do) · [설치](#download-and-install) · [요구 사항](#system-requirements) · [제어 기능](#controls) · [성능](#performance-reaching-60-fps) · [자주 묻는 질문(FAQ)](#faq) · [소스 코드 컴파일](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## 1.49 버전의 새로운 기능
+
+- **지도 위의 나만의 이야기.** 걸어 다니고, 휴대폰으로 일을 받고, 자동차나 오토바이를 부르고, 택시를 잡거나 버스를 타세요. 집을 사서 들어가 요리하고 자고 방을 칠할 수 있습니다.
+- **더 나아진 생성 도로.** 각 도로는 측정된 하나의 폭을 유지하고, 급커브는 긴 버스가 지날 공간을 주며, Feditor가 버스 베이를 제안합니다. 클릭으로 수락하세요.
+- **내 AI 연결(MCP).** 지도, 집, 세부 요소를 만들고 사진을 찍고 시운전할 수 있습니다. 기본은 꺼짐이며 변경은 승인을 기다립니다.
+- **함께 온라인 플레이(실험적).** 새로운 세션 화면과 휴대폰 메시지. 상대의 버스가 없으면 그 형태가 보입니다.
+- **맵과 버스 변환.** OMSI 2와 Proton Bus 사이의 맵과 버스, 양방향.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor는 무료이며 앞으로도 무료로 제공될 것입니다. Feditor�
 <img src="docs/assets/donate-binance.png" width="160" alt="바이낸스 QR 코드"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 주소 QR 코드">
 
 기부는 선택 사항이며, 기부한다고 해서 어떤 기능이 추가되는 것은 아닙니다. 모든 사용자에게 동일한 에디터가 제공됩니다. 감사합니다!
-
-<a id="top-supporters"></a>
-
-### 최고 지지자
-
-Feditor를 계속 운영해 주셔서 감사합니다.
-
-- **Hristofor**
-- **펠릭스의 어머니** ❤️ — 100달러, 2026년 크리스마스
 
 <a id="contact-and-suggestions"></a>
 

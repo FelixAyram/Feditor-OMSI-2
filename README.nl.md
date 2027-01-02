@@ -28,6 +28,17 @@
 
 Feditor is gratis en open source, en dat blijft zo. Als het je uren bespaart, is een kop koffie genoeg om door te gaan. [Andere manieren om te helpen](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Topsupporters
+
+Bedankt dat jullie Feditor draaiende houden:
+
+| | Supporter | Bedrag | Project / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Felix' moeder** ❤️<br><sub>voor Claude Max haha, Kerstmis 2026</sub> | **100 USD** | Geen |
+| 🥈 | **Hristofor**<br><sub>via Ko-fi</sub> | **5 USD** | Geen |
+
 </div>
 
 > **Nieuw: converteer kaarten tussen OMSI 2 en Proton Bus, in beide richtingen.** Neem je OMSI-kaart mee naar Proton Bus Simulator met al zijn straten, buslijnen, bushaltes, mensen en verkeer, of importeer een Proton-kaart naar OMSI en bewerk het terrein. [Bekijk wat er nieuw is.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor is een gratis, open-source kaarteditor voor OMSI 2. Het opent je kaarten
 
 Geen advertenties, geen accounts, geen betaalde versie. Je hebt Windows 10 of 11 en je eigen exemplaar van OMSI 2 nodig. De enige officiële download is te vinden op de [Releases-](https://github.com/FelixAyram/Feditor-OMSI-2/releases) pagina.
 
-**Op deze pagina:** [Nieuw in 1.48](#new-in-148) · [Wat u kunt doen](#what-you-can-do) · [Installeren](#download-and-install) · [Vereisten](#system-requirements) · [Bedieningselementen](#controls) · [Prestaties](#performance-reaching-60-fps) · [Veelgestelde vragen](#faq) · [Compileren vanuit broncode](#building-from-source)
+**Op deze pagina:** [Nieuw in 1.49](#new-in-149) · [Wat u kunt doen](#what-you-can-do) · [Installeren](#download-and-install) · [Vereisten](#system-requirements) · [Bedieningselementen](#controls) · [Prestaties](#performance-reaching-60-fps) · [Veelgestelde vragen](#faq) · [Compileren vanuit broncode](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Nieuw in 1.49
+
+- **Jouw verhaal op de kaart.** Loop rond, neem klussen aan op je telefoon, bestel een auto of motor, houd een taxi aan of pak de bus. Koop een huis, ga naar binnen, kook, slaap en verf de kamers.
+- **Betere gegenereerde straten.** Elke straat houdt één gemeten breedte, krappe bochten geven lange bussen ruimte en Feditor stelt haltekommen voor: accepteren met één klik.
+- **Verbind je eigen AI (MCP).** Die kan een kaart, huis of details maken, foto's nemen en een proefrit doen. Staat standaard uit en wijzigingen wachten op jouw goedkeuring.
+- **Samen online spelen (experimenteel).** Nieuw sessiescherm en telefoonberichten. Heb je de bus van de ander niet, dan zie je de vorm.
+- **Kaarten en bussen omzetten.** Kaarten en bussen tussen OMSI 2 en Proton Bus, beide kanten op.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor is gratis en blijft gratis. Als het je uren werk bespaart en je me wilt 
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-code"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 adres QR-code">
 
 Doneren is optioneel en geeft geen extra mogelijkheden: iedereen krijgt dezelfde editor. Bedankt!
-
-<a id="top-supporters"></a>
-
-### Topsupporters
-
-Bedankt dat jullie Feditor draaiende houden:
-
-- **Hristofor**
-- **Felix' moeder** ❤️ — 100 USD, Kerstmis 2026
 
 <a id="contact-and-suggestions"></a>
 

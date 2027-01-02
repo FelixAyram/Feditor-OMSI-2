@@ -1158,7 +1158,7 @@
                 for (const auto& p : copy.splines)
                     if (p.set_id == set_id) ++nt;
                 log::info("conform_test map: written " + std::to_string(nt) + " read back " + std::to_string(nb) +
-                          " (" + out.string() + ")");
+                          " (" + omsi::path_utf8(out) + ")");
                 if (nb != nt || nb == 0) return fail("map round trip");
             }
             // set mode off + one part changed by hand: the set dissolves

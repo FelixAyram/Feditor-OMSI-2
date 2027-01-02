@@ -119,7 +119,7 @@
         if (!o.strings.empty() && !o.strings[0].empty())
             ep.name = o.strings[0];
         else
-            ep.name = o.sco_path.stem().string();
+            ep.name = omsi::path_utf8(o.sco_path.stem());
         map::upsert_global_entrypoint(cfg.global, ep);
         entrypoints_dirty = true;
         panel.set_entrypoints(cfg.global.entrypoints);
@@ -189,10 +189,10 @@
             if (!live_cfg.empty() && live_cfg != cfg.global.global_cfg_path) {
                 map::backup_file_timestamped_bak(live_cfg);
                 if (!map::save_global_entrypoints(live_cfg, cfg.global.entrypoints)) {
-                    log::warn("global.cfg live entrypoints save failed: " + live_cfg.string());
+                    log::warn("global.cfg live entrypoints save failed: " + omsi::path_utf8(live_cfg));
                     ok = false;
                 } else {
-                    log::info("global.cfg entrypoints saved to live " + live_cfg.string());
+                    log::info("global.cfg entrypoints saved to live " + omsi::path_utf8(live_cfg));
                 }
             }
         }
@@ -324,7 +324,7 @@
     auto log_watch_scos = [&](std::string_view tag) {
         if (!s_watch_scos) return;
         for (const auto& o : edit_objects) {
-            const std::string fname = o.sco_path.filename().string();
+            const std::string fname = omsi::path_utf8(o.sco_path.filename());
             if (o.id != 9 && fname.find("NAZCA") == std::string::npos) continue;
             const auto [wx, wy] = editor_to_world_xy(o.position.x, o.position.y);
             const auto [hgx, hgy] = object_home_tile(o.id, wx, wy);
@@ -349,7 +349,7 @@
         p.valid = true;
         p.id = o.id;
         p.varparent_id = o.varparent_id;
-        p.sco_name = o.sco_path.filename().string();
+        p.sco_name = omsi::path_utf8(o.sco_path.filename());
         p.x = local_x;
         p.y = local_y;
         p.z = o.position.z; // map offset above terrain (OMSI map.cfg Z)
@@ -481,7 +481,7 @@
                 if (sp.object_id != o.id) continue;
                 ++n_places;
                 const bool has_gpu = sp.alive && renderer.chunk_has_gpu(sp.chunk);
-                log::info("select gpu id=" + std::to_string(o.id) + " sco=" + o.sco_path.filename().string() +
+                log::info("select gpu id=" + std::to_string(o.id) + " sco=" + omsi::path_utf8(o.sco_path.filename()) +
                           " place alive=" + (sp.alive ? "1" : "0") + " pinned=" + (sp.pinned ? "1" : "0") +
                           " tile=(" + std::to_string(sp.tile_gx) + "," + std::to_string(sp.tile_gy) +
                           ") proto=" + (gpu_proto_chunks.count(sp.chunk) ? "1" : "0") + " " +
@@ -496,7 +496,7 @@
             }
             if (!any_gpu) {
                 log::warn("select: no GPU ScenePlace for id=" + std::to_string(o.id) + " sco=" +
-                          o.sco_path.filename().string() + " places=" + std::to_string(n_places) +
+                          omsi::path_utf8(o.sco_path.filename()) + " places=" + std::to_string(n_places) +
                           " sa=" + (spline_attach_spawn_ids.count(o.id) ? "1" : "0") + " — trying force spawn");
                 auto& mut = edit_objects[idx];
                 const auto [tgx, tgy] = tile_grid_for_object_id(mut.id);
@@ -525,7 +525,7 @@
                 }
             }
             if (vp)
-                tags += " parent_sco=" + vp->sco_path.filename().string();
+                tags += " parent_sco=" + omsi::path_utf8(vp->sco_path.filename());
             else
                 tags += " parent_missing";
         }
@@ -535,14 +535,14 @@
         std::snprintf(buf, sizeof(buf),
                       "id=%d %s  tile=(%d,%d)  local=(%.3g,%.3g)  world=(%.3g,%.3g)  editor=(%.3g,%.3g)  "
                       "z_map=%.3g  terr=%.3g  world_z=%.3g%s",
-                      o.id, o.sco_path.filename().string().c_str(), home_gx, home_gy,
+                      o.id, omsi::path_utf8(o.sco_path.filename()).c_str(), home_gx, home_gy,
                       static_cast<double>(local_x), static_cast<double>(local_y),
                       static_cast<double>(wx), static_cast<double>(wy),
                       static_cast<double>(o.position.x), static_cast<double>(o.position.y),
                       static_cast<double>(o.position.z), static_cast<double>(terr),
                       static_cast<double>(world_z), tags.c_str());
         panel.set_selection_text(buf);
-        if (o.id == 9 || o.sco_path.filename().string().find("NAZCA") != std::string::npos)
+        if (o.id == 9 || omsi::path_utf8(o.sco_path.filename()).find("NAZCA") != std::string::npos)
             log_watch_scos("panelShow");
     };
     auto apply_varparent = [&](map::MapObjectInst& child, std::int32_t parent_code) {
@@ -582,7 +582,7 @@
         p.valid = true;
         p.id = entry.att.instance_id;
         p.varparent_id = entry.att.varparent_id;
-        p.sco_name = entry.att.sco_path.filename().string();
+        p.sco_name = omsi::path_utf8(entry.att.sco_path.filename());
         p.attach_kind = ui::EditorObjectProps::AttachKind::SplineAttach;
         p.spline_repeat_step = entry.att.repeat_step / attach_file_k(entry);
         p.spline_repeat_range = entry.att.repeat_range / attach_file_k(entry);
@@ -616,7 +616,7 @@
         if (const auto sco = sco::load_sco(entry.att.sco_path)) p.string_labels = sco->string_var_names;
         panel.show_object(p);
         panel.set_selection_text("splineAttach id=" + std::to_string(entry.att.instance_id) + " " +
-                                 entry.att.sco_path.filename().string());
+                                 omsi::path_utf8(entry.att.sco_path.filename()));
     };
     auto select_spline_attachment_entry = show_spline_attachment_entry;
     auto show_spline_at = [&](std::size_t idx) {
@@ -627,7 +627,7 @@
         ui::EditorSplineProps p{};
         p.valid = true;
         p.id = s.id;
-        p.sli_name = s.sli_path.filename().string();
+        p.sli_name = omsi::path_utf8(s.sli_path.filename());
         p.is_spline_h = s.is_spline_h;
         p.x = s.position.x;
         p.y = s.position.y;
@@ -661,7 +661,7 @@
         ui::EditorSplineProps p{};
         p.valid = true;
         p.id = s.id;
-        p.sli_name = s.sli_path.filename().string();
+        p.sli_name = omsi::path_utf8(s.sli_path.filename());
         p.is_spline_h = s.is_spline_h;
         p.x = s.position.x;
         p.y = s.position.y;
@@ -788,7 +788,7 @@
             if (!sco || mesh_idx < 0 || static_cast<std::size_t>(mesh_idx) >= sco->meshes.size()) return base;
             const auto& mesh_ref = sco->meshes[static_cast<std::size_t>(mesh_idx)];
             if (!mesh_ref.is_o3d) return base;
-            const auto stem = mesh_ref.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") return base;
             if (auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file)) {
                 const auto root = o3d::o3d_unity_root_transform(mapped->mesh().object_rows());
@@ -822,7 +822,7 @@
         }
         if (updated == 0) {
             log::warn("splineAttachGPU sync id=" + std::to_string(o.id) + " sco=" +
-                      o.sco_path.filename().string() + " no scene_places");
+                      omsi::path_utf8(o.sco_path.filename()) + " no scene_places");
         }
     };
     auto spline_chain_z_for_attach = [&]() {
@@ -1200,7 +1200,7 @@
         // said the old .sco, the view showed the new one), and undoing a delete revived every dead place of the
         // id - the meshes of each replace before it too (1 mesh became 11). Both branches below (also a .sco the
         // cache cannot give, e.g. the generated casas_*.sco) go by it.
-        const std::string cur_sco = o.sco_path.filename().string();
+        const std::string cur_sco = omsi::path_utf8(o.sco_path.filename());
         const auto of_cur_sco = [&](const ScenePlace& sp) {
             // (strict: the label's last word is the .sco; every place is born with one)
             if (cur_sco.empty()) return true; // (an object with no .sco: whatever stands in for it)
@@ -1311,7 +1311,7 @@
                 sp.ty = o.position.y;
                 sp.tz = o.position.z + th;
                 if (mesh_ref.is_o3d) {
-                    const auto stem = mesh_ref.mesh_file.stem().string();
+                    const auto stem = omsi::path_utf8(mesh_ref.mesh_file.stem());
                     if (stem == "empty_lod" || stem == "empty") continue;
                     XMMATRIX mesh_world = base;
                     if (auto mapped = o3d::load_mapped_shared(mesh_ref.mesh_file)) {
@@ -1477,7 +1477,7 @@
     };
     std::unordered_map<std::string, bool> sli_only_editor_cache;
     auto sli_is_only_editor = [&](const std::filesystem::path& sli) -> bool {
-        const std::string key = sli.string();
+        const std::string key = omsi::path_utf8(sli);
         if (const auto it = sli_only_editor_cache.find(key); it != sli_only_editor_cache.end()) return it->second;
         const auto def = spline::load_sli_shared(sli);
         const bool v = def && def->only_editor;
@@ -1523,9 +1523,9 @@
     };
     std::unordered_map<std::string, std::filesystem::path> spline_tex_resolve_cache;
     auto resolve_spline_tex = [&](const std::filesystem::path& sli, const std::filesystem::path& tex) {
-        std::string key = sli.string();
+        std::string key = omsi::path_utf8(sli);
         key += '|';
-        key += tex.string();
+        key += omsi::path_utf8(tex);
         if (const auto it = spline_tex_resolve_cache.find(key); it != spline_tex_resolve_cache.end())
             return it->second;
         std::filesystem::path out{};
@@ -1607,7 +1607,7 @@
             log::warn("apply_spline_gpu_meshes: rejected inconsistent strips id=" + std::to_string(s.id));
             return false;
         }
-        const std::string sli_path_copy = s.sli_path.string(); // keep a local copy; `s` may live in a vector
+        const std::string sli_path_copy = omsi::path_utf8(s.sli_path); // keep a local copy; `s` may live in a vector
         (void)sli_path_copy;
         const auto remesh_t0 = std::chrono::steady_clock::now();
         std::optional<float> chain_z;
@@ -1925,10 +1925,26 @@
     std::deque<AsyncRemeshResult> async_remesh_ready;
     std::unordered_map<std::int32_t, std::uint64_t> async_remesh_gen; // latest gen per id
     std::unordered_set<std::int32_t> async_remesh_open; // asked for and not shown yet (main thread only)
+    // Streets that could not be meshed (their .sli is missing, or gives nothing): the radius sweep and every undo asked
+    // for them again, 1263 times in one test run. Not again with the same .sli and length for 10 s (the file may come back).
+    struct RemeshFail {
+        std::filesystem::path sli;
+        float length = 0.f;
+        double t = 0.0;
+    };
+    std::unordered_map<std::int32_t, RemeshFail> async_remesh_failed; // (main thread only)
+    auto remesh_known_bad = [&](const map::SplineInst& s) {
+        const auto it = async_remesh_failed.find(s.id);
+        return it != async_remesh_failed.end() && it->second.sli == s.sli_path && it->second.length == static_cast<float>(s.length) &&
+               glfwGetTime() - it->second.t < 10.0;
+    };
     std::atomic<bool> async_remesh_stop{false};
     std::atomic<bool> async_remesh_busy{false};
     // where the view is (set by the main thread each frame): the worker meshes the nearest splines first
     std::atomic<float> async_remesh_focus_x{0.f}, async_remesh_focus_y{0.f};
+    // a map's worth of streets goes over without waiting for the disk: their textures come later (pump_late_textures)
+    std::atomic<bool> async_remesh_tex_later{true};
+    int async_remesh_held = 0;
     std::thread async_remesh_worker;
     bool async_remesh_worker_started = false;
 
@@ -1971,6 +1987,14 @@
                         gfx::dx12::prefetch_textures_cpu(tex_queue);
                     } catch (...) {
                     }
+                    tex_queue.clear();
+                };
+                // (a few streets, an edit: read first as said above. Of thousands each batch waited for its textures in turn,
+                //  on this one thread: 46 s more of loading card after the last object, with a slow disk)
+                const bool many = batch.size() > 64;
+                auto send_tex = [&]() {
+                    if (!many || !async_remesh_tex_later.load(std::memory_order_relaxed)) return flush_tex();
+                    for (const auto& t : tex_queue) (void)gfx::dx12::texture_in_work(t, true); // (the nearest are asked for first)
                     tex_queue.clear();
                 };
                 std::vector<AsyncRemeshResult> out;
@@ -2022,12 +2046,12 @@
                     }
                     const auto now = std::chrono::steady_clock::now();
                     if (out.size() >= 32 || now - t_flush > std::chrono::milliseconds(30)) {
-                        flush_tex();
+                        send_tex();
                         flush_out();
                         t_flush = now;
                     }
                 }
-                flush_tex();
+                send_tex();
                 flush_out();
                 async_remesh_busy = false;
             }
@@ -2075,10 +2099,34 @@
 
     // Boot: tessellate every loaded spline off the main thread; GPU upload is sliced per frame.
     {
-        int n = 0;
-        for (auto& s : edit_splines) {
-            async_remesh_enqueue(s);
-            ++n;
+        // (all in one go: the worker took the first one alone and read its textures before it looked at the others; and
+        //  sorted them round 0,0 until the first picture)
+        async_remesh_focus_x.store(camera.target_x, std::memory_order_relaxed);
+        async_remesh_focus_y.store(camera.target_y, std::memory_order_relaxed);
+        std::unordered_map<std::int32_t, float> z_of;
+        z_of.reserve(edit_splines.size() * 2 + 1);
+        for (const auto& s : edit_splines) z_of.emplace(s.id, s.position.z);
+        std::deque<AsyncRemeshJob> jobs;
+        for (const auto& s : edit_splines) {
+            AsyncRemeshJob job;
+            job.id = s.id;
+            job.inst = s;
+            if (s.next_id != 0)
+                if (const auto it = z_of.find(s.next_id); it != z_of.end()) job.chain_z = spline::spline_mesh_chain_end_z(s, it->second);
+            jobs.push_back(std::move(job));
+            async_remesh_open.insert(s.id);
+        }
+        const std::size_t n = jobs.size();
+        if (n > 0) {
+            {
+                std::lock_guard<std::mutex> lk(async_remesh_mu);
+                for (auto& job : jobs) {
+                    job.gen = ++async_remesh_gen[job.id];
+                    async_remesh_pending.push_back(std::move(job));
+                }
+            }
+            async_remesh_ensure_worker();
+            async_remesh_cv.notify_one();
         }
         log::info("async remesh boot enqueue n=" + std::to_string(n) +
                   (view_only ? " [VIEW-ONLY]" : " [EDIT]"));
@@ -2096,6 +2144,7 @@
         async_remesh_pending.clear();
         async_remesh_ready.clear();
         async_remesh_gen.clear();
+        async_remesh_open.clear();
         async_remesh_busy = false;
         async_remesh_stop = false;
     };
@@ -2108,6 +2157,12 @@
             async_remesh_focus_x.store(fx, std::memory_order_relaxed);
             async_remesh_focus_y.store(fy, std::memory_order_relaxed);
         }
+        // Before the first picture nothing takes late textures in yet, and each would be read here and now. If it stays so
+        // (FEDITOR_TEX_SYNC), the worker reads them as before.
+        const bool later = renderer.textures_come_later();
+        async_remesh_held = later ? 0 : (std::min)(async_remesh_held + 1, 31);
+        async_remesh_tex_later.store(async_remesh_held <= 30, std::memory_order_relaxed);
+        if (!later && async_remesh_held <= 30) return;
         auto& gov = omsi::LoadGovernor::global();
         auto fb = gov.budget();
         int done = 0;
@@ -2127,9 +2182,17 @@
             }
             async_remesh_open.erase(r.id);
             if (!r.ok) {
-                log::warn("async remesh failed id=" + std::to_string(r.id));
+                for (const auto& s : edit_splines) {
+                    if (s.id != r.id) continue;
+                    auto& f = async_remesh_failed[r.id];
+                    if (f.sli != s.sli_path) // (said once for each .sli, not at every retry)
+                        log::warn("async remesh failed id=" + std::to_string(r.id) + " " + omsi::path_utf8(s.sli_path.filename()));
+                    f = {s.sli_path, static_cast<float>(s.length), glfwGetTime()};
+                    break;
+                }
                 continue;
             }
+            async_remesh_failed.erase(r.id);
             map::SplineInst* sp = nullptr;
             for (auto& s : edit_splines) {
                 if (s.id == r.id) {
@@ -2236,7 +2299,7 @@
             log::warn("remesh spline missing sli id=" + std::to_string(s.id));
             if (!s.sli_path.empty()) {
                 const auto mid = spline::evaluate_spline(s, s.length * 0.5f);
-                mark_missing_asset(true, s.id, mid.x, mid.y, mid.z, s.sli_path.filename().string());
+                mark_missing_asset(true, s.id, mid.x, mid.y, mid.z, omsi::path_utf8(s.sli_path.filename()));
             }
             return false;
         }
@@ -2671,7 +2734,8 @@
         away_near(c.start_grad, was.start_grad, 1e-4f), away_near(c.end_grad, was.end_grad, 1e-4f), away_near(c.delta_height, was.delta_height, 1e-3f);
         away_near(c.cant_start, was.cant_start, 1e-4f), away_near(c.cant_end, was.cant_end, 1e-4f);
         away_near(c.skew_start, was.skew_start, 1e-4f), away_near(c.skew_end, was.skew_end, 1e-4f);
-        away_near(c.local_length, was.local_length, 1e-3f), away_near(c.length_accum, was.length_accum, 1e-2f);
+        away_near(c.local_length, was.local_length, 1e-3f);
+        c.length_accum = was.length_accum; // (not in the file: worked out from the chain, which goes on in other tiles - the file was written at each save)
         away_near(c.set_dx, was.set_dx, 1e-3f), away_near(c.set_dy, was.set_dy, 1e-3f), away_near(c.set_dz, was.set_dz, 1e-3f);
         away_near(c.set_heading, was.set_heading, 1e-4f), away_near(c.set_length, was.set_length, 1e-3f), away_near(c.set_radius, was.set_radius, 1e-3f);
         away_near(c.set_clearance, was.set_clearance, 1e-4f);
@@ -2734,7 +2798,7 @@
             if (!ref) continue;
             auto read = map::load_map_tile(map::workspace_tile_map_for_read(cfg.workspace ? &*cfg.workspace : nullptr, ref->tile_path), cfg.omsi_root);
             if (!read) {
-                log::warn("away tile not read: " + ref->tile_path.string());
+                log::warn("away tile not read: " + omsi::path_utf8(ref->tile_path));
                 continue;
             }
             auto& t = *read;
@@ -2855,7 +2919,7 @@
     };
     auto sync_and_write_tile = [&](map::MapTileData& tile) {
         if (view_only) {
-            log::info("skip tile write (VIEW-ONLY) " + tile.path.filename().string());
+            log::info("skip tile write (VIEW-ONLY) " + omsi::path_utf8(tile.path.filename()));
             return;
         }
         // an automatic test run (OMSI_TEST_*) never writes the map: the exit flush of one rewrote the user's
@@ -2868,23 +2932,23 @@
             return false;
         }();
         if (test_run) {
-            log::info("skip tile write (test run) " + tile.path.filename().string());
+            log::info("skip tile write (test run) " + omsi::path_utf8(tile.path.filename()));
             return;
         }
         if (!is_away_save(tile)) sync_tile_lists_only(tile);
         if (!cfg.workspace || cfg.workspace->actual_dir.empty()) {
-            log::warn("refused tile write: no workspace (would hit live map) " + tile.path.string());
+            log::warn("refused tile write: no workspace (would hit live map) " + omsi::path_utf8(tile.path));
             return;
         }
         const auto write_path = map::workspace_overlay_write_path(*cfg.workspace, tile.path);
         if (write_path.empty()) {
-            log::warn("refused tile write outside workspace: " + tile.path.string());
+            log::warn("refused tile write outside workspace: " + omsi::path_utf8(tile.path));
             return;
         }
         const auto read_fb =
             map::workspace_tile_map_for_read(cfg.workspace ? &*cfg.workspace : nullptr, tile.path);
         if (!map::write_tile_map_file(write_path, tile, cfg.omsi_root, read_fb)) {
-            log::warn("persist tile failed " + write_path.string());
+            log::warn("persist tile failed " + omsi::path_utf8(write_path));
         }
     };
     auto tile_dirty_key = [](std::int32_t gx, std::int32_t gy) -> std::int64_t {
@@ -3123,17 +3187,17 @@
                 std::error_code mk;
                 std::filesystem::create_directories(live_path.parent_path(), mk);
                 if (!map::backup_file_timestamped_bak(live_path)) {
-                    log::warn("save bak failed " + live_path.string());
+                    log::warn("save bak failed " + omsi::path_utf8(live_path));
                     ok = false;
                 } else if (!map::write_tile_map_file(live_path, tile, cfg.omsi_root, read_fb)) {
-                    log::warn("save original failed " + live_path.string());
+                    log::warn("save original failed " + omsi::path_utf8(live_path));
                     ok = false;
                 }
             }
         } else if (ok && !save_overwrite_original && !save_cambios_dir.empty()) {
             const auto out_path = save_cambios_dir / tile.path.filename();
             if (!map::write_tile_map_file(out_path, tile, cfg.omsi_root, read_fb)) {
-                log::warn("save cambios failed " + out_path.string());
+                log::warn("save cambios failed " + omsi::path_utf8(out_path));
                 ok = false;
             }
         }
@@ -3436,6 +3500,7 @@
         return std::make_pair(std::move(verts), std::move(inds));
     };
     map_editor::PathEditorState sco_path_edit;
+    std::map<std::filesystem::path, std::vector<std::string>> sco_headers; // the .sco whose props were applied: their header now (undo writes it)
     panel.set_path_editor_state(&sco_path_edit);
 #include "modules/mod_path_rails.inc.cpp"
 path_rails_spline_commit_hook = [&](std::int32_t id) { mark_path_rails_dirty_spline_id(id); };

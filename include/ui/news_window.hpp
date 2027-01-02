@@ -19,6 +19,7 @@ struct GuideTarget {
 };
 inline GuideTarget g_guide_target;
 inline bool g_support_again = false; // the window of how to support the editor, once more
+inline bool g_map_thanks = false;    // the same window after a map was made, updated or extended, in its own words (once for each version)
 inline int g_settings_page_request = -1; // Ajustes opens this page
 
 // Right after a control the guide may point at.

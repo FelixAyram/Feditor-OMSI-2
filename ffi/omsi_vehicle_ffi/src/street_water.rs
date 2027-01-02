@@ -9,7 +9,7 @@
 //! It knows nothing of the map: the editor says how high each cell is (`oo_water_ground`) and on which thread it runs
 //! (one of its own, `mod_street_water.inc.cpp`). `include/omsi/vehicle/oo_vehicle.h` has the C side.
 
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 const G: f32 = 9.81;
 /// Manning's n squared: 0.016 for asphalt (FHWA HEC-22: 0.013 to 0.016), 0.05 for earth and grass (thin sheets through grass
@@ -83,6 +83,18 @@ pub struct OoWaterWheel {
     pub speed: f32,
 }
 
+/// So many blocks the square has left are remembered (some 1.5 KB each).
+const REMEMBERED: usize = 3072;
+
+/// The water on a block the square has gone away from.
+struct Left {
+    /// The ground (not a number: none known) and the depth on it, and the rain there had been (`column`).
+    bed: [f32; BLOCK * BLOCK],
+    h: [f32; BLOCK * BLOCK],
+    column: f32,
+    turn: u64,
+}
+
 pub struct OoWater {
     n: usize,
     cell: f32,
@@ -110,6 +122,9 @@ pub struct OoWater {
     /// How much rain has fallen on a cell nothing runs off or to (m).
     column: f32,
     deepest: f32,
+    /// By the block's place in the world.
+    left: HashMap<(i64, i64), Box<Left>>,
+    turn: u64,
 }
 
 /// What the ground of a kind of cell holds water back with.
@@ -185,6 +200,8 @@ impl OoWater {
             rates: PUDDLES,
             column: 0.0,
             deepest: 0.0,
+            left: HashMap::new(),
+            turn: 0,
         }
     }
 
@@ -197,6 +214,9 @@ impl OoWater {
         let (dx, dy) = (cx - self.cx, cy - self.cy);
         if self.placed && dx == 0 && dy == 0 {
             return;
+        }
+        if self.placed {
+            self.remember(dx, dy);
         }
         let n = self.n as i64;
         let keep = self.placed && dx.abs() < n && dy.abs() < n;
@@ -224,6 +244,45 @@ impl OoWater {
             self.deepest = 0.0;
         }
         (self.cx, self.cy, self.placed) = (cx, cy, true);
+    }
+
+    /// What goes out of the square when it moves by dx, dy is kept, for when somebody comes back.
+    fn remember(&mut self, dx: i64, dy: i64) {
+        let (n, b) = (self.n as i64, BLOCK as i64);
+        self.turn += 1;
+        for y in 0..n {
+            for x in 0..n {
+                let i = (y * n + x) as usize;
+                if (dx..dx + n).contains(&x) && (dy..dy + n).contains(&y) || !self.known[i] || self.bed[i] == WALL || self.fresh[i] {
+                    continue;
+                }
+                let (wx, wy) = (self.cx + x, self.cy + y);
+                let k = (wy.rem_euclid(b) * b + wx.rem_euclid(b)) as usize;
+                let to = self.left.entry((wx.div_euclid(b), wy.div_euclid(b))).or_insert_with(|| Box::new(Left { bed: [f32::NAN; BLOCK * BLOCK], h: [0.0; BLOCK * BLOCK], column: 0.0, turn: 0 }));
+                (to.bed[k], to.h[k], to.column, to.turn) = (self.bed[i] + self.z0, self.h[i], self.column, self.turn);
+            }
+        }
+        if self.left.len() > REMEMBERED {
+            // (the oldest third)
+            let mut turns: Vec<u64> = self.left.values().map(|l| l.turn).collect();
+            turns.sort_unstable();
+            let old = turns[turns.len() / 3];
+            self.left.retain(|_, l| l.turn > old);
+        }
+    }
+
+    /// The water cell `i` had when the square left it, with what has dried since: `None` where it never was, or where
+    /// the ground is another by now. `guess`: what it would have by the rain alone.
+    fn recall(&self, i: usize, guess: f32) -> Option<f32> {
+        let (b, n) = (BLOCK as i64, self.n);
+        let (wx, wy) = (self.cx + (i % n) as i64, self.cy + (i / n) as i64);
+        let l = self.left.get(&(wx.div_euclid(b), wy.div_euclid(b)))?;
+        let k = (wy.rem_euclid(b) * b + wx.rem_euclid(b)) as usize;
+        if !((self.bed[i] + self.z0 - l.bed[k]).abs() < 0.05) {
+            return None;
+        }
+        // (it has rained on: no less than what was there)
+        Some(if self.column >= l.column { if self.column > l.column * 1.2 { l.h[k].max(guess) } else { l.h[k] } } else { l.h[k] * self.column / l.column })
     }
 
     /// The ground in this rectangle (world, m) is to be looked at again; the water on it stays.
@@ -338,7 +397,8 @@ impl OoWater {
                 continue;
             }
             let hollow = if level[i].is_nan() { 0.0 } else { (level[i] - self.bed[i]).max(0.0) };
-            self.h[i] = hollow.min(self.column * 5.0).max(mean[(self.kind[i] & ROAD) as usize].min(self.column));
+            let guess = hollow.min(self.column * 5.0).max(mean[(self.kind[i] & ROAD) as usize].min(self.column));
+            self.h[i] = self.recall(i, guess).unwrap_or(guess);
         }
     }
 
@@ -863,6 +923,46 @@ mod tests {
         assert!(w.h[in_hole] > 0.02, "{}", w.h[in_hole]);
         // (no more than the rain there has been would bring)
         assert!(w.h[in_hole] <= 5.0 * PUDDLES.column + 1e-6);
+    }
+
+    #[test]
+    fn a_street_come_back_to_has_the_water_it_had() {
+        let hole = |x: f32, y: f32| if (x - 10.0).hypot(y - 12.0) < 1.5 { -0.1 } else { 0.0 };
+        let mut w = over(hole);
+        w.kind.fill(ROAD);
+        for _ in 0..30 * 40 {
+            w.step(STEP, 1.0);
+        }
+        let before = w.h.clone();
+        let i = ((12.0 / 0.4) as usize) * 64 + (10.0 / 0.4) as usize;
+        assert!(before[i] > 0.005, "{}", before[i]);
+        // round the corner and back; then far away and back, and once it has dried
+        for (x, y) in [(48, 7), (100_000, -300)] {
+            w.place(x, y);
+            lay(&mut w, ROAD, hole);
+            w.place(0, 0);
+            lay(&mut w, ROAD, hole);
+            assert!(w.h.iter().zip(&before).all(|(a, b)| (a - b).abs() < 1e-6), "from {x}, {y}");
+        }
+        w.place(100_000, 0);
+        lay(&mut w, ROAD, hole);
+        for _ in 0..30 * 120 {
+            w.step(STEP, 0.0);
+        }
+        w.place(0, 0);
+        lay(&mut w, ROAD, hole);
+        assert!(w.h[i] < before[i] * 0.8, "{} of {}", w.h[i], before[i]);
+        // other ground by now: as if nobody had been there
+        w.place(100_000, 0);
+        w.place(0, 0);
+        lay(&mut w, ROAD, |_, _| 3.0);
+        assert!(w.recall(i, 0.0).is_none());
+        sound(&w);
+        for k in 0..400 {
+            w.place(k * 1000, 0);
+            lay(&mut w, ROAD, hole);
+        }
+        assert!(w.left.len() <= REMEMBERED);
     }
 
     #[test]

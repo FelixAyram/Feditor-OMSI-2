@@ -170,7 +170,7 @@ std::optional<std::filesystem::path> find_o3d_by_name(const std::filesystem::pat
                 continue;
             }
             if (entry.is_regular_file(type_ec) && !type_ec) {
-                if (entry.path().filename().string() == filename) return entry.path();
+                if (omsi::path_utf8(entry.path().filename()) == filename) return entry.path();
             }
         }
     }
@@ -191,7 +191,7 @@ std::filesystem::path resolve_o3d_path(std::filesystem::path requested, const st
     }
 
     if (!omsi_root.empty() && explicit_path && !requested.filename().empty()) {
-        if (auto found = find_o3d_by_name(omsi_root, requested.filename().string())) {
+        if (auto found = find_o3d_by_name(omsi_root, omsi::path_utf8(requested.filename()))) {
             omsi::log::info("debug-o3d resolved by name: " + found->string());
             return *found;
         }
@@ -207,7 +207,7 @@ std::filesystem::path resolve_o3d_path(std::filesystem::path requested, const st
 
     if (!omsi_root.empty()) {
         const auto filename =
-            explicit_path ? requested.filename().string() : std::string("cubo orientacion ejes.o3d");
+            explicit_path ? omsi::path_utf8(requested.filename()) : std::string("cubo orientacion ejes.o3d");
         if (!filename.empty()) {
             if (auto found = find_o3d_by_name(omsi_root, filename)) {
                 omsi::log::info("debug-o3d resolved by name: " + found->string());
@@ -330,7 +330,7 @@ int run_hello_o3d_app(const std::filesystem::path& o3d_path, const std::filesyst
             std::error_code ec;
             if (!std::filesystem::exists(alt, ec)) continue;
             if (auto alt_loaded = o3d::load_mapped(alt)) {
-                log::warn("debug-o3d: using fallback mesh " + alt.string() + " (invalid file: " + resolved.string() +
+                log::warn("debug-o3d: using fallback mesh " + omsi::path_utf8(alt) + " (invalid file: " + omsi::path_utf8(resolved) +
                           ")");
                 loaded = std::move(alt_loaded);
                 break;
@@ -338,7 +338,7 @@ int run_hello_o3d_app(const std::filesystem::path& o3d_path, const std::filesyst
         }
     }
     if (!loaded) {
-        log::error("failed to load o3d: " + resolved.string());
+        log::error("failed to load o3d: " + omsi::path_utf8(resolved));
         return 2;
     }
 
@@ -347,7 +347,7 @@ int run_hello_o3d_app(const std::filesystem::path& o3d_path, const std::filesyst
     const auto bounds = compute_mesh_bounds(*loaded);
 
     log::info("hello o3d app (Frank Luna pipeline)");
-    log::info("o3d: " + resolved.string());
+    log::info("o3d: " + omsi::path_utf8(resolved));
     log::info("verts=" + std::to_string(mesh.vertex_count) + " tris=" + std::to_string(mesh.triangle_count) +
               " materials=" + std::to_string(materials.size()));
     log_mesh_uv_faces_textures(*loaded, materials);

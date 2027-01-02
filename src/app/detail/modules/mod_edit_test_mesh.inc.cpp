@@ -87,7 +87,7 @@
         for (std::size_t i = 0; i < mesh_edit.preview_chunks.size(); ++i) {
             const auto s = emt_chunk(mesh_edit.preview_chunks[i]);
             if (s.empty()) continue;
-            p.drawn.push_back(i < mesh_edit.tex_list.size() ? mesh_edit.tex_list[i].filename().string() + s : "no texture" + plain(s));
+            p.drawn.push_back(i < mesh_edit.tex_list.size() ? omsi::path_utf8(mesh_edit.tex_list[i].filename()) + s : "no texture" + plain(s));
         }
         p.drawn.push_back("edges" + plain(emt_chunk(mesh_edit.edge_overlay_chunk)));
         return p;

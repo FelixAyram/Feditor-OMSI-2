@@ -56,6 +56,7 @@ struct StreetStyle {
     StreetTile road[kTones], side[kWalks]; // as art.hpp counts them
     StreetTile sett[kSetts];               // 0 the city's own, 1 blocks of concrete, 2 bricks, 3 rough stones
     StreetTile concrete, kerb, cover, drain;
+    bool own_walk = false;                 // the sidewalks are the user's picture (Options::walk_picture): no pack's goes before it
     RoadPaint paint;
     std::vector<HkRoadMaterial> hk_road_materials;
 
@@ -73,6 +74,9 @@ private:
 [[nodiscard]] StreetTile hk_road_material(const StreetStyle& style, int lanes, float width);
 // <dir>\f4_calles.txt: a map keeps its style, for what is added to it later. Null: a map made before there were any.
 bool keep_style(const std::filesystem::path& dir, const StreetStyle& s);
+// The same style with the sidewalks of one picture, `metres` of ground down its height. file: in the game's folder, or anywhere (it is
+// copied to <game>/.feditor/propias then, for the map to be added to later). s itself: it cannot be read.
+[[nodiscard]] std::shared_ptr<const StreetStyle> with_walk(const std::shared_ptr<const StreetStyle>& s, const std::filesystem::path& omsi_root, const std::filesystem::path& file, float metres);
 [[nodiscard]] std::shared_ptr<const StreetStyle> kept_style(const std::filesystem::path& dir);
 
 // RoadClass::tone of a street: the asphalt seen on the photo; of setts, which ones (kSetts), as its `surface` says.

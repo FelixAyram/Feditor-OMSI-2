@@ -32,8 +32,26 @@ const AHEAD: f32 = 700.0;
 /// The next trip begins this near (m) to where the last one ended, or another bus does it.
 const TAKE_ON: f32 = 1500.0;
 
-fn way_length(net: &Network, way: &[usize]) -> f32 {
+pub(super) fn way_length(net: &Network, way: &[usize]) -> f32 {
     way.iter().map(|&l| net.lanes[l].length()).sum()
+}
+
+/// How many of the stations (x, y, object id, departure) a bus on `way` comes by, in their order and on the side of the
+/// road their platform is.
+pub(super) fn served(net: &Network, sides: &std::collections::HashMap<i64, f32>, way: &[usize], stops: &[f64]) -> usize {
+    let (mut from, mut n) = (0, 0);
+    for q in stops.chunks_exact(4) {
+        let Some(&l) = way.get(from) else { break };
+        let side = sides.get(&(q[2] as i64)).copied().unwrap_or(0.0) as u8;
+        let at = DVec3::new(q[0], q[1], net.lanes[l].at(0.0).0.z);
+        if let Some((ri, _, lat)) = net.project_stop_on_route_side(way, at, Some(25.0), from, side) {
+            let left = net.left_hand != (side == 1);
+            if ri >= from && (side == 2 || if left { lat < 0.0 } else { lat > 0.0 }) {
+                (from, n) = (ri, n + 1);
+            }
+        }
+    }
+    n
 }
 
 /// The way from lane `last` to entry `e` (without `last`); `Err(true)`: its lanes are there, but no way to them.
@@ -90,7 +108,8 @@ fn to_stop(net: &Network, last: usize, q: &[f64; 4], side: f32) -> Option<Vec<us
         })
         .collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.into_iter().take(3).find_map(|(_, l)| net.shortest_path(last, l)).map(|p| p[1..].to_vec())
+    // (three were all pieces of one crossing or of a lane it could not come to, and the station was left out)
+    near.into_iter().take(12).find_map(|(_, l)| net.shortest_path(last, l)).map(|p| p[1..].to_vec())
 }
 
 /// Every bus's way on over the lanes the network has gained; one bus with a way to look for a step.
@@ -478,4 +497,23 @@ pub extern "C" fn oo_traffic_car_script_texture(t: *mut OoTraffic, i: i32, n: i3
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_bus_script_texture(bus: *mut crate::OoBus, n: i32, whole: i32, out: *mut u8, cap: usize, w: *mut u32, h: *mut u32) -> usize {
     crate::with_bus(bus, 0, |b| script_texture(&mut b.v, n, whole, out, cap, w, h))
+}
+
+#[cfg(test)]
+mod way_tests {
+    use super::*;
+    use omsi_sim::traffic::LaneBuilder;
+
+    /// A way past both stops on their own side is worth more than one that comes by on the other.
+    #[test]
+    fn stops_count_on_their_own_side_and_in_their_order() {
+        let lane = |x: f64, y: f64, h: f64| LaneBuilder::arc(DVec3::new(x, y, 0.0), h, 100.0, 0.0, 0.0, LaneKind::Street, 3.0);
+        let net = Network { lanes: vec![lane(1.75, 0.0, 0.0), lane(1.75, 100.0, 0.0), lane(-1.75, 200.0, 180.0), lane(-1.75, 100.0, 180.0)], ..Default::default() };
+        let sides = std::collections::HashMap::new();
+        let stops = [5.0, 50.0, 1.0, 0.0, 5.0, 150.0, 2.0, 60.0];
+        assert_eq!(served(&net, &sides, &[0, 1], &stops), 2);
+        assert_eq!(served(&net, &sides, &[2, 3], &stops), 0);
+        assert_eq!(served(&net, &sides, &[0], &stops), 1);
+        assert_eq!(way_length(&net, &[0, 1]), 200.0);
+    }
 }

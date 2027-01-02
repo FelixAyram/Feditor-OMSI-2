@@ -57,6 +57,9 @@ using WorkspaceProgressFn = std::function<void(float fraction, const std::string
 
 // Delete the edit copy (_actual). Next open re-copies from original/source.
 [[nodiscard]] bool discard_editor_workspace(const EditorMapWorkspace& ws);
+// Is this map being edited in another window of the editor? Both would share one edit copy, and making it anew for the
+// second throws away what the first has not saved. Waits a moment for one that is closing.
+[[nodiscard]] bool map_open_in_other_window(const std::filesystem::path& global_cfg);
 
 // Set when the editor already replaced the live map's files (restore point): the edit copy is stale and is
 // dropped on exit without offering to publish it. main() resets it.

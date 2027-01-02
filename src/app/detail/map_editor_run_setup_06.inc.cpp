@@ -130,12 +130,17 @@
         dl->AddText(ImVec2(p.x + 8.f, p.y + 6.f), col, lbl);
     };
 #include "modules/mod_map_pack.inc.cpp"
+#include "modules/mod_online_hooks.inc.cpp"
 #include "modules/mod_coop.inc.cpp"
 #include "modules/mod_controllers.inc.cpp" // (Feditor 1.38: volantes, mandos y joysticks)
 #include "modules/mod_story.inc.cpp"       // (the story: questions of the passengers, jobs, money, vehicles)
 #include "modules/mod_play_mode.inc.cpp"   // (Conducir: the game's interface, Escape's menu)
 #include "modules/mod_assistant.inc.cpp"   // (Herramientas > Asistente: changes asked for in words)
 #include "modules/mod_assistant_mcp.inc.cpp" // (the same for an AI that connects, and for a model of one's own)
+#include "modules/mod_online_play.inc.cpp"  // (playing together: the others' vehicles, the host's hour, weather and traffic)
+#include "modules/mod_online_lobby.inc.cpp" // (the session's tab)
+#include "modules/mod_online_phone.inc.cpp" // (the phone's Mensajes and its balloon)
+#include "modules/mod_mcp_more.inc.cpp"     // (more tools for an AI: maps, houses, photos of a place, tests, vehicles)
     // Labels of the missing-asset cubes (within 300 m of the camera target).
     auto draw_missing_asset_labels = [&]() {
         if (missing_assets.empty()) return;
@@ -247,6 +252,7 @@
         duty_draw(); // (Feditor 1.38, mod_duty: viaje del bus)
         story_frame(); // (mod_story)
         play_frame();  // (mod_play_mode)
+        online_ui();   // (mod_online_phone)
         assistant_frame(); // (mod_assistant)
     };
     if (imgui_overlay.active()) {
@@ -272,7 +278,7 @@
         s_thumb_frame = -1;
         s_thumb_ms = 0.0;
         ui::set_catalog_thumb_srv_evictor([&](const std::filesystem::path& p) {
-            const std::string key = p.string();
+            const std::string key = omsi::path_utf8(p);
             s_thumb_asked.erase(p.native());
             const auto it = s_thumb_idx.find(key);
             if (it == s_thumb_idx.end()) return;
@@ -288,7 +294,7 @@
                 s_thumb_frame = fr;
                 s_thumb_ms = 0.0;
             }
-            const std::string key = p.string();
+            const std::string key = omsi::path_utf8(p);
             std::size_t si = static_cast<std::size_t>(-1);
             if (const auto it = s_thumb_idx.find(key); it != s_thumb_idx.end()) {
                 auto& t = s_thumb_srv[it->second];
@@ -458,7 +464,7 @@
                         same = edit_objects[static_cast<std::size_t>(pi)].sco_path;
                 }
                 if (!same.empty()) {
-                    ui_args.group_same_name = same.filename().string();
+                    ui_args.group_same_name = omsi::path_utf8(same.filename());
                     static std::filesystem::path s_cnt_path;
                     static std::size_t s_cnt_n = 0, s_cnt_att = 0, s_cnt_size = static_cast<std::size_t>(-1);
                     static bool s_cnt_spl = false;
@@ -486,7 +492,7 @@
                         if (i >= 0 && static_cast<std::size_t>(i) < edit_objects.size()) {
                             const auto& o = edit_objects[static_cast<std::size_t>(i)];
                             ui::EditorSidePanelState::GroupRow r;
-                            r.spline = false; r.id = o.id; r.name = o.sco_path.filename().string(); r.attach = is_att(o);
+                            r.spline = false; r.id = o.id; r.name = omsi::path_utf8(o.sco_path.filename()); r.attach = is_att(o);
                             if (r.attach && spline_attach_spawn_ids.count(o.id)) {
                                 if (const auto sit = spline_attach_obj_to_entry.find(o.id);
                                     sit != spline_attach_obj_to_entry.end() && sit->second < edit_spline_attachments.size()) {
@@ -511,7 +517,7 @@
                         if (i >= 0 && static_cast<std::size_t>(i) < edit_splines.size()) {
                             const auto& sp = edit_splines[static_cast<std::size_t>(i)];
                             ui::EditorSidePanelState::GroupRow r;
-                            r.spline = true; r.id = sp.id; r.name = sp.sli_path.filename().string();
+                            r.spline = true; r.id = sp.id; r.name = omsi::path_utf8(sp.sli_path.filename());
                             r.v[0] = sp.position.x; r.v[1] = sp.position.y; r.v[2] = sp.position.z; r.v[3] = sp.heading_deg;
                             r.v[4] = sp.length; r.v[5] = sp.radius; r.v[6] = sp.start_grad; r.v[7] = sp.end_grad;
                             r.v[8] = sp.delta_height; r.v[9] = sp.skew_start; r.v[10] = sp.skew_end;
@@ -583,10 +589,10 @@
                         const std::int32_t oid = e.att.instance_id > 0 ? e.att.instance_id : 0;
                         ui::SplineAttachHudItem it{};
                         it.object_id = oid;
-                        std::string name = e.att.sco_path.filename().string();
+                        std::string name = omsi::path_utf8(e.att.sco_path.filename());
                         if (oid > 0) {
                             if (const auto* o = find_edit_obj_by_id(oid))
-                                name = o->sco_path.filename().string();
+                                name = omsi::path_utf8(o->sco_path.filename());
                         }
                         it.label = (oid > 0 ? ("id=" + std::to_string(oid) + "  ") : "") + name;
                         ui_args.spline_attach_hud.push_back(std::move(it));
@@ -804,6 +810,9 @@
         // of hundreds of metres (LOD bands are tens of metres apart).
         constexpr float kCullMoveM = 3.f;
         constexpr std::uint32_t kCullReassertFrames = 15;
+        const auto off_now = [&](const ScenePlace& sp) { // (with what is fixed to it)
+            return !game_hidden_ids.empty() && (game_hidden_ids.count(sp.object_id) || (sp.parent_id && game_hidden_ids.count(sp.parent_id)));
+        };
         auto set_some_again = [&]() {
             const std::size_t n = (std::min)(s_cull_show_cache.size(), scene_places.size());
             if (s_dc_again_i >= kCullReassertFrames) s_dc_again_i = 0;
@@ -811,7 +820,7 @@
             for (std::size_t i = n * s_dc_again_i / kCullReassertFrames; i < i1; ++i) {
                 const auto& sp = scene_places[i];
                 if (!sp.alive || sp.object_id == 0) continue;
-                const bool v = s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible);
+                const bool v = s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible) && !off_now(sp);
                 if (i < s_dc_applied.size()) s_dc_applied[i] = v ? 1 : 0;
                 renderer.set_chunk_visible(sp.chunk, v);
             }
@@ -1008,7 +1017,7 @@
             // (looked at here, on the workers: going through every place on the main thread only to find that
             //  nothing changed was most of this)
             const auto& sp = scene_places[i];
-            const std::uint8_t v = (show && (!sp.script_visible_known || sp.script_visible)) ? 1 : 0;
+            const std::uint8_t v = (show && (!sp.script_visible_known || sp.script_visible) && !off_now(sp)) ? 1 : 0;
             s_dc_changed[i] = sp.alive && s_dc_applied[i] != v ? 1 : 0;
         };
         if (n_places - first_place > 4096) {
@@ -1026,7 +1035,7 @@
             if (!s_dc_changed[i]) continue;
             const auto& sp = scene_places[i];
             const std::uint8_t v =
-                (s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible)) ? 1 : 0;
+                (s_cull_show_cache[i] != 0 && (!sp.script_visible_known || sp.script_visible) && !off_now(sp)) ? 1 : 0;
             s_dc_applied[i] = v;
             renderer.set_chunk_visible(sp.chunk, v != 0);
         }
@@ -1135,7 +1144,7 @@
             if (one_spawn_ms >= 8.0) {
                 log::warn("VISUAL_SPAWN_SLOW id=" + std::to_string(task.object_id) +
                           " ms=" + std::to_string(one_spawn_ms) +
-                          " sco=" + oit->sco_path.filename().string());
+                          " sco=" + omsi::path_utf8(oit->sco_path.filename()));
             }
         }
 
@@ -1155,6 +1164,8 @@
                 if (editor_deleted_spline_ids.count(s.id)) continue;
                 if (!spline::spline_in_radius_xy(s, camera.target_x, camera.target_y, spl_r)) continue;
                 if (find_spline_gpu(s.id)) continue;
+                // (on its way: asked again, the result about to arrive was thrown away as an older one)
+                if (async_remesh_open.count(s.id) || remesh_known_bad(s)) continue;
                 remesh_spline(s);
                 ++remesh_n;
             }

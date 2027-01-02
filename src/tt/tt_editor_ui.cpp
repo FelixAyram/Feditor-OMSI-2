@@ -531,12 +531,22 @@ void TtEditorUi::draw_tt_line_tour(TimeTableMan& man, bool modern) {
         ? man.data.lines[static_cast<std::size_t>(tt_line_)].name : omsi::ui::i18n::tr_lit("(no lines)");
     ImGui::SetNextItemWidth(-1.f);
     if (ImGui::BeginCombo("##tt_line", lprev.c_str())) {
-        for (int i = 0; i < static_cast<int>(man.data.lines.size()); ++i)
-            if (ImGui::Selectable((man.data.lines[static_cast<std::size_t>(i)].name + "##l" + std::to_string(i)).c_str(), tt_line_ == i)) {
-                tt_line_ = i; man.selected_line = i;
-                tt_tour_ = man.data.lines[static_cast<std::size_t>(i)].tours.empty() ? -1 : 0;
-                tt_sel_trip_ = -1; tour_buf_tour_ = -2;
+        // the lines a player can drive and those of the traffic ([userallowed]), each under its title
+        for (const bool own : {true, false}) {
+            bool titled = false;
+            for (int i = 0; i < static_cast<int>(man.data.lines.size()); ++i) {
+                if (man.data.lines[static_cast<std::size_t>(i)].user_allowed != own) continue;
+                if (!titled) {
+                    titled = true;
+                    ImGui::SeparatorText(own ? omsi::ui::i18n::tr_lit("Para manejar") : omsi::ui::i18n::tr_lit("Sólo de la IA"));
+                }
+                if (ImGui::Selectable((man.data.lines[static_cast<std::size_t>(i)].name + "##l" + std::to_string(i)).c_str(), tt_line_ == i)) {
+                    tt_line_ = i; man.selected_line = i;
+                    tt_tour_ = man.data.lines[static_cast<std::size_t>(i)].tours.empty() ? -1 : 0;
+                    tt_sel_trip_ = -1; tour_buf_tour_ = -2;
+                }
             }
+        }
         ImGui::EndCombo();
     }
     tip(omsi::ui::i18n::tr_lit("Linea (.ttl) a editar. Cada linea agrupa sus recorridos (tours) y los viajes (trips) que hace cada uno."));

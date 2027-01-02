@@ -74,7 +74,13 @@ pub fn bars(tris: impl Iterator<Item = [Vec3; 3]>) -> Vec<Bar> {
     all.iter().filter(round).map(|s| { let c = (s.min + s.max) * 0.5; Bar { axis: s.axis, a: whole(s.lo, c, s.axis), b: whole(s.hi, c, s.axis) } }).collect()
 }
 
-/// The bars of a bus (its front section): those of its doors and whatever else moves left out.
+/// The bars of a whole train, its sections where the front one's straight frame has them: who rides in one stands in that
+/// frame too, whatever way the joint is bent.
+pub fn of_train(parts: &[(std::sync::Arc<VehicleType>, Vec3)]) -> Vec<Bar> {
+    parts.iter().flat_map(|(ty, at)| of(ty).into_iter().map(|b| Bar { axis: b.axis, a: b.a + *at, b: b.b + *at })).collect()
+}
+
+/// The bars of one section: those of its doors and whatever else moves left out.
 pub fn of(ty: &VehicleType) -> Vec<Bar> {
     let still = ty.meshes.iter().filter(|m| ty.model.meshes.get(m.def_index).is_none_or(|d| d.animations.is_empty() && d.anim_parent.is_none() && !d.is_shadow));
     bars(still.flat_map(|m| m.data.indices.chunks_exact(3).filter_map(|t| Some([*m.data.positions.get(t[0] as usize)?, *m.data.positions.get(t[1] as usize)?, *m.data.positions.get(t[2] as usize)?]))))

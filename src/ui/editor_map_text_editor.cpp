@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "omsi/path_utf8.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/game_text.hpp"
 #include "ui/i18n.hpp"
@@ -251,13 +252,13 @@ bool do_save(State& st) {
     if (!save_file(st.path, st.text, st.enc)) {
         st.msg = tr_lit("No se pudo guardar.");
         st.msg_err = true;
-        log::error("map text editor save failed " + st.path.string());
+        log::error("map text editor save failed " + omsi::path_utf8(st.path));
         return false;
     }
     st.dirty = false;
     st.msg = tr_lit("Archivo guardado.");
     st.msg_err = false;
-    log::info("map text editor saved " + st.path.string());
+    log::info("map text editor saved " + omsi::path_utf8(st.path));
     return true;
 }
 

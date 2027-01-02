@@ -27,6 +27,16 @@ namespace omsi::gfx::dx12 {
 namespace {
 std::atomic<VirtualFileExists> g_vfs_exists{nullptr};
 std::atomic<VirtualFileRead> g_vfs_read{nullptr};
+// Files of a zip (BeamNG) read by a worker, until their texture goes up: out of a level of many GB one takes seconds.
+struct VirtualRead {
+    bool done = false;
+    std::vector<std::uint8_t> bytes; // empty: it could not be read
+};
+std::mutex g_virtual_mu;
+std::unordered_map<std::string, VirtualRead> g_virtual_read;
+std::size_t g_virtual_bytes = 0;
+constexpr std::size_t kVirtualCap = 384ull << 20;
+int g_virtual_reading = 0; // (two at a time and after everything else: the workers also bring the models and the ground)
 
 std::mutex g_cpu_tex_mu;
 std::unordered_set<std::string> g_reading; // files the prefetch workers have in their hands (g_cpu_tex_mu)
@@ -72,6 +82,9 @@ void came(const std::string& key) {
 void set_virtual_file_provider(VirtualFileExists exists, VirtualFileRead read) {
     g_vfs_exists.store(exists);
     g_vfs_read.store(read);
+    std::lock_guard<std::mutex> lk(g_virtual_mu); // (those of the level before)
+    std::erase_if(g_virtual_read, [](const auto& r) { return r.second.done; });
+    g_virtual_bytes = 0;
 }
 
 bool is_virtual_path(const std::filesystem::path& p) {
@@ -168,7 +181,35 @@ bool texture_being_read(const std::filesystem::path& path) {
 
 TexState texture_state(const std::filesystem::path& path, const bool ask, const bool soon) {
     if (path.empty()) return TexState::unreadable;
-    if (is_virtual_path(path)) return TexState::ready; // (out of a zip in RAM, as before)
+    if (is_virtual_path(path)) {
+        const VirtualFileRead rd = g_vfs_read.load();
+        if (!rd) return TexState::ready;
+        const std::string v = path.generic_string().substr(4);
+        {
+            std::lock_guard<std::mutex> lk(g_virtual_mu);
+            if (const auto it = g_virtual_read.find(v); it != g_virtual_read.end()) return it->second.done ? TexState::ready : TexState::coming;
+            if (!ask) return TexState::unasked;
+            if (g_virtual_bytes > kVirtualCap || g_virtual_reading >= 2) return TexState::coming; // (asked again next frame)
+            ++g_virtual_reading;
+            g_virtual_read.emplace(v, VirtualRead{});
+        }
+        omsi::JobSystem::global().submit(
+            [v, rd] {
+                std::vector<std::uint8_t> b;
+                try {
+                    if (!rd(v, b)) b.clear();
+                } catch (...) {
+                    b.clear();
+                }
+                std::lock_guard<std::mutex> lk(g_virtual_mu);
+                auto& r = g_virtual_read[v];
+                g_virtual_bytes += b.size();
+                r.bytes = std::move(b), r.done = true;
+                --g_virtual_reading;
+            },
+            omsi::JobSystem::Priority::Low);
+        return TexState::coming;
+    }
     const std::string key = cpu_tex_key(path), key_dds = cpu_tex_key_dds(path);
     {
         std::lock_guard<std::mutex> lock(g_cpu_tex_mu);
@@ -320,7 +361,17 @@ void raw_file_cache_put(const std::filesystem::path& path, std::vector<std::uint
 bool read_file_bytes(const std::filesystem::path& path, std::vector<std::uint8_t>& out) {
     if (is_virtual_path(path)) {
         const VirtualFileRead rd = g_vfs_read.load();
-        return rd && rd(path.generic_string().substr(4), out) && !out.empty();
+        const std::string v = path.generic_string().substr(4);
+        {
+            std::lock_guard<std::mutex> lk(g_virtual_mu);
+            if (const auto it = g_virtual_read.find(v); it != g_virtual_read.end() && it->second.done) {
+                g_virtual_bytes -= it->second.bytes.size();
+                out = std::move(it->second.bytes);
+                g_virtual_read.erase(it);
+                if (!out.empty()) return true;
+            }
+        }
+        return rd && rd(v, out) && !out.empty();
     }
     if (const auto ram = omsi::vfs::get(path)) {
         out.assign(ram->begin(), ram->end());

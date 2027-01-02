@@ -26,6 +26,18 @@
         float z = 0.f;
         int tier = 0, price = 0;
         bool mine = false;
+        // the map's house it is (mod_house; 0: none found yet), where its middle is, its front (rad), its measures
+        bool let = false; // others live in it, for a rent
+        std::int64_t obj = 0;
+        double hx = 0.0, hy = 0.0;
+        float hz = 0.f, yaw = 0.f, w = 0.f, d = 0.f, h = 0.f;
+        std::uint32_t seed = 0;
+        std::vector<std::int64_t> paint; // the walls of its rooms, 0xRRGGBB, -1 as they came
+    };
+    struct StoryDebt { // what is paid by the day: for a vehicle ("v;" and its file) or a home ("h;")
+        std::string what, name;
+        double left = 0.0, daily = 0.0; // left < 0: a rent, for as long as it is kept
+        int missed = 0;
     };
     struct StoryOrder {
         int kind = 0;
@@ -123,6 +135,9 @@
         double shift_stars = 0.0;
         std::vector<StoryVeh> vehs;
         std::vector<StoryPlace> homes, pumps;
+        std::vector<StoryDebt> debts;
+        double pay_t = 0.0;     // s since the last day paid
+        bool on_terms = false;  // (the phone: to buy by instalments)
         std::string slot, map;
         double place_t = 0.0, back_t = -1e9;
         bool nav = false; // the navigator goes to a place of the phone's
@@ -201,6 +216,15 @@
             for (const auto* v : {&s.homes, &s.pumps})
                 for (const auto& p : *v)
                     f << (v == &s.homes ? "casa=" : "estacion=") << p.map << "|" << n(p.x) << "|" << n(p.y) << "|" << n(p.z) << "|" << p.tier << "|" << p.price << "|" << (p.mine ? 1 : 0) << "|" << p.name << "\n";
+            for (const auto& p : s.homes)
+                if (p.obj) {
+                    f << "edificio=" << p.map << "|" << n(p.x) << "|" << n(p.y) << "|" << p.obj << "|" << n(p.hx) << "|" << n(p.hy) << "|" << n(p.hz) << "|" << n(p.yaw) << "|" << n(p.w) << "|" << n(p.d) << "|" << n(p.h) << "|"
+                      << p.seed << "|" << (p.let ? 1 : 0);
+                    for (const auto q : p.paint) f << "|" << q;
+                    f << "\n";
+                }
+            f << "dia_pagos=" << n(s.pay_t) << "\n";
+            for (const auto& q : s.debts) f << "deuda=" << n(q.left) << "|" << n(q.daily) << "|" << q.missed << "|" << q.name << "|" << q.what << "\n";
             for (const auto& c : s.clients) f << "cliente=" << c.name << "|" << n(c.mood) << "|" << c.trips << "|" << c.trait << "\n";
             f << "metas=" << s.m_jobs << "|" << s.m_five << "|" << n(s.m_money) << "|" << s.m_mask << "|" << n(s.m_t) << "\n";
             f << "fin=1\n";
@@ -244,7 +268,7 @@
         auto& s = story;
         s.money = 150.0, s.xp = s.jobs = s.crashes = 0, s.stars = 0.0, s.hunger = s.energy = s.sleep = 100.f, s.kind = 50.f, s.rented.clear(), s.rent_share = true, s.day_s = 0.0;
         s.employed = true, s.wage = 60.0, s.shift_t = 0.0, s.shift_trips = 0, s.shift_stars = 0.0, s.slot.clear();
-        s.owned.clear(), s.vehs.clear(), s.homes.clear(), s.pumps.clear();
+        s.owned.clear(), s.vehs.clear(), s.homes.clear(), s.pumps.clear(), s.debts.clear(), s.pay_t = 0.0;
         s.clients.clear(), s.m_jobs = s.m_five = s.m_mask = 0, s.m_money = s.m_t = 0.0, s.chain = 0; // (a game of 1.47 has none of these)
         for (auto& c : s.cat) c = {};
         for (const auto& l : lines) {
@@ -288,6 +312,20 @@
             else if (k == "estado" && w.size() >= 13) s.vehs.push_back({w[0], part(1), part(2), part(3), part(4), part(5), part(6), static_cast<int>(num(7)), num(8), static_cast<int>(num(9)), w[10], num(11), num(12)});
             else if ((k == "casa" || k == "estacion") && w.size() >= 8)
                 (k == "casa" ? s.homes : s.pumps).push_back({w[0], w[7], num(1), num(2), static_cast<float>(num(3)), static_cast<int>(part(4, 3.0)), static_cast<int>(num(5)), num(6) != 0.0});
+            else if (k == "edificio" && w.size() >= 13) {
+                for (auto& p : s.homes)
+                    if (p.map == w[0] && std::hypot(p.x - num(1), p.y - num(2)) < 0.5) {
+                        p.obj = static_cast<std::int64_t>(num(3)), p.hx = num(4), p.hy = num(5), p.hz = static_cast<float>(num(6)), p.yaw = static_cast<float>(num(7));
+                        p.w = static_cast<float>(num(8)), p.d = static_cast<float>(num(9)), p.h = static_cast<float>(num(10)), p.seed = static_cast<std::uint32_t>(num(11)), p.let = num(12) != 0.0;
+                        for (std::size_t i = 13; i < w.size() && i < 40; ++i) p.paint.push_back(static_cast<std::int64_t>(num(i)));
+                        if (!omsi::house::fits(p.w, p.d, p.h)) p.obj = 0;
+                    }
+            } else if (k == "dia_pagos") s.pay_t = (std::clamp)(d, 0.0, 1440.0);
+            else if (k == "deuda" && w.size() >= 5 && s.debts.size() < 64) {
+                StoryDebt q;
+                q.left = num(0), q.daily = (std::max)(0.0, num(1)), q.missed = (std::clamp)(static_cast<int>(num(2)), 0, 2), q.name = w[3], q.what = w[4];
+                s.debts.push_back(std::move(q));
+            }
         }
         return true;
     };
@@ -1057,10 +1095,11 @@
         for (const char* n : names) {
             ++k;
             char b[160];
-            std::snprintf(b, sizeof(b), "%s  (Ctrl+%d)###story_b%d", n, k, k);
+            std::snprintf(b, sizeof(b), play_shared.on ? "%s  (%d)###story_b%d" : "%s  (Ctrl+%d)###story_b%d", n, k, k);
             if (ImGui::Button(b, ImVec2(-1.f, 0.f))) got = k;
-            if (io.KeyCtrl && !io.KeyShift && !io.KeyAlt && !io.WantTextInput && ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + k), false)) got = k;
+            if ((io.KeyCtrl || play_shared.on) && !io.KeyShift && !io.KeyAlt && !io.WantTextInput && ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_0 + k), false)) got = k;
         }
+        play_shared.digits = play_shared.on;
         return got;
     };
     // Where the 3D view begins: the bar and the cards stand there, never over the editor's panels
@@ -1093,6 +1132,28 @@
             ImGui::TextUnformatted(t);
             ImGui::PopTextWrapPos();
             if (story_ask.pushing) ImGui::TextDisabled("%s", walk.cart.gone > 15.0 ? i18n::tr_lit("Ya está: pará y sigue solo.") : i18n::tr_lit("Llevala unos metros por la vereda. Gira hacia donde mirás."));
+            if (const auto d = omsi::duty::current(); d.active && story_ask.what != 3 && story_ask.what != 4 && story_ask.what != 6) {
+                // the way one drives, for who is asked about it: whether it stops there, and what comes next
+                int at = -1, n = 0;
+                for (int i = (std::max)(0, d.next_stop); i < static_cast<int>(d.stops.size()); ++i) {
+                    const auto& q = d.stops[static_cast<std::size_t>(i)];
+                    if (!q.stops) continue;
+                    ++n;
+                    if (story_ask.what == 1 && at < 0 && story_same(q.name, story_ask.text)) at = n;
+                }
+                ImGui::PushTextWrapPos(440.f);
+                if (story_ask.what == 1) {
+                    if (at > 0) std::snprintf(t, sizeof(t), i18n::tr_lit("Sí: tu recorrido para ahí, dentro de %d paradas."), at);
+                    else std::snprintf(t, sizeof(t), "%s", i18n::tr_lit("No está entre las paradas que te quedan."));
+                    ImGui::TextColored(at > 0 ? ImVec4(0.55f, 0.9f, 0.6f, 1.f) : ImVec4(0.98f, 0.82f, 0.4f, 1.f), "%s", t);
+                }
+                std::string next;
+                n = 0;
+                for (int i = (std::max)(0, d.next_stop); i < static_cast<int>(d.stops.size()) && n < 5; ++i)
+                    if (const auto& q = d.stops[static_cast<std::size_t>(i)]; q.stops) next += (n++ ? "  ›  " : "") + omsi::text::on_screen(q.name);
+                if (!next.empty()) ImGui::TextDisabled("%s %s: %s", i18n::tr_lit("Línea"), d.line.c_str(), next.c_str());
+                ImGui::PopTextWrapPos();
+            }
             ImGui::Spacing();
             const char *yes = i18n::tr_lit("Sí"), *no = i18n::tr_lit("No"), *dunno = i18n::tr_lit("No sé");
             switch (story_ask.what) {
@@ -1173,6 +1234,12 @@
     auto story_tick = [&](double now, float dt) {
         namespace i18n = omsi::ui::i18n;
         auto& s = story;
+        if (walk_too_fast) { // (one on the screen at a time, however often the key is pressed)
+            walk_too_fast = false;
+            const std::string why = i18n::tr_lit("Detene el bus (menos de 5 km/h) para bajarte con F7");
+            if (std::none_of(story_notes.begin(), story_notes.end(), [&](const StoryNote& n) { return n.text == why; }))
+                story_notes.push_back({why, story_now(), 0, 2});
+        }
         if (s.scan.valid() && s.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             s.cars = s.scan.get();
             story_own_cars();
@@ -1470,7 +1537,7 @@
             const StoryVeh* q = driving ? story_state(story_rel(omsi_bus->bus_file)) : nullptr;
             const int burns = q ? story_burns(q->file) : 0;
             if (burns) gauge(py + fs * 6.3f, burns == 2 ? i18n::tr_lit("Batería") : i18n::tr_lit("Nafta"), q->fuel * 100.f, IM_COL32(120, 210, 130, 255));
-            else dl->AddText(ImVec2(px + 10.f, py + fs * 6.3f), IM_COL32(190, 194, 204, 255), i18n::tr_lit("Celular: Ctrl+T"));
+            else dl->AddText(ImVec2(px + 10.f, py + fs * 6.3f), IM_COL32(190, 194, 204, 255), play_shared.on ? i18n::tr_lit("Celular: Tab") : i18n::tr_lit("Celular: Ctrl+T"));
         }
         // what there is to do now
         if (s.on && s.job != StoryJob::None) {
@@ -1581,6 +1648,16 @@
     };
 #include "mod_refuse.inc.cpp"
 #include "mod_tow.inc.cpp"
+    const auto story_dist_text = [](double m) {
+        char b[32];
+        if (m < 950.0) std::snprintf(b, sizeof(b), "%.0f m", std::round(m / 10.0) * 10.0);
+        else std::snprintf(b, sizeof(b), "%.1f km", m / 1000.0);
+        return std::string(b);
+    };
+    std::function<void(int)> story_phone_ask = [](int) {}; // the phone out at one of its apps (mod_phone, after it)
+#include "mod_ride.inc.cpp"
+#include "mod_transit.inc.cpp"
+#include "mod_house.inc.cpp"
 #include "mod_phone.inc.cpp"
     // Test hooks: FEDITOR_SHOT_PROP, the camera beside whoever has a wheelchair, a pram, a baby, a cane, 7 s each; FEDITOR_TEST_HIT,
     // somebody put in the way of the car once it goes over 15 km/h; FEDITOR_TEST_HIT_AI, in the way of a car of the traffic
@@ -1642,6 +1719,7 @@
     };
     double story_real = glfwGetTime(); // (of the frame before)
     auto story_frame = [&]() {
+        play_shared.digits = false;
         story_tests(glfwGetTime());
         if (sim_paused) story_rest += (std::max)(0.0, glfwGetTime() - story_real);
         story_real = glfwGetTime();
@@ -1665,13 +1743,21 @@
         story_tick(now, dt);
         refuse_tick(now, dt);
         tow_tick(now, dt);
+        house_tick(now, dt);
+        story_days_tick(dt);
+        transit_tick(now);
+        ride_tick(now);
         service_lamps_tick(glfwGetTime());
         story_apply(now);
+        if (play_shared.photo) return;
         story_draw_ask();
         story_draw(now);
         story_draw_order(now);
         refuse_draw(now);
         tow_draw(now);
+        ride_draw(now);
+        transit_draw(now);
+        house_draw();
         story_draw_places(now);
         story_phone(now);
         story_window(now);

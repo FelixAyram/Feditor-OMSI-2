@@ -384,7 +384,7 @@ double tex_ms(HWND__* hwnd) { return hwnd && !IsWindowVisible(hwnd) ? 12.0 : kTe
 // The textures of what is created now may come later: the frame loop is running and pumps them.
 bool textures_may_wait(const HelloO3dRenderer::Impl& d) {
     static const bool s_off = std::getenv("FEDITOR_TEX_SYNC") != nullptr;
-    return !s_off && d.stand_in_slot != 0 && std::chrono::steady_clock::now() - d.late_pumped < std::chrono::seconds(2);
+    return !s_off && d.stand_in_slot != 0 && std::chrono::steady_clock::now() - d.late_pumped < std::chrono::seconds(10); // (one long picture, and all that came after was read here and now)
 }
 D3D12_CPU_DESCRIPTOR_HANDLE srv_cpu_of(const HelloO3dRenderer::Impl& d, const std::uint32_t slot) {
     return offset_cpu_handle(d.srv_heap->GetCPUDescriptorHandleForHeapStart(), d.srv_stride, kCbvDescriptorCount + slot);
@@ -1447,12 +1447,12 @@ int HelloO3dRenderer::pump_late_textures(int max_n) {
     }
     if ((d.late_textures.empty() && d.stand_in_slot != 0) || !d.device || !d.queue || !d.fence || !d.srv_heap) return 0;
     if (!reset_upload_command_list("late texture cmd reset")) return 0;
-    if (d.stand_in_slot == 0 && d.srv_next + 2u <= kSrvDescriptorCount) {
+    if (d.stand_in_slot == 0 && d.srv_next + 4u <= kSrvDescriptorCount) {
         const std::uint32_t slot = d.srv_next;
-        d.srv_next += 2;
-        const std::uint8_t px[2][4] = {{104, 104, 100, 0}, {0, 0, 0, 0}};
+        d.srv_next += 4;
+        const std::uint8_t px[4][4] = {{104, 104, 100, 0}, {0, 0, 0, 0}, {128, 128, 255, 255}, {128, 128, 128, 255}}; // (.., flat relief, plain detail)
         bool ok = true;
-        for (std::uint32_t k = 0; k < 2u; ++k) {
+        for (std::uint32_t k = 0; k < 4u; ++k) {
             try {
                 const auto tex = texture_detail::upload_rgba_texture(d.device.Get(), d.upload_command_list.Get(), srv_cpu_of(d, slot + k),
                                                                      offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot + k), px[k], 1, 1, 4, 1);
@@ -1544,6 +1544,10 @@ bool HelloO3dRenderer::texture_file_resident(const std::filesystem::path& path) 
 }
 
 bool HelloO3dRenderer::texture_budget_left() const { return tex_budget_left(tex_ms(hwnd_)); }
+
+bool HelloO3dRenderer::textures_come_later() const { return impl_ && textures_may_wait(*impl_); }
+
+std::size_t HelloO3dRenderer::late_texture_count() const { return impl_ ? impl_->late_textures.size() : 0; }
 
 bool HelloO3dRenderer::chunk_textures_late(const std::vector<std::size_t>& chunks) const {
     if (!impl_ || impl_->late_textures.empty()) return false;
@@ -1708,37 +1712,45 @@ void set_proc_batch_alpha(MaterialDrawBatch& batch, std::uint8_t alpha_mode, int
 // Without it the Ruede shelters showed their panes alone: the walls' own alpha, 0, is how much they mirror.
 bool HelloO3dRenderer::bind_proc_maps(MaterialDrawBatch& batch, const std::filesystem::path& texture_path,
                                       std::uint8_t alpha_mode, const ProcMaterialMaps& maps) {
-    if (!impl_ || texture_path.empty() || maps.transmap_path.empty()) return false;
+    if (!impl_ || texture_path.empty() || (maps.transmap_path.empty() && maps.nightmap_path.empty())) return false;
     auto& d = *impl_;
-    const bool env = !maps.envmap_path.empty() && maps.envmap_strength > 0.f;
+    const bool trans = !maps.transmap_path.empty(), night = !maps.nightmap_path.empty();
+    const bool env = trans && !maps.envmap_path.empty() && maps.envmap_strength > 0.f;
     // (the very key of upload_mesh_gpu: the same material of an .o3d shares the table)
     const std::string key = omsi::path_utf8(texture_path) + (env ? "#env#" + omsi::path_utf8(maps.envmap_path) : std::string("#env#white")) +
-                            "#trans#" + omsi::path_utf8(maps.transmap_path);
+                            (night ? "#night#" + omsi::path_utf8(maps.nightmap_path) : std::string{}) +
+                            (trans ? "#trans#" + omsi::path_utf8(maps.transmap_path) : std::string{});
     D3D12_GPU_DESCRIPTOR_HANDLE table{};
     std::uint32_t own = ~0u;
     if (const auto it = d.texture_cache.find(key); it != d.texture_cache.end()) {
         table = it->second;
     } else {
-        if (d.srv_next + 4u > kSrvDescriptorCount) return false;
+        const std::uint32_t nslots = trans ? 4u : 3u;
+        if (d.srv_next + nslots > kSrvDescriptorCount) return false;
         own = d.srv_next;
-        d.srv_next += 4;
+        d.srv_next += nslots;
         const auto show = [&](const std::uint32_t slot, const std::uint32_t from) {
             omsi_gl_copy_descriptors(d.device, 1, srv_cpu_of(d, slot), srv_cpu_of(d, from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         };
         // (what is not on the card yet comes through pump_late_textures; until then the stand-in, or white)
-        const auto fill = [&](const std::uint32_t slot, const std::filesystem::path& path) {
+        const auto fill = [&](const std::uint32_t slot, const std::filesystem::path& path, const bool dark = false) {
             if (const auto it2 = d.texture_slot_cache.find(omsi::path_utf8(path)); it2 != d.texture_slot_cache.end()) {
                 show(slot, it2->second);
                 return;
             }
-            show(slot, d.stand_in_slot);
-            d.late_textures.push_back({slot, path});
+            show(slot, d.stand_in_slot != 0 && dark ? d.stand_in_slot + 1u : d.stand_in_slot);
+            d.late_textures.push_back({slot, path, dark});
         };
         fill(own, texture_path);
         if (env) fill(own + 1u, maps.envmap_path);
         else show(own + 1u, 0u);
-        show(own + 2u, 0u);
-        fill(own + 3u, maps.transmap_path);
+        if (night) {
+            fill(own + 2u, maps.nightmap_path, true);
+            d.night_slots.insert(own + 2u);
+        } else {
+            show(own + 2u, 0u);
+        }
+        if (trans) fill(own + 3u, maps.transmap_path);
         table = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, own);
         d.texture_cache[key] = table;
     }
@@ -1748,8 +1760,12 @@ bool HelloO3dRenderer::bind_proc_maps(MaterialDrawBatch& batch, const std::files
     batch.srv_gpu = table;
     if (own != ~0u) batch.srv_slot = own;
     batch.has_texture = true;
-    batch.has_transmap = true;
-    batch.env_alpha_mask = true;
+    batch.has_transmap = trans;
+    batch.env_alpha_mask = trans;
+    // (a table made by an .o3d whose night map was unreadable has none)
+    batch.has_nightmap = night && d.srv_stride != 0 && table.ptr >= d.srv_heap_gpu.ptr &&
+                         d.night_slots.count(static_cast<std::uint32_t>((table.ptr - d.srv_heap_gpu.ptr) / d.srv_stride) + 2u) > 0;
+    batch.lightmap_mode = batch.has_nightmap && maps.lightmap;
     batch.has_envmap = env;
     if (env) batch.envmap_strength = maps.envmap_strength;
     return true;
@@ -2126,10 +2142,26 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     // albedo + env from the batch's current table
     const auto src_index = static_cast<std::uint32_t>((batch.srv_gpu.ptr - d.srv_heap_gpu.ptr) / d.srv_stride);
     omsi_gl_copy_descriptors(d.device, 2, cpu_at(slot), cpu_at(src_index), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    late_copy(d, src_index, slot); // (still being read: the copy kept the stand-in for good)
     // t7 = opacityMap slot: white until an opacityMap is loaded into it.
     omsi_gl_copy_descriptors(d.device, 1, cpu_at(slot + 5u), white_cpu, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     const std::filesystem::path* extra[3] = {&sub.normal_path, &sub.detail_path, &sub.detail_normal_path};
     bool list_open = false;
+    // (waited for when all are on their way: without its picture a decal stayed a white patch for good)
+    const auto list_free = [&] {
+        if (try_reset_upload_allocator()) return true;
+        wait_gpu_idle_for_upload("material pictures");
+        return try_reset_upload_allocator();
+    };
+    // Not read yet: something plain stands in for it and it comes later (pump_late_textures). Read here and now, each one
+    // out of a level's zip held the picture for up to seconds.
+    const auto comes_later = [&](const std::filesystem::path& p, std::uint32_t at, std::uint32_t stand) {
+        bool gone = false;
+        if (!textures_may_wait(d) || texture_goes_up_now(p, hwnd_, gone) || gone) return false;
+        omsi_gl_copy_descriptors(d.device, 1, cpu_at(at), cpu_at(d.stand_in_slot + stand), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        d.late_textures.push_back({at, p, true});
+        return true;
+    };
     for (int i = 0; i < 3; ++i) {
         const auto dst = cpu_at(slot + 2u + static_cast<std::uint32_t>(i));
         const auto& p = *extra[i];
@@ -2141,6 +2173,7 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
             omsi_gl_copy_descriptors(d.device, 1, dst, cpu_at(it->second), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             continue;
         }
+        if (comes_later(p, slot + 2u + static_cast<std::uint32_t>(i), i == 1 ? 3u : 2u)) continue;
         bool ok = false;
         try {
             if (!list_open) {
@@ -2169,8 +2202,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
     }
     if (mask_in_albedo) {
         // No colorMap: t0 = opacity mask (replaces the white albedo seeded by bind_proc_texture).
-        bool mask_ok = false;
-        try {
+        bool mask_ok = comes_later(mask_file, slot, 1u);
+        if (!mask_ok) try {
             if (!list_open) {
                 if (!reset_upload_command_list("mask tex cmd reset"))
                     throw std::runtime_error("texture upload list unavailable");
@@ -2193,8 +2226,8 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
         }
     } else if (opacity_at_t7) {
         // colorMap + opacityMap: keep t0 = colour and bind the mask to t7 (mask in alpha/luminance).
-        bool om_ok = false;
-        try {
+        bool om_ok = comes_later(mask_file, slot + 5u, 1u);
+        if (!om_ok) try {
             if (!list_open) {
                 if (!reset_upload_command_list("opacity tex cmd reset"))
                     throw std::runtime_error("texture upload list unavailable");
@@ -2244,7 +2277,9 @@ void HelloO3dRenderer::bind_pbr_textures(MaterialDrawBatch& batch, const ProcMes
             const UINT64 upload_fence = d.fence_value++;
             throw_hr(d.queue->Signal(d.fence.Get(), upload_fence), "pbr tex Signal");
             d.pending_tex_upload_fence = upload_fence;
-        } catch (...) {
+        } catch (const std::exception& ex) {
+            static int said = 0;
+            if (said++ < 20) omsi::log::warn(std::string("material pictures: ") + ex.what() + " " + omsi::path_utf8(sub.texture_path) + " " + omsi::path_utf8(mask_file));
         }
     }
     const auto gpu = offset_gpu_handle(d.srv_heap_gpu, d.srv_stride, slot);

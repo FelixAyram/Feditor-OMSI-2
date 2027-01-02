@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PublicationDelivery xmlns="http://www.netex.org.uk/netex" version="1.0">
+ <dataObjects><CompositeFrame id="CF1"><frames>
+  <ResourceFrame id="RF1"><organisations>
+   <Operator id="OP:STAR"><Name>STAR Mobility</Name></Operator>
+   <Operator id="OP:AGI"><Name>Autoguidovie</Name></Operator>
+  </organisations></ResourceFrame>
+  <SiteFrame id="SF1"><stopPlaces>
+   <StopPlace id="SP:MOTTA"><Name>Motta Visconti</Name><Centroid><Location><Latitude>45.29</Latitude><Longitude>9.03</Longitude></Location></Centroid></StopPlace>
+   <StopPlace id="SP:FAMA"><Name>Milano Famagosta M2</Name><Centroid><Location><Latitude>45.43</Latitude><Longitude>9.17</Longitude></Location></Centroid></StopPlace>
+  </stopPlaces></SiteFrame>
+  <ServiceFrame id="SV1">
+   <lines><Line id="LINE:Z509"><PublicCode>z509</PublicCode><Name>Motta Visconti - Milano Famagosta</Name><TransportMode>bus</TransportMode><OperatorRef ref="OP:STAR"/></Line></lines>
+   <scheduledStopPoints>
+    <ScheduledStopPoint id="SSP:MOTTA"><Name>Motta Visconti</Name></ScheduledStopPoint>
+    <ScheduledStopPoint id="SSP:FAMA"><Name>Milano Famagosta M2</Name></ScheduledStopPoint>
+   </scheduledStopPoints>
+   <stopAssignments>
+    <PassengerStopAssignment id="A1"><ScheduledStopPointRef ref="SSP:MOTTA"/><StopPlaceRef ref="SP:MOTTA"/></PassengerStopAssignment>
+    <PassengerStopAssignment id="A2"><ScheduledStopPointRef ref="SSP:FAMA"/><StopPlaceRef ref="SP:FAMA"/></PassengerStopAssignment>
+   </stopAssignments>
+   <journeyPatterns><ServiceJourneyPattern id="JP:Z509"><LineRef ref="LINE:Z509"/><pointsInSequence>
+    <StopPointInJourneyPattern id="JP:Z509:1" order="1"><ScheduledStopPointRef ref="SSP:MOTTA"/></StopPointInJourneyPattern>
+    <StopPointInJourneyPattern id="JP:Z509:2" order="2"><ScheduledStopPointRef ref="SSP:FAMA"/></StopPointInJourneyPattern>
+   </pointsInSequence></ServiceJourneyPattern></journeyPatterns>
+  </ServiceFrame>
+  <ServiceCalendarFrame id="SC1">
+   <ServiceCalendar id="CAL1"><FromDate>2026-09-14</FromDate><ToDate>2027-06-30</ToDate>
+    <dayTypes><DayType id="DT:FER"><Name>Feriale</Name><properties><PropertyOfDay><DaysOfWeek>Monday Tuesday Wednesday Thursday Friday</DaysOfWeek></PropertyOfDay></properties></DayType></dayTypes>
+    <operatingPeriods><OperatingPeriod id="PER1"><FromDate>2026-09-14</FromDate><ToDate>2027-06-30</ToDate></OperatingPeriod></operatingPeriods>
+    <dayTypeAssignments><DayTypeAssignment id="DTA1"><OperatingPeriodRef ref="PER1"/><DayTypeRef ref="DT:FER"/><IsAvailable>true</IsAvailable></DayTypeAssignment></dayTypeAssignments>
+   </ServiceCalendar>
+  </ServiceCalendarFrame>
+  <TimetableFrame id="TT1"><vehicleJourneys>
+   <ServiceJourney id="SJ:Z509:1"><LineRef ref="LINE:Z509"/><ServiceJourneyPatternRef ref="JP:Z509"/><DayTypeRef ref="DT:FER"/>
+    <passingTimes>
+     <TimetabledPassingTime id="PT1" order="1"><StopPointInJourneyPatternRef ref="JP:Z509:1"/><DepartureTime>05:35:00</DepartureTime></TimetabledPassingTime>
+     <TimetabledPassingTime id="PT2" order="2"><StopPointInJourneyPatternRef ref="JP:Z509:2"/><ArrivalTime>06:40:00</ArrivalTime></TimetabledPassingTime>
+    </passingTimes>
+   </ServiceJourney>
+  </vehicleJourneys></TimetableFrame>
+ </frames></CompositeFrame></dataObjects>
+</PublicationDelivery>

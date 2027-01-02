@@ -689,6 +689,29 @@ namespace {
 std::filesystem::path session_mark(const std::filesystem::path& actual_dir) { return actual_dir.lexically_normal().wstring() + L".session"; }
 } // namespace
 
+bool map_open_in_other_window(const std::filesystem::path& global_cfg) {
+    const auto map_dir = global_cfg.parent_path();
+    auto live = live_map_dir_from_folder(map_dir);
+    std::error_code ec;
+    if (!std::filesystem::exists(live / "global.cfg", ec)) live = map_dir;
+    // (as ensure_editor_map_workspace names it)
+    const auto mark = open_mark(feditor_data_dir(live.parent_path().parent_path()) / (live.filename().wstring() + L"_actual"));
+    {
+        std::lock_guard<std::mutex> lk(g_open_mu);
+        if (g_open.count(mark)) return false; // (this window's own)
+    }
+    for (int tries = 0;; ++tries) {
+        HANDLE h = CreateFileW(mark.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) return CloseHandle(h), false; // (left behind by one that died)
+        if (GetLastError() != ERROR_SHARING_VIOLATION) return false;
+        h = CreateFileW(mark.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false; // (being removed: workspace_hold waits for that)
+        CloseHandle(h);
+        if (tries >= 30) return true;
+        Sleep(100);
+    }
+}
+
 std::optional<EditorMapWorkspace> ensure_editor_map_workspace(const std::filesystem::path& global_cfg,
                                                               WorkspaceProgressFn progress) {
     if (global_cfg.empty() || !std::filesystem::exists(global_cfg)) return std::nullopt;
@@ -1629,7 +1652,30 @@ bool discard_editor_workspace(const EditorMapWorkspace& ws) {
     std::error_code ec;
     std::filesystem::remove(session_mark(ws.actual_dir), ec); // (first: what is left of a removal cut short is no crash)
     ec.clear();
-    const auto n = std::filesystem::remove_all(ws.actual_dir, ec);
+    auto n = std::filesystem::remove_all(ws.actual_dir, ec);
+    // A file still being read (a worker that is ending, an antivirus) stopped it there and the rest of the copy stayed:
+    // tried again for a second, then all but that file goes.
+    for (int tries = 0; ec && tries < 10; ++tries) {
+        Sleep(100);
+        ec.clear();
+        n = std::filesystem::remove_all(ws.actual_dir, ec);
+    }
+    if (ec) {
+        std::vector<std::filesystem::path> files;
+        std::error_code walk;
+        for (std::filesystem::recursive_directory_iterator it(ws.actual_dir, walk), end; !walk && it != end; it.increment(walk)) {
+            const DWORD at = GetFileAttributesW(it->path().c_str());
+            if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_REPARSE_POINT)) { // (a link leads out of the copy: let be)
+                it.disable_recursion_pending();
+                continue;
+            }
+            if (!(at & FILE_ATTRIBUTE_DIRECTORY)) files.push_back(it->path());
+        }
+        for (const auto& f : files) {
+            std::error_code e;
+            if (!std::filesystem::remove(f, e) && e) log::warn("edit copy: in use " + ws_u8(f));
+        }
+    }
     if (alone != INVALID_HANDLE_VALUE) CloseHandle(alone);
     if (ec) {
         log::warn("discard_editor_workspace failed: " + ec.message());

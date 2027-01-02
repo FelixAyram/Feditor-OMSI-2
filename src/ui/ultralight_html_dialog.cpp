@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "ui/ultralight_html_dialog.hpp"
 
 #include "omsi/logger.hpp"
@@ -181,7 +182,7 @@ void ensure_platform() {
 }
 
 std::string file_url_from_path(const std::filesystem::path& file) {
-    auto s = std::filesystem::absolute(file).generic_string();
+    auto s = omsi::path_utf8(std::filesystem::absolute(file).generic_wstring());
     return "file:///" + s;
 }
 
@@ -264,14 +265,14 @@ struct ViewHost {
         const auto script_path = html_dir / script_file_;
         const std::string script = read_text_file(script_path);
         if (script.empty()) {
-            log::error("Ultralight script missing: " + script_path.string());
+            log::error("Ultralight script missing: " + omsi::path_utf8(script_path));
             return;
         }
         // Must be true before EvaluateScript: app.js posts "ready" synchronously and C++ sync checks js_ready().
         js_booted_ = true;
         caller->EvaluateScript(String(script.c_str()));
         log::info("Ultralight injected " + script_file_ + " (" + std::to_string(script.size()) + " bytes) from " +
-                  html_dir.string());
+                  omsi::path_utf8(html_dir));
     }
 
     void pull_state_to_ui() {
@@ -303,11 +304,11 @@ struct ViewHost {
         page_css_ = (page_css && page_css[0]) ? page_css : (entry_html_ == "chrome.html" ? "chrome.css" : "style.css");
         const auto entry_path = html_dir / entry_html_;
         if (!std::filesystem::exists(entry_path)) {
-            log::error("Ultralight HTML not found: " + entry_path.string());
+            log::error("Ultralight HTML not found: " + omsi::path_utf8(entry_path));
             return false;
         }
         if (!has_icu(runtime_dir)) {
-            log::error("Ultralight ICU missing under " + runtime_dir.string());
+            log::error("Ultralight ICU missing under " + omsi::path_utf8(runtime_dir));
             return false;
         }
         state_json_ = initial_state_json;
@@ -315,8 +316,8 @@ struct ViewHost {
         js_booted_ = false;
         const auto fs_root = html_dir.parent_path();
         ultralight::Platform::instance().set_file_system(
-            ultralight::GetPlatformFileSystem(String(fs_root.string().c_str())));
-        log::info("Ultralight filesystem root=" + fs_root.string() + " html=" + html_dir.string() + " entry=" +
+            ultralight::GetPlatformFileSystem(String(omsi::path_utf8(fs_root).c_str())));
+        log::info("Ultralight filesystem root=" + omsi::path_utf8(fs_root) + " html=" + omsi::path_utf8(html_dir) + " entry=" +
                   entry_html_);
         load_listener.event_cb_ = [this](const std::string& json) {
             if (event_cb_) event_cb_(json);

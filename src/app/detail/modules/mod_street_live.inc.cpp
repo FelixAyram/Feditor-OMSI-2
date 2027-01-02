@@ -260,7 +260,7 @@
             if (!first) first = s;
             for (const float v : {s->position.x - first->position.x, s->position.y - first->position.y, s->position.z - first->position.z, s->heading_deg, s->length,
                                   std::fabs(s->radius) < 1e-3f ? 0.f : 1000.f / s->radius, s->start_grad, s->end_grad, s->delta_height, s->mirror ? 1.f : 0.f,
-                                  static_cast<float>(std::hash<std::string>{}(s->sli_path.string()) % 100000)})
+                                  static_cast<float>(std::hash<std::string>{}(omsi::path_utf8(s->sli_path)) % 100000)})
                 out.push_back(v);
         }
         return true;
@@ -321,7 +321,7 @@
             const auto& nat = o.sco_path.native();
             const bool ours = nat.find(L"f4_cruces") != std::wstring::npos;
             if (!ours && std::find(lc.from_tool.begin(), lc.from_tool.end(), nat) == lc.from_tool.end()) continue;
-            const std::string key = o.sco_path.string();
+            const std::string key = omsi::path_utf8(o.sco_path);
             if (!lc.by_path.count(key)) {
                 if (!ours || lc.none.count(key)) continue;
                 LiveCross::Entry e;
@@ -364,7 +364,7 @@
         e.prm = prm;
         e.reach = lc_reach(r);
         if (!lc_sig(e.ids, e.sig)) return;
-        lc.by_path[sco.string()] = std::move(e);
+        lc.by_path[omsi::path_utf8(sco)] = std::move(e);
         lc.from_tool.push_back(sco.native());
     };
     auto lc_start = [&](int kind, std::int32_t obj, LiveCross::Entry e, std::vector<map::SplineInst> pack) {
@@ -381,14 +381,14 @@
             std::filesystem::create_directories(dir, ec);
             static int n = 0;
             do stem = "cruce_" + std::to_string(static_cast<long long>(std::time(nullptr))) + "_" + std::to_string(++n);
-            while (std::filesystem::exists(dir / (stem.string() + ".sco"), ec));
+            while (std::filesystem::exists(dir / (omsi::path_utf8(stem) + ".sco"), ec));
         }
         lc.job = j;
         std::thread([j, pack = std::move(pack), root = cfg.omsi_root, dir, stem]() {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             try {
                 j->res = editor::build_junction(pack, root, j->e.prm);
-                if (j->kind == 2 && j->res.error.empty()) j->sco = editor::write_junction_sco(j->res, dir, stem.string(), root, j->err);
+                if (j->kind == 2 && j->res.error.empty()) j->sco = editor::write_junction_sco(j->res, dir, omsi::path_utf8(stem), root, j->err);
             } catch (const std::exception& e) {
                 j->res.error = e.what();
             } catch (...) {
@@ -430,9 +430,9 @@
         junc_ai_now(j.res.cx, j.res.cy);
         j.e.reach = lc_reach(j.res);
         if (j.e.simple) lc_write_note(j.sco, j.e);
-        lc.by_path[j.sco.string()] = j.e;
+        lc.by_path[omsi::path_utf8(j.sco)] = j.e;
         std::erase_if(lc.objs, [&](const auto& o) { return o.first == j.obj; });
-        lc.objs.push_back({id, j.sco.string()});
+        lc.objs.push_back({id, omsi::path_utf8(j.sco)});
         lc.objs_next.clear();
         lc.objs_at = 0;
         log::info("live crossing " + omsi::path_utf8(j.sco) + " roads " + std::to_string(j.e.ids.size()) + " links " + std::to_string(j.res.car_links) + " replaces " + std::to_string(j.obj));
@@ -545,7 +545,7 @@
         for (const auto& o : edit_objects) {
             const float d = std::hypot(o.position.x - cx, o.position.y - cy);
             if (d > 40.f || o.id == junc.preview_obj) continue;
-            const auto it = lc.by_path.find(o.sco_path.string());
+            const auto it = lc.by_path.find(omsi::path_utf8(o.sco_path));
             if (it != lc.by_path.end()) {
                 if (d > it->second.reach) continue;
                 std::vector<float> sg;
@@ -665,7 +665,7 @@
         for (const auto& o : edit_objects) { // (a crossing there already)
             const float d = std::hypot(o.position.x - c.x, o.position.y - c.y);
             if (d > 60.f || o.id == junc.preview_obj) continue;
-            if (const auto it = lc.by_path.find(o.sco_path.string()); it != lc.by_path.end()) {
+            if (const auto it = lc.by_path.find(omsi::path_utf8(o.sco_path)); it != lc.by_path.end()) {
                 if (d < it->second.reach + need) return pl;
                 continue;
             }

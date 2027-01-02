@@ -425,15 +425,20 @@ struct Source { // the bus as OMSI has it, both halves in one frame: z from the 
                 for (const auto i : l.pieces) two[pieces[i].mid().y > y ? 0 : 1].pieces.push_back(i);
                 if (two[0].pieces.empty() || two[1].pieces.empty()) two.assign(1, {});
             }
+            const auto folds = [&](std::size_t i) { return pieces[i].bind && pieces[i].bind->type == model_cfg::MeshAnimBindingType::rotation && std::fabs(pieces[i].bind->scale) > 120; };
+            if (two.size() == 2) { // (one half only folds on the other: both are the one leaf)
+                const auto hung = [&](const Leaf& t) { return std::any_of(t.pieces.begin(), t.pieces.end(), [&](std::size_t i) { return !folds(i) && pieces[i].hi.z - pieces[i].lo.z > 1.2; }); };
+                if (hung(two[0]) != hung(two[1])) two.assign(1, {});
+            }
             if (two.size() == 1) two[0].pieces = l.pieces;
             for (auto& t : two) {
                 t.part = l.part;
                 const Piece* main = nullptr;
-                double most = -1;
+                double most = -1e9;
                 for (const auto i : t.pieces) {
                     const auto& p = pieces[i];
                     t.lo = {(std::min)(t.lo.x, p.lo.x), (std::min)(t.lo.y, p.lo.y), (std::min)(t.lo.z, p.lo.z)}, t.hi = {(std::max)(t.hi.x, p.hi.x), (std::max)(t.hi.y, p.hi.y), (std::max)(t.hi.z, p.hi.z)};
-                    if (const double tall = p.hi.z - p.lo.z; tall > most) most = tall, main = &p;
+                    if (const double tall = p.hi.z - p.lo.z - (folds(i) ? 10 : 0); tall > most) most = tall, main = &p;
                 }
                 t.slides = !main || main->bind->type != model_cfg::MeshAnimBindingType::rotation;
                 if (!t.slides && main->hinged) {
@@ -710,6 +715,11 @@ struct Out {
                                 const auto& v = vs[x];
                                 V3 w = src.put(v.position[0], v.position[1], v.position[2], p.part);
                                 for (const auto& q : p.wipes) w = turned_by(w, q, gone);
+                                if (p.job == Job::steering || p.job == Job::speed || p.job == Job::rpm) { // (the game leans them, as models1.txt says)
+                                    const auto [o, rx] = lean(p.job);
+                                    const double a = -rx * kPi / 180, up = w.z - o.z, on = w.y - o.y;
+                                    w = {w.x, o.y + up * std::sin(a) + on * std::cos(a), o.z + up * std::cos(a) - on * std::sin(a)};
+                                }
                                 out.v.push_back(w);
                                 out.uv.push_back({v.uv[0], 1.f - v.uv[1]});
                             }
@@ -720,6 +730,16 @@ struct Out {
                 }
             }
         }
+    }
+    // Where a turning piece of the cab has its axis, and how far that leans (degrees): the first one's, for all of its kind.
+    std::pair<V3, double> lean(Job j) const {
+        for (const auto& p : src.pieces)
+            if (p.job == j) {
+                double up = p.up, ahead = p.ahead;
+                if (up < 0 || (std::fabs(up) < 0.05 && ahead > 0)) up = -up, ahead = -ahead; // (its tip towards the driver)
+                return {p.hinged ? p.hinge : p.mid(), std::atan2(ahead, up) * 180 / kPi};
+            }
+        return {};
     }
     static constexpr int kFrames = 24;
     bool rain = false;

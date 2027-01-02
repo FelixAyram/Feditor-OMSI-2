@@ -6,11 +6,16 @@
 #include <windows.h>
 #include <winhttp.h>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -48,12 +53,12 @@ bool crack_url(const std::wstring& url, std::wstring& host, std::wstring& path, 
     return true;
 }
 
-HINTERNET shared_session(bool slow) {
+HINTERNET shared_session(int slow) { // 2: for pieces of one file, each on a connection of its own (HTTP/2 would send them down the same one)
     // slow: large files (DEM ranges of ~14 MiB, GTFS .zip) need a longer receive window and arrive as they are
     static std::mutex mx;
-    static HINTERNET ses[2]{};
+    static HINTERNET ses[3]{};
     std::lock_guard lk(mx);
-    HINTERNET& s = ses[slow ? 1 : 0];
+    HINTERNET& s = ses[slow];
     if (s) return s;
     s = WinHttpOpen(L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) omsi-f4-engine/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -67,8 +72,13 @@ HINTERNET shared_session(bool slow) {
     WinHttpSetOption(s, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
 #ifdef WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL
     DWORD h2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
-    WinHttpSetOption(s, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &h2, sizeof(h2));
+    if (slow < 2) WinHttpSetOption(s, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &h2, sizeof(h2));
 #endif
+    if (slow == 2) { // (a connection that hangs is given up sooner: another one takes its piece)
+        WinHttpSetTimeouts(s, 8000, 8000, 15000, 25000);
+        DWORD many = 16;
+        WinHttpSetOption(s, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &many, sizeof(many));
+    }
     if (!slow) {
         DWORD zip = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
         WinHttpSetOption(s, WINHTTP_OPTION_DECOMPRESSION, &zip, sizeof(zip));
@@ -111,7 +121,7 @@ struct Metered {
 
 HttpResponse request(const std::wstring& method, const std::wstring& url, const std::string* json_body,
                      const std::wstring* extra_headers = nullptr, std::ofstream* to_file = nullptr,
-                     const std::function<bool(std::uint64_t, std::uint64_t)>* progress = nullptr) {
+                     const std::function<bool(std::uint64_t, std::uint64_t)>* progress = nullptr, bool piece = false) {
     HttpResponse out{};
     std::wstring host, path;
     INTERNET_PORT port = 0;
@@ -124,7 +134,7 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
     // One session for the whole program: its connections stay open, so the hundreds of small pictures of a map do not
     // greet the server (DNS, TCP, TLS) one by one, and big answers come compressed.
     const bool dem_range = extra_headers && extra_headers->find(L"Range:") != std::wstring::npos;
-    HINTERNET session = shared_session(dem_range || to_file);
+    HINTERNET session = shared_session(piece ? 2 : dem_range || to_file ? 1 : 0);
     if (!session) {
         out.error = "WinHttpOpen failed";
         return out;
@@ -267,7 +277,89 @@ HttpResponse request(const std::wstring& method, const std::wstring& url, const 
     return out;
 }
 
+// A file's bytes from..from + size in pieces, each connection taking the next one as it is done with its own: the slow ones
+// hold nobody up. keep(where, bytes) gets them in any order, one at a time. total: how long the whole file must be (0: any).
+constexpr std::uint64_t kPiece = 1024 * 1024;
+constexpr int kLines = 8;
+bool in_pieces(const std::wstring& url, std::uint64_t from, std::uint64_t size, std::uint64_t total, const std::function<bool(std::uint64_t, const std::vector<std::uint8_t>&)>& keep,
+               const std::function<bool(std::uint64_t)>& going) {
+    struct Part {
+        std::uint64_t at = 0, n = 0;
+        int tries = 0;
+    };
+    std::mutex mu;
+    std::deque<Part> todo;
+    for (std::uint64_t q = 0; q < size; q += kPiece) todo.push_back({from + q, (std::min)(kPiece, size - q)});
+    std::uint64_t done = 0;
+    std::atomic<int> alive{0};
+    std::atomic<bool> bad{false};
+    const auto work = [&](bool last) {
+        int fell = 0;
+        while (!bad) {
+            Part p;
+            {
+                std::lock_guard lk(mu);
+                if (todo.empty()) break;
+                p = todo.front(), todo.pop_front();
+            }
+            const std::wstring range = L"Range: bytes=" + std::to_wstring(p.at) + L"-" + std::to_wstring(p.at + p.n - 1) + L"\r\n";
+            const auto r = request(L"GET", url, nullptr, &range, nullptr, nullptr, true);
+            std::unique_lock lk(mu);
+            if (r.status == 206 && r.body.size() == p.n && (!total || !r.content_length || r.content_length == total)) {
+                fell = 0, done += p.n;
+                if (!keep(p.at, r.body)) bad = true;
+                continue;
+            }
+            if (++p.tries >= 5 || r.status == 200 || (r.status >= 400 && r.status < 500 && r.status != 408 && r.status != 429)) {
+                bad = true;
+                break;
+            }
+            todo.push_front(p);
+            lk.unlock();
+            // (too many at once for that server: one fewer)
+            if ((r.status == 429 || r.status == 503) && !last) break;
+            if (++fell >= 3 && !last) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds((std::min)(r.retry_after > 0 ? r.retry_after * 1000 : 400 * fell, 8000)));
+        }
+    };
+    std::vector<std::thread> v;
+    const int lines = static_cast<int>((std::min<std::uint64_t>)(kLines, todo.size()));
+    alive = lines;
+    for (int i = 0; i < lines; ++i)
+        v.emplace_back([&, i] {
+            try {
+                work(i == 0);
+            } catch (...) {
+                bad = true;
+            }
+            --alive;
+        });
+    while (alive > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        std::uint64_t n = 0;
+        {
+            std::lock_guard lk(mu);
+            n = done;
+        }
+        if (going && !going(n)) bad = true;
+    }
+    for (auto& t : v) t.join();
+    return !bad && done == size;
+}
+
 } // namespace
+
+std::vector<std::uint8_t> http_get_part(const std::wstring& url, std::uint64_t from, std::uint64_t size, const std::function<bool()>& stop) {
+    std::vector<std::uint8_t> out;
+    if (!size || size > (1ull << 31)) return out;
+    out.resize(static_cast<std::size_t>(size));
+    const bool ok = in_pieces(url, from, size, 0, [&](std::uint64_t at, const std::vector<std::uint8_t>& b) {
+        std::copy(b.begin(), b.end(), out.begin() + static_cast<std::ptrdiff_t>(at - from));
+        return true;
+    }, [&](std::uint64_t) { return !stop || !stop(); });
+    if (!ok) out.clear();
+    return out;
+}
 
 double net_speed() {
     auto& m = net_meter();
@@ -284,7 +376,23 @@ HttpResponse http_get_file(const std::wstring& url, const std::filesystem::path&
     HttpResponse r;
     {
         std::ofstream f(part, std::ios::binary | std::ios::trunc);
-        r = request(L"GET", url, nullptr, nullptr, &f, progress ? &progress : nullptr);
+        // (its first piece says how long it is and whether that server gives pieces: one that does not sends it all, as ever)
+        const std::wstring first = L"Range: bytes=0-" + std::to_wstring(kPiece - 1) + L"\r\n";
+        r = request(L"GET", url, nullptr, &first, &f, progress ? &progress : nullptr);
+        if (r.status == 206 && r.error.empty()) {
+            const std::uint64_t total = r.content_length, had = static_cast<std::uint64_t>(f.tellp());
+            if ((had == total && had < kPiece) || (had == kPiece && total > had && in_pieces(url, had, total - had, total, [&](std::uint64_t at, const std::vector<std::uint8_t>& b) {
+                    f.seekp(static_cast<std::streamoff>(at));
+                    f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+                    return static_cast<bool>(f);
+                }, [&](std::uint64_t n) { return !progress || progress(had + n, total); })))
+                r.status = 200;
+            else if (progress && !progress(had, total)) r.error = "cancelled";
+        }
+        if (r.status != 200 && r.error != "cancelled") { // (in one go, then)
+            f.close(), f.open(part, std::ios::binary | std::ios::trunc);
+            r = request(L"GET", url, nullptr, nullptr, &f, progress ? &progress : nullptr);
+        }
         if (!f && r.error.empty()) r.error = "write failed";
     }
     r.body.clear();

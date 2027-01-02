@@ -296,6 +296,12 @@ pub struct Folk {
     still: f32,
     /// The bars of the player's bus (`grips`), read on a thread of their own.
     pub bars: std::sync::Arc<std::sync::Mutex<std::sync::Arc<Vec<grips::Bar>>>>,
+    /// The boxes of its sections behind the front one, in the same straight frame (`[boundingbox]`).
+    pub boxes: Vec<[f32; 6]>,
+    /// (test, FEDITOR_TEST_RIDERS) since when (s), and the most anybody who stands, sits, leant in that while (rad)
+    probe: (f32, f32, f32),
+    /// (test) who stands on the carriageway, and for how long (s)
+    stuck: HashMap<u32, f32>,
 }
 
 const G: f32 = 9.81;
@@ -315,7 +321,7 @@ impl Folk {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn step(&mut self, sim: &mut PeopleSim, world: &dyn World, bus: Option<&PlayerBusView>, t: Option<&mut OoTraffic>, dt: f32, me: Me, own: u32, answers: &[(u32, i32)], names: &[String]) {
+    pub fn step(&mut self, sim: &mut PeopleSim, world: &dyn World, bus: Option<&PlayerBusView>, mut t: Option<&mut OoTraffic>, dt: f32, me: Me, own: u32, answers: &[(u32, i32)], names: &[String]) {
         self.me = me;
         self.turn = self.turn.wrapping_add(1);
         if dt <= 0.0 {
@@ -392,8 +398,14 @@ impl Folk {
         self.asks_for_help(sim, me, bus);
         self.together(sim, world, t.as_deref());
         self.town(sim, t.as_deref().map(|t| &t.sim.net));
-        if let Some(t) = t {
+        if let Some(t) = t.as_deref_mut() {
             self.crashes(sim, world, t);
+        }
+        if riders_asked() > 0 {
+            self.probe(sim, bus, dt);
+            if let Some(t) = t.as_deref() {
+                self.probe_road(sim, &t.sim.net, dt);
+            }
         }
         let turn = self.turn;
         self.lives.retain(|_, l| turn.wrapping_sub(l.seen) < 3);
@@ -401,6 +413,53 @@ impl Folk {
         if let Some((id, _)) = self.open.filter(|o| !sim.people.iter().any(|p| p.id == o.0)) {
             self.close(id);
         }
+    }
+
+    /// (test) Every second how far the riders of the player's bus lean, and who has hold of a bar.
+    fn probe(&mut self, sim: &PeopleSim, bus: Option<&PlayerBusView>, dt: f32) {
+        let front = bus.and_then(|b| b.bounding_box).map_or(f32::MIN, |b| b[4] - b[1] * 0.5);
+        let (mut stand, mut hold, mut sit, mut behind) = (0, 0, 0, [0, 0]);
+        for q in &sim.people {
+            let (Place::Bus(BusId::Player, feet), Some(l)) = (q.place, self.lives.get(&q.id)) else { continue };
+            let lean = l.lean.length().max(l.sway.length());
+            if sim.player_cabin.as_ref().is_some_and(|c| matches!(&q.state, State::Pax(p) if p.seat.and_then(|k| c.seats.get(k)).is_some_and(|s| s.seated))) {
+                sit += 1;
+                self.probe.2 = self.probe.2.max(lean);
+                continue;
+            }
+            stand += 1;
+            hold += l.grip.is_some() as i32;
+            self.probe.1 = self.probe.1.max(lean);
+            if feet.y < front {
+                behind[0] += 1;
+                behind[1] += l.grip.is_some() as i32;
+            }
+        }
+        self.probe.0 += dt;
+        if self.probe.0 >= 1.0 {
+            let (_, a, b) = std::mem::take(&mut self.probe);
+            crate::say(0, &format!("riders: {:.1} km/h push {:.2} m/s2 | stand {stand} hold {hold} (behind the joint {} hold {}) lean {:.1} deg | sit {sit} lean {:.1} deg",
+                bus.map_or(0.0, |b| b.speed as f64 * 3.6), self.acc.length(), behind[0], behind[1], a.to_degrees(), b.to_degrees()));
+        }
+    }
+
+    /// (test) Says who has stood on the carriageway for 10 s, and how each one that stood there for 3 s got away.
+    fn probe_road(&mut self, sim: &PeopleSim, net: &omsi_sim::traffic::Network, dt: f32) {
+        let mut still: HashMap<u32, f32> = HashMap::new();
+        for q in sim.people.iter().filter(|q| matches!(q.state, State::Strolling(_)) && q.vel.length() < 0.05) {
+            if !self.stuck.contains_key(&q.id) && !omsi_sim::people::pednet::mid_road(net, q.position.truncate(), q.position.z) {
+                continue;
+            }
+            let was = self.stuck.get(&q.id).copied().unwrap_or(0.0);
+            if was < 10.0 && was + dt >= 10.0 {
+                crate::say(0, &format!("walkers: {} STANDS on the road at {:.1}, {:.1} (falls {})", q.id, q.position.x, q.position.y, self.lives.get(&q.id).is_some_and(|l| l.body.is_some())));
+            }
+            still.insert(q.id, was + dt);
+        }
+        for (id, s) in self.stuck.iter().filter(|(id, s)| **s > 3.0 && !still.contains_key(*id)) {
+            crate::say(0, &format!("walkers: {id} goes on after {s:.1} s on the road"));
+        }
+        self.stuck = still;
     }
 
     fn close(&mut self, id: u32) {
@@ -582,7 +641,10 @@ impl Folk {
         let gain = if l.kind == Kind::Chair { 0.25 } else if sitting { 0.7 } else { 1.3 - 0.6 * l.hold } * (0.8 + 0.4 * d(531));
         let pull = -self.acc * ((hard - 0.25) / hard.max(0.25)).max(0.0) * gain;
         let free = |to: Vec2| match (sim.people[i].place, bus.and_then(|b| b.bounding_box)) {
-            (Place::Bus(_, feet), Some(bb)) => room(feet, bb, to),
+            (Place::Bus(_, feet), Some(bb)) => {
+                let has = |b: &[f32; 6]| (feet.y - b[4]).abs() <= b[1] * 0.5;
+                room(feet, if has(&bb) { bb } else { self.boxes.iter().copied().find(has).unwrap_or(bb) }, to)
+            }
             _ => 1.5,
         };
         l.room = free(if l.fall.is_some() { l.lean } else { pull });
@@ -913,7 +975,19 @@ impl Folk {
             let hip = super::car_people::hip(c);
             let (side, z) = (super::car_people::driver_side(c, kerb), c.vehicle.position.z);
             let i = sim.people.iter().position(|p| p.id == w.who);
+            // (the driver's door of one of ours: open while they get out and in, shut behind them)
+            use super::own_cars::{Ask, ask_door};
+            let at_wheel = if side < 0.0 { 0 } else { 1 };
+            let open = match w.stage {
+                0 => now - w.since > 0.5,
+                1 => w.way.len() > 1,
+                2 => w.way.len() < 2,
+                4 => true,
+                _ => false,
+            };
+            ask_door(t, w.car, at_wheel, if open { Ask::Open } else { Ask::Shut });
             if w.stage > 0 && i.is_none() || now - w.since > 40.0 {
+                ask_door(t, w.car, at_wheel, Ask::Shut);
                 if let Some(i) = i {
                     sim.people[i].state = State::Standing;
                 }
@@ -924,7 +998,10 @@ impl Folk {
                     let at = door(&foot, side);
                     let out = foot.right * side;
                     let away = out.x.atan2(out.y).to_degrees();
-                    let Some(i) = sim.spawn_as(world, at.extend(z), away, State::Idle, None) else { return false };
+                    let Some(i) = sim.spawn_as(world, at.extend(z), away, State::Idle, None) else {
+                        ask_door(t, w.car, at_wheel, Ask::Shut);
+                        return false;
+                    };
                     w.who = sim.people[i].id;
                     sim.people[i].state = State::Boarding(Boarding::new(&foot, side, z, hip, away, true));
                     sim.people[i].t_state = 0.0;
@@ -941,6 +1018,7 @@ impl Folk {
                         if w.stage == 4 {
                             let id = p.id;
                             sim.take_in(id);
+                            ask_door(t, w.car, at_wheel, Ask::Shut);
                             return false;
                         }
                         p.position = b.at;
@@ -1181,6 +1259,12 @@ fn take_hold(bones: &mut Bones, side: usize, [root, elbow, wrist]: [Vec3; 3], at
     // (the palm away from them, on the far side of the bar)
     let r = Raised { upper: own(mid), fore: own(fore), fingers: own(fore), palm: own((n + Vec3::new(0.0, 0.6, 0.0)).normalize_or(Vec3::Y)) };
     raise_arm(bones, side, [root, elbow, wrist], &r, amount);
+}
+
+/// (test) FEDITOR_TEST_RIDERS=n: that many in the player's bus from the start.
+pub fn riders_asked() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("FEDITOR_TEST_RIDERS").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// How much of the floor's push is felt once the bus has stood for `still` seconds: all of the stop's own jolt, then none.

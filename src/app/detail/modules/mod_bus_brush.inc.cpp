@@ -132,8 +132,8 @@
                     if (o.tree_aspect > 0.01f) aspect = o.tree_aspect;
                 }
                 const float half = 0.5f * editor::tree_billboard_width(height, aspect, t.width, t.ratio);
-                const auto tex = tree_tex_cache.find(o.sco_path.string() + "|" + (!o.tree_texture.empty() ? o.tree_texture : t.texture));
-                const auto sil = tex != tree_tex_cache.end() ? tree_silhouette(tex->second.lexically_normal().string()) : nullptr;
+                const auto tex = tree_tex_cache.find(omsi::path_utf8(o.sco_path) + "|" + (!o.tree_texture.empty() ? o.tree_texture : t.texture));
+                const auto sil = tex != tree_tex_cache.end() ? tree_silhouette(omsi::path_utf8(tex->second.lexically_normal())) : nullptr;
                 const float z = o.position.z + (sco::skip_terrain_add(*cand.sco) ? 0.f : sample_terrain_editor_xy(o.position.x, o.position.y));
                 meet(o.position.x, o.position.y, z, height, half, o.id, [&](float up) -> float {
                     if (sil && !sil->full) { // (the outline of its picture at that height)

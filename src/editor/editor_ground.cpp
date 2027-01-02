@@ -265,6 +265,8 @@ std::optional<LocalTerrainTile> build_local_terrain_tile(const std::filesystem::
         if (omsi::vfs::exists(paint_bmp)) out.texture_path = paint_bmp;
     } else if (omsi::vfs::exists(paint_bmp)) {
         out.texture_path = paint_bmp;
+    } else if (const auto beside = std::filesystem::path(map_path).concat(".ground_paint.bmp"); omsi::vfs::exists(beside)) {
+        out.texture_path = beside; // (looking only: the one the map came with)
     }
     if (out.texture_path.empty()) {
         out.texture_path = resolve_ground_texture(omsi_root, map_path.parent_path(), groundtex.diffuse);
@@ -424,7 +426,17 @@ bool tile_has_omsi_ground_masks(const std::filesystem::path& map_path, const int
     return false;
 }
 
+namespace {
+std::filesystem::path g_ground_paint_folder;
+}
+
+void set_ground_paint_folder(const std::filesystem::path& folder) {
+    g_ground_paint_folder = folder;
+}
+
 std::filesystem::path ground_paint_bmp_path(const std::filesystem::path& map_path) {
+    if (!g_ground_paint_folder.empty())
+        return g_ground_paint_folder / (std::to_wstring(std::filesystem::hash_value(map_path)) + L".ground_paint.bmp");
     return std::filesystem::path(map_path).concat(".ground_paint.bmp");
 }
 

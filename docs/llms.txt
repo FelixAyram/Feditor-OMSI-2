@@ -21,6 +21,7 @@ you edit it.
 - Código fuente: https://github.com/FelixAyram/Feditor-OMSI-2
 - Documentación: https://github.com/FelixAyram/Feditor-OMSI-2/blob/main/README.md
 - Página: https://felixayram.github.io/Feditor-OMSI-2/ (es), /en/, /de/, /fr/, /pt/, /ru/, /zh/, /it/, /pl/, /cs/, /hu/, /nl/, /ro/, /tr/, /uk/, /lb/, /ja/, /ko/
+- Feditor vs. nEditor (programa aparte, de mmiki26): https://felixayram.github.io/Feditor-OMSI-2/feditor-vs-neditor.html (es), https://felixayram.github.io/Feditor-OMSI-2/en/feditor-vs-neditor.html (en)
 - Autor: Felix Ayram (@FelixAyram), proyecto independiente de la comunidad.
 - openOMSI (simulación de vehículos usada, proyecto aparte): https://github.com/openOMSI-org/openOMSI
 

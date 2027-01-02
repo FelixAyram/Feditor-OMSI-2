@@ -303,7 +303,7 @@
             const auto& mr = car->meshes[bl.mesh];
             // its [LOD] bands: the near one up close, the next one (a few hundred triangles) further off
             if (!mr.is_o3d || mr.lod_index > 1) continue;
-            const auto stem = mr.mesh_file.stem().string();
+            const auto stem = omsi::path_utf8(mr.mesh_file.stem());
             if (stem == "empty_lod" || stem == "empty") continue;
             if (!first && over()) return 2;
             first = false;

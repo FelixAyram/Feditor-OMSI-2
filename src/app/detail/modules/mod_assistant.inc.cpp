@@ -31,8 +31,25 @@
             std::filesystem::path sli;
         };
         std::optional<Draw> draw;
+        std::optional<asst::GroundShape> ground;
+        struct Paint {
+            std::vector<std::array<float, 2>> at;
+            float radius = 0.f;
+            int layer = 0;
+            bool erase = false;
+        };
+        std::optional<Paint> paint;
+        struct Ride { // a vehicle to drive: nothing of the map changes
+            enum class What { put, line, itself, hand_back, pause, go_on, leave, remove } what = What::put;
+            std::string file;         // put; line: "" the one there is
+            std::array<float, 3> at{}; // x, y, heading
+            std::optional<omsi::duty::Choice> trip;
+            bool itself = false; // put, line: it drives itself afterwards
+        };
+        std::optional<Ride> ride;
         int steps = 0; // to undo (< 0) or to do again
         bool save = false;
+        std::function<std::string()> extra; // what is done first, outside the map (mod_mcp_more): files of one's own; says what came of it
         bool foreign = false; // it was not the person who asked
         bool ask = true;      // (of that) it waits for the person
         int decided = 0;      // what became of that: 1 done, -1 no
@@ -67,12 +84,14 @@
         as_.lines.clear(), as_.put.clear(), as_.gone.clear(), as_.stops.clear(), as_.streets.clear();
         as_.ways = -1, as_.bump = false;
         as_.moves.clear(), as_.streets_gone.clear(), as_.draw.reset(), as_.steps = 0, as_.save = false;
+        as_.ground.reset(), as_.paint.reset(), as_.ride.reset(), as_.extra = nullptr;
         as_.only_streets.clear(), as_.at.reset(), as_.file.clear();
         if (as_.foreign) as_.foreign = false, as_.decided = -1;
     };
     auto as_undo_now = [&]() { return std::array<std::size_t, 2>{undo_pushed, undo_stack.size()}; };
     auto as_still_there = [&]() { // (the view went far away meanwhile: what is not loaded would be lost, or not found)
         const auto here = [&](float x, float y) { return find_tile_mut_xy(x, y) != nullptr; };
+        const auto all_here = [&](const auto& line) { return std::all_of(line.begin(), line.end(), [&](const auto& p) { return here(p[0], p[1]); }); };
         std::unordered_set<std::int32_t> ob, sp;
         for (const auto& o : edit_objects) ob.insert(o.id);
         for (const auto& s : edit_splines) sp.insert(s.id);
@@ -82,10 +101,11 @@
                std::all_of(as_.stops.begin(), as_.stops.end(), [&](const auto& s) { return sp.count(s.at.id) != 0; }) && (!as_.bump || sp.count(as_.bump_at.id) != 0) &&
                std::all_of(as_.moves.begin(), as_.moves.end(), [&](const auto& o) { return ob.count(o.id) != 0 && here(o.position.x, o.position.y); }) &&
                std::all_of(as_.put.begin(), as_.put.end(), [&](const auto& o) { return here(o.position.x, o.position.y); }) &&
-               (!as_.draw || std::all_of(as_.draw->at.begin(), as_.draw->at.end(), [&](const auto& p) { return here(p[0], p[1]); }));
+               (!as_.draw || all_here(as_.draw->at)) && (!as_.ground || all_here(as_.ground->at)) && (!as_.paint || all_here(as_.paint->at));
     };
     const auto as_has_plan = [&]() {
-        return !as_.put.empty() || !as_.gone.empty() || !as_.stops.empty() || as_.ways >= 0 || as_.bump || !as_.moves.empty() || !as_.streets_gone.empty() || as_.draw || as_.steps != 0 || as_.save;
+        return !as_.put.empty() || !as_.gone.empty() || !as_.stops.empty() || as_.ways >= 0 || as_.bump || !as_.moves.empty() || !as_.streets_gone.empty() || as_.draw || as_.steps != 0 || as_.save ||
+               as_.ground || as_.paint || as_.ride || as_.extra;
     };
     const auto as_name = [](asst::Thing t) {
         using omsi::ui::i18n::tr_lit;
@@ -798,17 +818,97 @@
             if (show_path_rails) mark_path_rails_dirty(m.id, true);
         }
     };
+    // The ground along a line, over all the tiles it reaches: one step. False: nothing of it changes.
+    auto as_shape = [&](const asst::GroundShape& g) {
+        struct Was {
+            float x, y, size;
+            std::vector<float> h;
+        };
+        std::vector<Was> was;
+        for (const auto& tf : terrain_fields)
+            if (const auto& h = !tf.heights_base.empty() ? tf.heights_base : tf.heights; !h.empty()) was.push_back({tf.rel_x, tf.rel_y, tf.size_m, h});
+        const auto before = [&](float x, float y) { // (past the last tile: as at its edge)
+            const Was* best = nullptr;
+            float bd = 1e9f;
+            for (const auto& w : was) {
+                const float d = (std::max)({w.x - x, x - w.x - w.size, w.y - y, y - w.y - w.size, 0.f});
+                if (d < bd) bd = d, best = &w;
+                if (d <= 0.f) break;
+            }
+            return best ? editor::sample_terrain_height(best->h, best->size, (std::clamp)(x - best->x, 0.f, best->size), (std::clamp)(y - best->y, 0.f, best->size)) : 0.f;
+        };
+        const float z0 = sample_terrain_editor_xy(camera.target_x, camera.target_y);
+        std::shared_ptr<editor::TerrainRestampContext> ctx;
+        for (auto& tf : terrain_fields) {
+            auto h = !tf.heights_base.empty() ? tf.heights_base : tf.heights;
+            if (!asst::shape_ground(h, tf.size_m, tf.rel_x, tf.rel_y, g, before)) continue;
+            if (!ctx) push_terrain_undo("terrain_brush"), ctx = make_restamp_context();
+            tf.heights_base = std::move(h);
+            restamp_terrain_field_ctx(ctx, tf);
+            terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
+            ground_moving.insert(tile_key(tf.grid_x, tf.grid_y));
+            mark_tile_dirty(tf.grid_x, tf.grid_y);
+            refresh_terrain_gpu_from_memory(tf);
+        }
+        if (ctx && !bus_drive_active) camera.target_z += sample_terrain_editor_xy(camera.target_x, camera.target_y) - z0; // (or a new hill swallows the view)
+        return ctx != nullptr;
+    };
+    // One of the map's ground textures along a line, as its brush does: one step
+    auto as_paint = [&](const AssistantState::Paint& p) {
+        bool pushed = false;
+        std::vector<std::array<float, 2>> dabs;
+        for (std::size_t i = 0; i + 1 < p.at.size(); ++i) {
+            const float dx = p.at[i + 1][0] - p.at[i][0], dy = p.at[i + 1][1] - p.at[i][1];
+            const int n = (std::max)(1, static_cast<int>(std::ceil(std::hypot(dx, dy) / (p.radius * 0.5f))));
+            for (int k = 0; k < n; ++k) dabs.push_back({p.at[i][0] + dx * static_cast<float>(k) / static_cast<float>(n), p.at[i][1] + dy * static_cast<float>(k) / static_cast<float>(n)});
+        }
+        dabs.push_back(p.at.back());
+        std::vector<std::array<std::int32_t, 2>> tiles; // (a tile loaded anew below moves them in the list)
+        for (const auto& tf : terrain_fields) tiles.push_back({tf.grid_x, tf.grid_y});
+        for (const auto& [gx, gy] : tiles) {
+            const auto tf = std::find_if(terrain_fields.begin(), terrain_fields.end(), [&, gx = gx, gy = gy](const auto& t) { return t.grid_x == gx && t.grid_y == gy; });
+            if (tf == terrain_fields.end() || (tf->heights.empty() && tf->heights_base.empty())) continue;
+            const float x0 = tf->rel_x, y0 = tf->rel_y, size = tf->size_m;
+            auto map_path = find_tile_path(gx, gy);
+            if (cfg.workspace) map_path = map::workspace_tile_map_for_read(&*cfg.workspace, map_path);
+            if (map_path.empty()) continue;
+            bool changed = false;
+            std::optional<EditorSnapshot::LayerFile> was;
+            for (const auto& q : dabs) {
+                const float x = q[0] - x0, y = q[1] - y0;
+                if (x < -p.radius || y < -p.radius || x > size + p.radius || y > size + p.radius) continue;
+                if (!was) was = layer_file_now(gx, gy, map_path, editor::ground_layer_mask_path(map_path, p.layer));
+                changed = editor::paint_omsi_ground_layer_mask(map_path, p.layer, size, x, y, p.radius, p.erase, editor::kGroundMaskDefaultPx, 0.5f, 1.f, false) || changed;
+            }
+            if (!changed) continue;
+            if (!std::exchange(pushed, true)) push_undo("terrain_layer");
+            keep_layer_file(std::move(*was));
+            if (const auto paint = editor::bake_ground_layer_paint_bmp(map_path, cfg.global.ground_textures, cfg.omsi_root, size, 512); !paint.empty()) renderer.invalidate_texture_path(paint);
+            reload_terrain_gpu_tile(gx, gy);
+        }
+        return pushed;
+    };
+    std::function<void(const AssistantState::Ride&)> as_ride; // (mod_assistant_mcp)
     auto as_apply = [&]() -> bool { // false: not now (the note says why)
         using omsi::ui::i18n::tr_lit;
-        if (as_.placing || !as_has_plan() || view_only) return false;
+        if (as_.placing || !as_has_plan() || (view_only && !as_.ride && !as_.extra)) return false;
         if (edit_mode != EditMode::None || group_settle_busy() || row_obj.placing) return as_.note = tr_lit("Primero terminá lo que estás moviendo."), false;
         if (sa_pause_lists) return as_.note = tr_lit("El mapa todavía se está cargando. Probá de nuevo en un momento."), false;
-        if (as_.undo_was != as_undo_now() || !as_still_there()) { // (the plan names what was there then)
+        if (!as_.ride && (as_.undo_was != as_undo_now() || !as_still_there())) { // (the plan names what was there then)
             as_forget();
             return as_.note = tr_lit("El mapa cambió desde que lo preparé. Pedilo de nuevo."), false;
         }
         as_.made.clear(), as_.made_streets.clear();
         if (std::exchange(as_.foreign, false)) as_.decided = 1;
+        if (as_.extra) {
+            const auto go = std::exchange(as_.extra, nullptr);
+            const auto said = go(); // (it may leave something to put)
+            if (as_.put.empty()) {
+                as_forget();
+                as_.note = said;
+                return true;
+            }
+        }
         if (as_.save) {
             as_forget();
             as_.note.clear();
@@ -820,6 +920,19 @@
             as_forget();
             as_.note.clear();
             as_.stepping = n;
+            return true;
+        }
+        if (as_.ride) {
+            const auto r = *as_.ride;
+            as_forget();
+            as_.note.clear();
+            if (as_ride) as_ride(r);
+            return true;
+        }
+        if (as_.ground || as_.paint) { // (one step of its own)
+            const bool done = as_.ground ? as_shape(*as_.ground) : as_paint(*as_.paint);
+            as_forget();
+            as_.note = done ? tr_lit("Listo (Ctrl+Z lo deshace)") : tr_lit("El suelo ya estaba así: no cambió nada.");
             return true;
         }
         if (as_.draw) { // (one step of its own)
@@ -953,6 +1066,28 @@
                 was = q, on = now;
             }
         }
+        if (as_.ground || as_.paint) { // the line, and how far to each side
+            const auto& line = as_.ground ? as_.ground->at : as_.paint->at;
+            const float r = as_.ground ? as_.ground->radius : as_.paint->radius;
+            ImVec2 was;
+            bool on = false;
+            for (const auto& p : line) {
+                const bool now = at(p[0], p[1], sample_terrain_editor_xy(p[0], p[1]), q);
+                if (now && on) dl->AddLine(was, q, IM_COL32(230, 185, 110, 255), 3.f);
+                was = q, on = now;
+                bool ring = false;
+                ImVec2 last;
+                for (int k = 0; k <= 32; ++k) {
+                    const float a = static_cast<float>(k) * 0.19634954f, x = p[0] + r * std::cos(a), y = p[1] + r * std::sin(a);
+                    ImVec2 e;
+                    const bool seen = at(x, y, sample_terrain_editor_xy(x, y), e);
+                    if (seen && ring) dl->AddLine(last, e, IM_COL32(230, 185, 110, 200), 1.5f);
+                    last = e, ring = seen;
+                }
+            }
+        }
+        if (as_.ride && as_.ride->what == AssistantState::Ride::What::put && at(as_.ride->at[0], as_.ride->at[1], sample_terrain_editor_xy(as_.ride->at[0], as_.ride->at[1]), q))
+            dl->AddCircleFilled(q, 8.f, IM_COL32(134, 181, 201, 240)), dl->AddCircle(q, 8.f, dark, 0, 2.f);
         for (const auto* list : {&as_.streets, &as_.streets_gone})
           for (const auto id : *list)
             if (const auto* s = st_find(id)) {

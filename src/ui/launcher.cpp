@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "launcher.hpp"
 #include "ui/i18n.hpp"
 
@@ -865,7 +866,7 @@ std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint, HWND o
     }
     if (options::is_valid_omsi_root(hint)) {
         options::save_omsi_root(hint);
-        log::info("omsi_root from hint (saved): " + hint.string());
+        log::info("omsi_root from hint (saved): " + omsi::path_utf8(hint));
         return hint.lexically_normal();
     }
 
@@ -890,7 +891,7 @@ std::filesystem::path ensure_omsi_root(const std::filesystem::path& hint, HWND o
         }
         const auto root = picked->lexically_normal();
         options::save_omsi_root(root);
-        log::info("omsi_root chosen: " + root.string());
+        log::info("omsi_root chosen: " + omsi::path_utf8(root));
         return root;
     }
 }

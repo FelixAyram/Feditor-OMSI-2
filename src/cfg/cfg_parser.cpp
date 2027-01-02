@@ -191,7 +191,7 @@ std::vector<std::string> split_text_lines(std::string_view text) {
         const std::size_t eol = text.find('\n', i);
         const std::size_t end = (eol == std::string_view::npos) ? text.size() : eol;
         std::string line(text.substr(i, end - i));
-        if (!line.empty() && line.back() == '\r') line.pop_back();
+        while (!line.empty() && line.back() == '\r') line.pop_back(); // (a file may have them doubled)
         lines.push_back(std::move(line));
         if (eol == std::string_view::npos) break;
         i = eol + 1;

@@ -180,7 +180,7 @@
         const Story fresh{};
         s.money = fresh.money, s.xp = s.jobs = s.crashes = 0, s.stars = 0.0, s.hunger = s.energy = s.sleep = 100.f, s.kind = 50.f, s.rented.clear(), s.rent_share = true, s.day_s = 0.0;
         s.employed = true, s.wage = fresh.wage, s.shift_t = s.shift_stars = 0.0, s.shift_trips = 0, s.slot.clear();
-        s.owned.clear(), s.vehs.clear(), s.homes.clear(), s.pumps.clear(), s.clients.clear(), s.chain = 0;
+        s.owned.clear(), s.vehs.clear(), s.homes.clear(), s.pumps.clear(), s.debts.clear(), s.pay_t = 0.0, s.clients.clear(), s.chain = 0;
         for (auto& c : s.cat) c = {};
         story_meta_new();
         s.on = s.dirty = true;

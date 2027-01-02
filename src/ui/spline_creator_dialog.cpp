@@ -8,6 +8,7 @@
 #include "gfx/dx12/dx12_texture.hpp"
 #include "gfx/dx12/hello_o3d_renderer.hpp"
 #include "input/luna_camera.hpp"
+#include "omsi/path_utf8.hpp"
 #include "omsi/map_types.hpp"
 #include "omsi/logger.hpp"
 #include "omsi/utf8_win32.hpp"

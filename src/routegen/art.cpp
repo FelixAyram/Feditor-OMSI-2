@@ -824,7 +824,7 @@ bool write_road_base(const fs::path& dir, const Palette& pal) {
     // paving stones of 40 cm over 3.2 m
     jobs.push_back([&] {
         Canvas s(fine, fine, pal.sidewalk);
-        const bool paved = (pal.pack && pal.pack->draw_walk(3.2, fine, [&](int x, int y, Rgb q) { s.mix(x, y, q, 1.f); })) || // (the user's pack has one)
+        const bool paved = (pal.pack && !(st && st->own_walk) && pal.pack->draw_walk(3.2, fine, [&](int x, int y, Rgb q) { s.mix(x, y, q, 1.f); })) || // (the user's pack has one)
                            lay(s, st, st ? st->side[0] : StreetTile{}, 3.2, 3.2, pal.sidewalk, trust, true);
         if (!paved && fine != 512) s = Canvas(512, 512, pal.sidewalk);
         for (int y = 0; y < 512 && !paved; ++y)

@@ -1223,6 +1223,10 @@ pub extern "C" fn oo_set_air(bus: *mut OoBus, temp: f32, dew: f32, wind_x: f32, 
 pub extern "C" fn oo_cabin_air(bus: *mut OoBus, dt: f32, riders: i32, out: *mut f32) -> i32 {
     with_bus(bus, 0, |b| {
         use omsi_weather::condensation::{CabinInputs, dew_point_of};
+        // (the heating scripts count them: their breath dampens the cabin air; a train has them from `rail_drive`)
+        if b.rail.is_none() {
+            b.v.host.humans_count = riders.max(0) as f32;
+        }
         let v = &b.v;
         let [x, y, z] = v.ty.def.bounding_box.map(|bb| [bb[0], bb[1], bb[2]]).unwrap_or([2.5, 12.0, 3.1]);
         // (the doors as the stock scripts name them; a bus without them: shut)

@@ -847,13 +847,17 @@ void Gen::real_houses() {
     LineUp::Ground stands;
     for (std::size_t i = 0; i < drawn && !row; ++i)
         if (areas[i].kind == 0) stands.add(static_cast<int>(i), areas[i].p);
-    int in_street = 0, on_other = 0, brought = 0;
+    int in_street = 0, on_other = 0, brought = 0, quays = 0;
     std::vector<std::size_t> order(ring.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     (void)std::stable_partition(order.begin(), order.end(), [&](std::size_t i) { return still[i] != 0; }); // (what stays has the first word)
     for (const std::size_t i : order) {
         Area& b = areas[who[i]];
         const bool fixed = who[i] < drawn && still[i];
+        if (who[i] >= drawn && quay_strip(ring[i], [&](V2d p) { return area_at(p, 1u << 1) >= 0; })) {
+            b.kind = 7, ++quays;
+            continue;
+        }
         const Outline* got = nullptr;
         bool met = false;
         for (const Outline* p : {&at_street[i], &as_is[i]}) {
@@ -890,6 +894,7 @@ void Gen::real_houses() {
             for (int y = c0.second; y <= c1.second; ++y)
                 if (auto& at = area_grid[{x, y}]; std::find(at.begin(), at.end(), static_cast<int>(i)) == at.end()) at.push_back(static_cast<int>(i));
     }
+    if (quays) log::info("routegen: " + std::to_string(quays) + " strips along the water are no buildings");
     join_parts(a.parts);
     char line[400];
     std::snprintf(line, sizeof(line), "routegen: outlines: %d houses more than OpenStreetMap has (Overture: %d there), %d brought up to their street, left out: %d in a street, %d on another; heights: %d measured, %d estimated by Google, %d not known%s; %.1f s",

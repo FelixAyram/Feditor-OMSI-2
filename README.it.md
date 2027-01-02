@@ -28,6 +28,17 @@
 
 Feditor è gratuito e open source, e tale rimarrà. Se ti fa risparmiare ore, un caffè ti aiuta a continuare a lavorare. [Altri modi per aiutare](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### I migliori sostenitori
+
+Grazie per aver contribuito a mantenere Feditor attivo:
+
+| | Sostenitore | Importo | Progetto / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **La mamma di Felix** ❤️<br><sub>per Claude Max haha, Natale 2026</sub> | **100 USD** | Nessuno |
+| 🥈 | **Hristofor**<br><sub>su Ko-fi</sub> | **5 USD** | Nessuno |
+
 </div>
 
 > **Novità: converti le mappe tra OMSI 2 e Proton Bus, in entrambe le direzioni.** Importa la tua mappa OMSI in Proton Bus Simulator con le sue strade, linee di autobus, fermate, persone e traffico, oppure importa una mappa Proton in OMSI e modifica il terreno. [Scopri le novità.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor è un editor di mappe gratuito e open-source per OMSI 2. Apre le mappe c
 
 Niente pubblicità, niente account, niente edizione a pagamento. È necessario Windows 10 o 11 e una copia personale di OMSI 2. L'unico download ufficiale è disponibile sulla pagina [delle release](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**In questa pagina:** [Novità della versione 1.48](#new-in-148) · [Cosa puoi fare](#what-you-can-do) · [Installazione](#download-and-install) · [Requisiti](#system-requirements) · [Controlli](#controls) · [Prestazioni](#performance-reaching-60-fps) · [Domande frequenti](#faq) · [Compilazione dal codice sorgente](#building-from-source)
+**In questa pagina:** [Novità della versione 1.49](#new-in-149) · [Cosa puoi fare](#what-you-can-do) · [Installazione](#download-and-install) · [Requisiti](#system-requirements) · [Controlli](#controls) · [Prestazioni](#performance-reaching-60-fps) · [Domande frequenti](#faq) · [Compilazione dal codice sorgente](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Novità nella versione 1.49
+
+- **La tua storia sulla mappa.** Cammina, accetta lavori dal telefono, chiedi un'auto o una moto, ferma un taxi o prendi l'autobus. Compra una casa, entra, cucina, dormi e dipingi le stanze.
+- **Strade generate migliori.** Ogni strada mantiene una sola larghezza misurata, le curve strette lasciano spazio agli autobus lunghi e Feditor suggerisce le piazzole: le accetti con un clic.
+- **Collega la tua IA (MCP).** Può creare una mappa, una casa o dettagli, scattare foto e fare una prova di guida. È spento all'inizio e le modifiche aspettano la tua approvazione.
+- **Giocare online insieme (sperimentale).** Nuova schermata della sessione e messaggi sul telefono. Se non hai l'autobus dell'altro, ne vedi la forma.
+- **Converti mappe e autobus.** Mappe e autobus tra OMSI 2 e Proton Bus, nei due sensi.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor è gratuito e rimarrà tale. Se ti fa risparmiare ore di lavoro e vuoi a
 <img src="docs/assets/donate-binance.png" width="160" alt="Codice QR di Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Codice QR dell'indirizzo USDT BEP20">
 
 Donare è facoltativo e non sblocca nulla: tutti avranno a disposizione lo stesso editor. Grazie!
-
-<a id="top-supporters"></a>
-
-### I migliori sostenitori
-
-Grazie per aver contribuito a mantenere Feditor attivo:
-
-- **Hristofor**
-- **La mamma di Felix** ❤️ — 100 USD, Natale 2026
 
 <a id="contact-and-suggestions"></a>
 

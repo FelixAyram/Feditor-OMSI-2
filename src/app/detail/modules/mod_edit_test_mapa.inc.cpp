@@ -60,14 +60,14 @@
             std::string str;
             for (const auto& x : o.strings) str += x + "|";
             f.o[o.id] = et_fmt("sco=%s x=%.3f y=%.3f z=%.3f hdg=%.2f pitch=%.2f bank=%.2f vp=%d al=%d str=%s",
-                               o.sco_path.filename().string().c_str(), o.position.x, o.position.y, o.position.z,
+                               omsi::path_utf8(o.sco_path.filename()).c_str(), o.position.x, o.position.y, o.position.z,
                                o.rotation_deg.x, o.rotation_deg.y, o.rotation_deg.z, o.varparent_id,
                                o.align_terrain ? 1 : 0, str.c_str());
         }
         for (const auto& s : edit_splines)
             f.s[s.id] = et_fmt("sli=%s x=%.3f y=%.3f z=%.3f hdg=%.2f len=%.3f r=%.3f g0=%.3f g1=%.3f dh=%.3f c0=%.3f c1=%.3f "
                                "k0=%.3f k1=%.3f mir=%d align=%d prev=%d next=%d",
-                               s.sli_path.filename().string().c_str(), s.position.x, s.position.y, s.position.z, s.heading_deg,
+                               omsi::path_utf8(s.sli_path.filename()).c_str(), s.position.x, s.position.y, s.position.z, s.heading_deg,
                                s.length, s.radius, s.start_grad, s.end_grad, s.delta_height, s.cant_start, s.cant_end,
                                s.skew_start, s.skew_end, s.mirror ? 1 : 0, static_cast<int>(s.terrain_align), s.prev_id,
                                s.next_id);
@@ -189,9 +189,9 @@
                                                                                          : cfg.global.root;
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
             if (!e.is_regular_file()) continue;
-            const auto ext = e.path().extension().string();
+            const auto ext = omsi::path_utf8(e.path().extension());
             if (ext != ".map" && ext != ".cfg" && ext != ".txt") continue;
-            if (e.path().filename().string().rfind(".omsi_f4", 0) == 0) continue; // (the editor's own settings)
+            if (omsi::path_utf8(e.path().filename()).rfind(".omsi_f4", 0) == 0) continue; // (the editor's own settings)
             std::ifstream in(e.path(), std::ios::binary);
             std::string b((std::istreambuf_iterator<char>(in)), {});
             if (e.path().filename() == "global.cfg") {
@@ -208,7 +208,7 @@
             }
             std::uint64_t x = 1469598103934665603ull;
             for (unsigned char c : b) x = (x ^ c) * 1099511628211ull;
-            h[e.path().filename().string()] = std::to_string(b.size()) + ":" + std::to_string(x);
+            h[omsi::path_utf8(e.path().filename())] = std::to_string(b.size()) + ":" + std::to_string(x);
         }
         return h;
     };
@@ -231,11 +231,11 @@
                                                                                          : cfg.global.root;
         for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
             if (!e.is_regular_file()) continue;
-            const auto ext = e.path().extension().string();
+            const auto ext = omsi::path_utf8(e.path().extension());
             if (ext != ".map" && ext != ".cfg" && ext != ".txt") continue;
-            if (e.path().filename().string().rfind(".omsi_f4", 0) == 0) continue;
+            if (omsi::path_utf8(e.path().filename()).rfind(".omsi_f4", 0) == 0) continue;
             std::ifstream in(e.path(), std::ios::binary);
-            h[e.path().filename().string()] = std::string((std::istreambuf_iterator<char>(in)), {});
+            h[omsi::path_utf8(e.path().filename())] = std::string((std::istreambuf_iterator<char>(in)), {});
         }
         return h;
     };
@@ -781,7 +781,7 @@
                 for (const auto& [id, w] : etm.cat_placed)
                     for (const auto& x : edit_splines)
                         if (x.id == id && x.sli_path.filename() != w.filename())
-                            bad += " id=" + std::to_string(id) + " tiene " + x.sli_path.filename().string() + " y debia " + w.filename().string();
+                            bad += " id=" + std::to_string(id) + " tiene " + omsi::path_utf8(x.sli_path.filename()) + " y debia " + omsi::path_utf8(w.filename());
                 et_select({}, {}); // (N leaves the new street selected: the next catalog pick would rightly replace it)
                 et_say("catalogo colocar " + std::to_string(k + 1), bad.empty() && undo_stack.size() == etm.undo0 + 1,
                        !bad.empty() ? "otra .sli:" + bad
@@ -830,7 +830,7 @@
             for (const auto& [id, w] : etm.cat_placed)
                 for (const auto& x : edit_splines)
                     if (x.id == id && x.sli_path.filename() != w.filename())
-                        bad += " id=" + std::to_string(id) + " tiene " + x.sli_path.filename().string() + " y debia " + w.filename().string();
+                        bad += " id=" + std::to_string(id) + " tiene " + omsi::path_utf8(x.sli_path.filename()) + " y debia " + omsi::path_utf8(w.filename());
             const std::size_t steps = undo_stack.size() - etm.undo0;
             et_say("catalogo cambiar con seleccion", bad.empty() && steps == 1,
                    !bad.empty() ? "otra .sli:" + bad : (steps == 1 ? "" : std::to_string(steps) + " pasos de deshacer (debia 1)"));
@@ -943,7 +943,7 @@
                             std::error_code ec2;
                             if (!std::filesystem::exists(x.sli_path, ec2)) { // (the map's data: nothing can draw it)
                                 log::info("edit_test mapa: calle id=" + std::to_string(sid) + " sin malla porque falta " +
-                                          x.sli_path.filename().string() + " en disco (dato del mapa)");
+                                          omsi::path_utf8(x.sli_path.filename()) + " en disco (dato del mapa)");
                                 continue;
                             }
                             et_say("tanda paso " + std::to_string(i + 1) + " " + etm.cur, false,
@@ -1195,7 +1195,7 @@
             std::error_code ec;
             std::filesystem::create_directories(etm.out_dir, ec);
             log::info("edit_test mapa inicio: " + std::to_string(etm.objs.size()) + " objetos y " + std::to_string(etm.spls.size()) +
-                      " splines para usar, reemplazo por " + etm.other_sco.filename().string() + " / " + etm.other_sli.filename().string() +
+                      " splines para usar, reemplazo por " + omsi::path_utf8(etm.other_sco.filename()) + " / " + omsi::path_utf8(etm.other_sli.filename()) +
                       ", pila de deshacer de " + std::to_string(kMaxUndo) + " pasos");
             ui::ui_auto_push("wait 0.2"); // (the keys and the pointer are the test's from here on)
             et_wait_settled("inicio");

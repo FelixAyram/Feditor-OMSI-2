@@ -39,6 +39,7 @@ struct Choice {
     int trip_index = -1;   // índice en TimeTableData::trips (para elegirlo)
     int stop_count = 0;
     double departure_s = -1.0; // salida del viaje, s desde 0:00 (-1: sin horario)
+    bool ai_only = false;      // el mapa no la ofrece al jugador (.ttl sin [userallowed]): es del tráfico
 };
 
 // Estado del viaje en curso. Se reescribe cada cuadro; leer por copia o desde el mismo hilo de la UI.

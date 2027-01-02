@@ -28,6 +28,17 @@
 
 Feditor este gratuit și open source și așa rămâne. Dacă te ajută să economisești ore întregi, o cafea te ajută să continui munca. [Alte modalități de a ajuta](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Susținători de top
+
+Vă mulțumim că mențineți Feditor în funcțiune:
+
+| | Susținător | Sumă | Proiect / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Mama lui Felix** ❤️<br><sub>pentru Claude Max haha, Crăciun 2026</sub> | **100 USD** | Niciunul |
+| 🥈 | **Hristofor**<br><sub>pe Ko-fi</sub> | **5 USD** | Niciunul |
+
 </div>
 
 > **Nou: convertiți hărți între OMSI 2 și Proton Bus, în ambele sensuri.** Luați harta OMSI în Proton Bus Simulator cu străzile, liniile de autobuz, stațiile de autobuz, oamenii și traficul acesteia sau aduceți o hartă Proton în OMSI și editați-i terenul. [Vedeți noutățile.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor este un editor de hărți gratuit, open-source, pentru OMSI 2. Acesta de
 
 Fără reclame, fără conturi, fără ediție plătită. Ai nevoie de Windows 10 sau 11 și de propria copie de OMSI 2. Singura descărcare oficială este pagina [Lansări](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Pe această pagină:** [Noutăți în versiunea 1.48](#new-in-148) · [Ce puteți face](#what-you-can-do) · [Instalare](#download-and-install) · [Cerințe](#system-requirements) · [Controale](#controls) · [Performanță](#performance-reaching-60-fps) · [Întrebări frecvente](#faq) · [Compilare din codul sursă](#building-from-source)
+**Pe această pagină:** [Noutăți în versiunea 1.49](#new-in-149) · [Ce puteți face](#what-you-can-do) · [Instalare](#download-and-install) · [Cerințe](#system-requirements) · [Controale](#controls) · [Performanță](#performance-reaching-60-fps) · [Întrebări frecvente](#faq) · [Compilare din codul sursă](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Noutăți în versiunea 1.49
+
+- **Povestea ta pe hartă.** Mergi pe jos, ia comenzi pe telefon, cheamă o mașină sau o motocicletă, oprește un taxi ori ia autobuzul. Cumpără o casă, intră, gătește, dormi și vopsește camerele.
+- **Străzi generate mai bune.** Fiecare stradă păstrează o singură lățime măsurată, curbele strânse lasă loc autobuzelor lungi, iar Feditor sugerează alveolele: le accepți cu un clic.
+- **Conectează-ți propriul AI (MCP).** Poate face o hartă, o casă sau detalii, fotografii și un test de condus. Este oprit implicit, iar modificările așteaptă acordul tău.
+- **Joc online împreună (experimental).** Ecran nou de sesiune și mesaje pe telefon. Dacă nu ai autobuzul celuilalt, îi vezi forma.
+- **Convertește hărți și autobuze.** Hărți și autobuze între OMSI 2 și Proton Bus, în ambele sensuri.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor este gratuit și va rămâne gratuit. Dacă te scutește de ore întregi
 <img src="docs/assets/donate-binance.png" width="160" alt="Cod QR Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Codul QR al adresei USDT BEP20">
 
 Donarea este opțională și nu deblochează nimic: toată lumea primește același editor. Mulțumesc!
-
-<a id="top-supporters"></a>
-
-### Susținători de top
-
-Vă mulțumim că mențineți Feditor în funcțiune:
-
-- **Hristofor**
-- **Mama lui Felix** ❤️ — 100 USD, Crăciun 2026
 
 <a id="contact-and-suggestions"></a>
 

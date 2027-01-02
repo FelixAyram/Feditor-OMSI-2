@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <commdlg.h>
 
 #include <cctype>
 #include <chrono>
@@ -19,6 +20,7 @@
 #include "routegen/city_models.hpp"
 #include "routegen/omsi_textures.hpp"
 #include "routegen/spline_pack.hpp"
+#include "omsi/path_utf8.hpp"
 #include "ui/i18n.hpp"
 
 #include <imgui.h>
@@ -87,14 +89,77 @@ bool draw_spline_pack(const std::filesystem::path& root, std::string& pack) {
     ImGui::TextUnformatted(tr_lit("Asfalto y líneas"));
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::BeginCombo("##spline_pack", pack.empty() ? tr_lit("Los de Feditor") : (std::string(tr_lit("Del pack: ")) + pack).c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::Selectable(tr_lit("Los de Feditor"), pack.empty())) pack.clear(), changed = true;
-        for (const auto& p : s_packs)
-            if (ImGui::Selectable(p.c_str(), p == pack)) pack = p, changed = true;
+    std::vector<std::string> mine; // (those chosen, the first one first)
+    for (std::size_t a = 0; a < pack.size();) {
+        const auto b = (std::min)(pack.find('|', a), pack.size());
+        if (b > a) mine.push_back(pack.substr(a, b - a));
+        a = b + 1;
+    }
+    std::string shown;
+    for (const auto& m : mine) shown += (shown.empty() ? "" : ", ") + m;
+    if (ImGui::BeginCombo("##spline_pack", mine.empty() ? tr_lit("Los de Feditor") : (std::string(tr_lit("Del pack: ")) + shown).c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::Selectable(tr_lit("Los de Feditor"), mine.empty())) pack.clear(), changed = true;
+        for (const auto& p : s_packs) {
+            const auto it = std::find(mine.begin(), mine.end(), p);
+            const std::string row = (it == mine.end() ? std::string() : std::to_string(it - mine.begin() + 1) + ". ") + p + "###" + p;
+            if (!ImGui::Selectable(row.c_str(), it != mine.end(), ImGuiSelectableFlags_NoAutoClosePopups)) continue;
+            if (it == mine.end()) mine.push_back(p);
+            else mine.erase(it);
+            pack.clear(), changed = true;
+            for (const auto& m : mine) pack += (pack.empty() ? "" : "|") + m;
+            break;
+        }
         if (s_reading.valid()) ImGui::TextDisabled("%s", tr_lit("Leyendo..."));
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Usa las calles de un pack de splines instalado, donde tenga una con los mismos carriles. El resto y los cruces van con el dibujo de Feditor."));
+    ImGui::TextDisabled("%s", tr_lit("Podés marcar varios: se usan en el orden en que los marcás."));
+    return changed;
+}
+
+bool draw_own_pictures(const std::filesystem::path& root, std::string& walk, float& walk_m, std::string& rail) {
+    using i18n::tr_lit;
+    bool changed = false;
+    const auto row = [&](const char* id, const char* label, const char* usual, const char* tip, std::string& file) {
+        ImGui::PushID(id);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+        const float x = file.empty() ? 0.f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+        const std::string name = file.empty() ? std::string(usual) : path_utf8(std::filesystem::u8path(file).filename());
+        if (ImGui::Button((name + "###file").c_str(), ImVec2((std::max)(ImGui::GetFontSize() * 4.f, ImGui::GetContentRegionAvail().x - x), 0.f))) {
+            wchar_t picked[MAX_PATH * 4]{};
+            const std::wstring from = (root / "Texture").wstring();
+            OPENFILENAMEW o{};
+            o.lStructSize = sizeof(o);
+            o.hwndOwner = GetActiveWindow();
+            o.lpstrFilter = L"*.png; *.jpg; *.bmp; *.tga; *.dds\0*.png;*.jpg;*.jpeg;*.bmp;*.tga;*.dds\0";
+            o.lpstrFile = picked;
+            o.nMaxFile = MAX_PATH * 4;
+            o.lpstrInitialDir = from.c_str();
+            o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&o)) {
+                const std::filesystem::path f = picked;
+                const auto rel = f.lexically_relative(root); // (from the game's folder where it is in it: the map may go to another computer)
+                file = path_utf8(rel.empty() || *rel.begin() == ".." ? f : rel), changed = true;
+            }
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        if (!file.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("X", ImVec2(ImGui::GetFrameHeight(), 0.f))) file.clear(), changed = true;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", usual);
+        }
+        ImGui::PopID();
+    };
+    row("walk", tr_lit("Veredas"), tr_lit("Las del lugar"), tr_lit("Una imagen tuya para todas las veredas. Tiene que repetirse sin que se note la unión."), walk);
+    if (!walk.empty()) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.f);
+        changed |= ImGui::SliderFloat("##walk_m", &walk_m, 0.5f, 8.f, "%.1f m");
+        ImGui::SameLine();
+        ImGui::TextUnformatted(tr_lit("de vereda por imagen"));
+    }
+    row("rail", tr_lit("Barandas"), tr_lit("Las del lugar"), tr_lit("Una imagen tuya para las barandas: 2 m de largo, con lo hueco transparente (.png, .tga o .dds)."), rail);
     return changed;
 }
 

@@ -25,6 +25,9 @@
 #include <string>
 #include <vector>
 
+#include "omsi/online/lobby.hpp"
+#include "omsi/online/play.hpp"
+
 namespace omsi::coop {
 
 struct Profile {
@@ -53,6 +56,14 @@ struct User {
     std::string name;
     float color[3] = {1.f, 1.f, 1.f};
     bool host = false;
+    int ping = 0, loss = 0; // ms there and back, %
+    bool direct = false;    // what moves goes by UDP
+    bool plays = false;     // it can play together (1.49 and later)
+    bool muted = false;     // on this computer
+};
+
+struct News { // somebody wrote: for the phone
+    std::string channel, guid, name, text;
 };
 
 enum class OpKind : std::uint8_t { ObjUpsert = 1, ObjDelete = 2, SplUpsert = 3, SplDelete = 4 };
@@ -78,6 +89,7 @@ struct LanPeer {
     std::string guid;
     std::string name;
     std::string code; // non-empty when hosting
+    std::string map;
     std::string ip;
     double last_seen = 0.0;
 };
@@ -108,7 +120,11 @@ public:
     bool friend_online(const std::string& guid); // in the room or seen on the LAN
     // channel "" = room chat, otherwise a friend's guid (direct messages, delivered when both are in the room)
     std::vector<ChatLine> chat(const std::string& channel);
-    void send_chat(const std::string& channel, const std::string& text);
+    bool send_chat(const std::string& channel, const std::string& text); // false: nothing in it, or too often (chat_wait)
+    double chat_wait(); // s until one may write again
+    std::vector<News> take_news(); // what was written by others since the last call
+    bool muted(const std::string& guid); // not read on this computer
+    void mute(const std::string& guid, bool on);
     int unread(const std::string& channel);
     void mark_read(const std::string& channel);
     bool export_profile(const std::filesystem::path& zip_or_dir);
@@ -119,6 +135,19 @@ public:
               std::string& err);
     bool join(const std::string& code, const std::filesystem::path& omsi_root, std::string& err);
     void leave();
+    // join() says at once only whether the code is one; it gets in on a thread of its own
+    [[nodiscard]] bool connecting();
+    [[nodiscard]] online::Trouble trouble();     // what went wrong last, or none
+    [[nodiscard]] bool retrying(double* next = nullptr, int* tries = nullptr); // the line was cut and it is being tried again
+    void stop_retrying();
+    [[nodiscard]] std::vector<online::Recent> recents();
+    void forget_recent(std::size_t i);
+    [[nodiscard]] bool shown_on_lan(); // whoever is on this network sees the room and may come in without the code
+    void show_on_lan(bool on);
+    [[nodiscard]] bool by_tunnel();    // nobody sees another's address
+    // Playing together (main thread only; clock(): the time it is given)
+    [[nodiscard]] online::Play& play();
+    [[nodiscard]] static double clock();
     [[nodiscard]] Role role();
     [[nodiscard]] int my_id();
     [[nodiscard]] std::vector<User> users();

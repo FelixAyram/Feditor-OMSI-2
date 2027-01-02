@@ -25,6 +25,9 @@ TurnRules read_turn_rules(const OsmData& d) {
             else if (m.role == "via" && m.type == 'n') via = m.ref;
             else if (m.role == "via" && m.type == 'w') via_way.push_back(m.ref);
         }
+        // A real restriction is 1 from x 1 to; a malformed relation with
+        // thousands of each would emit millions of rules from a small input.
+        if (from.size() > 64 || to.size() > 64) continue;
         for (const auto a : from)
             for (const auto b : to) {
                 if (via) t.at_node[via].push_back({a, b, only});
@@ -38,7 +41,8 @@ TurnRules read_turn_rules(const OsmData& d) {
 std::vector<std::vector<int>> inner_edges(const Network& n) {
     std::vector<std::vector<int>> v(n.clusters.size());
     for (std::size_t i = 0; i < n.edges.size(); ++i)
-        if (n.edges[i].inner && n.edges[i].a >= 0) v[static_cast<std::size_t>(n.edges[i].a)].push_back(static_cast<int>(i));
+        if (n.edges[i].inner && n.edges[i].a >= 0 && static_cast<std::size_t>(n.edges[i].a) < n.clusters.size())
+            v[static_cast<std::size_t>(n.edges[i].a)].push_back(static_cast<int>(i));
     return v;
 }
 
@@ -55,7 +59,9 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
     };
     std::vector<End> ends;
     for (const int ei : c.edges) {
+        if (ei < 0 || static_cast<std::size_t>(ei) >= n.edges.size()) continue;
         const auto& e = n.edges[static_cast<std::size_t>(ei)];
+        if (e.osm.empty()) continue;
         if (e.a == ci) ends.push_back({ei, false, e.osm.front(), e.way_a, !e.oneway, true});
         if (e.b == ci) ends.push_back({ei, true, e.osm.back(), e.way_b, true, !e.oneway});
     }
@@ -77,6 +83,16 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
                     if (r.from == before && r.to == to) return true;
         return false;
     };
+    // Inner streets by the node they touch: expanding a state used to scan
+    // every inner street of the crossing, however far away it was.
+    std::map<std::int64_t, std::vector<int>> inner_at;
+    for (const int ii : inner) {
+        if (ii < 0 || static_cast<std::size_t>(ii) >= n.edges.size()) continue;
+        const auto& e = n.edges[static_cast<std::size_t>(ii)];
+        if (e.osm.empty()) continue;
+        inner_at[e.osm.front()].push_back(ii);
+        if (e.osm.back() != e.osm.front()) inner_at[e.osm.back()].push_back(ii);
+    }
     for (const auto& s : ends) {
         if (!s.in) continue;
         struct At {
@@ -97,7 +113,13 @@ std::set<std::pair<int, int>> allowed_turns(const Network& n, int ci, const std:
                 if (const auto [it, fresh] = dist.try_emplace(k, at.len); fresh || at.len < it->second) it->second = at.len, (*via)[k] = at.way_used;
             }
             if (at.used.size() >= 8) continue;
-            for (const int ii : inner) {
+            const auto touching = inner_at.find(at.node);
+            if (touching == inner_at.end()) continue;
+            for (const int ii : touching->second) {
+                // The 400 cap bounds expansions, not memory: without a queue
+                // cap a tangled crossing queues states without limit, each
+                // carrying two heap vectors. Past the cap, stop enqueueing.
+                if (q.size() >= 4000) break;
                 if (std::find(at.used.begin(), at.used.end(), ii) != at.used.end()) continue;
                 const auto& e = n.edges[static_cast<std::size_t>(ii)];
                 for (int rev = 0; rev < (e.oneway ? 1 : 2); ++rev) {

@@ -446,7 +446,7 @@ auto dump_fill_chain = [&](const char* tag, std::int32_t head_id, std::int32_t e
         const auto e = spline::evaluate_spline(*sp, sp->length);
         log::info("[chain_dbg]   [" + std::to_string(hop) + "] id=" + std::to_string(sp->id) +
                   " prev=" + std::to_string(sp->prev_id) + " next=" + std::to_string(sp->next_id) +
-                  " sli=" + sp->sli_path.filename().string() +
+                  " sli=" + omsi::path_utf8(sp->sli_path.filename()) +
                   " start=(" + std::to_string(sp->position.x) + "," + std::to_string(sp->position.y) +
                   "," + std::to_string(sp->position.z) + ") h=" + std::to_string(sp->heading_deg) +
                   " L=" + std::to_string(sp->length) + " R=" + std::to_string(sp->radius) +

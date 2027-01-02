@@ -145,6 +145,48 @@ fn edit_joystick(c: &Connected) -> bool {
         && !["wheel", "pedal", "racing", "shift", "gear", "brake", "throttle", "rudder"].iter().any(|w| n.contains(w))
 }
 
+/// How soon after a device is there a direction of its hat counts as held from before: a wheel, a virtual joystick
+/// or a worn pad may say "up" for ever, and the pointer would go up by itself. It counts once it was seen let go.
+const HAT_SETTLE: Duration = Duration::from_millis(1500);
+
+/// The sticks as the hand moves them: one that was off its centre when it came counts from when it was seen near it,
+/// and one that rests a little off it (drift) has its centre there.
+#[derive(Default)]
+struct StickRest {
+    free: [bool; 4],
+    last: [f32; 4],
+    rest: [f32; 4],
+    since: [Option<Instant>; 4],
+}
+
+impl StickRest {
+    fn settle(&mut self, p: &mut PadSticks, now: Instant) {
+        const DRIFT: f32 = 0.35; // (further than this it is a hand)
+        for (k, v) in p.left.iter_mut().chain(&mut p.right).enumerate() {
+            let x = *v;
+            if (x - self.last[k]).abs() > 0.02 || self.since[k].is_none() {
+                self.last[k] = x;
+                self.since[k] = Some(now);
+            }
+            let still = self.since[k].is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(3));
+            if x.abs() < 0.02 {
+                self.rest[k] = 0.0;
+                self.free[k] = true;
+            } else if x.abs() < DRIFT && (still || !self.free[k]) {
+                self.rest[k] = x;
+                self.free[k] = true;
+            }
+            let r = self.rest[k];
+            *v = match () {
+                _ if !self.free[k] => 0.0,
+                _ if r == 0.0 || x * r < 0.0 => x,
+                _ if x.abs() <= r.abs() + 0.05 => 0.0,
+                _ => x,
+            };
+        }
+    }
+}
+
 struct Test {
     name: String,
     axis: usize,
@@ -160,6 +202,9 @@ struct Worker {
     held_pad: Vec<String>,
     /// Joysticks seen with their stick at rest.
     centred: Vec<String>,
+    /// The devices there are and since when.
+    since: Vec<(String, Instant)>,
+    rest: StickRest,
     test: Option<Test>,
     repeat_t: f32,
     last: Instant,
@@ -167,7 +212,7 @@ struct Worker {
 
 impl Worker {
     fn new(c: Controllers, own: PathBuf) -> Worker {
-        Worker { c, own, held: Vec::new(), held_pad: Vec::new(), centred: Vec::new(), test: None, repeat_t: 0.0, last: Instant::now() }
+        Worker { c, own, held: Vec::new(), held_pad: Vec::new(), centred: Vec::new(), since: Vec::new(), rest: StickRest::default(), test: None, repeat_t: 0.0, last: Instant::now() }
     }
 
     fn save(&self) {
@@ -196,6 +241,12 @@ impl Worker {
         self.c.set_editing(inp.capture);
         let analog = self.c.poll();
         let connected = self.c.connected();
+        self.since.retain(|(n, _)| connected.iter().any(|c| c.name == *n));
+        for c in &connected {
+            if !self.since.iter().any(|(n, _)| *n == c.name) {
+                self.since.push((c.name.clone(), now));
+            }
+        }
         self.tell(sh, &inp, &connected, dt);
 
         if self.test.is_some() {
@@ -206,7 +257,16 @@ impl Worker {
         }
         *lock(&sh.out) = Out {
             analog: if inp.focused { analog } else { Analog::default() },
-            sticks: if inp.focused && !inp.driving { self.sticks(&connected) } else { None },
+            sticks: if inp.focused && !inp.driving {
+                let mut p = self.sticks(&connected);
+                match &mut p {
+                    Some(p) => self.rest.settle(p, now),
+                    None => self.rest = StickRest::default(),
+                }
+                p
+            } else {
+                None
+            },
             devices: connected.len(),
             force: self.c.devices.sim.iter().find(|s| s.ff).map_or(0.0, |s| s.force),
         };
@@ -267,14 +327,24 @@ impl Worker {
             }
         }
         // a gamepad's or a joystick's buttons by what they are, while nobody drives
-        let mut pads: Vec<(String, bool)> = std::mem::take(&mut self.c.pad_events).into_iter().map(|(_, b, down)| (format!("{b:?}"), down)).collect();
+        let mut pads: Vec<(String, bool)> = std::mem::take(&mut self.c.pad_events)
+            .into_iter()
+            .map(|(n, b, down)| (n, format!("{b:?}"), down))
+            // (held from before it was there: not until it was let go)
+            .filter(|(n, b, down)| {
+                let new = self.since.iter().find(|(s, _)| s == n).is_none_or(|(_, t)| self.last.saturating_duration_since(*t) < HAT_SETTLE);
+                !(*down && new && b.starts_with("DPad"))
+            })
+            .map(|(_, b, down)| (b, down))
+            .collect();
         for (name, n, down) in &self.c.raw_buttons {
             if inp.capture && *down {
                 sh.emit(EV_RAW, &format!("{name}\t{n}"), true);
             }
             if ctl::find_connected(connected, name).is_some_and(edit_joystick) {
-                if let Some(b) = gamepad_profile::xbox_direct_input_button(*n, HAT_BUTTONS) {
-                    pads.push((format!("{b:?}"), *down));
+                // (not the hat: it moves the pointer, and only a gamepad's does)
+                if let Some(b) = gamepad_profile::xbox_direct_input_button(*n, HAT_BUTTONS).map(|b| format!("{b:?}")).filter(|b| !b.starts_with("DPad")) {
+                    pads.push((b, *down));
                 }
             }
         }

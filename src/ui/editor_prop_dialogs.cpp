@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "omsi/path_utf8.hpp"
 #include "ui/win32_dark.hpp"
 #include "editor_prop_dialogs.hpp"
 #include "ui/i18n.hpp"
@@ -362,7 +363,7 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
         SetWindowPos(dlg, nullptr, (rc.left + rc.right - W) / 2, (rc.top + rc.bottom - H) / 2, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER);
     }
-    const std::string map_folder = global.root.filename().string();
+    const std::string map_folder = omsi::path_utf8(global.root.filename());
     CreateWindowW(L"STATIC", omsi::ui::i18n::tr_litw(L"Elegí un entrypoint (Enter / doble click / Ir):"), WS_CHILD | WS_VISIBLE, 12, 10,
                   490, 18, dlg, nullptr, GetModuleHandleW(nullptr), nullptr);
     HWND list = CreateWindowExW(WS_EX_CLIENTEDGE, L"LISTBOX", L"",
@@ -374,7 +375,7 @@ int run_entrypoint_picker_dialog(HWND owner, const map::GlobalMap& global,
         std::string tile_tag;
         if (ep.category >= 0 && static_cast<std::size_t>(ep.category) < global.tiles.size()) {
             const auto& ref = global.tiles[static_cast<std::size_t>(ep.category)];
-            tile_tag = ref.tile_path.stem().string();
+            tile_tag = omsi::path_utf8(ref.tile_path.stem());
         }
         wchar_t buf[384]{};
         if (!ep.name.empty()) {

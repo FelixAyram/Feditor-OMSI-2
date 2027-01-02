@@ -28,6 +28,7 @@ add_library(omsi_core
     src/beamng/bng_assets.cpp
     src/beamng/bng_session.cpp
     src/beamng/bng_prefab.cpp
+    src/beamng/bng_torque.cpp
     src/beamng/bng_roads.cpp
     src/map/map_attachment.cpp
     src/map/map_tile_layout.cpp
@@ -38,13 +39,32 @@ add_library(omsi_core
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
     src/map/map_merge.cpp
+    src/ets2/archive.cpp
+    src/ets2/cityhash.cpp
+    src/ets2/export.cpp
+    src/ets2/goods.cpp
+    src/ets2/import.cpp
+    src/ets2/model.cpp
+    src/ets2/omsi_io.cpp
+    src/ets2/open.cpp
+    src/ets2/picture.cpp
+    src/ets2/sector.cpp
+    src/ets2/sii.cpp
+    src/ets2/things.cpp
     src/proton/files.cpp
     src/proton/export.cpp
     src/proton/import.cpp
     src/proton/bus_import.cpp
     src/proton/bus_export.cpp
     src/proton/bus_zip.cpp
+    src/beamng_convert/common.cpp
+    src/beamng_convert/omsi_side.cpp
+    src/beamng_convert/signals.cpp
+    src/beamng_convert/cdae.cpp
+    src/beamng_convert/import.cpp
+    src/beamng_convert/export.cpp
     src/routegen/osm_data.cpp
+    src/routegen/netex_import.cpp
     src/routegen/local_region.cpp
     src/routegen/graph.cpp
     src/routegen/rail_decks.cpp
@@ -85,6 +105,7 @@ add_library(omsi_core
     src/routegen/spline_pack.cpp
     src/routegen/hong_kong.cpp
     src/routegen/stop_bays.cpp
+    src/routegen/bus_bays.cpp
     src/routegen/house_shapes.cpp
     src/routegen/massing.cpp
     src/routegen/volumes.cpp
@@ -113,11 +134,16 @@ add_library(omsi_core
     src/ui/sco_texture_window.cpp
     src/ui/assistant_window.cpp
     src/editor/map_assistant.cpp
+    src/editor/own_building.cpp
+    src/editor/vehicle_tune.cpp
     src/editor/assistant_places.cpp
     src/ui/own_object_window.cpp
     src/tt/tt_loader.cpp
     src/tt/tt_man.cpp
     src/tt/duty_view.cpp
+    src/tt/trip_planner.cpp
+    src/editor/house_gen.cpp
+    src/editor/house_save.cpp
     src/tt/tt_hof.cpp
     src/tt/tt_editor_ui.cpp
     src/sco/sco_loader.cpp
@@ -184,6 +210,13 @@ add_library(omsi_core
     src/core/fs_cow.cpp
     src/core/vfs_overlay.cpp
     src/net/coop_session.cpp
+    src/net/online/wire.cpp
+    src/net/online/smooth.cpp
+    src/net/online/shape.cpp
+    src/net/online/tail.cpp
+    src/net/online/chat.cpp
+    src/net/online/lobby.cpp
+    src/net/online/play.cpp
     src/net/mcp_protocol.cpp
     src/net/mcp_server.cpp
     src/net/assistant_model.cpp
@@ -353,6 +386,7 @@ add_executable(omsi_f4_viewer
     src/app/updater.cpp
     src/app/vehicle_pack.cpp
     src/app/streetview.cpp
+    src/app/play_photo.cpp
     src/app/earth3d.cpp
     src/app/earth3d_export.cpp
     res/feditor.rc
@@ -532,13 +566,29 @@ add_executable(map_assistant_test EXCLUDE_FROM_ALL src/test/map_assistant_test.c
 target_include_directories(map_assistant_test PRIVATE include)
 # The messages an AI that connects sends, their answers, and what a model of one's own may answer (no network)
 add_executable(mcp_test EXCLUDE_FROM_ALL src/test/mcp_test.cpp)
+# Playing together, on a simulated network that delays, loses and damages (no sockets; it also builds on Linux)
+add_executable(online_test EXCLUDE_FROM_ALL src/test/online_test.cpp)
+target_link_libraries(online_test PRIVATE omsi_core)
 target_link_libraries(mcp_test PRIVATE omsi_core)
+add_executable(netex_test EXCLUDE_FROM_ALL src/test/netex_test.cpp)
+target_link_libraries(netex_test PRIVATE omsi_core)
+# Houses from their measures, and a vehicle's numbers in a copy of one's own (both also build on Linux)
+add_executable(own_building_test EXCLUDE_FROM_ALL src/test/own_building_test.cpp)
+target_link_libraries(own_building_test PRIVATE omsi_core)
+add_executable(vehicle_tune_test EXCLUDE_FROM_ALL src/test/vehicle_tune_test.cpp)
+target_link_libraries(vehicle_tune_test PRIVATE omsi_core)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 
 # Proton Bus maps: out of a map and into one, from the console
 add_executable(proton_test src/test/proton_test.cpp)
 target_link_libraries(proton_test PRIVATE omsi_core)
+add_executable(beamng_test src/test/beamng_test.cpp)
+target_link_libraries(beamng_test PRIVATE omsi_core)
+
+# Euro Truck Simulator 2 maps: both ways, with small files it makes itself; or a real map from the console
+add_executable(ets2_test src/test/ets2_test.cpp)
+target_link_libraries(ets2_test PRIVATE omsi_core)
 
 add_executable(junction_gen_test src/test/junction_gen_test.cpp)
 target_link_libraries(junction_gen_test PRIVATE omsi_core)
@@ -621,3 +671,9 @@ endif()
 if(MSVC)
   set_source_files_properties(src/ui/i18n_lit.cpp src/ui/i18n_more.cpp src/routegen/route_map_gen.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()
+
+add_executable(trip_planner_test EXCLUDE_FROM_ALL src/test/trip_planner_test.cpp src/tt/trip_planner.cpp)
+target_include_directories(trip_planner_test PRIVATE include)
+
+add_executable(house_gen_test EXCLUDE_FROM_ALL src/test/house_gen_test.cpp src/editor/house_gen.cpp src/editor/house_save.cpp src/o3d/o3d_writer.cpp)
+target_include_directories(house_gen_test PRIVATE include)

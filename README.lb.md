@@ -28,6 +28,17 @@
 
 Feditor ass gratis an Open Source, an dat bleift och sou. Wann et Iech Stonnen spuert, hält e Kaffi d'Aarbecht weider. [Aner Weeër fir ze hëllefen](#support-feditor)
 
+<a id="top-supporters"></a>
+
+### Top Ënnerstëtzer
+
+Merci datt Dir Feditor weider um Lafen hält:
+
+| | Ënnerstëtzer | Betrag | Projet / Web |
+|:---:|:---|---:|:---:|
+| 🥇 | **Dem Felix seng Mamm** ❤️<br><sub>fir Claude Max haha, Chrëschtdag 2026</sub> | **100 USD** | Keen |
+| 🥈 | **Hristofor**<br><sub>iwwer Ko-fi</sub> | **5 USD** | Keen |
+
 </div>
 
 > **Nei: Kaarte konvertéieren tëscht OMSI 2 a Proton Bus, a béid Richtungen.** Huelt Är OMSI-Kaart mat senge Stroossen, Buslinnen, Bushaltestellen, Leit a Verkéier an de Proton Bus Simulator, oder bréngt eng Proton-Kaart an den OMSI a bearbechtt säin Terrain. [Kuckt wat nei ass.](README.md#new-in-146)
@@ -36,9 +47,19 @@ Feditor ass e gratis Open-Source Kaarteneditor fir OMSI 2. Et mécht Är Kaarten
 
 Keng Reklammen, keng Konten, keng bezuelte Versioun. Dir braucht Windows 10 oder 11 an Är eege Kopie vun OMSI 2. Den eenzegen offiziellen Download ass d' [Versiounssäit](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**Op dëser Säit:** [Nei an 1.48](#new-in-148) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
+**Op dëser Säit:** [Nei an 1.49](#new-in-149) · [Wat Dir maache kënnt](#what-you-can-do) · [Installatioun](#download-and-install) · [Ufuerderungen](#system-requirements) · [Kontrollen](#controls) · [Leeschtung](#performance-reaching-60-fps) · [FAQ](#faq) · [Kompiléiere vum Quellcode](#building-from-source)
 
 ---
+
+<a id="new-in-149"></a>
+
+## Nei an 1.49
+
+- **Deng Geschicht op der Kaart.** Gees zu Fouss, huel Aarbechten um Handy un, bestell en Auto oder Moto, hal en Taxi un oder huel de Bus. Kaf en Haus, géi eran, kach, schlof a sträich d'Zëmmeren.
+- **Besser generéiert Stroossen.** All Strooss behält eng gemoosse Breet, enk Kéieren loosse laange Busse Plaz, a Feditor schléit Busbuchte vir: ee Klick geet duer.
+- **Verbann deng eegen KI (MCP).** Si kann eng Kaart, en Haus oder Detailer maachen, Fotoen huelen an eng Testfaart maachen. Standardméisseg aus, Ännerunge waarden op deng Zoustëmmung.
+- **Zesummen online spillen (experimentell).** Neien Ecran fir d'Sessioun a Messagen um Handy. Hues du de Bus vum aneren net, gesäis du seng Form.
+- **Kaarten a Busser ëmwandelen.** Kaarten a Busser tëscht OMSI 2 a Proton Bus, a béid Richtungen.
 
 <a id="new-in-148"></a>
 
@@ -378,15 +399,6 @@ Feditor ass gratis a bleift gratis. Wann et Iech Stonnen Aarbecht spuert an Dir 
 <img src="docs/assets/donate-binance.png" width="160" alt="Binance QR-Code"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="USDT BEP20 Adress QR Code">
 
 Spenden ass fakultativ an et gëtt näischt fräigeschalt: jidderee kritt deeselwechten Editor. Merci!
-
-<a id="top-supporters"></a>
-
-### Top Ënnerstëtzer
-
-Merci datt Dir Feditor weider um Lafen hält:
-
-- **Hristofor**
-- **Dem Felix seng Mamm** ❤️ — 100 USD, Chrëschtdag 2026
 
 <a id="contact-and-suggestions"></a>
 

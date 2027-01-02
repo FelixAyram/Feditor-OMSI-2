@@ -241,7 +241,7 @@
                     if (selected_spline >= 0 &&
                         static_cast<std::size_t>(selected_spline) < edit_splines.size())
                         show_spline_at(static_cast<std::size_t>(selected_spline));
-                    panel.set_status("SLI " + new_path.filename().string() + " x" + std::to_string(n_sli));
+                    panel.set_status("SLI " + omsi::path_utf8(new_path.filename()) + " x" + std::to_string(n_sli));
                 }
             }
         }
@@ -625,8 +625,8 @@
                 refresh_editor_lists();
                 sticky_sli_path = npath;
                 panel.remember_catalog_path(sticky_sli_path);
-                panel.set_status(omsi::ui::i18n::tr_lit("Spline creada: ") + npath.filename().string());
-                log::info("editor spline creator saved " + npath.string());
+                panel.set_status(omsi::ui::i18n::tr_lit("Spline creada: ") + omsi::path_utf8(npath.filename()));
+                log::info("editor spline creator saved " + omsi::path_utf8(npath));
                 }
             }
             } catch (...) {
@@ -759,12 +759,12 @@
                         read_fb = map::workspace_tile_map_for_read(
                             cfg.workspace ? &*cfg.workspace : nullptr, tile->path);
                         if (!map::write_tile_map_file(open_path, *tile, cfg.omsi_root, read_fb)) {
-                            log::warn("Open .map: write snapshot failed path=" + open_path.string());
+                            log::warn("Open .map: write snapshot failed path=" + omsi::path_utf8(open_path));
                             if (!std::filesystem::exists(open_path) && std::filesystem::exists(tile->path))
                                 open_path = tile->path;
                         }
                     } else if (view_only) {
-                        log::info("Open .map VIEW-ONLY read-only " + open_path.string());
+                        log::info("Open .map VIEW-ONLY read-only " + omsi::path_utf8(open_path));
                     } else {
                         log::warn("Open .map: skip write without workspace (would hit live)");
                     }
@@ -780,7 +780,7 @@
                         panel.set_status(omsi::ui::i18n::tr_lit("Open .map: abierto (memoria), id ") + std::to_string(id) +
                                          omsi::ui::i18n::tr_lit(" no hallado en bloque"));
                     }
-                    log::info("editor open map (from memory) " + open_path.string() + " id=" +
+                    log::info("editor open map (from memory) " + omsi::path_utf8(open_path) + " id=" +
                               std::to_string(id) + " line=" + std::to_string(line));
                 } else {
                     panel.set_status(omsi::ui::i18n::tr_lit("Open .map: ruta de tile invalida"));
@@ -1571,6 +1571,7 @@
         people_frame(sim_paused ? 0.f : script_dt); // (mod_people, after the bus and the traffic have moved)
         // Co-op room (network, remote edits, avatars) + pedestrian mode camera (after the orbit update).
         coop_frame_tick();
+        online_frame(script_dt); // (mod_online_play: the others' vehicles)
         {
             // On foot the hidden cursor is nobody's: the interface neither lights up under it nor takes its clicks.
             ImGuiIO& mio = ImGui::GetIO();
@@ -1757,6 +1758,7 @@
         {
             auto _watch = main_watchdog.phase("save_job_pump");
             pump_save_job();
+            ground_follow_pump();
             ia_tick(); // (mod_assistant_mcp; here and not with the interface: that is not drawn while minimised)
             pump_keep_edits();
             pump_recovered_ask();
@@ -2625,7 +2627,7 @@
                                     if (p->sli_path != node_sli_lock_paths[li]) {
                                         log::warn("[nodo] sli override blocked id=" +
                                                   std::to_string(p->id) + " kept=" +
-                                                  node_sli_lock_paths[li].filename().string());
+                                                  omsi::path_utf8(node_sli_lock_paths[li].filename()));
                                         p->sli_path = node_sli_lock_paths[li];
                                     }
                                 }
@@ -3090,7 +3092,7 @@
                         ui::EditorSplineProps p{};
                         p.valid = true;
                         p.id = new_spline_draft.id;
-                        p.sli_name = new_spline_draft.sli_path.filename().string();
+                        p.sli_name = omsi::path_utf8(new_spline_draft.sli_path.filename());
                         p.z = new_spline_draft.position.z;
                         p.rot = new_spline_draft.heading_deg;
                         p.length = new_spline_draft.length;
@@ -3319,7 +3321,7 @@
                         ui::EditorSplineProps p{};
                         p.valid = true;
                         p.id = s.id;
-                        p.sli_name = s.sli_path.filename().string();
+                        p.sli_name = omsi::path_utf8(s.sli_path.filename());
                         p.z = s.position.z;
                         p.rot = s.heading_deg;
                         p.length = s.length / spline_file_k(s);
@@ -3405,7 +3407,7 @@
                     ui::EditorSplineProps p{};
                     p.valid = true;
                     p.id = new_spline_draft.id;
-                    p.sli_name = new_spline_draft.sli_path.filename().string();
+                    p.sli_name = omsi::path_utf8(new_spline_draft.sli_path.filename());
                     p.z = new_spline_draft.position.z;
                     p.rot = new_spline_draft.heading_deg;
                     p.skew_start = new_spline_draft.skew_start;
@@ -3444,7 +3446,7 @@
                     ui::EditorObjectProps p{};
                     p.valid = true;
                     p.id = new_sco_draft.id;
-                    p.sco_name = new_sco_draft.sco_path.filename().string();
+                    p.sco_name = omsi::path_utf8(new_sco_draft.sco_path.filename());
                     p.x = new_sco_draft.position.x;
                     p.y = new_sco_draft.position.y;
                     p.z = new_sco_draft.position.z;
@@ -3678,6 +3680,7 @@
                                 hs[static_cast<std::size_t>(iy) * 61 + static_cast<std::size_t>(ix)] = nh;
                                 restamp_terrain_field(tf);
                                 refresh_terrain_gpu_from_memory(tf);
+                                ground_moving.insert(tile_key(tf.grid_x, tf.grid_y));
                                 terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
                                 mark_tile_dirty(tf.grid_x, tf.grid_y);
                             }
@@ -4002,6 +4005,7 @@
                                 fit_pushed = true;
                                 tf.heights_base = std::move(heights);
                                 restamp_terrain_field(tf);
+                                ground_moving.insert(tile_key(tf.grid_x, tf.grid_y));
                                 terrain_dirty_tiles.insert(tile_key(tf.grid_x, tf.grid_y));
                                 mark_tile_dirty(tf.grid_x, tf.grid_y);
                                 refresh_terrain_gpu_from_memory(tf);
@@ -4116,7 +4120,7 @@
                                                             ? "Rubber L"
                                                             : omsi::ui::i18n::tr_lit("Paint L")) +
                                             std::to_string(layer) + " -> " +
-                                            editor::ground_layer_mask_path(map_path, layer).filename().string());
+                                            omsi::path_utf8(editor::ground_layer_mask_path(map_path, layer).filename()));
                                     }
                                 }
                             } else if (brush.mode == ui::TerrainBrushModeUi::FitMesh) {
@@ -4178,6 +4182,7 @@
                                     }
                                 }
                                 if (changed) {
+                                    ground_moving.insert(tile_key(field->grid_x, field->grid_y));
                                     field->heights_base = heights;
                                     restamp_terrain_field(*field);
                                     {
@@ -4211,6 +4216,7 @@
                                                                 brush.brush_size_m, mode, amount,
                                                                 brush.set_height, brush.square)) {
                                     stroke_step(false);
+                                    ground_moving.insert(tile_key(field->grid_x, field->grid_y));
                                     field->heights_base = std::move(heights);
                                     restamp_terrain_field(*field);
                                     {

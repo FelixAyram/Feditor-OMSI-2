@@ -112,6 +112,7 @@
         std::size_t script_i = 0;
         double script_t0 = -1.0;
         int bad = 0;
+        float mark[2]{}; // where the walker stood
     } pad;
 
     const auto pad_start = [&]() {
@@ -279,6 +280,7 @@
         static const char* kDirs[4] = {"DPadUp", "DPadRight", "DPadDown", "DPadLeft"};
         for (int i = 0; i < 4; ++i)
             if (b == kDirs[i]) {
+                if (down) glfwGetCursorPos(window, &pad.px, &pad.py); // (from where the pointer is)
                 pad.dpad_on[i] = down;
                 pad.dpad[i] = 0.f;
                 return;
@@ -304,6 +306,15 @@
             glfwGetWindowSize(window, &w, &h);
             if (pad_can_press()) glfwSetCursorPos(window, w * 0.5, h * 0.5);
         }
+    };
+
+    // On foot (F7): A jumps, Y gets on and off the bus, the left stick pressed in runs. Start, Back and the cross are the
+    // menu's and the phone's (mod_play_mode, mod_phone).
+    const auto pad_walk_button = [&](const std::string& b, bool down) {
+        if (b == "LeftThumb") walk_pad.run = down;
+        else if (!down || play_shared.menu || play_shared.phone_keys || ImGui::GetIO().WantTextInput) return;
+        else if (b == "South") pad_tap(VK_SPACE);
+        else if (b == "North") pad_tap(VK_F7);
     };
 
     // --- the bus ---------------------------------------------------------------------------------------------------
@@ -396,10 +407,23 @@
             if (camera.fly_mode) camera.set_fly_look(th - 3.14159265f, ph - 1.57079633f);
             else camera.theta = th, camera.phi = ph;
         }
-        if (const float z = o.triggers[1] - o.triggers[0]; std::fabs(z) > 0.02f && !camera.fly_mode)
-            camera.radius = std::clamp(camera.radius * std::exp(-1.6f * z * speed * dt), camera.min_radius, camera.max_radius);
+        if (const float z = o.triggers[1] - o.triggers[0]; std::fabs(z) > 0.02f) {
+            if (camera.fly_mode) { // (flying there is no distance to what is looked at: along the view, up and down with it)
+                const float k = camera.fly_speed * speed * z * dt, sp = std::sin(camera.phi);
+                camera.target_x -= sp * std::cos(camera.theta) * k;
+                camera.target_y -= sp * std::sin(camera.theta) * k;
+                camera.target_z -= std::cos(camera.phi) * k;
+            } else camera.radius = std::clamp(camera.radius * std::exp(-1.6f * z * speed * dt), camera.min_radius, camera.max_radius);
+        }
         // the cross moves the pointer: a pixel at a tap, faster the longer it is held
         float mx = 0.f, my = 0.f;
+        // (the mouse moved meanwhile: it is the mouse's until the cross is let go)
+        if (pad.dpad_on[0] || pad.dpad_on[1] || pad.dpad_on[2] || pad.dpad_on[3]) {
+            double cx = 0.0, cy = 0.0;
+            glfwGetCursorPos(window, &cx, &cy);
+            if (std::fabs(cx - pad.px) > 2.0 || std::fabs(cy - pad.py) > 2.0)
+                for (bool& on : pad.dpad_on) on = false;
+        }
         for (int i = 0; i < 4; ++i) {
             if (!pad.dpad_on[i]) continue;
             const bool first = pad.dpad[i] == 0.f;
@@ -411,11 +435,8 @@
             else mx -= v;
         }
         if ((mx != 0.f || my != 0.f) && pad_can_press()) {
-            double cx = 0.0, cy = 0.0;
             int w = 1, h = 1;
-            glfwGetCursorPos(window, &cx, &cy);
             glfwGetWindowSize(window, &w, &h);
-            if (std::fabs(cx - pad.px) > 1.0 || std::fabs(cy - pad.py) > 1.0) pad.px = cx, pad.py = cy; // (the mouse moved it)
             pad.px = std::clamp(pad.px + mx, 0.0, static_cast<double>(w - 1));
             pad.py = std::clamp(pad.py + my, 0.0, static_cast<double>(h - 1));
             glfwSetCursorPos(window, pad.px, pad.py);
@@ -455,6 +476,11 @@
         if (what == "cam_x") return camera.target_x;
         if (what == "cam_y") return camera.target_y;
         if (what == "radius") return camera.radius;
+        if (what == "walking") return coop_walk_active ? 1.f : 0.f;
+        if (what == "walk_x") return walk.x;
+        if (what == "walk_y") return walk.y;
+        if (what == "walk_yaw") return walk.yaw;
+        if (what == "moved") return std::hypot(walk.x - pad.mark[0], walk.y - pad.mark[1]); // since `mark`
         if (what == "undo") return static_cast<float>(undo_stack.size());
         if (what == "redo") return static_cast<float>(redo_stack.size());
         return std::numeric_limits<float>::quiet_NaN();
@@ -494,10 +520,12 @@
             } else if (word == "leave") exit_bus_drive();
             else if (word == "view") bus_cam_mode = 2, bus_cam_need_snap = true; // (from outside)
             else if (word == "pause") set_sim_paused(!sim_paused);
+            else if (word == "foot") { coop_walk_active ? coop_walk_exit() : coop_walk_enter(); }
+            else if (word == "mark") pad.mark[0] = walk.x, pad.mark[1] = walk.y;
             else if (word == "log") {
                 std::string t;
                 for (const char* k : {"devices", "used", "steering", "throttle", "brake", "force", "kmh", "engine", "driving", "paused", "view", "cam_x",
-                                      "cam_y", "radius", "undo", "redo"})
+                                      "cam_y", "radius", "walking", "walk_x", "walk_y", "walk_yaw", "undo", "redo"})
                     t += std::string(" ") + k + "=" + std::to_string(pad_value(k));
                 log::info("CONTROLS_TEST state" + t);
             } else if (word == "end") {
@@ -514,6 +542,7 @@
             if (pad_prefs.on) pad_start();
             return;
         }
+        walk_pad.on = false;
         if (pad_link.state != 2) return;
         if (!pad_prefs.on) { // off: the bus has its keys back and the thread goes too
             OoCtlFrame none{};
@@ -568,6 +597,7 @@
             namespace i18n = omsi::ui::i18n;
             if (kind == 1 || kind == 2) pad_bus_action(name, down != 0, kind == 2);
             else if (kind == 3) {
+                if (coop_walk_active && !bus_drive_active) pad_walk_button(name, down != 0);
                 if (!down || (pad_prefs.edit && !coop_walk_active && !bus_drive_active)) pad_edit_button(name, down != 0);
             } else if (kind == 4) {
                 const std::string s = name;
@@ -589,6 +619,14 @@
         } else {
             for (auto& v : pad.look_hold) v = 0.f;
             if (pad.out.pad && pad_prefs.edit && camera.editor_nav && !bus_drive_active && !coop_walk_active) pad_camera(f.dt);
+        }
+        if (!coop_walk_active) walk_pad.run = false;
+        else if (!driving && pad.out.pad) {
+            // (the arrows and the pad are the phone's while it is open: mod_phone)
+            const bool idle = play_shared.phone_keys || play_shared.menu;
+            walk_pad.on = true;
+            walk_pad.side = idle ? 0.f : pad.out.left[0], walk_pad.ahead = idle ? 0.f : pad.out.left[1];
+            walk_pad.turn = idle ? 0.f : pad.out.right[0], walk_pad.look = idle ? 0.f : pad.out.right[1];
         }
         if (pad.script_i < pad.script.size()) pad_script();
     };

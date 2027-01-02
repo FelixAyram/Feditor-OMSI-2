@@ -329,7 +329,7 @@
             const float width =
                 editor::tree_billboard_width(height, aspect, sco->tree.width, sco->tree.ratio);
             const std::string tex_name = !o.tree_texture.empty() ? o.tree_texture : sco->tree.texture;
-            const std::string tex_key = o.sco_path.string() + "|" + tex_name;
+            const std::string tex_key = omsi::path_utf8(o.sco_path) + "|" + tex_name;
             std::filesystem::path tex_resolved;
             if (const auto it = tree_tex_cache.find(tex_key); it != tree_tex_cache.end()) {
                 tex_resolved = it->second;
@@ -339,7 +339,7 @@
             }
             if (!tex_resolved.empty()) {
                 std::size_t chunk = 0;
-                const std::string proto_key = tex_resolved.lexically_normal().string();
+                const std::string proto_key = omsi::path_utf8(tex_resolved.lexically_normal());
                 bool ok = false;
                 if (const auto it = tree_gpu_proto.find(proto_key); it != tree_gpu_proto.end()) {
                     if (auto c = renderer.clone_chunk(it->second)) {
@@ -372,7 +372,7 @@
                     sp.is_tree = true;
                     sp.tree_tex = proto_key;
                     // (named after its .sco like every other place: sync_object_gpu tells a replaced .sco's places apart by it)
-                    sp.label = "id=" + std::to_string(o.id) + " [tree] " + o.sco_path.filename().string();
+                    sp.label = "id=" + std::to_string(o.id) + " [tree] " + omsi::path_utf8(o.sco_path.filename());
                     sp.half_xy = width * 0.5f;
                     sp.height = height;
                     const XMMATRIX world_m =
@@ -408,7 +408,7 @@
             sp.pinned = true;
             // (the stand-in of a .sco that could not be built, named after it: unnamed it counted as any .sco's, and
             //  after redoing a replace it stood in for the new .sco, which was never drawn)
-            sp.label = "id=" + std::to_string(o.id) + " [marker] " + o.sco_path.filename().string();
+            sp.label = "id=" + std::to_string(o.id) + " [marker] " + omsi::path_utf8(o.sco_path.filename());
             scene_places.push_back(std::move(sp));
         }
     };
@@ -1006,7 +1006,7 @@
         if (!cfg.omsi_root.empty()) {
             if (auto resolved = try_file(cfg.omsi_root / p); !resolved.empty()) return resolved;
         }
-        log::warn("resolve_catalog_abs: not found " + p.string());
+        log::warn("resolve_catalog_abs: not found " + omsi::path_utf8(p));
         return {};
     };
     auto catalog_path_on_tab = [&](const bool spline_tab) -> std::filesystem::path {
@@ -1019,7 +1019,7 @@
     auto accept_catalog_ext = [&](std::filesystem::path p, const bool spline_tab) -> std::filesystem::path {
         p = resolve_catalog_abs(p);
         if (p.empty()) return {};
-        const auto ext = p.extension().string();
+        const auto ext = omsi::path_utf8(p.extension());
         if (spline_tab) {
             if (_stricmp(ext.c_str(), ".sli") != 0) return {};
         } else if (_stricmp(ext.c_str(), ".sco") != 0) {
@@ -1090,11 +1090,11 @@
                 std::string err;
                 if (cev.edit_catalog_file) {
                     if (win32::shell_open_notepad(path, owner, &err))
-                        panel.set_status(omsi::ui::i18n::tr_lit("Notepad: ") + path.filename().string());
+                        panel.set_status(omsi::ui::i18n::tr_lit("Notepad: ") + omsi::path_utf8(path.filename()));
                     else
                         panel.set_status(omsi::ui::i18n::tr_lit("Error Notepad: ") + err);
                 } else if (win32::shell_open_folder_select_file(path, owner, &err))
-                    panel.set_status(omsi::ui::i18n::tr_lit("Carpeta: ") + path.parent_path().filename().string());
+                    panel.set_status(omsi::ui::i18n::tr_lit("Carpeta: ") + omsi::path_utf8(path.parent_path().filename()));
                 else
                     panel.set_status(omsi::ui::i18n::tr_lit("Error carpeta: ") + err);
             } else {
@@ -1108,11 +1108,11 @@
                 panel.set_status(omsi::ui::i18n::tr_lit("Recargar: selecciona un .sco/.sli en Tipos"));
                 log::warn("editor reload: select a type in Tipos first");
             } else {
-                const auto ext = path.extension().string();
+                const auto ext = omsi::path_utf8(path.extension());
                 auto same_file = [&](const std::filesystem::path& a, const std::filesystem::path& b) {
                     std::error_code ec;
                     if (std::filesystem::equivalent(a, b, ec)) return true;
-                    return _stricmp(a.filename().string().c_str(), b.filename().string().c_str()) == 0 &&
+                    return _stricmp(omsi::path_utf8(a.filename()).c_str(), omsi::path_utf8(b.filename()).c_str()) == 0 &&
                            a.parent_path().filename() == b.parent_path().filename();
                 };
                 int n = 0;
@@ -1135,7 +1135,7 @@
                     }
                     catalog_reload_q.pending_end_sync = n > 0;
                     catalog_reload_q.status_label = omsi::ui::i18n::tr_lit("Recargado .sli x") + std::to_string(n);
-                    log::info("editor reload .sli queued=" + std::to_string(n) + " " + path.filename().string());
+                    log::info("editor reload .sli queued=" + std::to_string(n) + " " + omsi::path_utf8(path.filename()));
                     if (n == 0) panel.set_status(omsi::ui::i18n::tr_lit("Recargado .sli x0"));
                 } else if (ext == ".sco" || ext == ".SCO") {
                     sco::invalidate_sco_cache(path);
@@ -1164,7 +1164,7 @@
                     }
                     catalog_reload_q.pending_end_sync = n > 0;
                     catalog_reload_q.status_label = omsi::ui::i18n::tr_lit("Recargado .sco x") + std::to_string(n);
-                    log::info("editor reload .sco queued=" + std::to_string(n) + " " + path.filename().string());
+                    log::info("editor reload .sco queued=" + std::to_string(n) + " " + omsi::path_utf8(path.filename()));
                     if (n == 0) panel.set_status(omsi::ui::i18n::tr_lit("Recargado .sco x0"));
                 }
             }

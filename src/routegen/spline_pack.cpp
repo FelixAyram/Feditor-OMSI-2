@@ -239,7 +239,40 @@ double name_cost(const PackStreet& s, const PackWant& want) {
 
 } // namespace
 
+PackPicture read_any_picture(const fs::path& file) { return read_picture(file); }
+
+constexpr const char* kOwnRail = "f4_baranda_propia";
+void lay_rail_picture(const fs::path& texture_dir, const fs::path& file) {
+    std::error_code ec;
+    if (read_picture(file).w < 1) {
+        log::warn("routegen: the picture for the railings cannot be read");
+        return;
+    }
+    fs::create_directories(texture_dir, ec);
+    fs::copy_file(file, texture_dir / fs::path(kOwnRail).concat(low(omsi::path_utf8(file.extension()))), fs::copy_options::overwrite_existing, ec);
+}
+PackPicture own_rail(const fs::path& texture_dir) {
+    std::error_code ec;
+    for (const char* e : {".tga", ".png", ".dds", ".bmp", ".jpg", ".jpeg"})
+        if (const auto f = texture_dir / (std::string(kOwnRail) + e); fs::exists(f, ec)) return read_picture(f);
+    return {};
+}
+
 std::shared_ptr<const SplinePack> SplinePack::read(const fs::path& root, const std::string& folder) {
+    if (const auto cut = folder.rfind('|'); cut != std::string::npos) { // (from the last one, each in front of those after it)
+        std::shared_ptr<const SplinePack> chain = read(root, folder.substr(cut + 1));
+        std::string rest = folder.substr(0, cut);
+        while (!rest.empty()) {
+            const auto c = rest.rfind('|');
+            if (const auto one = read(root, c == std::string::npos ? rest : rest.substr(c + 1))) {
+                auto p = std::make_shared<SplinePack>(*one);
+                p->next_ = chain;
+                chain = std::move(p);
+            }
+            rest = c == std::string::npos ? std::string() : rest.substr(0, c);
+        }
+        return chain;
+    }
     if (folder.empty() || folder.find("..") != std::string::npos) return nullptr;
     static std::mutex mu;
     static std::map<fs::path, std::shared_ptr<const SplinePack>> made;
@@ -269,6 +302,11 @@ std::shared_ptr<const SplinePack> SplinePack::read(const fs::path& root, const s
 }
 
 PackFit SplinePack::like(const PackWant& want) const {
+    PackFit f = like_own(want);
+    return f.ok() || !next_ ? f : next_->like(want);
+}
+
+PackFit SplinePack::like_own(const PackWant& want) const {
     const int n = static_cast<int>(want.ways.size());
     if (n < 1) return {};
     // the best piece for our lanes first..first+k-1
@@ -410,9 +448,9 @@ bool SplinePack::draw(const PackFit& f, const PackWant& want, double length, int
 }
 
 bool SplinePack::draw_walk(double metres, int px, const std::function<void(int, int, Rgb)>& put) const {
-    if (walk_.times < 1) return false;
+    if (walk_.times < 1) return next_ && next_->draw_walk(metres, px, put);
     const auto q = read_picture(walk_.picture);
-    if (q.w < 1) return false;
+    if (q.w < 1) return next_ && next_->draw_walk(metres, px, put);
     const double nu = (std::max)(1.0, std::round(metres / walk_.across)), nv = (std::max)(1.0, std::round(metres / walk_.along));
     const int su = (std::max)(1, static_cast<int>(std::ceil(q.w * nu / px))), sv = (std::max)(1, static_cast<int>(std::ceil(q.h * nv / px)));
     for (int y = 0; y < px; ++y)

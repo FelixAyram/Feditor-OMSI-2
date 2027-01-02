@@ -544,7 +544,7 @@ void MeshAnimator::init(const ModelCfgDocument& cfg) {
         auto mapped = omsi::o3d::load_mapped(o3d_path);
         if (!mapped || !mapped->valid()) {
             ++o3d_fail;
-            omsi::log::warn("mesh animator: O3D load failed: " + o3d_path.string());
+            omsi::log::warn("mesh animator: O3D load failed: " + omsi::path_utf8(o3d_path));
             continue;
         }
         ++o3d_ok;
@@ -752,7 +752,7 @@ void MeshAnimator::xform_log(const ModelCfgDocument& cfg, float sim_time_sec,
     }
     if (!xform_announced_) {
         ensure_xform_file();
-        omsi::log::info("anim xform log: " + g_xform_path.string());
+        omsi::log::info("anim xform log: " + omsi::path_utf8(g_xform_path));
         xform_announced_ = true;
     }
 
@@ -893,7 +893,7 @@ void MeshAnimator::door_vert_log(const ModelCfgDocument& cfg, float sim_time_sec
 
     if (!door_vert_announced_) {
         ensure_door_vert_file();
-        omsi::log::info("door vert log: " + g_door_vert_path.string());
+        omsi::log::info("door vert log: " + omsi::path_utf8(g_door_vert_path));
         door_vert_announced_ = true;
     }
     if (!g_door_vert_file.is_open()) return;

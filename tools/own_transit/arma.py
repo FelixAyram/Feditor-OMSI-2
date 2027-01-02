@@ -74,7 +74,7 @@ class Coche:
         us = o3d(os.path.join(SAL, "model", f"{s.a}_{nom}.o3d"), m); s.cu[d] += m.tris(); s.cfg.append(f"\n[mesh]\n{s.a}_{nom}.o3d\n" + "".join(f"\n[matl]\n{x}\n0\n" + MAT.get(x, "") for x in us) + "".join(ex))
     def hace(s):
         v = s.v; c = Caja(v); fx = c.fx; W2 = v.W / 2
-        s.cfg.append(f"Vehiculo del editor (Feditor), tools/own_transit: {s.a}\n\n[CTC]\nColorscheme\nTexture\\{'riel' if v.riel else 'calle'}\n0\n\n[CTCTexture]\ntr_pintura\ntr_pintura.dds\n" + ("" if v.riel or not isinstance(s.del_, NS) else "\n[texttexture]\ntr_cartel\nFeditor_Cartel\n512\n64\n0\n255\n176\n40\n"))
+        s.cfg.append(f"Vehiculo del editor (Feditor), tools/own_transit: {s.a}\n\n[CTC]\nColorscheme\nTexture\\{'riel' if v.riel else 'calle'}\n0\n\n[CTCTexture]\ntr_pintura\ntr_pintura.dds\n" + ("" if not isinstance(s.del_, NS) or not s.del_.cartel else "\n[texttexture]\ntr_cartel\nFeditor_Cartel\n512\n64\n0\n255\n176\n40\n"))
         for d, lod in enumerate((.09, .025, .004)):
             s.cfg.append(f"\n[LOD]\n{F(lod)}\n"); f, g = Malla(), Malla(); hojas = []; T = "" if d == 0 else f"{'ml'[d - 1]}_"
             for l in (1, -1):
@@ -88,7 +88,7 @@ class Coche:
                     f.suma(a); g.suma(b); lu = k.luz; z = .5 * (lu[1] + lu[2]); x = .5 * (lu[3] + lu[4])
                     for l in (1, -1):
                         p = P_(l * x, z) + V(0, .03 * h, 0)
-                        if h > 0: L += luz2(p, 1, (255, 244, 224), .22, "AI_Light", 1) + (luz2(P_(l * x, lu[1] + .06) + V(0, .03, 0), 1, (255, 20, 10), .10, "tr_colas", 1) if v.riel else luz2(P_(l * .95, z) + V(0, .03, 0), 1, (255, 150, 10), .10, f"tr_guino_{'R' if l > 0 else 'L'}", 1))
+                        if h > 0: L += luz2(p, 1, (255, 244, 224), .22, "tr_faros" if v.riel else "AI_Light", 1) + (luz2(P_(l * x, lu[1] + .06) + V(0, .03, 0), 1, (255, 20, 10), .10, "tr_colas", 1) if v.riel else luz2(P_(l * .95, z) + V(0, .03, 0), 1, (255, 150, 10), .10, f"tr_guino_{'R' if l > 0 else 'L'}", 1))
                         else: r = -l; L += luz2(p, -1, (255, 16, 8), .12, "AI_Light", .6) + luz2(p + V(0, 0, .05), -1, (255, 16, 8), .20, "AI_Brakelight", 1) + luz2(p - V(0, 0, .12), -1, (255, 150, 10), .13, f"tr_guino_{'R' if r > 0 else 'L'}", 1)
                 elif k == "paso": f.suma(c.tapa(d, v.y1 if h > 0 else v.y0, h, (.62, v.zp, v.zp + 1.98)))
                 else: f.suma(c.tapa(d, v.y1 if h > 0 else v.y0, h, (v.W / 2 - .22, v.zp, v.zi - .10), False))                 # (el lado del fuelle: abierto de cerca)
@@ -98,11 +98,12 @@ class Coche:
             if d < 2:                                                                            # espejos
                 if not v.riel and isinstance(s.del_, NS):
                     for l in (-1, 1): y = v.y1 + s.del_.n * .55; f.tubo([(l * W2 * .97, y - .05, 2.35), (l * (W2 + .16), y + .16, 2.32)], .014, "negro", 4); f.caja((l * (W2 + .18), y + .17, 2.12), (.085, .045, .19), "negro", .03 if d == 0 else 0); f.cara((l * (W2 + .18) - .07, y + .123, 1.95), (l * (W2 + .18) + .07, y + .123, 1.95), (l * (W2 + .18) + .07, y + .123, 2.29), (l * (W2 + .18) - .07, y + .123, 2.29), "acero", hacia=(0, -1, 0))
-            if d < 2 and not v.riel and hasattr(c, 'cartel'): y, z, w, h = c.cartel; q = Malla(); q.cara((w, y, z - h), (-w, y, z - h), (-w, y, z + h), (w, y, z + h), m=CARTEL, hacia=(0, 1, 0)); s.malla(T + 'cartel', q, d)
+            if d < 2 and hasattr(c, 'cartel'): y, z, w, h = c.cartel; q = Malla(); q.cara((w, y, z - h), (-w, y, z - h), (-w, y, z + h), (w, y, z + h), m=CARTEL, hacia=(0, 1, 0)); s.malla(T + 'cartel', q, d)
             t = Malla(); techado(v, t, d); f = f.cambia(fx); f.suma(t); IL = "".join("\n[interiorlight]\nAI_Interiorlight\n2.6\n255\n250\n236\n" + "".join(F(q) + "\n" for q in (0, y, v.zi - .15)) for y in np.linspace(v.y0 + 1.5, (v.cabina or v.y1) - 1.2, 4)) if d == 0 else ""
             s.malla(T + "caja", f, d, L, IL)
             if d < 2: s.malla(T + "interior", i.cambia(fx), d); s.malla(T + "luz", li, d)
             if vo: m, ce, inc = vo; s.malla("volante", m.corre(*ce), 0, anim(ce, "anim_rot", "Axle_Steering_0_L", 860, ("x", inc - 90), ("y", 90)))
+            if v.riel and v.cabina and d == 0: (m, o), (ag, oa) = c.mandos; s.malla("mando", m.corre(*o), 0, anim(o, "anim_rot", "tr_mando", -28)); s.malla("aguja", ag.corre(*oa), 0, anim(oa, "anim_rot", "tr_aguja", 1, ("z", 90)))
             if v.riel:
                 for b, h in enumerate((1, -1)):
                     y = h * v.bogie; gi = anim((0, y, 0), "anim_rot", f"boogie_{b}_rot", 1, ("y", 90)); s.malla(f"{T}bogie{b}", bogie(v, d).corre(0, y, 0) if d < 2 else Malla(), d, gi)
@@ -167,10 +168,56 @@ def pantografo(y):
 
 
 # Lo que hace quien maneja un vehiculo de calle: traccion, freno, motor en marcha y D/N/R (sin esto el trambus no se mueve)
+# Luces, guinos y bocina de quien maneja (en el trafico los escribe el motor)
+LUCES = """
+{trigger:kw_scheinwerfer_toggle}
+	(L.L.AI_Light) 0.5 < (S.L.AI_Light)
+	(L.L.AI_Light) (S.L.AI_Interiorlight)
+{end}
+
+{trigger:kw_standlicht_toggle}
+	(L.L.AI_Light) 0.5 < (S.L.AI_Light)
+{end}
+
+{trigger:cp_licht_unterdeck_toggle}
+	(L.L.AI_Interiorlight) 0.5 < (S.L.AI_Interiorlight)
+{end}
+
+{trigger:horn}
+	(T.L.ev_AI_Horn)
+{end}
+"""
+GUINOS = """
+{trigger:kw_blinker_links}
+	(L.L.tr_bl) 1 = ! (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_rechts}
+	(L.L.tr_bl) 2 = ! 2 * (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_warn}
+	(L.L.tr_bl) 3 = ! 3 * (S.L.tr_bl)
+{end}
+
+{trigger:kw_blinker_aus}
+	0 (S.L.tr_bl)
+{end}
+"""
 MANEJO = """{frame}
 	(M.L.tr_todo)
 '	Traccion para quien maneja (el trolebus usa la suya y de aca solo el sentido)
 	1 (S.L.engine_on)
+	(L.L.tr_fase) (L.S.Timegap) + (S.L.tr_fase)
+	(L.L.tr_fase) 0.7 >
+	{if}
+		0 (S.L.tr_fase)
+	{endif}
+	(L.L.tr_bl) 0.5 >
+	{if}
+		(L.L.tr_bl) 2 = ! (L.L.tr_fase) 0.35 < && (S.L.tr_guino_L)
+		(L.L.tr_bl) 1.5 > (L.L.tr_fase) 0.35 < && (S.L.tr_guino_R)
+	{endif}
 	1 (L.L.tr_marcha) - (S.L.Trolley_Direction)
 	(L.L.tr_marcha) 0 <
 	{if}
@@ -217,21 +264,23 @@ MANEJO = """{frame}
 
 
 def guion(nombre, riel, panto, izq=False):
-    v = "tr_puerta_d tr_puerta_i tr_puerta_d_sale tr_puerta_i_sale tr_td tr_ti tr_od tr_oi tr_x tr_y tr_colas tr_guino_L tr_guino_R tr_panto tr_t tr_sd tr_si".split() + ["PAX_%s%d_%s" % (a, i, b) for a in ("Entry", "Exit") for i in range(8) for b in ("Open", "Req")] + ["boogie_0_rot", "boogie_1_rot", "articulation_0_alpha", "articulation_0_beta"] + ["Trolley_Pole%d_%s" % (k, q) for k in (1, 2) for q in ("Elev", "Azim")] + ["AI_Scheduled_AtStation", "AI_Scheduled_AtStation_Side", "train_me_reverse"] + ([] if riel else ["AI_target_index", "tr_marcha", "tr_vel", "engine_on", "engine_n", "Trolley_Direction"])
-    if not riel: txt(f"script/tr_{nombre}_str.txt", "tr_cartel\nSetLineTo\n")
+    v = "tr_puerta_d tr_puerta_i tr_puerta_d_sale tr_puerta_i_sale tr_td tr_ti tr_od tr_oi tr_x tr_y tr_colas tr_faros tr_guino_L tr_guino_R tr_panto tr_t tr_sd tr_si tr_cd tr_ci tr_vd tr_vi tr_bl tr_fase".split() + ["PAX_%s%d_%s" % (a, i, b) for a in ("Entry", "Exit") for i in range(8) for b in ("Open", "Req")] + ["boogie_0_rot", "boogie_1_rot", "articulation_0_alpha", "articulation_0_beta"] + ["Trolley_Pole%d_%s" % (k, q) for k in (1, 2) for q in ("Elev", "Azim")] + ["AI_Scheduled_AtStation", "AI_Scheduled_AtStation_Side", "train_me_reverse", "AI_Light", "AI_Interiorlight", "AI_Brakelight"] + ["AI_target_index"] + (["tr_mando", "tr_aguja"] if riel else ["tr_marcha", "tr_vel", "engine_on", "engine_n", "Trolley_Direction"])
+    txt(f"script/tr_{nombre}_str.txt", "tr_cartel\nSetLineTo\n")
     txt(f"script/tr_{nombre}_var.txt", "\n".join(v) + "\n"); L = lambda x: f"(L.L.{x})"; S = lambda x: f"(S.L.{x})"; V_ = 1 / (1.8 if riel else 1.5); o = f"'\tPuertas, luces de cola y pantografo de los vehiculos de transporte de Feditor\n\n{{macro:tr_todo}}\n"
-    o += f"\t{L('AI_Scheduled_AtStation')} 0.5 > {L('Velocity')} abs 0.8 < &&\n\t{{if}}\n\t\t{L('AI_Scheduled_AtStation_Side')} 1.5 > {S('tr_x')}\n\t\t{L('AI_Scheduled_AtStation_Side')} 0.5 < {L('tr_x')} max {S('tr_td')}\n\t\t{L('AI_Scheduled_AtStation_Side')} 0.5 > {S('tr_ti')}\n" + (f"\t\t{L('train_me_reverse')} 0.5 >\n\t\t{{if}}\n\t\t\t{L('tr_td')} {S('tr_y')}\n\t\t\t{L('tr_ti')} {S('tr_td')}\n\t\t\t{L('tr_y')} {S('tr_ti')}\n\t\t{{endif}}\n" if riel else f"\t\t1 {S('tr_ti' if izq else 'tr_td')}\n\t\t0 {S('tr_td' if izq else 'tr_ti')}\n") + f"\t{{else}}\n\t\t{L('tr_od')} {S('tr_td')}\n\t\t{L('tr_oi')} {S('tr_ti')}\n\t{{endif}}\n"
+    for l in "di": o += f"\t{L('tr_c' + l)} {L('tr_v' + l)} = !\n\t{{if}}\n\t\t{L('tr_o' + l)} 0.5 < {S('tr_o' + l)}\n\t\t{L('tr_c' + l)} {S('tr_v' + l)}\n\t{{endif}}\n"
+    o += f"\t{L('AI_Scheduled_AtStation')} 0.5 > {L('Velocity')} abs 0.8 < &&\n\t{{if}}\n\t\t{L('AI_Scheduled_AtStation_Side')} 1.5 > {S('tr_x')}\n\t\t{L('AI_Scheduled_AtStation_Side')} 0.5 < {L('tr_x')} max {S('tr_td')}\n\t\t{L('AI_Scheduled_AtStation_Side')} 0.5 > {S('tr_ti')}\n" + (f"\t\t{L('train_me_reverse')} 0.5 >\n\t\t{{if}}\n\t\t\t{L('tr_td')} {S('tr_y')}\n\t\t\t{L('tr_ti')} {S('tr_td')}\n\t\t\t{L('tr_y')} {S('tr_ti')}\n\t\t{{endif}}\n" if riel else f"\t\t1 {S('tr_ti' if izq else 'tr_td')}\n\t\t0 {S('tr_td' if izq else 'tr_ti')}\n") + f"\t{{else}}\n\t\t{L('tr_od')} {S('tr_td')}\n\t\t{L('tr_oi')} {S('tr_ti')}\n" + (f"\t\t{L('train_me_reverse')} 0.5 >\n\t\t{{if}}\n\t\t\t{L('tr_oi')} {S('tr_td')}\n\t\t\t{L('tr_od')} {S('tr_ti')}\n\t\t{{endif}}\n" if riel else "") + f"\t{{endif}}\n"
     o += f"\t{L('Velocity')} abs 3 >\n\t{{if}}\n\t\t0 {S('tr_od')}\n\t\t0 {S('tr_oi')}\n\t\t0 {S('tr_td')}\n\t\t0 {S('tr_ti')}\n\t{{endif}}\n\t(L.S.Timegap) {V_:.4f} * {S('tr_t')}\n"
     for l in "di":
         p = f"tr_puerta_{l}"; o += f"\t{L('tr_t' + l)} {L(p)} - {L('tr_t')} min 0 {L('tr_t')} - max {L(p)} + {S(p)}\n\t{L(p)} 8 * 1 min {S(p + '_sale')}\n"
     for l in "di": o += f"\t{L('tr_t' + l)} {L('tr_s' + l)} >\n\t{{if}}\n\t\t(T.L.ev_tr_abre)\n\t{{endif}}\n\t{L('tr_t' + l)} {L('tr_s' + l)} <\n\t{{if}}\n\t\t(T.L.ev_tr_cierra)\n\t{{endif}}\n\t{L('tr_t' + l)} {S('tr_s' + l)}\n"
     if panto: o += f"\t{L('tr_panto')} (L.S.Timegap) 0.12 * + 1 min {S('tr_panto')}\n"
     for i in range(8): o += f"\t{L('tr_puerta_' + ('i' if riel and i % 2 or izq else 'd'))} 0.75 > (S.L.PAX_Entry{i}_Open)\n\t{L('tr_puerta_' + ('i' if riel and i % 2 or izq else 'd'))} 0.75 > (S.L.PAX_Exit{i}_Open)\n"
-    o += f"\t{L('AI_Blinker_L')} {S('tr_guino_L')}\n\t{L('AI_Blinker_R')} {S('tr_guino_R')}\n" if not riel else ""
-    o += "{end}\n\n{trigger:bus_doorfront0}\n\t(L.L.@) 0.5 < (S.L.@)\n{end}\n\n{trigger:bus_dooraft}\n\t(L.L.tr_oi) 0.5 < (S.L.tr_oi)\n{end}\n\n{frame}\n\t(M.L.tr_todo)\n{end}\n\n{frame_ai}\n\t(M.L.tr_todo)\n{end}\n"
-    o = o.replace("@", "tr_oi" if izq else "tr_od")
+    o += f"\t{L('AI_Blinker_L')} {S('tr_guino_L')}\n\t{L('AI_Blinker_R')} {S('tr_guino_R')}\n" if not riel else f"\t{L('train_me_reverse')} 0.5 < {L('AI_Light')} * {S('tr_faros')}\n\t{L('train_me_reverse')} 0.5 > {L('AI_Light')} * {S('tr_colas')}\n"
+    o += "{end}\n\n{trigger:bus_doorfront0}\n\t(L.L.@) 1 + (S.L.@)\n{end}\n\n{trigger:bus_dooraft}\n\t(L.L.tr_ci) 1 + (S.L.tr_ci)\n{end}\n\n{frame}\n\t(M.L.tr_todo)\n{end}\n\n{frame_ai}\n\t(M.L.tr_todo)\n{end}\n"
+    o = o.replace("@", "tr_ci" if izq else "tr_cd")
     if not riel: o = o.replace("{frame}\n\t(M.L.tr_todo)\n{end}\n", MANEJO).replace("{frame_ai}\n", "{frame_ai}\n\t1 (S.L.Trolley_Direction)\n")
-    if not riel: o += '\n{trigger:ai_scheduled_settarget}\n\t(L.$.SetLineTo) $RemoveSpaces " " $+ (L.L.AI_target_index) 0 (M.V.GetTerminusString) $RemoveSpaces $+ (S.$.tr_cartel)\n{end}\n'
+    o += '\n{trigger:ai_scheduled_settarget}\n\t(L.$.SetLineTo) $RemoveSpaces " " $+ (L.L.AI_target_index) 0 (M.V.GetTerminusString) $RemoveSpaces $+ (S.$.tr_cartel)\n{end}\n'
+    o = o.replace("{frame}\n\t(M.L.tr_todo)\n", "{frame}\n\t(M.L.tr_todo)\n\t(L.L.Brake) 0.05 > (S.L.AI_Brakelight)\n") .replace("(S.L.AI_Brakelight)\n", "(S.L.AI_Brakelight)\n" + ("\t(L.L.Throttle) (L.L.Brake) - (S.L.tr_mando)\n\t(L.L.Velocity) abs 120 min 2.25 * 135 - (S.L.tr_aguja)\n" if riel else "")) + LUCES + ("" if riel else GUINOS)
     txt(f"script/tr_{nombre}.osc", o)
 
 
@@ -241,7 +290,7 @@ def ficha(c, en, masa, kw, fam, lead=True, sig=None, rev=False, extra="", frena=
     if en: s += bl("friendlyname", "Feditor", en)
     s += bl("type", 2) if v.riel else ""
     s += bl("sound", f"sound\\tr_{'riel' if v.riel else 'calle'}.cfg") if lead else bl("scriptshare")
-    s += bl("model", f"model\\{c.a}.cfg") + bl("paths", f"model\\{c.a}_pasos.cfg") + bl("passengercabin", f"model\\{c.a}_gente.cfg") + bl("varnamelist", 1, f"script\\tr_{fam}_var.txt") + (bl("stringvarnamelist", 1, f"script\\tr_{fam}_str.txt") if not v.riel else "") + (bl("script", 1, f"script\\tr_{fam}.osc") if lead else "")
+    s += bl("model", f"model\\{c.a}.cfg") + bl("paths", f"model\\{c.a}_pasos.cfg") + bl("passengercabin", f"model\\{c.a}_gente.cfg") + bl("varnamelist", 1, f"script\\tr_{fam}_var.txt") + bl("stringvarnamelist", 1, f"script\\tr_{fam}_str.txt") + (bl("script", 1, f"script\\tr_{fam}.osc") if lead else "")
     s += bl("mass", masa) + bl("momentofintertia", masa * L * L / 12, masa * L * L / 12, masa * 1.6) + bl("boundingbox", v.W, L, v.zt - .3, 0, (pl + pa) / 2, .3 + (v.zt - .3) / 2) + bl("schwerpunkt", v.zp + .15) + bl("rollwiderstand", masa * (13 if v.riel else 90)) + bl("rot_pnt_long", 0 if v.riel else ej[-1]) + bl("inv_min_turnradius", .01 if v.riel else .125) + bl("ai_deltaheight", 0) + extra
     for e, y in enumerate(ej): s += bl("newachse", "achse_long", y, "achse_maxwidth", v.trocha + .2 if v.riel else 2.4, "achse_minwidth", v.trocha - .1 if v.riel else 1.6, "achse_raddurchmesser", 2 * v.rueda, "achse_feder", masa * 1000 * 9.81 / len(ej) / 2 / 55, "achse_maxforce", masa * 9.81 * (1.6 if v.riel else 2) / len(ej), "achse_daempfer", masa * 3.2, "achse_antrieb", int(v.riel or (e == len(ej) - 1 and lead or not lead)))
     if v.riel: s += bl("boogies", v.bogie) + bl("sinus", v.rueda, v.trocha, .03, .6) + bl("rail_body_osc", 1.0, 4.2, 1.6, 6.2, 2.4, 7.2, 2.6)

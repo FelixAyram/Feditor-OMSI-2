@@ -506,6 +506,15 @@ void Gen::open_mouths(const std::function<void()>& make) {
         job.set(std::string(tr_lit("Acomodando los cruces")) + " " + std::to_string(done) + " %");
         log::info("routegen: mouths: " + what + ", " + std::to_string(static_cast<int>(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count())) + " s");
     };
+    // Every looked-at crossing retains a 260x260 photo (~200 KB) plus a
+    // copied sub-network: at thousands of crossings that alone is GBs and
+    // the exe dies in mouth optimisation. Past the cap, skip the
+    // optimisation (crossings are still built the ordinary way).
+    if (net.clusters.size() > 4000) {
+        log::warn("routegen: mouths: " + std::to_string(net.clusters.size()) +
+                  " crossings: optimisation skipped to protect memory (anti-crash), crossings built as they are");
+        return;
+    }
     told("looking at " + std::to_string(net.clusters.size()) + " crossings", 0);
     auto all = look(nullptr);
     if (job.cancelled()) return;

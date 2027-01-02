@@ -1,3 +1,4 @@
+#include "omsi/path_utf8.hpp"
 #include "omsi/editor_sfx.hpp"
 
 #include "omsi/logger.hpp"
@@ -242,7 +243,7 @@ bool EditorSfx::init(const std::filesystem::path& assets_dir) {
     }
     engine_ = se;
     ready_ = true;
-    log::info("EditorSfx ready dir=" + assets_dir.string() + " pack=" + pack_);
+    log::info("EditorSfx ready dir=" + omsi::path_utf8(assets_dir) + " pack=" + pack_);
     return true;
 }
 

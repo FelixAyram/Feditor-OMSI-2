@@ -9,6 +9,11 @@
 #include "proton/bus_zip.hpp"
 #include "ui/i18n.hpp"
 
+// (compiled once, in miniaudio_impl.cpp: declarations only here, with its options)
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#include "miniaudio/miniaudio.h"
+
 #include <array>
 #include <functional>
 #include <map>
@@ -46,6 +51,37 @@ bool inside(const fs::path& p) { // (a mod's own folder, never above it)
 bool is_file(const fs::path& p) {
     std::error_code ec;
     return fs::is_regular_file(p, ec);
+}
+
+// Any .wav, .mp3 or .flac as the plain .wav OMSI plays.
+bool to_wav(const fs::path& from, const fs::path& to, int* rate) {
+    std::ifstream in(from, std::ios::binary);
+    const std::string raw((std::istreambuf_iterator<char>(in)), {});
+    if (raw.empty()) return false;
+    const auto want = ma_decoder_config_init(ma_format_s16, 0, 0);
+    ma_decoder d;
+    if (ma_decoder_init_memory(raw.data(), raw.size(), &want, &d) != MA_SUCCESS) return false;
+    const std::uint32_t ch = d.outputChannels, hz = d.outputSampleRate;
+    std::vector<std::int16_t> all, some(4096 * static_cast<std::size_t>(ch));
+    while (ch && all.size() < 60u * 1000 * 1000) {
+        ma_uint64 got = 0;
+        const auto r = ma_decoder_read_pcm_frames(&d, some.data(), 4096, &got);
+        all.insert(all.end(), some.begin(), some.begin() + static_cast<std::ptrdiff_t>(got * ch));
+        if (r != MA_SUCCESS || got == 0) break;
+    }
+    ma_decoder_uninit(&d);
+    if (all.empty() || !hz) return false;
+    std::string h = "RIFF";
+    const auto put4 = [&](std::uint32_t v) { for (int i = 0; i < 4; ++i) h += static_cast<char>(v >> (8 * i) & 255); };
+    const auto put2 = [&](std::uint32_t v) { for (int i = 0; i < 2; ++i) h += static_cast<char>(v >> (8 * i) & 255); };
+    const auto bytes = static_cast<std::uint32_t>(all.size() * 2);
+    put4(36 + bytes), h += "WAVEfmt ", put4(16), put2(1), put2(ch), put4(hz), put4(hz * ch * 2), put2(ch * 2), put2(16), h += "data", put4(bytes);
+    std::ofstream out(to, std::ios::binary);
+    out.write(h.data(), static_cast<std::streamsize>(h.size()));
+    out.write(reinterpret_cast<const char*>(all.data()), static_cast<std::streamsize>(bytes));
+    if (!out.flush()) no_write();
+    if (rate) *rate = static_cast<int>(hz);
+    return true;
 }
 
 double value(const Section& s, const char* key, double other = 0) {
@@ -284,6 +320,9 @@ const char* const kScript = R"(
 	(L.L.elec_busbar_main_sw) 0.5 <
 	{if}
 		1 (S.L.pb_pare)
+		(T.L.ev_pb_corriente_no)
+	{else}
+		(T.L.ev_pb_corriente_si)
 	{endif}
 {end}
 
@@ -486,6 +525,14 @@ const char* const kScript = R"(
 {end}
 
 {macro:pb_frenos}
+	(L.L.Brake) 0.05 > (L.L.pb_pedal) = !
+	{if}
+		(L.L.Brake) 0.05 > (S.L.pb_pedal)
+		(L.L.pb_pedal)
+		{if}
+			(T.L.ev_pb_freno)
+		{endif}
+	{endif}
 	(L.L.pb_abiertas) (L.L.pb_v) 1.5 < &&
 	{if}
 		1 (S.L.bremse_halte)
@@ -645,6 +692,23 @@ const char* const kScript = R"(
 {end}
 
 {macro:pb_tablero}
+'	the click of a switch, whichever it was
+	(L.L.cp_licht_unterdeck_sw) (L.L.lights_sw_warnblinker) + (L.L.pb_aire) + (L.L.pb_aire2) + (L.L.pb_limpia) + (S.L.pb_suma)
+	(L.L.pb_suma) (L.L.pb_suma_era) >
+	{if}
+		(T.L.ev_pb_boton_si)
+	{endif}
+	(L.L.pb_suma) (L.L.pb_suma_era) <
+	{if}
+		(T.L.ev_pb_boton_no)
+	{endif}
+	(L.L.pb_suma) (S.L.pb_suma_era)
+	(L.L.lights_sw_pos) (L.L.lights_sw_fern) 4 * + (S.L.pb_suma)
+	(L.L.pb_suma) (L.L.pb_suma_luz) = !
+	{if}
+		(L.L.pb_suma) (S.L.pb_suma_luz)
+		(T.L.ev_pb_luz)
+	{endif}
 	(L.L.pb_v) (C.L.pb_vel_max) min (S.L.pb_vel)
 	(L.L.engine_n) (C.L.pb_rpm_max) min (S.L.pb_rpm)
 	(L.L.elec_busbar_main) (L.L.engine_on) 0.5 < * (S.L.pb_bateria)
@@ -659,7 +723,16 @@ const char* const kScript = R"(
 '	wiper: picture by picture, and it always ends its stroke
 	(L.L.elec_busbar_main) (L.L.pb_limpia) 0 > (L.L.pb_lf) 0 > || &&
 	{if}
+		(L.L.pb_lf) 0 =
+		{if}
+			(T.L.ev_pb_limpia_va)
+		{endif}
+		(L.L.pb_lf) 0.5 < (S.L.pb_mitad)
 		(L.L.pb_lf) (L.L.pb_dt) 0.45 (L.L.pb_limpia) 1 max * * + (S.L.pb_lf)
+		(L.L.pb_mitad) (L.L.pb_lf) 0.5 < ! &&
+		{if}
+			(T.L.ev_pb_limpia_vuelve)
+		{endif}
 		(L.L.pb_lf) 1 >
 		{if}
 			0 (S.L.pb_lf)
@@ -716,7 +789,7 @@ const char* const kVars =
     "engine_on engine_n engine_M engine_starter engine_injection_on elec_busbar_main elec_busbar_main_sw antrieb_getr_gangvorwahl bremse_feststell bremse_halte haltewunsch "
     "lights_sw_pos lights_sw_fern lights_sw_blinker lights_sw_warnblinker lights_stand lights_abbl lights_fern lights_bremse lights_rueck lights_blinker_l lights_blinker_r "
     "cp_licht_unterdeck_sw target_index_int AI_target_index AI_Scheduled_AtStation AI_Scheduled_AtStation_Side articulation_0_alpha articulation_0_beta articulation_1_alpha articulation_1_beta "
-    "pb_cambio pb_pide pb_solo pb_toma pb_palanca_n pb_cuadro2 pb_l1 pb_l2 pb_aire pb_aire2 pb_aire_va pb_aire_s1 pb_aire_s2 pb_aire_era pb_grados pb_grados_ve pb_gotas pb_gotas_l pb_uno";
+    "pb_cambio pb_pide pb_solo pb_toma pb_palanca_n pb_cuadro2 pb_l1 pb_l2 pb_aire pb_aire2 pb_aire_va pb_aire_s1 pb_aire_s2 pb_aire_era pb_grados pb_grados_ve pb_gotas pb_gotas_l pb_uno pb_pedal pb_suma pb_suma_era pb_suma_luz pb_mitad";
 
 struct In {
     BusImportOptions opt;
@@ -1076,7 +1149,9 @@ struct In {
                     }
                     break;
                 }
-            // the cab's turning pieces
+            // the cab's turning pieces: drawn lying flat, and leant by the game as their text says
+            Mesh3 leant;
+            const Mesh3* drawn = &m;
             const auto turning = [&](const char* sec, const std::string& var, double k) {
                 const auto* s = section(mod.model, sec);
                 if (!s) return;
@@ -1089,6 +1164,13 @@ struct In {
                     q = p * s0 + q * c0, p = p0;
                 };
                 spin(x, u, rz), spin(u, a, rx), spin(a, x, ry); // Unity: Z, then X, then Y
+                const V3 o = place(*s);
+                leant = m, drawn = &leant;
+                for (auto& v : leant.v) {
+                    double px = v.x - o.x, pu = v.z - o.z, pa = v.y - o.y;
+                    spin(px, pu, rz), spin(pu, pa, rx), spin(pa, px, ry);
+                    v = {o.x + px, o.y + pa, o.z + pu};
+                }
                 tail += anim(put(place(*s), part), about(x, u, a), "anim_rot", var, k);
             };
             if (has(n, "_steering_wheel_")) {
@@ -1159,7 +1241,7 @@ struct In {
             const Pic* f = nullptr;
             Pic skin;
             if (const int k = skin_of(n); k > 0) skin = {skin_file(k), false}, f = &skin;
-            add(m, nullptr, part, true, alpha, mt, tail, f, false);
+            add(*drawn, nullptr, part, true, alpha, mt, tail, f, false);
         }
     }
     // A flat plate facing (right, up, ahead)-wise where its text says: `o` its lower left corner, `u` along it, `w` up it.
@@ -1545,35 +1627,99 @@ struct In {
         return (std::clamp)(v, 2.0, 45.0);
     }
 
+    // Each part's origin, which is where OMSI has its weight: where the mod puts it, and always held up by its axles (behind them
+    // all it tips over and hops).
+    void balance() {
+        for (const int q : {0, 1, 2}) {
+            mid[q] = hi[q] > lo[q] ? (lo[q] + hi[q]) / 2 : 0;
+            if (q >= mod.parts) continue;
+            double first = -1e9, last = 1e9;
+            int n = 0;
+            for (const auto& a : mod.axles)
+                if (a.part == q) first = (std::max)(first, a.y), last = (std::min)(last, a.y), ++n;
+            if (!n) continue;
+            if (const auto* g = section(mod.ini, "poscenterofmass" + std::to_string(q + 1)); g && g->count("posz")) mid[q] = value(*g, "posz");
+            if (first - last > 0.5) mid[q] = (std::clamp)(mid[q], last + 0.2 * (first - last), first - 0.2 * (first - last));
+            else if (q) mid[q] = (std::clamp)(mid[q], last, last + 0.35 * (std::max)(0.0, mod.joint[q - 1] - last)); // (one axle: the rest hangs on the joint)
+        }
+    }
+    // What each of a part's axles carries (kN), as the game shares it out.
+    std::vector<double> loads(int part, const std::vector<const Axle*>& ax) const {
+        const double w = weight(part) * 9.81, n = static_cast<double>((std::max<std::size_t>)(1, ax.size()));
+        double sy = 0, syy = 0;
+        for (const auto* a : ax) sy += a->y - mid[part], syy += (a->y - mid[part]) * (a->y - mid[part]);
+        std::vector<double> o(ax.size(), w / n);
+        const double det = n * syy - sy * sy;
+        if (ax.size() == 1 && part) {
+            const double y = ax[0]->y, arm = mod.joint[part - 1] - y;
+            if (arm > 0.5) o[0] = w * (1 - (std::clamp)((mid[part] - y) / arm, 0.0, 0.5));
+        } else if (det > 1e-6)
+            for (std::size_t i = 0; i < ax.size(); ++i) o[i] = (std::max)(w / n * 0.2, w * (syy - sy * (ax[i]->y - mid[part])) / det);
+        return o;
+    }
+
     void sound() {
         std::string o = "Feditor\n\n";
         int n = 0, odd = 0;
+        std::vector<std::string> lost; // (those it names and does not bring)
+        std::map<std::string, std::pair<std::string, int>> had; // where from: its name here and its rate
         std::set<std::string> copied;
         const auto take = [&](const std::string& f, int& rate) -> std::string {
             const auto p = mod.file(f);
-            if (p.empty() || !is_file(p)) return {};
-            if (!plain_wav(p, &rate)) return ++odd, std::string();
-            const auto nm = file_stem(clean_name(path_utf8(p.stem())), 40) + ".wav";
-            if (copied.insert(lower(nm)).second) {
+            const auto [it, fresh] = had.try_emplace(lower(path_utf8(p)));
+            auto& [nm, hz] = it->second;
+            if (fresh) {
+                if (p.empty() || !is_file(p)) return lost.push_back(f.substr(f.find_last_of("/\\") + 1)), std::string();
+                const auto stem = file_stem(clean_name(path_utf8(p.stem())), 40);
+                std::string as = stem + ".wav";
+                for (int k = 2; !copied.insert(lower(as)).second; ++k) as = stem + "_" + std::to_string(k) + ".wav"; // (two folders may have one of the same name)
                 std::error_code ec;
                 fs::create_directories(dir / "Sound", ec);
-                if (!fs::copy_file(p, dir / "Sound" / nm, fs::copy_options::overwrite_existing, ec)) no_write();
+                if (plain_wav(p, &hz)) {
+                    if (!fs::copy_file(p, dir / "Sound" / as, fs::copy_options::overwrite_existing, ec)) no_write();
+                } else if (!to_wav(p, dir / "Sound" / as, &hz)) return ++odd, std::string();
+                nm = as;
             }
+            if (!nm.empty()) rate = hz;
             return nm;
         };
-        const auto where = [&](const Section& s, double far_) {
+        V3 ear{-0.7, hi[0] - 1.1, 1.9};
+        if (const auto* h = section(mod.ini, "posdriverhead")) ear = place(*h);
+        // Who hears it, and from how far: [3d] ends with how near it is heard in full, and beyond it fades as 1/distance. Proton fades from
+        // a metre on but keeps part of it everywhere (spatialBlend): as loud at the wheel as there, and never less than OMSI's own buses have.
+        const auto where = [&](const Section& s, double least) {
             const auto* e = section(mod.sounds, "engine_location");
-            const V3 p = value(s, "useposengine") > 0.5 && e ? place(*e) : place(s);
-            return "[3d]\n" + three(put(p, 0)) + num((std::clamp)(value(s, "mindist", far_), 1.0, 40.0)) + "\n\n";
+            const V3 p = value(s, "useposengine") > 0.5 && e ? place(*e) : s.count("posx") || s.count("posz") ? place(s) : ear;
+            const double d = std::hypot(p.x - ear.x, p.y - ear.y, p.z - ear.z), near_ = (std::max)(1.0, value(s, "mindist", 1)), blend = (std::clamp)(value(s, "spatialblend", 1), 0.0, 1.0);
+            const double there = 1 - blend + blend * (std::min)(1.0, near_ / (std::max)(0.1, d));
+            const auto who = s.find("whentoplay");
+            const auto w = who == s.end() ? std::string() : lower(who->second);
+            return std::string(w.starts_with("external") ? "[viewpoint]\n5\n\n" : w.starts_with("internal") || w.starts_with("driver") || w.starts_with("passenger") ? "[viewpoint]\n2\n\n" : "") + "[3d]\n" + three(put(p, 0)) +
+                   num((std::clamp)(there * d, least, 12.0)) + "\n\n";
+        };
+        const auto loop = [&](const std::string& nm, int rate, const char* var, double ref, double vol) {
+            return "[loopsound]\n" + nm + "\n" + std::to_string(rate) + "\n" + var + "\n" + num(ref) + "\n" + num((std::clamp)(vol, 0.05, 1.5)) + "\n\n";
+        };
+        const auto curve = [](const char* var, std::initializer_list<std::pair<double, double>> q) {
+            std::string c = std::string("[volcurve]\n") + var + "\n";
+            for (const auto& [x, y] : q) c += "[pnt]\n" + num(x) + "\n" + num(y) + "\n";
+            return c + "\n";
         };
         const double most = (std::max)(1000.0, real(mod.sounds.get("sound_manager", "max_rpm"), real(mod.engine.get("engine", "max_rpm"), 2600)));
         for (const auto& [name, s] : mod.sounds.s) {
             int rate = 44100;
             if (name.starts_with("sound") && digits(name, 5) > 0) {
-                if (value(s, "is_retarder") > 0.5 || value(s, "is_turbo") > 0.5 || value(s, "is_transmission") > 0.5) continue;
+                const bool slows = value(s, "is_retarder") > 0.5, turbo = value(s, "is_turbo") > 0.5;
                 const auto it = s.find("file");
                 const auto nm = it == s.end() ? std::string() : take(it->second, rate);
                 if (nm.empty()) continue;
+                if (value(s, "is_transmission") > 0.5) { // it goes with the speed
+                    const double top_ = (std::clamp)(value(s, "transmissionmaxpitch", 1.1), 0.3, 3.0), low = (std::clamp)(value(s, "transmissionminpitch", 0.2) / top_, 0.1, 0.8) * 70;
+                    o += loop(nm, rate, "pb_v", 70 / top_, value(s, "volumemultiplier", 1)) + where(s, 5) +
+                         curve("pb_v", {{low * 0.5, 0}, {low, (std::clamp)(value(s, "transmissionminvolume", 0.1), 0.0, 1.5)}, {70, (std::clamp)(value(s, "transmissionmaxvolume", 0.2), 0.0, 1.5)}});
+                    ++n;
+                    continue;
+                }
                 std::vector<std::pair<double, double>> v, p;
                 for (int i = 1; i <= 8; ++i) {
                     const auto x = "x", y = "y";
@@ -1597,23 +1743,33 @@ struct In {
                         }
                 }
                 pitch = (std::clamp)(pitch * value(s, "pitchmultiplier", 1), 0.2, 4.0);
-                o += "[loopsound]\n" + nm + "\n" + std::to_string(rate) + "\nengine_n\n" + num(at * most / pitch) + "\n" + num((std::clamp)(value(s, "volumemultiplier", 1), 0.05, 1.5)) + "\n\n" + where(s, 7) + "[volcurve]\nengine_n\n[pnt]\n120\n0\n";
+                o += "[loopsound]\n" + nm + "\n" + std::to_string(rate) + "\nengine_n\n" + num(at * most / pitch) + "\n" + num((std::clamp)(value(s, "volumemultiplier", 1), 0.05, 1.5)) + "\n\n" + where(s, 5) + "[volcurve]\nengine_n\n[pnt]\n120\n0\n";
                 if (v.empty()) v = {{0, 1}, {1, 1}};
                 double before = 120;
                 for (const auto& [x, y] : v) before = (std::max)(before + 1, x * most), o += "[pnt]\n" + num(before) + "\n" + num((std::clamp)(y, 0.0, 1.5)) + "\n";
                 o += "\n";
-                if (value(s, "playonlywhenaccelerating") > 0.5) o += "[volcurve]\npb_carga\n[pnt]\n0\n0\n[pnt]\n0.3\n1\n\n";
+                if (slows) o += curve("pb_carga", {{0, 1}, {0.05, 0}}) + curve("pb_v", {{3, 0}, {10, 1}}); // (the foot off, and rolling)
+                if (value(s, "playonlywhenaccelerating") > 0.5 || turbo) o += "[volcurve]\npb_carga\n[pnt]\n0\n0\n[pnt]\n0.3\n1\n\n";
                 ++n;
                 continue;
             }
             if (name == "airconditioningslow" || name == "airconditioningfast") {
                 const auto it = s.find("file");
                 if (const auto nm = it == s.end() ? std::string() : take(it->second, rate); !nm.empty())
-                    o += "[loopsound]\n" + nm + "\n" + std::to_string(rate) + "\npb_uno\n1\n" + num((std::clamp)(value(s, "volume", 0.5), 0.05, 1.5)) + "\n\n" + where(s, 4) + "[volcurve]\n" + (name.ends_with("slow") ? "pb_aire_s1" : "pb_aire_s2") + "\n[pnt]\n0\n0\n[pnt]\n1\n1\n\n", ++n;
+                    o += "[loopsound]\n" + nm + "\n" + std::to_string(rate) + "\npb_uno\n1\n" + num((std::clamp)(value(s, "volume", 0.5), 0.05, 1.5)) + "\n\n" + where(s, 3) + "[volcurve]\n" + (name.ends_with("slow") ? "pb_aire_s1" : "pb_aire_s2") + "\n[pnt]\n0\n0\n[pnt]\n1\n1\n\n", ++n;
+                continue;
+            }
+            if (name == "reverse" || name == "hasopendoor" || name == "brakingwheels" || name == "noiseextra") { // as long as it lasts
+                const auto it = s.find("file");
+                if (const auto nm = it == s.end() ? std::string() : take(it->second, rate); !nm.empty())
+                    o += loop(nm, rate, "pb_uno", 1, value(s, "volume", 1)) + where(s, name == "noiseextra" ? 5 : 3) +
+                         (name == "reverse" ? curve("lights_rueck", {{0, 0}, {1, 1}}) : name == "hasopendoor" ? curve("pb_abiertas", {{0, 0}, {1, 1}}) : name == "noiseextra" ? curve("pb_v", {{3, 0}, {50, 1}}) : curve("pb_v", {{2, 0}, {12, 1}}) + curve("Brake", {{0.05, 0}, {0.8, 1}})), ++n;
                 continue;
             }
             std::string ev;
-            static constexpr std::pair<const char*, const char*> kOnce[] = {{"turnengineon", "ev_pb_prende"}, {"turnengineoff", "ev_pb_apaga"}, {"horn", "ev_pb_bocina"}, {"blinkers", "ev_pb_giro"},
+            static constexpr std::pair<const char*, const char*> kOnce[] = {{"turnelectricon", "ev_pb_corriente_si"}, {"turnelectricoff", "ev_pb_corriente_no"}, {"genericbuttonon", "ev_pb_boton_si"}, {"genericbuttonoff", "ev_pb_boton_no"},
+                                                                           {"beamsbutton", "ev_pb_luz"}, {"brakepedal", "ev_pb_freno"}, {"wiper1start", "ev_pb_limpia_va"}, {"wiper1end", "ev_pb_limpia_vuelve"},
+                                                                           {"turnengineon", "ev_pb_prende"}, {"turnengineoff", "ev_pb_apaga"}, {"horn", "ev_pb_bocina"}, {"blinkers", "ev_pb_giro"},
                                                                            {"stoprequest", "ev_pb_timbre"}, {"parkingbrakeon", "ev_pb_mano_pone"}, {"parkingbrakeoff", "ev_pb_mano_suelta"}, {"gearbutton", "ev_pb_cambio"}, {"ticketmachine", "ev_pb_boleto"}, {"genericbeep", "ev_pb_moneda"}};
             for (const auto& [k, e] : kOnce)
                 if (name == k) ev = e;
@@ -1623,9 +1779,14 @@ struct In {
             if (ev.empty()) continue;
             const auto it = s.find("file");
             if (const auto nm = it == s.end() ? std::string() : take(it->second, rate); !nm.empty())
-                o += "[sound]\n" + nm + "\n" + num((std::clamp)(value(s, "volume", 1), 0.05, 1.5)) + "\n\n" + where(s, 6) + "[trigger]\n" + ev + "\n\n", ++n;
+                o += "[sound]\n" + nm + "\n" + num((std::clamp)(value(s, "volume", 1), 0.05, 1.5)) + "\n\n" + where(s, 3) + "[trigger]\n" + ev + "\n\n", ++n;
         }
         if (odd) note(fmt("%d sonidos no son .wav comunes y no se llevaron.", odd));
+        if (!lost.empty()) {
+            std::string names;
+            for (std::size_t i = 0; i < lost.size() && i < 40; ++i) names += (i ? ", " : "") + lost[i];
+            note(fmt("El bus nombra %d sonidos que no trae, y no van a sonar:", static_cast<int>(lost.size())) + " " + names + (lost.size() > 40 ? "…" : ""));
+        }
         if (n && !write_text(dir / "Sound" / "pb_sonidos.cfg", o)) no_write();
         has_sound = n > 0;
     }
@@ -1661,14 +1822,16 @@ struct In {
         s += block("rot_pnt_long", pivot) + block("inv_min_turnradius", (std::clamp)(std::tan(lock) / base, 0.07, 0.2)) + block("ai_deltaheight", -kSag);
         if (part) { // (a bus bends two ways at its joint; a trailer rolls on its plate as well)
             const V3 p = joint_at(part - 1, part);
-            s += block("coupling_front", 0, p.y, p.z) + (mod.truck ? block("coupling_front_character", 88, -14, 14, 0) : block("coupling_front_character", 52, -12, 12, 1) + "[couple_front_open_for_sound]\n\n");
+            s += block("coupling_front", 0, p.y, p.z) + (mod.truck ? block("coupling_front_character", 88, -14, 14, 0) : block("coupling_front_character", 52, -20, 20, 1) + "[couple_front_open_for_sound]\n\n");
         }
         if (part + 1 < mod.parts) {
             const V3 p = joint_at(part, part);
             s += block("coupling_back", 0, p.y, p.z) + block("couple_back", stem + tail_of(part + 1), "false");
         }
-        for (const auto* a : ax) {
-            const double load = m * 9.81 / (std::max<double>)(1, static_cast<double>(ax.size())), spring = load / 2 / kSag; // kN, kN/m
+        const auto carried = loads(part, ax);
+        for (std::size_t i = 0; i < ax.size(); ++i) {
+            const auto* a = ax[i];
+            const double load = carried[i], spring = load / 2 / kSag; // kN, kN/m: all of them give the same, and it stands level
             s += block("newachse", "achse_long", a->y - mid[part], "achse_maxwidth", 2 * a->x + 0.3, "achse_minwidth", 2 * a->x - 0.3, "achse_raddurchmesser", 2 * a->radius, "achse_feder", spring, "achse_maxforce", load * 1.9,
                        "achse_daempfer", 0.6 * std::sqrt(spring * load / 2 / 9.81), "achse_antrieb", a->driven ? 1 : 0);
         }
@@ -1888,6 +2051,7 @@ struct In {
             const auto n = "_" + lower(m.name) + "_";
             Mark k;
             if (walk(n, k) || has(n, "_sit_") || has(n, "_stand_") || has(n, "collider") || has(n, "sombra") || has(n, "shadow") || has(n, "_mirror") || has(n, "_articulation")) continue;
+            if (has(n, "_wheel_") && !has(n, "_steering_wheel_")) continue; // (the rear part's do not say they are its own: the front one came out twice as long)
             const int part = mod.part_of(n);
             for (const auto& v : m.v) {
                 lo[part] = (std::min)(lo[part], v.y), hi[part] = (std::max)(hi[part], v.y), z = (std::max)(z, v.z);
@@ -1899,7 +2063,7 @@ struct In {
         mod.joined = mod.parts > 1;
         for (auto& a : mod.axles) a.part = (std::min)(a.part, mod.parts - 1);
         for (auto& d : mod.doors) d.part = (std::min)(d.part, mod.parts - 1);
-        for (const int q : {0, 1, 2}) mid[q] = hi[q] > lo[q] ? (lo[q] + hi[q]) / 2 : 0;
+        balance();
         wide = (std::clamp)(2 * x, 1.6, 2.7), top = (std::clamp)(z, 1.5, 4.6);
         fs::create_directories(dir / "Texture", ec);
         if (ec) no_write();

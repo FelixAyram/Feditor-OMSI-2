@@ -26,6 +26,17 @@
 
 Feditor es gratis y de código abierto, y va a seguir así. Si te ahorra horas de trabajo, un cafecito ayuda a seguir. [Otras formas de ayudar](#apoyar-feditor)
 
+<a id="top-supporters"></a>
+
+### Donadores destacados
+
+Gracias por ayudar a que Feditor siga adelante:
+
+| | Donador | Cantidad | Proyecto / web |
+|:---:|:---|---:|:---:|
+| 🥇 | **La mamá de Felix** ❤️<br><sub>para Claude Max jaja, Navidad de 2026</sub> | **100 USD** | Ninguno |
+| 🥈 | **Hristofor**<br><sub>en Ko-fi</sub> | **5 USD** | Ninguno |
+
 </div>
 
 > **Novedad: convertí mapas entre OMSI 2 y Proton Bus, en los dos sentidos.** Llevá tu mapa de OMSI a Proton Bus Simulator con sus calles, líneas, paradas, gente y tráfico, o traé un mapa de Proton a OMSI y editá su terreno. [Ver las novedades](#novedades-de-la-146)
@@ -36,11 +47,28 @@ formatos originales. Con el editor abierto podés poner un bus de tu instalació
 Sin publicidad, sin cuentas y sin versión paga. Necesitás Windows 10 u 11 y tu propio OMSI 2. La única descarga oficial
 está en [Releases](https://github.com/FelixAyram/Feditor-OMSI-2/releases).
 
-**En esta página:** [Novedades de la 1.48](#novedades-de-la-148) · [Qué podés hacer](#qué-podés-hacer) ·
+**En esta página:** [Novedades de la 1.49](#novedades-de-la-149) · [Qué podés hacer](#qué-podés-hacer) ·
 [Instalar](#descargar-e-instalar) · [Requisitos](#requisitos-del-sistema) · [Controles](#controles) ·
 [Rendimiento](#rendimiento-cómo-llegar-a-60-fps) · [Preguntas](#preguntas-frecuentes) · [Compilar](#compilar-desde-el-código)
 
 ---
+
+## Novedades de la 1.49
+
+**Tu historia en el mapa.** El botón Conducir ahora te deja a pie, con un celular: pedís trabajo, autos, viajes y colectivos, y volvés a tu casa.
+
+- **Modo Historia:** elegís dónde aparecer y qué persona sos. Trabajos de chofer, encargos, garaje, combustible, hambre y sueño, con el avance guardado.
+- **Viajes:** pedí un auto o una moto desde el celular, pará un taxi en la calle, o mirá qué línea te deja cerca, dónde para y cuánto hay que caminar.
+- **Casas en las que se entra:** comprá al contado o en cuotas, abrí la puerta, cociná, dormí y pintá los cuartos. También podés vender la casa o alquilarla.
+- **Dársenas:** Feditor mira la foto de cada parada y sugiere dónde hay una. La aceptás o marcás otra con un clic, y la calle se ensancha ahí.
+- **Calles generadas:** cada calle mantiene un solo ancho medido, las curvas cerradas dejan pasar a un bus de 12 metros y las terminales tienen dos carriles. Hay camiones en los depósitos y ambulancias en los hospitales.
+- **Conectar una IA (MCP):** ahora son 45 herramientas. Tu IA puede crear un mapa, una casa con sus medidas o detalles para un objeto, sacar fotos y hacer una prueba de manejo. Viene apagado, funciona sólo dentro de tu PC y los cambios esperan tu «Aplicar».
+- **Jugar en línea (experimental):** pantalla de sesión nueva, mensajes en el celular y movimiento más suave. Si no tenés el bus del otro, ves su forma. Hasta 8 personas. Entre dos casas por internet todavía no se probó.
+- **Tráfico:** los autos frenan antes del agua y la grúa se lleva los averiados.
+- **Horarios europeos:** además de GTFS, se importan recorridos y horarios en formato NeTEx.
+- **Convertir entre Proton Bus y OMSI 2:** mapas y buses, en los dos sentidos, desde «Convertir mapas y buses», en la pantalla donde se crea o se elige un mapa. Los buses de Proton convertidos con la 1.48 hay que convertirlos de nuevo.
+
+Los mapas hechos con versiones anteriores hay que actualizarlos o generarlos de nuevo para ver las calles nuevas.
 
 ## Novedades de la 1.48
 
@@ -878,13 +906,6 @@ Feditor es gratis y va a seguir siendo gratis. Si te ahorra horas de trabajo y q
 <img src="docs/assets/donate-binance.png" width="160" alt="Código QR de Binance"> <img src="docs/assets/donate-usdt-bep20.png" width="160" alt="Código QR de la dirección USDT BEP20">
 
 Donar es opcional y no desbloquea nada: el editor es el mismo para todos. ¡Gracias!
-
-### Donadores destacados
-
-Gracias por ayudar a que Feditor siga adelante:
-
-- **Hristofor**
-- **La mamá de Felix** ❤️ — 100 USD, Navidad de 2026
 
 ## Contacto y sugerencias
 

@@ -143,7 +143,7 @@ bool outdated() {
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (looked < 0 || now - when > 2.0) {
         std::error_code ec;
-        looked = fs::is_regular_file(folder() / "transit" / "version.txt", ec) ? 0 : 1;
+        looked = fs::is_regular_file(folder() / "transit" / "model" / "tren_a_mando.o3d", ec) ? 0 : 1;
         when = now;
     }
     return looked == 1;

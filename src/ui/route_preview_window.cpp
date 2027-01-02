@@ -5,6 +5,7 @@
 #include "omsi/gen_speed.hpp"
 #include "omsi/map_geo_tools.hpp"
 #include "omsi/route_map_gen.hpp"
+#include "routegen/bus_bays.hpp"
 #include "routegen/osm_data.hpp"
 #include "routegen/route_preview.hpp"
 #include "routegen/stop_bays.hpp"
@@ -117,7 +118,7 @@ struct PreviewState {
     double vx = 0, vy = 0, z = 0.05;
     ImVec2 canvas{800.f, 600.f};
 
-    int tool = 0;  // 0 streets, 1 tiles, 2 houses, 3 the depot
+    int tool = 0;  // 0 streets, 1 tiles, 2 houses, 3 the depot, 4 the stops' bays
     int scope = 0; // 0 the stretches picked, 1 the whole street, 2 as far as the tile's edge
     std::vector<EditSeg> sel, target;
     bool target_dirty = true;
@@ -130,6 +131,12 @@ struct PreviewState {
     char ai_filter[64]{};
     std::string ai_hover;
     char stop_filter[64]{};
+    rg::BayJob bay_job; // which stops have a bay in the street, on the photo
+    std::shared_ptr<const rg::Preview> bays_of;
+    std::string bays_key;
+    std::vector<rg::BaySpot> spots;
+    int bays_seen = -1;
+    int bay_list = 0; // 0 the ones with a bay, 1 the suggested, 2 the doubtful, 3 all
     std::future<std::pair<std::vector<rg::BusDepot>, std::string>> asking; // the depots round here
     std::vector<rg::BusDepot> depots;
     std::string yard; // the line whose own depot is being chosen; empty: that of all the others; more_key(): one of several
@@ -322,10 +329,16 @@ void refresh(bool take = true) {
     }
 }
 
+// (the guard of Feditor Renew, by Technicolor789: a street that is looked at must still be in the preview)
+bool eff_ok(std::size_t street, std::size_t seg) {
+    const auto& s = ps();
+    return s.pv && street < s.pv->streets.size() && street < s.eff.size() && seg < s.eff[street].size();
+}
+
 std::uint8_t state_of(const EditSeg& q) {
     const auto& s = ps();
     const auto it = s.seg_at.find(q);
-    return it == s.seg_at.end() ? 0 : s.eff[it->second.street][it->second.seg];
+    return it == s.seg_at.end() || !eff_ok(it->second.street, it->second.seg) ? 0 : s.eff[it->second.street][it->second.seg];
 }
 
 // made, be it only its first metres
@@ -349,7 +362,7 @@ void set_made(const std::vector<EditSeg>& q, bool on) {
                 continue;
             }
             const auto at = s.seg_at.find(k);
-            if (at == s.seg_at.end()) continue;
+            if (at == s.seg_at.end() || !eff_ok(at->second.street, at->second.seg)) continue;
             ++n;
             if (on) {
                 if (!e.drop.erase(k) && !(f & kGen)) e.add.insert(k);
@@ -394,15 +407,16 @@ std::set<std::int64_t> target_ways() {
     std::set<std::int64_t> w;
     auto& s = ps();
     for (const auto& q : targets())
-        if (const auto it = s.seg_at.find(q); it != s.seg_at.end()) w.insert(s.pv->streets[it->second.street].way);
+        if (const auto it = s.seg_at.find(q); it != s.seg_at.end() && eff_ok(it->second.street, it->second.seg)) w.insert(s.pv->streets[it->second.street].way);
     return w;
 }
 
 V2d mid_of(const EditSeg& q) {
     const auto& s = ps();
     const auto it = s.seg_at.find(q);
-    if (it == s.seg_at.end()) return {1e12, 1e12};
+    if (it == s.seg_at.end() || !eff_ok(it->second.street, it->second.seg)) return {1e12, 1e12};
     const auto& st = s.pv->streets[it->second.street];
+    if (it->second.seg + 1 >= st.pts.size()) return {1e12, 1e12};
     return (st.pts[it->second.seg] + st.pts[it->second.seg + 1]) * 0.5;
 }
 
@@ -595,7 +609,9 @@ struct View {
 // points a..b on the screen, `off` metres to the right of their direction; what is under a pixel and a half is skipped
 void trace(const View& v, const std::vector<V2d>& p, std::size_t a, std::size_t b, double off, std::vector<ImVec2>& out) {
     out.clear();
+    if (p.size() < 2 || a >= p.size()) return; // never underflow on empty/short pts
     b = (std::min)(b, p.size() - 1);
+    if (a > b) return;
     for (std::size_t i = a; i <= b; ++i) {
         V2d q = p[i];
         if (off != 0) {
@@ -898,7 +914,7 @@ Hit pick(const View& v, V2d m) {
 void draw_segs(ImDrawList* dl, const View& v, const std::vector<EditSeg>& q, ImU32 c, float th, std::vector<ImVec2>& buf) {
     const auto& s = ps();
     for (const auto& k : q)
-        if (const auto it = s.seg_at.find(k); it != s.seg_at.end()) {
+        if (const auto it = s.seg_at.find(k); it != s.seg_at.end() && eff_ok(it->second.street, it->second.seg)) {
             trace(v, s.pv->streets[it->second.street].pts, it->second.seg, it->second.seg + 1, 0, buf);
             line_of(dl, buf, c, th);
         }
@@ -952,6 +968,113 @@ void hover_tip(const Hit& h) {
     ImGui::EndTooltip();
 }
 
+// ---- the stops' bays ----
+bool bay_doubt(const rg::BaySpot& b) { return b.score >= rg::kBayMaybe && b.score < rg::kBaySure && !b.mapped && !rg::bay_mark(ps().edits, b.lat, b.lon, b.dir); }
+bool bay_idea(const rg::BaySpot& b) { return rg::bay_idea(b, ps().edits); }
+
+const char* bay_says(const rg::BaySpot& b) {
+    const auto* m = rg::bay_mark(ps().edits, b.lat, b.lon, b.dir);
+    if (m) return m->is == 1 ? tr_lit("Con dársena: la marcaste vos") : tr_lit("Sin dársena: la sacaste vos");
+    if (b.mapped) return tr_lit("Con dársena, según OpenStreetMap");
+    if (std::isnan(b.score)) return ps().bay_job.busy() ? tr_lit("Mirando la foto...") : tr_lit("Sin foto de esta parada");
+    if (b.score >= rg::kBaySure) return tr_lit("Sugerida: parece tener dársena");
+    return b.score >= rg::kBayMaybe ? tr_lit("Dudosa: mirá la foto") : tr_lit("Sin dársena, según la foto");
+}
+
+// The ones OpenStreetMap has a bay for in the street (bus_bay): that side of it is as wide as one.
+void mapped_bays(std::vector<rg::BaySpot>& v, const rg::Preview& pv) {
+    for (auto& b : v) {
+        const rg::V2d u = rg::dir_of_heading(b.dir);
+        double best = 14;
+        b.mapped = false;
+        for (const auto& st : pv.streets) {
+            if (st.path || b.p.x < st.lo.x - 14 || b.p.y < st.lo.y - 14 || b.p.x > st.hi.x + 14 || b.p.y > st.hi.y + 14) continue;
+            for (std::size_t i = 0; i + 1 < st.pts.size(); ++i) {
+                const double along = rg::dot(rg::norm(st.pts[i + 1] - st.pts[i]), u), d = rg::seg_dist(b.p, st.pts[i], st.pts[i + 1]);
+                if (d >= best || std::fabs(along) < 0.7) continue;
+                best = d;
+                b.mapped = ((along > 0) != pv.left_hand ? st.cls.park_r_dm : st.cls.park_l_dm) == 30;
+            }
+        }
+    }
+}
+
+// The lines' stops, looked at on the photo as soon as the lines are in. The generator draws none of what it shows: only what
+// is accepted or marked here.
+void update_bays() {
+    auto& s = ps();
+    const bool other = s.pv && s.pv != s.bays_of;
+    if (s.pv && s.pv != s.bays_of) {
+        s.bays_of = s.pv;
+        std::vector<rg::BaySpot> v;
+        for (const auto& l : s.pv->lines)
+            if (!l.v.rail && !rg::is_place(l.v)) rg::add_bay_spots(v, s.pv->fr, l.pts, l.stops, l.stop_names, s.pv->left_hand);
+        std::string key;
+        for (const auto& b : v) {
+            char t[64];
+            std::snprintf(t, sizeof(t), "%.5f %.5f %d;", b.lat, b.lon, b.dir);
+            key += t;
+        }
+        if (key != s.bays_key) {
+            s.bays_key = std::move(key);
+            s.bay_job.start(std::move(v), s.opt.cache_dir.empty() ? s.opt.omsi_root / ".feditor" / "osm" : s.opt.cache_dir, s.pv->left_hand);
+        }
+    }
+    if (const int n = s.bay_job.version(); n != s.bays_seen || other) {
+        s.bays_seen = n, s.spots = s.bay_job.get();
+        if (s.pv) mapped_bays(s.spots, *s.pv);
+    }
+}
+
+// The stop's photo, the street from left to right and its sidewalk below, and what is known of it
+void bay_tip(const rg::BaySpot& b, const char* how) {
+    ImGui::BeginTooltip();
+    if (!b.photo.empty())
+        if (const auto q = texture_preview(b.photo, 288); q.id) {
+            const float w = (std::min)(576.f, ImGui::GetMainViewport()->Size.x * 0.4f);
+            ImGui::Image(static_cast<ImTextureID>(q.id), ImVec2(w, w * 120.f / 288.f));
+        }
+    if (!b.name.empty()) ImGui::TextUnformatted(omsi::text::on_screen(b.name).c_str());
+    const bool on = rg::has_bay(b, ps().edits);
+    ImGui::TextColored(theme::rgb(on ? theme::success : bay_doubt(b) || bay_idea(b) ? theme::warning : theme::muted), "%s", bay_says(b));
+    if (how) ImGui::TextDisabled("%s", how);
+    ImGui::EndTooltip();
+}
+
+void set_bay(const rg::BaySpot& b, bool on) {
+    change([&](rg::RouteEdits& e) { rg::mark_bay(e, b, on); });
+}
+
+// The one under the mouse; null: none
+const rg::BaySpot* draw_bays(ImDrawList* dl, const View& v, ImVec2 p0, ImVec2 p1, bool hov) {
+    const auto& s = ps();
+    if (!s.l_stops || v.z < 0.14) return nullptr;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool now = s.tool == 4;
+    const float r = v.z > 0.8 ? 9.f : 7.f;
+    const rg::BaySpot* at = nullptr;
+    float near_ = r + 6.f;
+    for (const auto& b : s.spots) {
+        const ImVec2 c = v.at(b.p);
+        if (c.x < p0.x || c.y < p0.y || c.x > p1.x || c.y > p1.y) continue;
+        if (const float d = std::hypot(c.x - mouse.x, c.y - mouse.y); now && hov && d < near_) near_ = d, at = &b;
+        const bool on = rg::has_bay(b, s.edits), idea = bay_idea(b), maybe = idea || bay_doubt(b);
+        if (!now && !on && !idea) continue;
+        const ImVec2 a(c.x - r, c.y - r), z(c.x + r, c.y + r);
+        dl->AddRectFilled(ImVec2(a.x - 2.f, a.y - 2.f), ImVec2(z.x + 2.f, z.y + 2.f), col(theme::crust, 0.9f), 4.f);
+        dl->AddRectFilled(a, z, col(on ? theme::success : maybe ? theme::warning : theme::muted, on || idea ? 1.f : 0.55f), 3.f);
+        if (on) { // a tick
+            const ImVec2 t[3] = {ImVec2(c.x - r * 0.5f, c.y), ImVec2(c.x - r * 0.1f, c.y + r * 0.42f), ImVec2(c.x + r * 0.55f, c.y - r * 0.42f)};
+            dl->AddPolyline(t, 3, col(theme::crust), 0, 2.4f);
+        } else if (maybe) {
+            const ImVec2 q = ImGui::CalcTextSize("?");
+            dl->AddText(ImVec2(c.x - q.x * 0.5f, c.y - q.y * 0.5f), col(theme::crust), "?");
+        }
+    }
+    if (at) dl->AddCircle(v.at(at->p), r + 6.f, col(0xFFFFFF), 24, 2.5f);
+    return at;
+}
+
 void draw_canvas(ImVec2 size) {
     auto& s = ps();
     size.x = (std::max)(size.x, 100.f), size.y = (std::max)(size.y, 100.f);
@@ -995,7 +1118,7 @@ void draw_canvas(ImVec2 size) {
     const bool click = hov && ImGui::IsMouseReleased(0) && !dragged && mx * mx + my * my < 26.f;
     const bool rclick = hov && ImGui::IsMouseReleased(1) && !dragged && mx * mx + my * my < 26.f;
     Hit h;
-    if (hov && !(act && dragged && !paint_tool) && s.tool != 1) h = pick(v, m);
+    if (hov && !(act && dragged && !paint_tool) && s.tool != 1 && s.tool != 4) h = pick(v, m);
     const auto seg_of = [&](const Hit& q) {
         const auto& st = p.streets[q.street];
         return edit_seg(st.nodes[q.seg], st.nodes[q.seg + 1]);
@@ -1121,6 +1244,12 @@ void draw_canvas(ImVec2 size) {
                 if (hov && k < q->stop_names.size() && std::hypot(c.x - io.MousePos.x, c.y - io.MousePos.y) < r + 3.f) stop_tip = l.v.ref + "  ·  " + q->stop_names[k];
             }
     }
+    const auto* bay = draw_bays(dl, v, p0, p1, hov && !(act && dragged));
+    if (bay) {
+        stop_tip.clear();
+        bay_tip(*bay, rg::has_bay(*bay, s.edits) ? tr_lit("Clic: no hay dársena acá") : tr_lit("Clic: hay una dársena acá"));
+        if (click) set_bay(rg::BaySpot(*bay), !rg::has_bay(*bay, s.edits));
+    }
     if (!s.sel.empty()) {
         draw_segs(dl, v, targets(), col(0xFFFFFF, 0.55f), (std::max)(7.f, static_cast<float>(6 * v.z)), buf);
         draw_segs(dl, v, s.sel, col(theme::accent_hi), 4.f, buf);
@@ -1189,6 +1318,7 @@ void draw_canvas(ImVec2 size) {
                        : s.tool == 1 ? tr_lit("Clic: agregar o sacar un tile · Arrastrar: mover · Rueda: zoom")
                        : s.tool == 2 ? tr_lit("Clic o arrastrar: con o sin casas · Botón derecho: mover · Rueda: zoom")
                        : s.tool == 3 ? tr_lit("Clic: poner el depósito; otros clics: por dónde va hasta la línea · Clic derecho: quitar el último")
+                       : s.tool == 4 ? tr_lit("Clic en una parada: con o sin dársena · Amarillo: sugerida · Arrastrar: mover · Rueda: zoom")
                                      : tr_lit("Clic: elegir · Ctrl+clic: sumar · Clic derecho: generar o no · Rueda: zoom");
     y += box(help, ImVec2(p0.x + 10.f, y), s.until ? theme::accent : theme::muted, wrap);
     if (ImGui::GetTime() < s.say_until) box(s.say, ImVec2(p0.x + 10.f, y), theme::warning, wrap);
@@ -1544,6 +1674,106 @@ void number_all_bays() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("A las líneas que empiezan en la misma parada les da una dársena a cada una, numeradas en orden. Las que ya tengan número lo conservan."));
 }
 
+void go_to_bay(const rg::BaySpot& b) { // as close as a bay can be seen
+    auto& s = ps();
+    s.ring = b.p;
+    s.ring_until = ImGui::GetTime() + 8.0;
+    s.vx = b.p.x, s.vy = b.p.y;
+    s.z = (std::max)(s.z, 5.0);
+    s.tool = 4, s.until = false;
+    s.fitted = s.l_stops = s.l_photo = true;
+}
+
+// What the photo shows, one at a time: its picture, and yes or no. Nothing of it is drawn before that.
+void bay_ideas() {
+    auto& s = ps();
+    const rg::BaySpot* first = nullptr;
+    int n = 0;
+    for (const auto& b : s.spots)
+        if (bay_idea(b) && ++n == 1) first = &b;
+    if (!first) return;
+    const rg::BaySpot b = *first;
+    char t[160];
+    std::snprintf(t, sizeof(t), tr_lit("Sugeridas para revisar: %d"), n);
+    ImGui::TextColored(theme::rgb(theme::warning), "%s", t);
+    const float w = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
+    if (!b.photo.empty())
+        if (const auto q = texture_preview(b.photo, 288); q.id) {
+            ImGui::Image(static_cast<ImTextureID>(q.id), ImVec2(w, w * 120.f / 288.f));
+            if (ImGui::IsItemHovered()) bay_tip(b, nullptr);
+            if (ImGui::IsItemClicked()) go_to_bay(b);
+        }
+    short_text(b.name.empty() ? std::string(tr_lit("Parada")) : b.name, w, col(theme::text));
+    const float half = (w - gap) * 0.5f;
+    if (ImGui::Button((std::string(tr_lit("Aceptar")) + "##bay").c_str(), ImVec2(half, 0.f))) set_bay(b, true);
+    ImGui::SameLine();
+    if (ImGui::Button((std::string(tr_lit("Descartar")) + "##bay").c_str(), ImVec2(half, 0.f))) set_bay(b, false);
+    if (n > 1) {
+        std::snprintf(t, sizeof(t), tr_lit("Aceptar todas (%d)"), n);
+        if (ImGui::Button(t, ImVec2(-1.f, 0.f)))
+            change([&](rg::RouteEdits& e) {
+                for (const auto& q : s.spots)
+                    if (rg::bay_idea(q, e)) rg::mark_bay(e, q, true);
+            });
+    }
+}
+
+// Which stops have a bay in the street: the user's word, and what the photo suggests.
+void bay_rows() {
+    auto& s = ps();
+    if (!s.pv || s.spots.empty()) return;
+    ImGui::SeparatorText(tr_lit("Dársenas en la calle"));
+    int on = 0, doubt = 0, ideas = 0, read = 0;
+    for (const auto& b : s.spots) on += rg::has_bay(b, s.edits), doubt += bay_doubt(b), ideas += bay_idea(b), read += !std::isnan(b.score);
+    char t[160];
+    if (s.bay_job.busy()) std::snprintf(t, sizeof(t), tr_lit("Mirando la foto de cada parada: %d de %d"), read, static_cast<int>(s.spots.size()));
+    else std::snprintf(t, sizeof(t), tr_lit("%d de %d paradas con dársena"), on, static_cast<int>(s.spots.size()));
+    note(t);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr_lit("Las sugeridas salen de la foto aérea y puede haber errores: no se dibujan hasta que las aceptes. Tocá una para verla en el mapa; con la casilla decís si hay dársena o no."));
+    if (!s.bay_job.busy() && !read) note(tr_lit("No se pudo bajar la foto: marcá a mano las que tengan."));
+    bay_ideas();
+    const std::string names[] = {std::string(tr_lit("Con dársena")) + " (" + std::to_string(on) + ")", std::string(tr_lit("Sugeridas")) + " (" + std::to_string(ideas) + ")", std::string(tr_lit("Dudosas")) + " (" + std::to_string(doubt) + ")", std::string(tr_lit("Todas")) + " (" + std::to_string(s.spots.size()) + ")"};
+    const char* list[] = {names[0].c_str(), names[1].c_str(), names[2].c_str(), names[3].c_str()};
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::Combo("##bay_list", &s.bay_list, list, 4);
+    static std::vector<std::size_t> s_rows; // (one whose tick was just taken away stays in the list until it is made again)
+    static int s_of = -1, s_seen = -2;
+    static std::size_t s_n = 0;
+    static int s_on = 0, s_ideas = 0;
+    const bool more = on > s_on || (s.bay_list == 1 && ideas != s_ideas); // (accepted or undone elsewhere)
+    s_on = on, s_ideas = ideas;
+    if (more || s_of != s.bay_list || s_seen != s.bays_seen || s_n != s.spots.size()) {
+        s_of = s.bay_list, s_seen = s.bays_seen, s_n = s.spots.size();
+        s_rows.clear();
+        for (std::size_t i = 0; i < s.spots.size(); ++i)
+            if (const auto& b = s.spots[i]; s.bay_list == 3 || (s.bay_list == 2 ? bay_doubt(b) : s.bay_list == 1 ? bay_idea(b) : rg::has_bay(b, s.edits))) s_rows.push_back(i);
+    }
+    if (s_rows.empty()) return;
+    const float row = ImGui::GetFrameHeightWithSpacing();
+    if (ImGui::BeginChild("##bays", ImVec2(0.f, row * static_cast<float>((std::min)(s_rows.size(), std::size_t{8})) + 14.f), ImGuiChildFlags_Borders)) {
+        ImGuiListClipper clip;
+        clip.Begin(static_cast<int>(s_rows.size()), row);
+        while (clip.Step())
+            for (int n = clip.DisplayStart; n < clip.DisplayEnd; ++n) {
+                const auto& b = s.spots[s_rows[static_cast<std::size_t>(n)]];
+                ImGui::PushID(n);
+                bool has = rg::has_bay(b, s.edits);
+                if (ImGui::Checkbox("##has", &has)) set_bay(rg::BaySpot(b), has);
+                if (ImGui::IsItemHovered()) bay_tip(b, nullptr);
+                ImGui::SameLine();
+                const float x0 = ImGui::GetCursorPosX(), w = ImGui::GetContentRegionAvail().x;
+                ImGui::AlignTextToFramePadding();
+                if (ImGui::Selectable("##go")) go_to_bay(b);
+                if (ImGui::IsItemHovered()) bay_tip(b, nullptr);
+                ImGui::SameLine(x0);
+                ImGui::AlignTextToFramePadding();
+                short_text(b.name.empty() ? std::string(tr_lit("Parada")) : b.name, w, col(bay_doubt(b) || bay_idea(b) ? theme::warning : has ? theme::text : theme::muted));
+                ImGui::PopID();
+            }
+    }
+    ImGui::EndChild();
+}
+
 // The city's bus depots, as the map has them: one is chosen, its streets come, and the ways to the lines are worked out.
 void find_depot() {
     auto& s = ps();
@@ -1691,7 +1921,7 @@ void draw_left() {
         s.lines.erase(s.lines.begin() + gone);
         again();
     }
-    if (!place) number_all_bays(), find_stop();
+    if (!place) number_all_bays(), find_stop(), bay_rows();
 
     ImGui::SeparatorText(tr_lit("Zona"));
     int r = s.radius;
@@ -1762,6 +1992,7 @@ void draw_left() {
     draw_street_paint(s.opt.paint);
     draw_drive_side(s.opt.side);
     draw_spline_pack(s.opt.omsi_root, s.opt.pack);
+    draw_own_pictures(s.opt.omsi_root, s.opt.walk_picture, s.opt.walk_m, s.opt.rail_picture);
     draw_city_models(s.opt.omsi_root);
     (void)draw_decor(s.opt.decor);
     draw_train_source(s.opt.omsi_root, s.opt.train, s.opt.tram, s.opt.metro, s.opt.metro_train);
@@ -2017,6 +2248,8 @@ void close(bool generate) {
         if (f) f(go);
     }
     rg::preview_job().close();
+    s.bay_job.close();
+    s.bays_of.reset();
     s.pv.reset();
     s.eff.clear();
     s.seg_at.clear();
@@ -2099,8 +2332,8 @@ void draw_tools(float w) {
         if (lit) ImGui::PopStyleColor(2);
         return r;
     };
-    const char* tools[] = {tr_lit("Elegir calles"), tr_lit("Tiles"), tr_lit("Casas"), tr_lit("Depósito")};
-    for (int i = 0; i < (is_place_map() ? 3 : 4); ++i) {
+    const char* tools[] = {tr_lit("Elegir calles"), tr_lit("Tiles"), tr_lit("Casas"), tr_lit("Depósito"), tr_lit("Dársenas")};
+    for (int i = 0; i < (is_place_map() ? 3 : 5); ++i) {
         ImGui::PushID(i);
         if (button(tools[i], s.tool == i)) s.tool = i, s.until = false;
         ImGui::PopID();
@@ -2149,6 +2382,7 @@ void open_route_preview(const rg::Options& opt, std::function<void(const rg::Opt
     s.tool = 0;
     s.pv.reset();
     s.orig.clear();
+    s.bays_of.reset(), s.bays_key.clear(), s.spots.clear(), s.bay_list = 0;
     s.say_until = 0;
     if (static map::SatelliteProvider s_from{}; s_from != s.opt.satellite) s_from = s.opt.satellite, s.photos = std::make_shared<Photos>(); // (from another server)
     {   // (photos that failed are tried again)
@@ -2181,6 +2415,7 @@ void draw_route_preview() {
             if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y)) step_back(true);
             refresh();
         }
+        update_bays();
         const ImVec2 all = ImGui::GetContentRegionAvail();
         const float gap = 10.f, foot = (std::max)(ImGui::GetFrameHeight() * 1.3f, ImGui::GetTextLineHeightWithSpacing() * 2.f) + 6.f;
         const float left = (std::clamp)(ImGui::GetFontSize() * 21.f, 320.f, all.x * 0.32f);

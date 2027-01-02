@@ -223,6 +223,19 @@ pub fn in_rain(rain: f32) -> (f32, f32) {
     (1.0 - 0.18 * r, 1.0 + 0.45 * r)
 }
 
+/// Where deep water lies on the streets: `n` times x, y, the height of its surface and how deep it is (m). Instead of
+/// those of the last call; none: it has run off.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_traffic_set_deep(t: *mut OoTraffic, spots: *const f32, n: usize) {
+    with_t(t, (), |t| {
+        t.sim.deep.clear();
+        if !spots.is_null() {
+            let all = unsafe { std::slice::from_raw_parts(spots, n.min(4096) * 4) };
+            t.sim.deep.extend(all.chunks_exact(4).filter(|q| q.iter().all(|v| v.is_finite())).map(|q| omsi_sim::ai_traffic::deep::Deep { at: glam::DVec3::new(q[0] as f64, q[1] as f64, q[2] as f64), depth: q[3] }));
+        }
+    })
+}
+
 /// How hard it rains: 0 dry .. 1 pouring.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_traffic_set_rain(t: *mut OoTraffic, rain: f32) {

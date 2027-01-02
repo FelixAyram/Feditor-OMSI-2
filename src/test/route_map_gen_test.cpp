@@ -40,6 +40,8 @@
 #include "routegen/metro_art.hpp"
 #include "omsi/sco_types.hpp"
 #include "omsi/spline_types.hpp"
+#include "routegen/bend_width.hpp"
+#include "routegen/decor_shapes.hpp"
 #include "routegen/spline_pack.hpp"
 #include "routegen/street_look.hpp"
 #include <chrono>
@@ -51,9 +53,15 @@
 #include "routegen/own_line.hpp"
 #include "routegen/zone.hpp"
 #include "routegen/ground_press.hpp"
+#include "routegen/hung_rim.hpp"
+#include "routegen/isles.hpp"
+#include "routegen/rail_level.hpp"
+#include "routegen/places.hpp"
+#include "routegen/yard_stops.hpp"
 #include "routegen/route_map_gen_wires.hpp"
 #include "routegen/route_preview.hpp"
 #include "routegen/stop_bays.hpp"
+#include "routegen/bus_bays.hpp"
 
 using namespace omsi::routegen;
 
@@ -480,6 +488,12 @@ static int self_test() {
         check("said: and a slow disk", omsi::gen_time(w, slow).disk > t.disk * 4);
         w.photos = 0, w.data = false;
         check("said: with the data here already", omsi::gen_time(w, s).net < 3);
+        // from its length alone: La Spezia 3, Viareggio 25, Mar del Plata 532 and 221, as they were made
+        for (const auto& [km, lat, tiles, crossings] : {std::tuple{15.8, 44.1, 33, 357}, {26.9, 43.9, 46, 509}, {46.9, -38.0, 78, 825}, {68.7, -37.9, 119, 838}}) {
+            const auto r = omsi::rough_work(km / 2, km / 2, lat, 0, true);
+            check(("said: a line of " + std::to_string(tiles) + " tiles from its length, " + std::to_string(r.tiles)).c_str(), std::abs(r.tiles - tiles) <= tiles / 5 && std::abs(r.crossings - crossings) <= crossings / 2);
+        }
+        check("said: no longer than the tiles asked for", omsi::rough_work(50, 0, 0, 12, true).tiles == 12 && omsi::rough_work(0, 0, 0, 0, true).tiles == 0);
         const double k = omsi::gen_learn(1.0, 100, 200);
         check("said: a PC twice as slow is learned bit by bit", k > 1.3 && k < 2.0 && omsi::gen_learn(k, 100 * k, 200) > k);
     }
@@ -798,6 +812,106 @@ static int self_test() {
             check("bus bay: none unless it is mapped", wide({}) == std::pair{0, 0});
             check("bus bay: on its side only", wide({{"bus_bay", "right"}}) == std::pair{0, 30} && wide({{"bus_bay", "left"}}) == std::pair{30, 0} && wide({{"bus_bay", "yes"}}) == std::pair{0, 30});
         }
+        { // bays cut into a street at the stops marked (bus_bays.hpp)
+            const auto mark = [&](double x, double y, int dir, int is) {
+                StopBay b;
+                b.lat = 47.5 + y / 111195.0, b.lon = 19.1 + x / (111195.0 * std::cos(47.5 * 0.017453292519943295)); // (as node does)
+                b.dir = dir, b.is = is;
+                return b;
+            };
+            const Tags two{{"highway", "tertiary"}, {"name", "A"}, {"lanes", "2"}};
+            const auto with = [&](const std::vector<StopBay>& m, double cross_x, const Tags& t, std::vector<std::vector<std::int64_t>>* lines, int* left_out) {
+                OsmData d;
+                node(d, 1, -200, 0), node(d, 2, cross_x, 0), node(d, 3, 200, 0), node(d, 4, cross_x, 100), node(d, 5, cross_x, -100);
+                street(d, 1, {1, 2, 3}, t), street(d, 2, {5, 2, 4}, {{"highway", "residential"}, {"name", "B"}});
+                std::vector<std::vector<std::int64_t>> own{{1, 2, 3}, {3, 2, 1}};
+                auto& l = lines ? *lines : own;
+                if (lines) l = own;
+                RouteEdits e;
+                e.no_house.insert(edit_seg(1, 2));
+                const int made = cut_bays(d, fr, l, e, m, false, left_out);
+                auto n = build_network(d, fr, l, 100, false, nullptr, {}, [](V2d) { return true; }, &e);
+                const V2d o = fr.to_plane(47.5, 19.1); // (the plane begins at a tile's corner)
+                for (auto& q : n.edges)
+                    for (auto& p : q.pts) p = p - o;
+                return std::pair{made, std::move(n)};
+            };
+            const auto wide_ones = [](const Network& n) {
+                std::vector<const Edge*> v;
+                for (const auto& e : n.edges)
+                    if ((e.cls.park_l_dm == 30 || e.cls.park_r_dm == 30) && e.name == "A") v.push_back(&e);
+                return v;
+            };
+            std::vector<std::vector<std::int64_t>> l;
+            int out = 0;
+            {
+                const auto [made, n] = with({mark(-80, -5, 90, 1)}, 100, two, &l, &out);
+                const auto w = wide_ones(n);
+                const bool one = made == 1 && out == 0 && w.size() == 1;
+                check("bay: one, where its stop is", one && w[0]->pts.front().x < -95 && w[0]->pts.back().x > -78 && std::fabs(w[0]->pts.back().x - w[0]->pts.front().x) < 50);
+                // (the stop is south of a way that runs east. The street's middle goes that way by half of what it gets wider, so
+                // that the lanes' own middle stays at y = 0; a street may have cars parked on both sides already)
+                const bool east = one && w[0]->pts.back().x > w[0]->pts.front().x;
+                const int stop_side = !one ? 0 : east ? w[0]->cls.park_r_dm : w[0]->cls.park_l_dm, other = !one ? 0 : east ? w[0]->cls.park_l_dm : w[0]->cls.park_r_dm;
+                bool straight = one;
+                if (one)
+                    for (const auto& p : w[0]->pts) straight = straight && (p.x < -97 || p.x > -75 || std::fabs(p.y + 0.05 * (stop_side - other)) < 0.2); // (the tapers are at its ends)
+                if (one && !straight)
+                    for (const auto& p : w[0]->pts) std::printf("     %.2f %.2f  %d %d\n", p.x, p.y, stop_side, other);
+                check("bay: on the stop's side, the lanes straight on", straight && stop_side == 30 && other < 30);
+                int tapers = 0;
+                for (const auto& c : n.clusters) tapers += !c.joint && c.edges.size() == 2;
+                check("bay: the street gets wider and narrower little by little", tapers == 2);
+                bool whole = true;
+                for (const auto& r : l)
+                    for (std::size_t i = 1; i < r.size(); ++i) whole = whole && n.seg_edge.count({r[i - 1], r[i]}) > 0;
+                check("bay: the line still has all of its streets", whole && l[0].size() > 3 && l[1].size() == l[0].size());
+                auto was = l[0];
+                without_bay_nodes(was);
+                check("bay: and its own places", was == std::vector<std::int64_t>{1, 2, 3});
+            }
+            {
+                const auto [made, n] = with({mark(-80, -5, 90, 1), mark(-84, 5, 270, 1)}, 100, two, nullptr, &out);
+                const auto w = wide_ones(n);
+                check("bay: two that face each other are one place", made == 2 && w.size() == 1 && w[0]->cls.park_l_dm == 30 && w[0]->cls.park_r_dm == 30 && std::fabs(w[0]->pts[w[0]->pts.size() / 2].y) < 0.05);
+            }
+            {
+                const auto [made, n] = with({mark(-60, -5, 90, 1), mark(-106, 5, 270, 1)}, 100, two, nullptr, &out);
+                check("bay: one after the other, each on its side", made == 2 && wide_ones(n).size() == 2);
+            }
+            {
+                const auto [made, n] = with({mark(118, -5, 90, 1)}, 100, two, nullptr, &out);
+                const auto w = wide_ones(n);
+                check("bay: right after a crossing it begins there", made == 1 && w.size() == 1 && (std::min)(w[0]->pts.front().x, w[0]->pts.back().x) < 101);
+            }
+            check("bay: none on a bridge", with({mark(-80, -5, 90, 1)}, 100, {{"highway", "tertiary"}, {"name", "A"}, {"bridge", "yes"}}, nullptr, &out).first == 0 && out == 1);
+            check("bay: none where the user says so", with({mark(-80, -5, 90, 0)}, 100, two, nullptr, &out).first == 0);
+            check("bay: nor where it was mapped", wide_ones(with({mark(-80, -5, 90, 0)}, 100, {{"highway", "tertiary"}, {"name", "A"}, {"lanes", "2"}, {"bus_bay", "right"}}, nullptr, &out).second).empty());
+            RouteEdits e, again;
+            BaySpot s;
+            s.lat = 47.5, s.lon = 19.1, s.dir = 90, s.score = 7.f;
+            check("bay: what the photo shows is only suggested", !has_bay(s, e) && bay_idea(s, e) && e.stop_bays.empty());
+            mark_bay(e, s, true);
+            check("bay: accepted, it is the map's", has_bay(s, e) && !bay_idea(s, e) && e.stop_bays.size() == 1 && e.stop_bays[0].is == 1);
+            mark_bay(e, s, false);
+            check("bay: put aside, it does not come back", !has_bay(s, e) && !bay_idea(s, e) && e.stop_bays.size() == 1 && e.stop_bays[0].is == 0);
+            std::stringstream f;
+            write_edits(f, e), read_edits(f, again);
+            check("bay: kept with the map", again.stop_bays.size() == 1 && !has_bay(s, again) && !bay_idea(s, again));
+            check("bay: none of a suggestion nobody accepted", with({mark(-80, -5, 90, 2)}, 100, two, nullptr, &out).first == 0);
+            BaySpot o = s;
+            o.mapped = true, e.stop_bays.clear();
+            check("bay: OpenStreetMap's goes before the photo", has_bay(o, e) && !bay_idea(o, e));
+            mark_bay(e, o, false);
+            check("bay: and the user's word before both", !has_bay(o, e) && e.stop_bays.size() == 1);
+            mark_bay(e, o, true);
+            check("bay: back as the map has it", has_bay(o, e) && e.stop_bays.empty());
+            std::vector<BaySpot> v;
+            add_bay_spots(v, fr, {{-200, 0}, {200, 0}}, {{0, -5}, {50, 0}}, {"x", "y"}, false);
+            add_bay_spots(v, fr, {{200, 0}, {-200, 0}}, {{2, 5}, {1, -5}}, {"z", "x"}, false);
+            check("bay: a stop is looked at once, from its own side", v.size() == 3 && v[0].dir == 90 && v[2].dir == 270 && std::fabs(v[0].away - 5) < 0.01 && v[1].away < 0 && std::fabs(v[1].mid.y + 5.4) < 0.01);
+            check("bay: the network is there", !std::isnan(bay_net(std::vector<std::uint8_t>(288 * 120 * 3, 90))));
+        }
         // two pieces of one crossing: the same stages in the same order, whichever street is the wider at each
         Network n;
         const auto cl = [&](V2d p) { n.clusters.push_back({}), n.clusters.back().c = p, n.clusters.back().signals = true; };
@@ -988,6 +1102,196 @@ static int self_test() {
             std::vector<double> held{0, 0, 60, 40, 5, 5, 5, 5};
             (void)press::sheets_under(held, {0, 0, 1, 1, 0, 0, 0, 0}, dry);
             check("water: what the map has already stays", held[2] == 60 && held[3] == 40);
+            check("water: one told to be over a street still", press::sheet_over(held, dry[0]) > 1 && press::sheet_over(c, dry[0]) < 0.02);
+        }
+        { // a street over two tracks that lie on a bank a metre over the land
+            const auto land = [](V2d p) { return 10 + (std::fabs(p.x) < 12 ? 1.0 : 0.0) + p.y * 0.002; };
+            const std::vector<std::vector<V2d>> rails{{{-2, -300}, {-2, 300}}, {{2, -300}, {2, 300}}}, streets{{{-100, 5}, {100, 5}}, {{20, -300}, {20, 300}}};
+            const auto pins = raillevel::pins_of(streets, rails, land);
+            check("level crossing: one place for each track, none for the street beside them", pins.size() == 2 && std::fabs(pins[0].z - pins[1].z) < 1e-9 && std::fabs(pins[0].z - raillevel::kSunk - 11.01) < 0.01);
+            const auto z = raillevel::ground_at(pins, land);
+            double worst = 0;
+            for (double x = -7; x <= 7; x += 0.5) worst = (std::max)(worst, std::fabs(z({x, 5}) - pins[0].z));
+            check("level crossing: flat over both tracks at their height", worst < 0.02);
+            check("level crossing: the land farther on", std::fabs(z({60, 5}) - 10.01) < 1e-9 && std::fabs(z({0, 100}) - land({0, 100})) < 1e-9);
+            std::vector<double> bank(120, 10.0); // (points 4 m apart: a bank 6 m high, and a bridge of its own farther on)
+            for (int k = 20; k < 24; ++k) bank[static_cast<std::size_t>(k)] = 16;
+            std::vector<bool> held(120);
+            for (int k = 105; k < 110; ++k) bank[static_cast<std::size_t>(k)] = 15, held[static_cast<std::size_t>(k)] = true;
+            const auto down = raillevel::cut_through(bank, 4, held);
+            check("railway: through a bank, not over it", down[21] > 5.5 && down[10] == 0 && down[107] == 0);
+            std::vector<double> soil(60, 10.0);
+            for (int k = 20; k < 24; ++k) soil[static_cast<std::size_t>(k)] = 16;
+            const auto yard = raillevel::yard_track(soil, 4, {{22, 16.0}, {45, 10.4}});
+            double climb = 0;
+            for (std::size_t k = 1; k < yard.size(); ++k) climb = (std::max)(climb, std::fabs(yard[k] - yard[k - 1]) / 4);
+            check("railway: a yard's track, level with the street it crosses, not with a bridge's end beside it", std::fabs(yard[45] - 10.4) < 1e-6 && yard[22] < 10.8 && climb < 0.05 && yard[0] == 10);
+        }
+        { // stands round a loop no street of which is long enough
+            const std::vector<yards::Way> w{{{{0, 0}, {0, 20}}, true}, {{{30, 0}, {30, 20}}, false, 3.2}};
+            const auto a = yards::stand_at(w, {-4, 10}, true), b = yards::stand_at(w, {1, 10}, true), c = yards::stand_at(w, {34, 10}, true), e = yards::stand_at(w, {34, 10}, false);
+            check("bus station: a stand faces as its way goes", a && a->d.y > 0.99 && len(a->post - V2d{-4, 10}) < 0.01 && len(a->bus - V2d{0, 10}) < 0.01);
+            check("bus station: no post on the asphalt", b && b->post.x > 2.1 && b->d.y > 0.99);
+            check("bus station: on a way for both, by the side it is on", c && e && c->d.y < -0.99 && e->d.y > 0.99);
+            check("bus station: none far from any", !yards::stand_at(w, {15, 10}, true));
+            check("bus station: the ways only buses take", yards::buses_only({{"highway", "service"}, {"access", "no"}, {"bus", "yes"}}) && yards::buses_only({{"highway", "service"}, {"psv", "designated"}}) &&
+                                                               !yards::buses_only({{"highway", "primary"}, {"bus", "yes"}}) && !yards::buses_only({{"highway", "footway"}, {"access", "no"}, {"bus", "yes"}}));
+        }
+        {
+            OsmData d;
+            const double la[] = {0, 0, 0.0003, 0.0003, 0.0006, 0.0006}, lo[] = {0, 0.0004, 0.0004, 0, 0.0004, 0};
+            for (int k = 0; k < 6; ++k) d.nodes[k + 1].lat = la[k], d.nodes[k + 1].lon = lo[k];
+            d.ways[1].nodes = {1, 2, 3, 4, 1}, d.ways[1].tags = {{"building", "train_station"}};
+            d.ways[2].nodes = {4, 3, 5, 6, 4}, d.ways[2].tags = {{"building", "yes"}};
+            d.ways[3].nodes = {4, 3, 5, 6, 4}, d.ways[3].tags = {{"building", "yes"}, {"shop", "yes"}};
+            check("station: the hall behind it is the station's too, a shop there is not", station_halls(d) == 1 && tag(d.ways[2].tags, "building") == "train_station" && tag(d.ways[3].tags, "building") == "yes");
+            const std::vector<std::array<V2d, 3>> two{{V2d{0, 0}, V2d{4, 0}, V2d{4, 4}}, {V2d{0, -4}, V2d{4, -4}, V2d{4, 0.4}}};
+            check("a deck's crossing: a parapet at its edge, none where its lanes meet", hung::paved_beyond(two, {3, 0}, {4, 0}) && !hung::paved_beyond(two, {4, 0}, {4, 4}));
+            {
+                std::vector<Edge> e(5);
+                for (auto& q : e) q.tags = {{"name", "A"}}, q.highway = "residential", q.length = 100;
+                e[1].measured = 7, e[2].measured = 7.5, e[3].tags = {{"name", "A"}, {"lanes", "2"}}, e[4].tags = {{"name", "B"}}, e[4].measured = 9;
+                const int n = one_width(e);
+                std::vector<Edge> few(4);
+                for (auto& q : few) q.tags = {{"name", "C"}}, q.highway = "residential", q.length = 100;
+                few[0].measured = 7;
+                one_width(few);
+                check("streets: one measured width for all the blocks, none when too little of it was seen", n == 2 && e[0].measured == 7 && e[1].measured == 7 && e[2].measured == 7 && e[3].measured == 0 && e[4].measured == 9 && few[0].measured == 0);
+            }
+            { // a terminal's loop, and a busway in the middle of an avenue
+                OsmData d;
+                const auto node = [&](std::int64_t id, double x, double y) { ONode n; n.lat = y / 110574.0, n.lon = x / 111320.0; d.nodes[id] = n; };
+                node(1, 0, 0), node(2, 60, 0), node(3, 80, 15), node(4, 60, 30), node(5, 0, 30), node(6, 30, 4), node(11, 0, 500), node(12, 300, 500), node(13, 600, 500), node(14, 150, 504);
+                d.nodes[6].tags = d.nodes[14].tags = {{"highway", "bus_stop"}};
+                const auto way = [&](std::int64_t id, std::vector<std::int64_t> n) { OWay w; w.id = id, w.nodes = std::move(n), w.tags = {{"highway", "service"}, {"access", "no"}, {"psv", "yes"}, {"oneway", "yes"}}; d.ways[id] = w; };
+                way(1, {1, 2, 3}), way(2, {3, 4, 5}), way(3, {11, 12, 13});
+                check("bus terminals: two lanes round their loop, one on a busway", bus_yards(d) == 2 && tag(d.ways[1].tags, "lanes") == "2" && tag(d.ways[2].tags, "lanes") == "2" && tag(d.ways[3].tags, "lanes").empty());
+            }
+            { // a street that goes straight, round a bend of 15 m, and straight on
+                std::vector<V2d> p{{0, -60}, {0, -30}, {0, 0}};
+                for (int k = 1; k <= 12; ++k) p.push_back({15 - 15 * std::cos(k * 0.1309), 15 * std::sin(k * 0.1309)});
+                p.push_back({45, 15}), p.push_back({75, 15});
+                RoadClass c;
+                const auto b = broad_bends(p, c);
+                const auto wide = b.empty() ? c : round_bend(c, b[0].dm);
+                check("streets: broader round a tight bend, and none nearer the houses", b.size() == 1 && b[0].from > 50 && b[0].from < 66 && b[0].to < 92 && wide.lane_dm >= 45 && std::fabs(wide.half() - c.half()) < 0.06);
+                check("streets: no broader where a bus gets round as it is", broad_bends({{0, 0}, {50, 0}, {100, 0}}, c).empty() && bend_extra(c, 100) == 0);
+            }
+            { // a hairpin of 14 m whose points are a few centimetres off
+                std::vector<V2d> p{{0, -40}, {0, -20}, {0, 0}};
+                const double off_[12] = {0.08, -0.07, 0.05, 0.09, -0.08, 0.02, -0.06, 0.08, 0.04, -0.09, 0.06, 0};
+                const double at[12] = {0.2, 0.52, 0.7, 1.05, 1.2, 1.5, 1.85, 2.0, 2.35, 2.6, 2.8, 3.14159};
+                for (int k = 0; k < 12; ++k) p.push_back({14 - (14 + off_[k]) * std::cos(at[k]), (14 + off_[k]) * std::sin(at[k])});
+                p.push_back({28, -20}), p.push_back({28, -40});
+                const auto end_of = [](const omsi::routegen::Arc& x, double l, V2d* way_) { // (r > 0 to the right)
+                    const double t = x.r == 0 ? 0 : -l / x.r, c = std::cos(t), n = std::sin(t);
+                    *way_ = {x.d.x * c - x.d.y * n, x.d.x * n + x.d.y * c};
+                    if (x.r == 0) return x.p + x.d * l;
+                    const V2d o = x.p + V2d{x.d.y, -x.d.x} * x.r;
+                    return o - V2d{way_->y, -way_->x} * x.r;
+                };
+                double least = 1e9, all = 0, kink = 0;
+                V2d end{}, way{0, 1};
+                const auto v = fit_arcs(p, 0.12);
+                for (const auto& a : v) {
+                    if (a.r != 0) least = (std::min)(least, std::fabs(a.r));
+                    kink = (std::max)(kink, len(a.d - way)), end = end_of(a, a.len, &way), all += a.len;
+                }
+                check("bends: as even as the road is, no sharp bit in the middle", least > 11 && kink < 0.03 && len(end - V2d{28, -40}) < 0.05 && all > 120 && all < 128);
+            }
+            { // a road up a hill: 90 m, a hairpin of 5 m the map cuts in two in its middle, 90 m back
+                OsmData d;
+                Frame f;
+                f.set_origin(44.096, 9.78);
+                const auto put = [&](std::int64_t id, double x, double y) { auto& n = d.nodes[id]; n.lat = 44.096 + y / 111195.0, n.lon = 9.78 + x / (111195.0 * std::cos(44.096 * 0.017453292519943295)); };
+                put(1, 0, -90), put(2, 0, -45), put(3, 0, 0), put(4, 1.5, 3.5), put(5, 5, 5), put(6, 8.5, 3.5), put(7, 10, 0), put(8, 10, -45), put(9, 10, -90);
+                for (const auto& [id, nodes] : std::vector<std::pair<std::int64_t, std::vector<std::int64_t>>>{{1, {1, 2, 3, 4, 5}}, {2, {5, 6, 7, 8, 9}}}) {
+                    OWay w;
+                    w.id = id, w.nodes = nodes, w.tags = {{"highway", "tertiary"}, {"name", id == 1 ? "Via A" : "Via B"}};
+                    d.ways[id] = std::move(w);
+                }
+                auto n = build_network(d, f, {}, 100, false, nullptr, {}, [](V2d) { return true; });
+                lay_pieces(n, [](V2d) { return 0.0; });
+                double least = 1e9, gap = 0;
+                int lane = 0, slim = 99;
+                for (const auto& e : n.edges) {
+                    for (const auto& p : e.pieces) if (p.radius != 0) least = (std::min)(least, std::fabs(static_cast<double>(p.radius)));
+                    lane = (std::max)(lane, static_cast<int>(e.cls.lane_dm)), slim = (std::min)(slim, static_cast<int>(e.cls.lane_dm));
+                    for (const auto& o : n.edges) if (&o != &e && (e.osm.back() == o.osm.front())) gap = (std::max)(gap, len(e.pts.back() - o.pts.front()));
+                }
+                std::printf("   hairpin: least radius %.2f, lanes %d to %d dm, %d edges, gap %.3f\n", least, slim, lane, static_cast<int>(n.edges.size()), gap);
+                check("bends: a hairpin the map cuts in two is opened and broadened as one", least > 7 && lane >= 45 && gap < 0.02);
+            }
+            { // a lane for both ways beside a one-way street, 3.8 m between their middles
+                OsmData d;
+                Frame f;
+                f.set_origin(54.57, -1.24);
+                const auto put = [&](std::int64_t id, double x, double y) { auto& n = d.nodes[id]; n.lat = 54.57 + y / 111195.0, n.lon = -1.24 + x / (111195.0 * std::cos(54.57 * 0.017453292519943295)); };
+                put(1, 0, -100), put(2, 0, 0), put(3, 0, 100), put(4, 3.8, -100), put(5, 3.8, 0), put(6, 3.8, 100);
+                OWay a, b;
+                a.id = 1, a.nodes = {1, 2, 3}, a.tags = {{"highway", "residential"}, {"name", "Drive"}, {"lanes", "1"}};
+                b.id = 2, b.nodes = {4, 5, 6}, b.tags = {{"highway", "unclassified"}, {"name", "Street"}, {"lanes", "1"}, {"oneway", "yes"}};
+                d.ways[1] = a, d.ways[2] = b;
+                const auto n = build_network(d, f, {}, 200, true, nullptr, {}, [](V2d) { return true; });
+                double wide = 0, slim = 9;
+                for (const auto& e : n.edges) { wide += e.cls.road_half(); if (!e.oneway) slim = e.cls.road_half(); }
+                std::printf("   beside: %d streets, halves %.2f m together\n", static_cast<int>(n.edges.size()), wide);
+                check("streets: one lane for both ways gives way to the street beside it", n.edges.size() == 2 && slim < 2.1);
+            }
+            { // what stands in a yard: each has a model, no bigger than the place looked for, and the wheels on the ground
+                bool ok = true;
+                for (const auto& [kind, high, size, size2] : std::vector<std::tuple<const char*, double, double, double>>{{"truck", 4, 16, 0}, {"truck", 4, 16, 1}, {"truck", 4, 16, 2}, {"ambulance", 3, 6, 0}, {"tollbooth", 2.5, 1.5, 0}, {"ship", 12, 40, 0}}) {
+                    decor::Mark k;
+                    k.kind = kind, k.high = high, k.size = size, k.size2 = size2;
+                    omsi::o3d::WritableMesh m;
+                    decor::draw(m, k, {0, 0, 0}, {0, 1});
+                    double top = -9, side = 0, along = 0;
+                    for (const auto& v : m.vertices) top = (std::max)(top, static_cast<double>(v.position[2])), side = (std::max)(side, std::fabs(static_cast<double>(v.position[0]))), along = (std::max)(along, std::fabs(static_cast<double>(v.position[1])));
+                    const bool ship = std::string(kind) == "ship", booth = std::string(kind) == "tollbooth";
+                    const bool good = m.triangles.size() >= 40 && top > 1.5 && top <= high + 1.5 && side <= (ship ? 7.5 : 1.7) && along <= (booth ? 2.7 : size / 2 + 0.5);
+                    if (!good) std::printf("   %s: %zu triangles, %.2f high, %.2f x %.2f\n", kind, m.triangles.size(), top, side, along);
+                    ok = ok && good;
+                }
+                check("yards: a truck, an ambulance, a toll's cabin and a ship keep to their place", ok);
+            }
+            const auto river = [](V2d p) { return p.y > 6; };
+            check("outlines: a strip along the water is no building, a house there is", quay_strip({{0, 0}, {30, 0}, {30, 4}, {0, 4}}, river) && !quay_strip({{0, 0}, {12, 0}, {12, 9}, {0, 9}}, river) && !quay_strip({{0, -30}, {30, -30}, {30, -26}, {0, -26}}, river));
+        }
+        check("bus station: its building is known by its name", places::is_bus_hall({{"building", "transportation"}, {"name", "Middlesbrough Bus Station"}}) && places::is_bus_hall({{"building", "roof"}, {"amenity", "bus_station"}}));
+        check("bus station: no roof on columns for a car park over it, nor for a shop", !places::is_bus_hall({{"building", "transportation"}, {"name", "Broad Marsh Bus Station and Car Park"}, {"building:levels", "7"}}) &&
+                                                                                            !places::is_bus_hall({{"building", "retail"}, {"name", "Bus Station Cafe"}}) && !places::is_bus_hall({{"amenity", "bus_station"}}));
+        { // a forecourt's road that leaves a street and comes back to it: what lies between is shut in, the rest of the land is not
+            const auto off = [](V2d p) { // a street 8 m wide along x, and a road 4 m wide in a half circle of 15 m over it
+                const double street = std::fabs(p.y) - 4, ring = p.y > 0 ? std::fabs(len(p) - 15) - 2 : 1e9;
+                return static_cast<float>((std::min)(street, ring));
+            };
+            const auto grid = [&](double lo, double hi, double st) {
+                isles::Grid g;
+                g.o = {lo, lo}, g.st = st, g.w = g.h = static_cast<int>((hi - lo) / st) + 1;
+                for (int y = 0; y < g.h; ++y)
+                    for (int x = 0; x < g.w; ++x) g.f.push_back(off(g.p(x, y)));
+                return g;
+            };
+            const auto v = isles::shut_in(grid(-40, 40, isles::kCoarse));
+            check("island: the one between a street and its side road", v.size() == 1 && std::fabs(v[0].c.x) < 0.5 && v[0].c.y > 6 && v[0].c.y < 10);
+            const auto pl = isles::plate_of(grid(-20, 20, isles::kFine), {0, 8}, [](V2d p) { return 2 + p.x * 0.05; });
+            const double whole = 13.05 * 13.05 * std::acos(3.95 / 13.05) - 3.95 * std::sqrt(13.05 * 13.05 - 3.95 * 3.95); // (the circle's segment)
+            double low = 1e9, worst = 0, open = 0, rim = 0;
+            for (const auto& t : pl.top) {
+                low = (std::min)(low, cross(t[1].p - t[0].p, t[2].p - t[0].p));
+                for (const auto& q : t) worst = (std::max)(worst, std::fabs(q.z - 2 - q.p.x * 0.05));
+            }
+            for (const auto& r : pl.rim) {
+                rim += len(r[1].p - r[0].p);
+                const V2d out = right_of(norm(r[1].p - r[0].p)), m = (r[0].p + r[1].p) * 0.5;
+                if (off(m + out * 0.4) > off(m - out * 0.4)) ++open;
+                worst = (std::max)(worst, std::fabs(off(m) + 0.05) > 0.12 && len(m) > 0 && std::fabs(off(m) + 0.05) > 0.3 ? 9.0 : 0.0);
+            }
+            const double turn = std::acos(3.95 / 13.05) * 2 * 13.05 + 2 * std::sqrt(13.05 * 13.05 - 3.95 * 3.95);
+            check("island: its plate fills it", std::fabs(pl.area - whole) < whole * 0.02 && low > 0);
+            check("island: level with what is round it", worst < 0.03 && pl.steep < 0.06);
+            check("island: a kerb all round, looking out", std::fabs(rim - turn) < turn * 0.03 && open == 0);
+            check("island: none where the land goes on", isles::plate_of(grid(-20, 20, isles::kFine), {0, -10}, [](V2d) { return 0.0; }).top.empty());
         }
         check("ground: none over a crossing on a slope", first > 0 && over < 0.03);
         check("ground: only its own squares go down, and no pit", same && up <= 0 && deep > -1e-9 && h[4 * N + 4] > 5.5);
@@ -1053,6 +1357,17 @@ static int self_test() {
             const auto four = pack->like({{0, 0, 0, 0}, 3.5, 0, 0, 1});
             check("pack: one lane more in the middle", four.parts.size() == 1 && four.parts[0].lanes == std::vector<int>({0, 1, 1, 2}));
             check("pack: none so wide, none", !pack->like({{0, 1}, 9.0}).ok() && !pack->like({{}, 3.0}).ok());
+            { // a second one, asked where the first has nothing
+                const auto other = root / "Splines" / "prueba_2";
+                std::filesystem::create_directories(other, ec);
+                std::filesystem::copy(dir / "texture", other / "texture", ec);
+                piece("anchas.sli", {0, 1}, 9, 0, "a.tga"), piece("angostas.sli", {0, 1}, 3.3, 0, "a.tga");
+                for (const char* f : {"anchas.sli", "angostas.sli"}) std::filesystem::rename(dir / f, other / f, ec);
+                const auto both = SplinePack::read(root, "prueba_hk|no_esta|prueba_2"), turned = SplinePack::read(root, "prueba_2|prueba_hk");
+                int dots = 0;
+                check("pack: two of them, in order", both && turned && name(both->like({{0, 1}, 3.3}), 0) == "2lanes" && name(both->like({{0, 1}, 9.0}), 0) == "anchas" && name(turned->like({{0, 1}, 3.3}), 0) == "angostas" &&
+                                                                   turned->draw_walk(3.2, 8, [&](int, int, Rgb) { ++dots; }) && dots == 64);
+            }
             // its lines on our lanes' edges, parked cars beside them or not
             const PackWant want{{0, 0, 0}, 3.0, 2.2, 0, 1};
             constexpr int W = 560;
@@ -1180,6 +1495,29 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc >= 6 && !std::strcmp(argv[1], "own")) return own_test(argc, argv);
+    if (argc >= 3 && !std::strcmp(argv[1], "bays")) { // <file>: photos with the answer they had where the network was made | <lat> <lon> <dir> <cache>
+        if (argc >= 6) {
+            BaySpot s;
+            s.lat = std::atof(argv[2]), s.lon = std::atof(argv[3]), s.dir = std::atoi(argv[4]), s.away = argc > 6 ? std::atof(argv[6]) : -1;
+            const bool ok = look_at_bay(s, argv[5], false);
+            return std::printf("%d %.3f\n", ok, s.score), !ok;
+        }
+        std::ifstream f(argv[2], std::ios::binary);
+        std::int32_t n = 0;
+        f.read(reinterpret_cast<char*>(&n), 4);
+        double worst = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n && f; ++i) {
+            std::vector<std::uint8_t> p(288 * 120 * 3);
+            float want = 0;
+            f.read(reinterpret_cast<char*>(p.data()), static_cast<std::streamsize>(p.size())), f.read(reinterpret_cast<char*>(&want), 4);
+            const float got = bay_net(p);
+            worst = (std::max)(worst, static_cast<double>(std::fabs(got - want)));
+            std::printf("%.3f %.3f\n", want, got);
+        }
+        std::printf("worst %.4f, %.0f ms each\n", worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / (std::max)(n, 1));
+        return worst > 0.05;
+    }
     if (argc >= 5 && !std::strcmp(argv[1], "trip")) {
         Options o;
         o.gtfs_zip = argv[2];
@@ -1525,6 +1863,8 @@ int main(int argc, char** argv) {
     if (const char* v = std::getenv("GEN_DECOR")) o.decor = std::atoi(v);
     if (const char* v = std::getenv("GEN_SIDE")) o.side = std::atoi(v);
     if (const char* v = std::getenv("GEN_PACK")) o.pack = v;
+    if (const char* v = std::getenv("GEN_WALK")) o.walk_picture = v; // pictures of one's own for the sidewalks, the railings
+    if (const char* v = std::getenv("GEN_RAIL")) o.rail_picture = v;
     if (const char* v = std::getenv("GEN_AI")) o.ai_map = v, o.ai_depot = "*"; // another map's traffic
     if (const char* v = std::getenv("GEN_OBJECTS")) { // the objects another map uses, as a list ("!" before it: in place of the real houses too)
         o.objects = objects_of_map(o.omsi_root, v + (*v == '!'));

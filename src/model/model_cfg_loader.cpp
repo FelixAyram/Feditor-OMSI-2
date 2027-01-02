@@ -518,7 +518,7 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
         if (!std::filesystem::is_directory(ctc_dir, ec)) return;
         for (const auto& entry : std::filesystem::directory_iterator(ctc_dir, ec)) {
             if (!entry.is_regular_file(ec)) continue;
-            auto ext = entry.path().extension().string();
+            auto ext = omsi::path_utf8(entry.path().extension());
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (ext == ".cti") {
                 pack.cti_files.push_back(entry.path());
@@ -542,7 +542,7 @@ std::optional<ModelCfgDocument> load_model_cfg(const std::filesystem::path& path
         }
     }
 
-    omsi::log::info("model.cfg: " + path.string() + " lods=" + std::to_string(doc.lods.size()) +
+    omsi::log::info("model.cfg: " + omsi::path_utf8(path) + " lods=" + std::to_string(doc.lods.size()) +
                     " meshes=" + std::to_string(doc.lods[0].meshes.size()) + " newanim_meshes=" +
                     std::to_string(anim_meshes) + " newanim_layers=" + std::to_string(anim_layers) +
                     " cti=" + std::to_string(doc.cti_files.size()) + " ctc_packs=" +
