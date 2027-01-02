@@ -263,6 +263,7 @@ void create_road_mirror(HelloO3dRenderer::Impl& d) {
     d.device->CreateShaderResourceView(m.color.Get(), &sv, cpu_slot(kSlotColor));
     bind_env_atlas(d);
     bind_street_water(d);
+    bind_room_pictures(d);
     if (!m.color) return;
     m.w = w;
     m.h = h;

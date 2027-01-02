@@ -15,7 +15,13 @@ namespace bng {
 struct Session;
 }
 
+namespace omsi::ui {
+class EditorSidePanel;
+}
+
 namespace omsi::app {
+
+struct WarmEditor;
 
 // When the editor returns 101, main reloads a 9x9 around this focus (streaming).
 struct TileStreamRequest {
@@ -64,6 +70,10 @@ struct MapEditorConfig {
     // Set true after a successful Ctrl+S this session (keep *_actual on exit).
     bool* ctrl_s_saved_out = nullptr;
     bool* had_map_edits_out = nullptr;
+    // The window and the graphics of the start menu, already up (app/start_menu.hpp); null: it makes its own.
+    std::shared_ptr<WarmEditor> warm;
+    std::function<void(ui::EditorSidePanel&)> start_session; // what was set there for this time only
+    bool start_play = false; // «Conducir» on a map of the list: the ways of playing, once it is there
     // BeamNG.drive session (null = OMSI map). The global/tiles above are then a hidden one-tile shim.
     std::shared_ptr<bng::Session> beamng;
 };

@@ -32,6 +32,7 @@ void oo_set_physics_thread(OoBus*, int32_t) {}
 void oo_physics_hold(OoBus*, int32_t) {}
 float oo_physics_cost(OoBus*) { return 0.f; }
 void oo_key(OoBus*, const char*, int32_t) {}
+size_t oo_control_name(const char*, const char*, char*, size_t) { return 0; }
 void oo_autostart(OoBus*) {}
 void oo_set_water(OoBus*, const float*, int32_t) {}
 int32_t oo_section_wheels(OoBus*, float*, int32_t) { return 0; }
@@ -153,6 +154,7 @@ int32_t oo_traffic_meshes_due(OoTraffic*, uint64_t, uint32_t, float, float, uint
 int32_t oo_traffic_car_driver(OoTraffic*, uint64_t, float*) { return 0; }
 int32_t oo_traffic_car_errand(OoTraffic*, uint64_t, int32_t*) { return 0; }
 void oo_traffic_set_rain(OoTraffic*, float) {}
+void oo_traffic_set_manners(OoTraffic*, int32_t) {}
 void oo_traffic_set_deep(OoTraffic*, const float*, size_t) {}
 void oo_traffic_set_flats(OoTraffic*, float) {}
 uint64_t oo_traffic_tow_call(OoTraffic*, double, double, double, double, double*) { return 0; }

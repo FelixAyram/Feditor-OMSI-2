@@ -18,6 +18,7 @@
     static int s_play_again = -1; // the way that was played when another map was opened: it goes on there
     int play_resume = s_play_again;
     s_play_again = -1;
+    if (cfg.start_play) play_resume = -3; // (chosen in the start menu: app/start_menu.hpp)
     if (cfg.beamng) play_resume = -1;
     auto play_open_next = [&]() { if (!play_shared.on) s_play_again = -3; }; // «Conducir» on a map of the list: the four cards there
     if (play_resume < 0) ui::set_play_ui(false);
@@ -61,6 +62,7 @@
             st.show_onlyeditor_objects = false, st.hide_onlyeditor_splines = true;
             st.buses_window = st.show_ai_bus_list = st.options_editor_open = false;
             omsi::duty::panel_open() = false, omsi::duty::story_open() = false;
+            if (!play_online()) st.ai_traffic_on = true, st.ai_traffic_cars = (std::max)(st.ai_traffic_cars, 20); // (the phone switches it off)
             panel.clear_selection_props();
             if (mode != 2 && story.on != play.with_story) story.on = play.with_story, story.dirty = true;
         }

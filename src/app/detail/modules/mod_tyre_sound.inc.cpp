@@ -1,31 +1,14 @@
     // ===== What the driven bus's tyres roll on, for their sound (ffi tyre_sound.rs) =============================
     // (included by mod_bus_wheels.inc.cpp.) Under each wheel: the texture of the street's strip, of the crossing's
     // face, or the terrain. What a texture is to roll on is worked out once, on a worker: OMSI's own [surface] of its
-    // .cfg, else its name; how coarse and pitted, out of its height map (_height, _disp), its .surf (OMSI's own relief
+    // .cfg, else its name and its picture (surface_kind.hpp, the same that gives it depth); how coarse and pitted, out of its height map (_height, _disp), its .surf (OMSI's own relief
     // for the wheels) or, without any, its light and dark.
     struct TyreGround {
         std::atomic<bool> done{false};
-        int kind = 0;                    // [surface]: 0 asphalt 1 concrete 2 cobbles 3 dirt 4 grass 5 gravel 6 snow 7 deep snow; 8 metal 9 wood
+        int kind = 0;                    // [surface]: 0 asphalt 1 concrete 2 cobbles 3 dirt 4 grass 5 gravel 6 snow 7 deep snow; 8 metal 9 wood 10 paving 11 grate
         float coarse = 0.35f, holes = 0.f; // 0..1
     };
     std::unordered_map<std::string, std::shared_ptr<TyreGround>> tyre_grounds;
-    // -1: the name says nothing
-    static const auto tyre_kind_named = [](std::string n) -> int {
-        for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        const auto has = [&](std::initializer_list<const char*> words) {
-            return std::any_of(words.begin(), words.end(), [&](const char* w) { return n.find(w) != std::string::npos; });
-        };
-        if (has({"schnee", "snow", "nieve"})) return 6;
-        if (has({"schotter", "gravel", "kies", "ripio", "grava", "ballast", "gleisbett"})) return 5;
-        if (has({"adoquin", "kopfstein", "pflaster", "cobble", "empedrad", "klpfl", "paving", "brick", "setts"})) return 2;
-        if (has({"gras", "wiese", "cesped", "pasto", "lawn"})) return 4;
-        if (has({"tierra", "feldweg", "dirt", "erde", "sand", "arena", "mud", "barro", "waldweg"})) return 3;
-        if (has({"metal", "stahl", "steel", "gitter", "schiene", "rail", "chapa", "gully", "eisen"})) return 8;
-        if (has({"holz", "wood", "madera", "planke", "plank"})) return 9;
-        if (has({"beton", "concrete", "hormigon", "platten", "slab"})) return 1;
-        if (has({"asph", "tarmac", "asfalto", "strasse", "road", "street", "calle"})) return 0;
-        return -1;
-    };
     // How coarse (fine ups and downs) and how full of holes (small spots well under what is round them) a picture is
     static const auto tyre_relief_of = [](const std::filesystem::path& file, bool heights, float& coarse, float& holes) -> bool {
         const auto img = gfx::dx12::load_image_cpu_rgba(file);
@@ -69,9 +52,20 @@
     static const auto tyre_ground_read = [](TyreGround& g, const std::filesystem::path& base, const std::string& texture,
                                             const std::filesystem::path& root, const std::vector<std::filesystem::path>& folders) {
         namespace fs = std::filesystem;
-        const int named = tyre_kind_named(omsi::path_utf8(omsi::text_path(texture).stem()));
-        g.kind = named >= 0 ? named : (std::max)(tyre_kind_named(omsi::path_text(base.stem())), 0);
         const auto file = gfx::dx12::resolve_texture_path_day(base, texture, root);
+        {
+            namespace sf = omsi::surface;
+            sf::Look look;
+            if (const auto img = file ? gfx::dx12::load_image_cpu_rgba(*file) : std::nullopt;
+                img && img->rgba.size() >= static_cast<std::size_t>(img->width) * img->height * 4u)
+                look = sf::look_at(img->rgba.data(), static_cast<int>(img->width), static_cast<int>(img->height));
+            const auto v = sf::classify(omsi::path_utf8(file ? *file : omsi::text_path(texture)), &look);
+            int k = v.sure >= 0.35f ? sf::tyre_surface(v) : -1; // (a pale picture alone is no snow)
+            // (a street's file says what it is where its texture does not)
+            if (k < 0 || v.sure < 0.5f)
+                if (const auto b = sf::classify(omsi::path_utf8(base.filename())); b.sure > (std::max)(v.sure, 0.3f) && sf::tyre_surface(b) >= 0) k = sf::tyre_surface(b);
+            g.kind = (std::max)(k, 0);
+        }
         if (!file) return;
         if (const fs::path side(file->wstring() + L".cfg"); omsi::vfs::exists(side)) {
             const auto lines = cfg::read_cfg_lines(side);
@@ -184,7 +178,7 @@
             }
             const int kind = g ? g->kind : 4;
             // (the material's relief taken out: each surface as it usually is)
-            static constexpr float kUsual[10] = {0.35f, 0.2f, 0.6f, 0.5f, 0.4f, 0.7f, 0.3f, 0.4f, 0.3f, 0.4f};
+            static constexpr float kUsual[12] = {0.35f, 0.2f, 0.6f, 0.5f, 0.4f, 0.7f, 0.3f, 0.4f, 0.3f, 0.4f, 0.3f, 0.3f};
             const bool pbr = g && bus_wprefs.tyre_pbr;
             oo_tyre_surface(b.oo, i, kind, pbr ? 0.35f * kUsual[kind] + 0.65f * g->coarse : kUsual[kind], pbr ? g->holes : 0.f);
             if (tell && (now != g || !g)) {
@@ -208,7 +202,7 @@
         ImGui::PushID("sonido_gomas");
         bool save = ImGui::Checkbox(tr_lit("Sonido realista de las gomas"), &bus_wprefs.tyre_sound);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", tr_lit("Cada goma suena según la velocidad, el piso (asfalto, adoquín, ripio, pasto, metal, agua, nieve), la presión, "
+            ImGui::SetTooltip("%s", tr_lit("Cada goma suena según la velocidad, el piso (asfalto, adoquín, baldosas, ripio, pasto, madera, metal, tapas y rejillas, agua, nieve), la presión, "
                                            "la temperatura, la carga y los golpes. Se suma al sonido propio del bus."));
         ImGui::BeginDisabled(!bus_wprefs.tyre_sound);
         ImGui::SetNextItemWidth(240.f);

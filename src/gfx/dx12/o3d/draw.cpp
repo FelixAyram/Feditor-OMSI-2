@@ -513,13 +513,13 @@ public:
 // prepass, the colour and the instances must agree to the last bit. In the window's own view (set_view_exact) the eye is
 // taken off the chunk's place before anything is multiplied. The order of the brackets matters: two near floats subtract
 // without error, their sum with a small part first would not (no /fp:fast for this file).
-XMFLOAT4X4 chunk_wvp(const HelloO3dRenderer::Impl& d, const GpuMeshChunk& c) {
+XMFLOAT4X4 chunk_wvp(const HelloO3dRenderer::Impl& d, const GpuMeshChunk& c, const XMFLOAT4X4* own = nullptr) { // own: in place of its matrix, in the same place
     XMFLOAT4X4 out;
     if (!d.has_view_proj_ || c.screen_space) {
         DirectX::XMStoreFloat4x4(&out, DirectX::XMMatrixIdentity());
         return out;
     }
-    XMFLOAT4X4 w = c.local_world_transposed;
+    XMFLOAT4X4 w = own ? *own : c.local_world_transposed;
     if (d.view_exact) {
         // (the low part is for the place it was said for)
         const bool has_lo = w._14 == c.world_lo_at[0] && w._24 == c.world_lo_at[1] && w._34 == c.world_lo_at[2];
@@ -1079,6 +1079,7 @@ void HelloO3dRenderer::populate_command_list() {
     fr.command_list->SetGraphicsRootSignature(d.root_signature.Get());
     fr.command_list->SetDescriptorHeaps(1, heaps);
     upload_street_water(d, fr.command_list.Get(), frame_index_);
+    upload_room_pictures(d, fr.command_list.Get());
     // Partition CB ring per in-flight frame so frame N cannot stomp frame N-1 matrices/textures.
     {
         const std::uint32_t slots_per_frame = kSceneCbSlotCount / kFrameCount;
@@ -1547,8 +1548,9 @@ void HelloO3dRenderer::populate_command_list() {
         if (of == d.tree_crown_of.end()) return nullptr;
         const auto it = d.tree_crowns.find(of->second);
         if (it == d.tree_crowns.end() || !it->second) return nullptr;
-        count = r2 < 22.f * 22.f ? it->second->all : r2 < 45.f * 45.f ? it->second->half : it->second->few;
-        return it->second.get();
+        const auto* const k = it->second->other && (static_cast<std::uint32_t>(c.tree_seed) * 2654435761u >> 31) != 0 ? it->second->other.get() : it->second.get();
+        count = r2 < 22.f * 22.f ? k->all : r2 < 45.f * 45.f ? k->half : k->few;
+        return k;
     };
     // The shape of walls and streets (relief_hlsl.inc) is only drawn within 32 m: farther off a material keeps its
     // short shader. Not in the mirrors' small pictures; vehicles are no walls.
@@ -1594,7 +1596,8 @@ void HelloO3dRenderer::populate_command_list() {
         d.perf_cb_slots_used = slot - frame_index_ * (kSceneCbSlotCount / kFrameCount) + 1u;
         // (built here and only WRITTEN to the upload ring: the ring is write-combined memory - reading it back for
         // the instance copy below cost an uncached round trip on every draw).
-        const DirectX::XMFLOAT4X4 wvp_local = chunk_wvp(d, chunk);
+        const DirectX::XMFLOAT4X4 own_world = crown && d.gfx.tree_shapes ? tree_own_shape(chunk) : chunk.local_world_transposed;
+        const DirectX::XMFLOAT4X4 wvp_local = chunk_wvp(d, chunk, &own_world);
         // (root CBV 0 is not written or bound: no shader reads gWorldViewProj, the matrices come from root SRV 3)
 
         // clone_chunk shares VB/IB: only rebind when the underlying resource changes.
@@ -1638,7 +1641,7 @@ void HelloO3dRenderer::populate_command_list() {
                 auto* dst = reinterpret_cast<HelloO3dRenderer::Impl::InstanceMatrices*>(
                     d.instance_buffer_cpu + inst_slot * HelloO3dRenderer::Impl::kInstanceStride);
                 dst->wvp = wvp_local;
-                dst->world = chunk.local_world_transposed;
+                dst->world = own_world;
                 const D3D12_GPU_VIRTUAL_ADDRESS inst_gpu =
                     d.instance_buffer->GetGPUVirtualAddress() +
                     static_cast<UINT64>(inst_slot) * HelloO3dRenderer::Impl::kInstanceStride;
@@ -4308,8 +4311,9 @@ void HelloO3dRenderer::populate_command_list() {
                 tf.output = out;
                 tf.chunks = &d.mesh_chunks;
                 tf.visible = &visible_chunks;
-                tf.crown = [&](const GpuMeshChunk& c, UINT& n) -> const GpuMeshChunk* {
+                tf.crown = [&](const GpuMeshChunk& c, UINT& n, XMFLOAT4X4& world) -> const GpuMeshChunk* {
                     const auto* const k = crown_of(c, n);
+                    if (k && d.gfx.tree_shapes) world = tree_own_shape(c);
                     return k ? &k->mesh : nullptr;
                 };
                 std::memcpy(tf.eye, d.camera_world_pos, sizeof tf.eye);

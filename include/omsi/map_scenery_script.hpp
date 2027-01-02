@@ -91,6 +91,8 @@ public:
         return it == scripts_.end() ? 0 : (it->second.loaded ? 2 : 1);
     }
     [[nodiscard]] float float_var(std::int32_t object_id, std::string_view name) const;
+    // A click on a [mouseevent] of the object: its trigger, and `_off` when the button is let go. False: its script has none
+    bool mouse_event(std::int32_t object_id, const std::string& event, bool pressed);
     [[nodiscard]] std::string string_var(std::int32_t object_id, std::string_view name) const;
 
 private:

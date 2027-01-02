@@ -86,6 +86,28 @@ pub fn of(ty: &VehicleType) -> Vec<Bar> {
     bars(still.flat_map(|m| m.data.indices.chunks_exact(3).filter_map(|t| Some([*m.data.positions.get(t[0] as usize)?, *m.data.positions.get(t[1] as usize)?, *m.data.positions.get(t[2] as usize)?]))))
 }
 
+/// What the seats themselves give to hold on to: the top of each one's back, as a short bar. `seats`: the hip, the way it
+/// looks (degrees), its floor.
+pub fn of_seats(seats: impl Iterator<Item = (Vec3, f32, f32)>) -> Vec<Bar> {
+    seats
+        .map(|(hip, rot, floor)| {
+            let h = rot.to_radians();
+            let (right, fwd) = (Vec2::new(h.cos(), -h.sin()), Vec2::new(h.sin(), h.cos()));
+            let c = hip.truncate() - fwd * 0.2;
+            let axis = if right.x.abs() > right.y.abs() { 0 } else { 1 };
+            let z = (hip.z + 0.52).clamp(floor + 0.9, floor + 1.25);
+            let mut half = Vec3::ZERO;
+            half[axis] = 0.19;
+            Bar { axis, a: c.extend(z) - half, b: c.extend(z) + half }
+        })
+        .collect()
+}
+
+/// `place` for whichever way they may turn for it: the place, and how far round they have to (degrees).
+pub fn best(bars: &[Bar], feet: Vec3, heading: f32, arm: f32, tall: f32, id: u32) -> Option<(Vec3, f32)> {
+    [0.0f32, 50.0, -50.0, 100.0, -100.0, 150.0, -150.0].into_iter().find_map(|t| place(bars, feet, heading + t, arm, tall, id).map(|p| (p, t)))
+}
+
 /// Where somebody who stands at `feet` and looks along `heading` (degrees, the bus's frame) gets hold of a bar: the
 /// place on it, in the bus's frame. `arm`: how far a hand gets from the shoulder, `tall`: their size (1: 1.75 m).
 pub fn place(bars: &[Bar], feet: Vec3, heading: f32, arm: f32, tall: f32, id: u32) -> Option<Vec3> {
@@ -105,11 +127,12 @@ pub fn place(bars: &[Bar], feet: Vec3, heading: f32, arm: f32, tall: f32, id: u3
             let (v, up) = (p - shoulder, p.z - feet.z);
             let (ahead, out) = (v.dot(fwd), v.dot(right) * side);
             let d = v.length();
-            if !(0.16..arm).contains(&d) || !(0.95 * tall..2.15 * tall).contains(&up) || ahead < -0.12 || out < -0.2 {
+            if !(0.16..arm).contains(&d) || !(0.85 * tall..2.15 * tall).contains(&up) || ahead < -0.12 || out < -0.2 {
                 continue;
             }
             // (rather ahead of them than beside)
-            let score = d - 0.3 * ahead;
+            // (and rather a bar at the height of the chest than the back of a seat)
+            let score = d - 0.3 * ahead + (1.05 * tall - up).max(0.0) * 0.8;
             if best.is_none_or(|w| score < w.0) {
                 best = Some((score, p));
             }
@@ -144,6 +167,16 @@ mod tests {
         let p = place(&all, Vec3::new(0.0, 0.7, 0.4), 0.0, 0.56, 1.0, 3).unwrap();
         assert!((p.x - 0.3).abs() < 0.01 && (p.y - 1.0).abs() < 0.01, "{p}");
         assert_eq!(place(&all, Vec3::new(1.1, -6.0, 0.4), 0.0, 0.56, 1.0, 3), None);
+    }
+
+    #[test]
+    fn with_no_bar_about_a_seat_will_do() {
+        // (two seats one behind the other, somebody in the aisle beside them who looks away)
+        let seats = of_seats([(Vec3::new(0.8, 1.0, 0.85), 0.0, 0.4), (Vec3::new(0.8, 1.8, 0.85), 0.0, 0.4)].into_iter());
+        let feet = Vec3::new(0.25, 0.6, 0.4);
+        assert_eq!(place(&seats, feet, -90.0, 0.62, 1.0, 3), None);
+        let (p, turn) = best(&seats, feet, -90.0, 0.62, 1.0, 3).expect("the back of a seat");
+        assert!(turn != 0.0 && (p.z - 1.37).abs() < 0.01 && (0.6..=1.0).contains(&p.x), "{p} {turn}");
     }
 
     /// FEDITOR_TEST_BUSES=<.bus files, a | between them>: how many bars each has, and how many of its standing places reach one.

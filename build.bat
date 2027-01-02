@@ -12,6 +12,8 @@ if not exist third_party\openOMSI\Cargo.toml (
 )
 rem Feditor's changes on top of the pinned openOMSI commit (patches\README.md); skipped when already applied
 git -C third_party\openOMSI apply --check "%~dp0patches\openOMSI-feditor.patch" 2>nul && git -C third_party\openOMSI apply "%~dp0patches\openOMSI-feditor.patch"
+rem ...and what the 1.50 cloud branch adds on top of it
+git -C third_party\openOMSI apply --check "%~dp0patches\openOMSI-1.50-nube.patch" 2>nul && git -C third_party\openOMSI apply "%~dp0patches\openOMSI-1.50-nube.patch"
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 ^
     -DCMAKE_TOOLCHAIN_FILE="%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows || exit /b 1
 cmake --build build --config Release --target omsi_f4_viewer -- /m || exit /b 1

@@ -351,6 +351,7 @@ StopLook stop_look(const StopForms& f, const StopFacts& s, unsigned place) {
         if (one) l.shed = one->what, l.coat = one->coat, l.deep = shed_deep(l.shed, s.walk);
         if (l.shed != Shed::none && l.deep <= 0) // (too narrow for it: the slim one, or none)
             l.shed = s.verge ? Shed::none : Shed::bent, l.coat = l.coat == Coat::mosaic || l.coat == Coat::cream || l.coat == Coat::wood ? Coat::dark : l.coat, l.deep = shed_deep(l.shed, s.walk);
+        if (l.coat == Coat::red) l.shed = Shed::none, l.deep = 0; // (no red cabins: the pole alone)
         if (l.deep <= 0) l.shed = Shed::none, l.deep = 0;
     }
     static constexpr double kWide[] = {0, 4.2, 4.4, 4.0, 4.2, 3.8, 3.6, 3.6, 5.2, 6.6, 5.4};

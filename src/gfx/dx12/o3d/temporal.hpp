@@ -39,8 +39,8 @@ public:
         ID3D12Resource* output = nullptr; // UNORDERED_ACCESS in and out
         const std::vector<GpuMeshChunk>* chunks = nullptr;
         const std::vector<std::size_t>* visible = nullptr;
-        // the crown a tree is drawn with instead of its boards, and how many of its indices
-        std::function<const GpuMeshChunk*(const GpuMeshChunk&, UINT&)> crown;
+        // the crown a tree is drawn with instead of its boards, how many of its indices and where (its world matrix)
+        std::function<const GpuMeshChunk*(const GpuMeshChunk&, UINT&, DirectX::XMFLOAT4X4&)> crown;
         float eye[3]{}, wind[2]{};
     };
 

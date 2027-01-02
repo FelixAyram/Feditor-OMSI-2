@@ -316,6 +316,7 @@ struct GpuMeshChunk {
     bool screen_space = false; // verts already in NDC; skip world*VP
     bool invert_color = false; // editor spline arrows: REV_SUBTRACT pass at frame end
     bool wireframe = false;    // editor spline preview: full mesh, WIREFRAME fill, no texture
+    std::int32_t tree_seed = 0; // of a tree with a crown of its own shape (tree_crown.cpp): its object's number
     bool wind_sway = false;    // vegetation: VS sway + tilted lighting (tree billboards)
     bool interior = false;     // [illumination_interior] names a lamp: lit by its vehicle's [interiorlight]s
     bool vehicle_self = false; // a mesh of the player's bus: its own headlight pools leave it dark
@@ -409,6 +410,9 @@ struct GpuMeshChunk {
     std::uint8_t lod_level = 0;     // level used this frame (0 = full quality)
     LodIndexBuffer lod_ib[kLodLevels]; // [k] = level k+1
 };
+
+// (tree_crown.cpp) the tree's world matrix with the turn, the stretch and the lean that are its own
+DirectX::XMFLOAT4X4 tree_own_shape(const GpuMeshChunk& c);
 
 namespace {
 
@@ -1008,13 +1012,12 @@ VSOut vs_core(VSIn vin, uint iid, float dz) {
     // inst.world are the local X / Z axis images, so their lengths are width / height in metres.
     if ((((int)(gOpacityMapOn + 0.5)) & 8) != 0 && (gWindX * gWindX + gWindY * gWindY) > 1e-6) {
         const float wspd = sqrt(gWindX * gWindX + gWindY * gWindY);
-        const float wid_m = max(length(inst.world[0].xyz), 0.5);
         const float h = saturate(lp.z);                  // 0 at root, 1 at crown (unit billboard)
         const float ph = inst.world[3].x * 0.031 + inst.world[3].y * 0.017 + lp.x * 0.7 + lp.y * 0.4;
         const float gust = 0.65 + 0.35 * sin(gTime * 0.23 + inst.world[3].x * 0.011);
         const float sway = sin(gTime * 1.7 + ph) + 0.4 * sin(gTime * 3.9 + ph * 1.7);
         const float disp_m = 0.10 * wspd * gust * sway * h * h; // crown offset in m (~0.3-0.5 m in a gale)
-        lp.xy += (float2(gWindX, gWindY) / wspd) * (disp_m / wid_m);
+        lp += WorldToLocalDir(float3(float2(gWindX, gWindY) / wspd * disp_m, 0.0), inst.world); // (down the wind, however the tree is turned)
     }
     const float3 lp_draw = dz != 0.0 ? lp + WorldToLocalDir(float3(0.0, 0.0, dz), inst.world) : lp;
     o.pos = mul(float4(lp_draw, 1.0f), inst.wvp);
@@ -1722,7 +1725,7 @@ R"(
             lit += nm * 1.6;
         } else {
             // (the pane keeps some of its own picture over the room: dirt, reflections painted on it)
-            lit = lerp(lit, lit * 0.25 + room.day, room.k * 0.85);
+            lit = lerp(lit, lit * 0.25 + room.day + room.sun * sunSh, room.k * 0.85);
             [branch] if (room.k > 0.0) { // and mirrors a little of the sky, more so seen aslant
                 const float3 ev = normalize(pin.rel), pn = normalize(pin.normal);
                 const float fz = pow(1.0 - saturate(abs(dot(pn, ev))), 4.0);
@@ -2164,6 +2167,14 @@ float SampleShadowCSM(float3 worldPos, float3 N, float viewZ) {
     }
     return sh;
 }
+// World direction -> the instance's local frame (row-vector world: local = world x inverse(M)).
+float3 WorldToLocalDir(float3 wd, float4x4 W) {
+    const float3 r0 = W[0].xyz, r1 = W[1].xyz, r2 = W[2].xyz;
+    const float3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+    const float det = dot(r0, c0);
+    if (abs(det) < 1e-12) return wd;
+    return float3(dot(wd, c0), dot(wd, c1), dot(wd, c2)) / det;
+}
 VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) {
     VSOut o;
     InstanceData inst = gInstance[iid];
@@ -2172,13 +2183,12 @@ VSOut vs_main(VSIn vin, uint iid : SV_InstanceID) {
     // inst.world are the local X / Z axis images, so their lengths are width / height in metres.
     if ((((int)(gOpacityMapOn + 0.5)) & 8) != 0 && (gWindX * gWindX + gWindY * gWindY) > 1e-6) {
         const float wspd = sqrt(gWindX * gWindX + gWindY * gWindY);
-        const float wid_m = max(length(inst.world[0].xyz), 0.5);
         const float h = saturate(lp.z);                  // 0 at root, 1 at crown (unit billboard)
         const float ph = inst.world[3].x * 0.031 + inst.world[3].y * 0.017 + lp.x * 0.7 + lp.y * 0.4;
         const float gust = 0.65 + 0.35 * sin(gTime * 0.23 + inst.world[3].x * 0.011);
         const float sway = sin(gTime * 1.7 + ph) + 0.4 * sin(gTime * 3.9 + ph * 1.7);
         const float disp_m = 0.10 * wspd * gust * sway * h * h; // crown offset in m (~0.3-0.5 m in a gale)
-        lp.xy += (float2(gWindX, gWindY) / wspd) * (disp_m / wid_m);
+        lp += WorldToLocalDir(float3(float2(gWindX, gWindY) / wspd * disp_m, 0.0), inst.world); // (down the wind, however the tree is turned)
     }
     o.pos = mul(float4(lp, 1.0f), inst.wvp);
     o.worldPos = mul(float4(lp, 1.0f), inst.world).xyz;
@@ -2836,7 +2846,7 @@ R"(
             lit += nm * 1.6;
         } else {
             // (the pane keeps some of its own picture over the room: dirt, reflections painted on it)
-            lit = lerp(lit, lit * 0.25 + room.day, room.k * 0.85);
+            lit = lerp(lit, lit * 0.25 + room.day + room.sun * sunSh, room.k * 0.85);
             [branch] if (room.k > 0.0) { // and mirrors a little of the sky, more so seen aslant
                 const float3 ev = normalize(pin.rel), pn = normalize(pin.normal);
                 const float fz = pow(1.0 - saturate(abs(dot(pn, ev))), 4.0);
@@ -3294,7 +3304,10 @@ struct HelloO3dRenderer::Impl {
     struct TreeCrown {
         GpuMeshChunk mesh;
         std::uint32_t all = 0, half = 0, few = 0; // indices: near by, further off, far
+        std::shared_ptr<TreeCrown> other; // the picture's second crown (gfx.tree_shapes)
     };
+    bool tree_shapes_made = true; // what gfx.tree_shapes was when they were made
+    std::vector<std::shared_ptr<TreeCrown>> tree_crowns_old; // (the card may still draw them)
     std::unordered_map<std::string, std::shared_ptr<TreeCrown>> tree_crowns;
     std::unordered_map<std::uint64_t, std::string> tree_crown_of; // a tree's boards (their vertex buffer) -> its picture
     std::shared_ptr<struct TreeCrownJobs> tree_crown_jobs;
@@ -3532,6 +3545,7 @@ struct HelloO3dRenderer::Impl {
         bool valid = false;         // there is a picture from the last full frame
         bool failed = false;
     } road_mirror;
+    std::shared_ptr<struct RoomPictures> room_pictures; // the photographed rooms behind the windows (room_pictures.cpp)
     StreetWaterGpu street_water; // the rain's water on the streets (street_water.cpp)
     static constexpr std::uint32_t kFramesInFlight = HelloO3dRenderer::kFrameCount;
     std::uint8_t* shadow_cb_base_cpu = nullptr;
@@ -3806,6 +3820,9 @@ inline float sun_clouded(const HelloO3dRenderer::Impl& d) {
     return t * t * (3.f - 2.f * t);
 }
 void upload_street_water(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame);
+// the photographed rooms (room_pictures.cpp): their view, null while there are none; their only copy to the card
+void bind_room_pictures(HelloO3dRenderer::Impl& d);
+void upload_room_pictures(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd);
 void draw_street_water_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame);
 void street_water_measured(HelloO3dRenderer::Impl& d, std::uint32_t frame, const UINT64* stamps, double freq);
 void draw_shaft_pass(HelloO3dRenderer::Impl& d, ID3D12GraphicsCommandList* cmd, std::uint32_t frame, float vp_w,

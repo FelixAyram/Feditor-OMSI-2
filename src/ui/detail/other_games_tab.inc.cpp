@@ -162,6 +162,7 @@ bool draw_name(char (&name)[64], bool quiet) {
     ImGui::InputText(tr_lit("Nombre del mapa nuevo"), name, sizeof(name));
     const auto why = name[0] ? map::invalid_map_folder_reason(omsi_root_for_merge(), name) : std::string();
     if (!why.empty() && !quiet) ImGui::TextColored(theme::rgb(theme::warning), "%s", tr_lit(why.c_str()));
+    draw_map_place(false);
     ImGui::TextDisabled("%s", tr_lit("El mapa sigue siendo de su autor: para publicarlo hace falta su permiso."));
     return name[0] && why.empty();
 }

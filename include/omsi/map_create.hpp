@@ -30,7 +30,8 @@ struct NewMapOptions {
     std::string description;  // optional
     bool world_coordinates = false;
     double lat = 0.0, lon = 0.0; // first tile when world_coordinates
-    std::filesystem::path into; // the folder it goes in ("": <OMSI>\maps)
+    std::filesystem::path into; // the folder it goes in ("": <OMSI>\maps, or the other disk chosen for new maps)
+    bool here = false;          // in <OMSI>\maps all the same (one that is only for a while)
 };
 
 [[nodiscard]] std::filesystem::path omsi_new_map_template(const std::filesystem::path& omsi_root);
@@ -51,7 +52,9 @@ struct MapSummary {
     bool world_coordinates = false;
     int tiles = 0;
     std::filesystem::path picture; // picture.jpg when the map has one
+    std::filesystem::path real;    // on another disk: its real folder (map_elsewhere.hpp)
+    bool missing = false;          // ... which is not there now
 };
-[[nodiscard]] std::vector<MapSummary> list_omsi_maps(const std::filesystem::path& omsi_root);
+[[nodiscard]] std::vector<MapSummary> list_omsi_maps(const std::filesystem::path& omsi_root, bool with_missing = false);
 
 } // namespace omsi::map

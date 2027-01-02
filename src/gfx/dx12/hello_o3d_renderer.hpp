@@ -258,6 +258,8 @@ public:
     int plants_near(const float box_min[3], const float box_max[3], float* out, int cap) const;
     // a tree's boards: a crown with depth is made of their picture for the trees near by (tree_crown.cpp)
     void grow_tree_crown(std::size_t chunk_index, const std::filesystem::path& picture);
+    // its object's number: what makes this tree's crown unlike the next one's (0: as the picture says)
+    void set_chunk_tree_seed(std::size_t chunk_index, std::int32_t object_id);
     // a mesh of the player's bus: its own headlight pools (SceneLight interior = -1) do not light it
     void set_chunk_vehicle_self(std::size_t chunk_index, bool on);
     // [smoothskin]: a skinned chunk's vertices as its bones hold them now (6 floats each: position, normal, in the

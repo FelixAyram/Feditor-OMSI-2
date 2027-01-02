@@ -38,6 +38,7 @@ add_library(omsi_core
     src/map/editor_map_workspace.cpp
     src/map/map_restore_points.cpp
     src/map/map_create.cpp
+    src/map/map_elsewhere.cpp
     src/map/map_merge.cpp
     src/ets2/archive.cpp
     src/ets2/cityhash.cpp
@@ -133,6 +134,7 @@ add_library(omsi_core
     src/editor/sco_texture_bake.cpp
     src/ui/sco_texture_window.cpp
     src/ui/assistant_window.cpp
+    src/ui/ai_link_panel.cpp
     src/editor/map_assistant.cpp
     src/editor/own_building.cpp
     src/editor/vehicle_tune.cpp
@@ -219,6 +221,7 @@ add_library(omsi_core
     src/net/online/play.cpp
     src/net/mcp_protocol.cpp
     src/net/mcp_server.cpp
+    src/net/ai_link.cpp
     src/net/assistant_model.cpp
     src/net/coop_tunnel.cpp
     src/editor/editor_tree_billboard.cpp
@@ -251,6 +254,8 @@ add_library(omsi_core
     src/gfx/dx12/o3d/water.cpp
     src/gfx/dx12/o3d/wet_mirror.cpp
     src/gfx/dx12/o3d/street_water.cpp
+    src/gfx/dx12/o3d/room_pictures.cpp
+    src/material/surface_kind.cpp
     src/gfx/dx12/o3d/tree_crown.cpp
     src/gfx/dx12/o3d/far_textures.cpp
     src/gfx/dx12/o3d/visibility.cpp
@@ -307,6 +312,9 @@ add_library(omsi_core
     src/ui/house_options.cpp
     src/ui/object_list_window.cpp
     src/ui/disk_window.cpp
+    src/ui/map_place.cpp
+    src/ui/cleaner_window.cpp
+    src/editor/omsi_cleaner.cpp
     src/ui/send_log_window.cpp
     src/ui/texture_options.cpp
     src/ui/provider_picker.cpp
@@ -379,6 +387,7 @@ add_executable(omsi_f4_viewer
     src/app/hello_cube_app.cpp
     src/app/hello_o3d_app.cpp
     src/app/map_editor_app.cpp
+    src/app/start_menu.cpp
     src/app/beamng_main.cpp
     src/app/map_editor_math.cpp
     src/app/spline_creator_app.cpp
@@ -577,6 +586,9 @@ add_executable(own_building_test EXCLUDE_FROM_ALL src/test/own_building_test.cpp
 target_link_libraries(own_building_test PRIVATE omsi_core)
 add_executable(vehicle_tune_test EXCLUDE_FROM_ALL src/test/vehicle_tune_test.cpp)
 target_link_libraries(vehicle_tune_test PRIVATE omsi_core)
+# What no map uses in the OMSI folder, over one it makes up (also builds on Linux)
+add_executable(omsi_cleaner_test EXCLUDE_FROM_ALL src/test/omsi_cleaner_test.cpp src/editor/omsi_cleaner.cpp)
+target_include_directories(omsi_cleaner_test PRIVATE include)
 add_executable(route_map_gen_test src/test/route_map_gen_test.cpp)
 target_link_libraries(route_map_gen_test PRIVATE omsi_core)
 

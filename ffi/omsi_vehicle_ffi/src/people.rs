@@ -30,6 +30,8 @@ use super::OoTraffic;
 use super::reader::lock;
 use crate::{OoBus, cstr, global, guard, say, write_cstr};
 
+#[path = "clips/mod.rs"]
+mod clips;
 #[path = "smooth.rs"]
 mod smooth;
 #[path = "uniform.rs"]
@@ -89,6 +91,9 @@ pub struct OoPerson {
     pub prop: i32,
     /// their own skin is not that of the frame before
     pub moves: i32,
+    /// how far their wheelchair has gone (m, round and round up to 1000)
+    pub rolled: f32,
+    pub spare: f32,
 }
 
 /// Something that happened to somebody (`folk`), for the editor to show or to ask the driver.
@@ -461,6 +466,15 @@ fn gesture(s: &PeopleSim, q: &omsi_sim::people::Person, bones: &mut Bones) {
 }
 
 fn pose_bones(ty: &HumanType, pose: i32) -> Bones {
+    let at = |from: i32| (pose - from) as f32 * 2.0 / WALK as f32;
+    if let Some(b) = match pose {
+        0 => clips::shared(&ty.rig, clips::Act::Stand, 0.0, 0.0),
+        p if (1..=WALK as i32).contains(&p) => clips::shared(&ty.rig, clips::Act::Walk, at(1), 1.2),
+        p if (POSE_RUN..POSE_RUN + WALK as i32).contains(&p) => clips::shared(&ty.rig, clips::Act::Run, at(POSE_RUN), 3.3),
+        _ => None,
+    } {
+        return b;
+    }
     let mut a = OmsiAnim::default();
     let mut inp = AnimInput { room_height: 50.0, dt_ms: 16.0, ..Default::default() };
     if (1..=WALK as i32).contains(&pose) {
@@ -540,6 +554,7 @@ struct Drawn {
     /// a body on the ground: its turn, instead of the heading and all that
     lies: Option<Quat>,
     prop: i32,
+    rolled: f32,
     /// from the eye (m)
     dist: f32,
 }
@@ -620,6 +635,7 @@ struct Sim {
     net_is: (usize, u64),
     turn: u32,
     kept: HashMap<u32, Kept>,
+    clips: clips::Near,
     poses: HashMap<u32, i32>,
     /// the ticket has been taken: `GivenTicket` goes back
     took: bool,
@@ -822,6 +838,7 @@ pub extern "C" fn oo_people_create(map_dir: *const c_char, max_people: i32, near
                 net_is: (0, 0),
                 turn: 0,
                 kept: HashMap::new(),
+                clips: clips::Near::default(),
                 poses: HashMap::new(),
                 took: false,
                 filled: 0,
@@ -898,6 +915,30 @@ pub extern "C" fn oo_people_set_city(p: *mut OoPeople, rain: f32, snow: i32, pol
         s.folk.city.police = police.clamp(0, 40) as usize;
         s.by_town = by_town != 0;
     })
+}
+
+/// Which share (0..1) of those who stroll is out with a dog; 0: no dogs. While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_dogs(p: *mut OoPeople, share: f32) {
+    with_p(p, (), |p| lock(&p.step).folk.dog_share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 })
+}
+
+/// Whose right arm is out just now (oo_wild_arms). While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_arms(p: *mut OoPeople, ids: *const u64, n: usize) {
+    with_p(p, (), |p| {
+        let mut s = lock(&p.step);
+        s.folk.arms.clear();
+        if !ids.is_null() {
+            s.folk.arms.extend(unsafe { std::slice::from_raw_parts(ids, n) }.iter().map(|id| *id as u32));
+        }
+    })
+}
+
+/// Never more than `most` wait at one stop (0: no limit).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_stop_most(p: *mut OoPeople, most: i32) {
+    with_p(p, (), |p| lock(&p.step).sim.crowd_most = most.max(0) as usize)
 }
 
 /// The crowd openOMSI is to keep round `centre`.
@@ -1088,6 +1129,8 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 *lock(&s.folk.bars) = Default::default();
                 s.folk.bars = Default::default();
                 let (bars, ty) = (s.folk.bars.clone(), v.ty.clone());
+                let seats: Vec<_> = s.sim.player_cabin.iter().flat_map(|c| c.seats.iter().filter(|q| q.seated).map(|q| (q.pos, q.rot, q.floor.z))).collect();
+                s.folk.ramp = super::folk::ramp::Ramp::of(v);
                 // (the sections people walk through to as well, `train_parts` leaves out the others)
                 let parts = omsi_sim::people::cabin::train_parts(v);
                 let train: Vec<_> = parts.iter().enumerate().map(|(k, p)| (if k == 0 { v.ty.clone() } else { v.trailers[k - 1].ty.clone() }, p.1)).collect();
@@ -1096,6 +1139,7 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                     guard((), || {
                         let all = super::folk::grips::of_train(&train);
                         say(0, &format!("people: {} bars to hold on to in the {} section(s) of {}", all.len(), train.len(), ty.def.path.display()));
+                        let all: Vec<_> = all.into_iter().chain(super::folk::grips::of_seats(seats.into_iter())).collect();
                         *lock(&bars) = Arc::new(all);
                     })
                 });
@@ -1104,6 +1148,7 @@ pub extern "C" fn oo_people_before(p: *mut OoPeople, bus: *mut OoBus, trip: *con
                 say(1, "people: this bus has no passenger cabin ([passengercabin]): nobody gets on");
             }
         } else {
+            s.folk.ramp.read(v);
             if std::mem::take(&mut s.took) {
                 v.set_var("GivenTicket", -1.0);
             }
@@ -1455,7 +1500,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             Mat4::from_translation(Vec3::Z * (f.pivot + f.lift)) * f.tilt * Mat4::from_translation(Vec3::NEG_Z * f.pivot)
         });
         let over = if lies.is_some() { Mat4::IDENTITY } else { over };
-        let prop = fx.map_or(0, |f| f.prop);
+        let prop = fx.map_or(0, |f| f.prop | if f.lead { super::folk::LEAD } else { 0 });
         out.index.insert(q.id, out.people.len());
         out.people.push(Drawn {
             id: q.id,
@@ -1471,6 +1516,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             broad: fx.is_some_and(|f| f.broad),
             lies: lies.map(|l| l.1),
             prop,
+            rolled: fx.map_or(0.0, |f| f.rolled),
             dist: dist as f32,
         });
     }
@@ -1492,6 +1538,7 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
             broad: false,
             lies: None,
             prop: 0,
+            rolled: 0.0,
             dist: (q.pos - eye).length() as f32,
         });
     }
@@ -1500,25 +1547,56 @@ fn picture(p: &OoPeople, s: &mut Sim, eye: DVec3, dir: DVec3) -> Picture {
     for (_, at, i) in near {
         let q = &s.sim.people[i];
         let mut bones = omsi_sim::human::slots_from_omsi(&q.anim.bones(&q.ty.omsi));
+        // (a clip out of a file, where there is one for what they do: not while they get into a car or pay)
+        let (pose, now) = (out.people[at].pose, s.sim.time);
+        let act = match pose {
+            _ if matches!(&q.state, State::Boarding(_)) => None,
+            0 => Some(clips::Act::Stand),
+            p if p <= WALK as i32 => Some(clips::Act::Walk),
+            p if (POSE_RUN..POSE_RUN + WALK as i32).contains(&p) => Some(clips::Act::Run),
+            _ => None,
+        };
+        if let Some(b) = act.and_then(|a| s.clips.whole(&q.ty.rig, q.id, a, q.anim.phase, q.vel.length() as f32, now)) {
+            bones = b;
+        } else if sits(pose) && !matches!(&q.state, State::Boarding(_)) {
+            clips::arms(&q.ty.rig, &mut bones, clips::Act::Sit, now + q.id as f64 * 0.37, 1.0);
+        }
         gesture(&s.sim, q, &mut bones);
         if let Some(f) = s.folk.fx(q, s.sim.time) {
             if f.sit {
                 bones = pose_bones(&q.ty, POSE_SIT + 5);
             } else if f.squat {
-                bones = pose_bones(&q.ty, POSE_SIT + 2);
+                bones = s.clips.whole(&q.ty.rig, q.id, clips::Act::Work, 0.0, 0.0, now).unwrap_or_else(|| pose_bones(&q.ty, POSE_SIT + 2));
             }
             super::folk::pose(&q.ty.rig, &mut bones, &f, q.id, s.sim.time);
+            if f.flail <= 0.0 && f.brace <= 0.0 {
+                let does = match (f.prop, f.hands) {
+                    (1, _) => Some((clips::Act::Chair, 1.0)),
+                    (_, 2) => Some((clips::Act::Phone, f.into)),
+                    (_, 3) => Some((clips::Act::Talk, f.into)),
+                    _ => None,
+                };
+                if let Some((a, k)) = does {
+                    clips::arms(&q.ty.rig, &mut bones, a, now + q.id as f64 * 0.37, k);
+                }
+            }
         }
         if let Some(m) = s.crew.of(q.id) {
             // (the bin's handle in both hands; the rail over the step)
             let (prop, hold) = if m.hands { (2, 0.0) } else { (0, if m.at == super::crew::At::Rides { 1.0 } else { 0.0 }) };
             super::folk::pose(&q.ty.rig, &mut bones, &super::folk::Fx { prop, hold, ..Default::default() }, q.id, s.sim.time);
+            if m.hands {
+                clips::arms(&q.ty.rig, &mut bones, clips::Act::Carry, now, 1.0);
+            }
         }
         // (at the car that comes for them, while it is in sight and not beside them yet: they face it)
         let comes = s.bus.as_ref().is_some_and(|b| (3.0..60.0).contains(&(b.position - q.position).truncate().length()));
         if let Some((_, t)) = s.fares.waves(s.sim.time).filter(|w| comes && w.0 == q.id && w.1 % 7.0 < 3.0) {
             let w = (t % 7.0) as f32;
-            super::folk::raise(&q.ty.rig, &mut bones, 1, &super::folk::hailing(w), ((w * 2.2).min((3.0 - w) * 2.2)).clamp(0.0, 1.0));
+            let up = ((w * 2.2).min((3.0 - w) * 2.2)).clamp(0.0, 1.0);
+            if !clips::arms(&q.ty.rig, &mut bones, clips::Act::Wave, w as f64, up) {
+                super::folk::raise(&q.ty.rig, &mut bones, 1, &super::folk::hailing(w), up);
+            }
         }
         if let Some(b) = s.folk.limbs(q, &bones) {
             bones = b;
@@ -1630,7 +1708,7 @@ pub extern "C" fn oo_people_picture(p: *mut OoPeople, bus: *mut OoBus, dt: f32, 
             if q.broad {
                 m *= Mat4::from_scale(Vec3::new(1.35, 1.3, 1.0));
             }
-            let person = OoPerson { id: q.id, look: q.look, pose: q.pose, skin, bus: in_bus, lo: lo.to_array(), interior: q.interior, m: m.to_cols_array(), prop: q.prop, moves };
+            let person = OoPerson { id: q.id, look: q.look, pose: q.pose, skin, bus: in_bus, lo: lo.to_array(), interior: q.interior, m: m.to_cols_array(), prop: q.prop, moves, rolled: before.map_or(q.rolled, |w| if (q.rolled - w.rolled).abs() < 2.0 { w.rolled + (q.rolled - w.rolled) * f as f32 } else { q.rolled }), spare: 0.0 };
             unsafe { out.add(n).write(person) };
             n += 1;
         }
@@ -1770,14 +1848,21 @@ pub extern "C" fn oo_people_fare_at(p: *mut OoPeople) -> i32 {
 }
 
 /// `share` (0..1) of the people have a wheelchair, a pram, a baby, a white cane or are broad; `questions`: they speak to
-/// the driver. While no step runs.
+/// the driver (1), or the editor drives the bus (2) and nobody asks it anything. While no step runs.
 #[unsafe(no_mangle)]
 pub extern "C" fn oo_people_set_folk(p: *mut OoPeople, share: f32, questions: i32) {
     with_p(p, (), |p| {
         let s = &mut *lock(&p.step);
         s.folk.share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 0.0 };
-        s.folk.questions = questions != 0;
+        s.folk.questions = questions == 1;
+        s.folk.driven = questions == 2;
     })
+}
+
+/// How much of the floor's push the riders of the player's bus feel (1: all of it). While no step runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_feel(p: *mut OoPeople, feel: f32) {
+    with_p(p, (), |p| lock(&p.step).folk.feel = if feel.is_finite() { feel.clamp(0.0, 1.5) } else { 0.5 })
 }
 
 /// The driver's answer to person `id` (`folk::Folk::answer`). At any moment.

@@ -6409,6 +6409,13 @@ void free_picture(float out[4]) {
     out[0] = vp->WorkPos.x + l, out[1] = vp->WorkPos.y + kLayToolbarH;
     out[2] = vp->WorkSize.x - l - r, out[3] = vp->WorkSize.y - kLayToolbarH - below;
 }
+// The map explorer and the settings by themselves, before any map (app/start_menu.hpp)
+void build_start_menu_ui(const MapEditorImGuiArgs& args) {
+    if (!args.panel) return;
+    ImGui::GetStyle().FontScaleMain = args.panel->imgui_state().gfx.text_scale;
+    draw_options_editor(args);
+    map_hub::draw();
+}
 static bool g_top_bar_asleep = false;
 void set_top_bar_asleep(bool asleep) { g_top_bar_asleep = asleep; }
 
@@ -6499,6 +6506,7 @@ void build_map_editor_imgui_ui(const MapEditorImGuiArgs& args) {
                 ImGui::Separator();
                 if (ImGui::MenuItem(i18n::tr_lit("Puntos de restauración…"))) map_hub::open_restore_points();
                 if (ImGui::MenuItem(i18n::tr_lit("Liberar espacio en el disco…"))) map_hub::open_disk_window();
+                if (ImGui::MenuItem(i18n::tr_lit("Limpiar la carpeta de OMSI…"))) map_hub::open_cleaner_window();
                 ImGui::EndMenu();
             }
             if (panel.imgui_state().open_menu_req == 1) {

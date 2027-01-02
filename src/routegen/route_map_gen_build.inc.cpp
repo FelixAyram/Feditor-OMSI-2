@@ -2283,7 +2283,8 @@ void Gen::add_stops(map::MapTileData& t) {
     const auto sign = !red.first.empty() ? red.first : own_sign.empty() ? rue / "Busstop_Name_Timetable_1.sco" : own_sign;
     std::error_code ec;
     // (who chose signs of a country and no shelter wants no German one beside them)
-    const bool have_sign = fs::exists(sign, ec), have_shelter = fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
+    // (nor a cabin beside the red poles: the pole alone)
+    const bool have_sign = fs::exists(sign, ec), have_shelter = red.first.empty() && fs::exists(shelter, ec) && (!own_shelter.empty() || own_sign.empty());
     const double kerb = left_hand ? -1.0 : 1.0;
     const auto kit = stop_kit(t, !own_sign.empty() || !red.first.empty()); // the country's own (null: the ones above)
     for (auto& s : stops) try {
@@ -3325,6 +3326,7 @@ bool Gen::run() {
         o.folder = opt.folder;
         o.friendly = opt.friendly;
         if (aside) o.into = map_dir.parent_path();
+        o.here = part;
         o.description = std::string(tr_lit("Generado por Feditor. Datos: © OpenStreetMap contributors (ODbL).")) + (opt.buildings ? " Overture Maps Foundation, Microsoft, Google Open Buildings, Esri, GlobalBuildingAtlas (CC BY-NC 4.0)." : "") + (opt.buildings && opt.decor > 0 ? " Places: Overture Maps Foundation (Meta, Microsoft, Foursquare, AllThePlaces)." : "") + (dem->fine() ? " Mapterhorn (mapterhorn.com/attribution)." : "") + (leaves.empty() ? "" : " Canopy heights: CHMv2, Meta and World Resources Institute (CC BY 4.0).") + "\n" + routes[0].v.name;
         o.world_coordinates = true;
         if (const auto at = o.description.find('\n'); dem->world() || opt.decor > 0) // (heights and land cover of the whole world: dem_world.hpp, land_cover.hpp)

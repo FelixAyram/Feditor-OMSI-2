@@ -147,13 +147,15 @@
         if (cfg.boot_progress) cfg.boot_progress(frac, status);
     };
     report_boot(0.64f, omsi::ui::i18n::tr_lit("Iniciando GLFW / DirectX…"));
-    if (!glfwInit()) return 5;
+    const bool warm = cfg.warm && cfg.warm->window; // (the start menu's window and graphics go on here)
+    if (!warm && !glfwInit()) return 5;
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     const int editor_win_w = 1600;
-    GLFWwindow* window = glfwCreateWindow(editor_win_w, 900,
-                                          view_only ? omsi::ui::i18n::tr_lit("Feditor (solo visualización)") : "Feditor",
-                                          nullptr, nullptr);
+    const char* const window_title = view_only ? omsi::ui::i18n::tr_lit("Feditor (solo visualización)") : "Feditor";
+    GLFWwindow* window = warm ? std::exchange(cfg.warm->window, nullptr)
+                              : glfwCreateWindow(editor_win_w, 900, window_title, nullptr, nullptr);
+    if (warm) glfwSetWindowTitle(window, window_title);
     if (!window) return 6;
 #ifdef _WIN32
     // The window stays hidden (it has its size and can be drawn to) until its first frames are presented: shown
@@ -163,7 +165,7 @@
         SetClassLongPtrW(hwnd_boot, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(omsi::ui::dark::bg_brush()));
         omsi::ui::dark::apply(hwnd_boot);
     }
-    ui::monitors::place_first(window); // the monitor chosen, and over the whole of it
+    if (!warm) ui::monitors::place_first(window); // the monitor chosen, and over the whole of it
 #endif
     int boot_hidden_frames = 4; // main-loop frames left before it is seen
     // "Mantener FPS" (omsi/keep_fps.hpp): fed at the end of every frame (loop_01); keep_now is what it asks for, all of
@@ -184,16 +186,6 @@
     boot_trace.mark("glfw_window");
 
     // Prefs + async tile parse start BEFORE dx12 so disk/CPU overlap GPU device init.
-    std::error_code prefs_ec;
-    const bool first_run = !std::filesystem::exists(options::editor_ui_prefs_path(), prefs_ec) && !prefs_ec && [&] {
-        // (the oldest versions kept the settings in the map's folder: those were chosen by somebody)
-        for (const auto& dir : {cfg.global.root, map::live_map_dir_from_folder(cfg.global.root)}) {
-            std::ifstream f(dir / ".omsi_f4_editor.cfg");
-            for (std::string l; std::getline(f, l);)
-                if (l.rfind("[vista]", 0) == 0) return false;
-        }
-        return true;
-    }();
     // The preferences are written on a worker, only the last ones asked for (`asked`): a file on a busy disk held the
     // picture. On the way out they are written at once, by whoever holds `mu`.
     struct SettingsWriter {
@@ -201,7 +193,7 @@
         std::atomic<std::uint64_t> asked{0};
     };
     static SettingsWriter ui_settings_writer, geo_settings_writer;
-    map::EditorUiSettings editor_ui_settings = map::load_editor_ui_settings(cfg.global.root);
+    map::EditorUiSettings editor_ui_settings = load_start_settings(cfg.global.root); // (start_menu.cpp)
     auto save_ui_settings_soon = [&]() {
         if (omsi::g_ui_prefs_frozen) return; // (the speed test's: the worker could get to them once it is over)
         const auto n = ++ui_settings_writer.asked;
@@ -210,87 +202,6 @@
             if (n == ui_settings_writer.asked.load()) (void)map::save_editor_ui_settings(root, s); // (says it in the log)
         }, omsi::JobSystem::Priority::Low);
     };
-    log::set_off(editor_ui_settings.gfx.no_log);
-    // The very first run starts with the quality that suits this PC's card, memory and processors.
-    if (first_run) {
-        const auto card = ui::graphics_card::info();
-        const int q = omsi::perf::laptop() ? 0 : omsi::recommended_quality(card.own_mb, omsi::perf::total_ram_gb(), omsi::perf::usable_cpus());
-        log::info("first run: " + card.name + " " + std::to_string(card.own_mb) + " MB, quality " + std::to_string(q));
-        {
-            const omsi::QualityPreset p = omsi::quality_preset(q);
-            auto& s = editor_ui_settings;
-            s.gfx.msaa = p.msaa;
-            s.gfx.post_aa = p.post_aa;
-            s.gfx.still_aa = p.still_aa;
-            s.gfx.render_scale = p.render_scale;
-            s.gfx.aniso = p.aniso;
-            s.gfx.ao = p.ao;
-            s.gfx.bloom = p.bloom;
-            s.gfx.sharpen = p.sharpen;
-            s.gfx.edge_fog = p.fog;
-            s.gfx.mirror_distance = p.mirror_distance;
-            s.gfx.mirror_px = p.mirror_px;
-            s.gfx.mirror_hz = p.mirror_hz;
-            s.gfx.mirror_min_px = p.mirror_min_px;
-            s.gfx.live_reflections = p.live_reflections;
-            s.gfx.reflect_px = p.reflect_px;
-            s.gfx.reflect_every = p.reflect_every;
-            s.gfx.tree_density = p.tree_density;
-            s.gfx.street_water = p.street_water < 0 ? 0 : 1;
-            s.gfx.street_water_quality = (std::max)(0, p.street_water);
-            s.gfx.simple_shading = omsi::quality_simple(q);
-            s.gfx.fixed_reflections = !omsi::quality_simple(q);
-            s.show_sun_shadows = p.shadows;
-            s.shadow_map_size = static_cast<std::uint32_t>(p.shadow_size);
-            s.shadow_distance_m = p.shadow_distance_m;
-            s.shaft_plus = p.shaft_plus;
-            s.fog_enabled = p.fog;
-            s.wet_roads = p.wet_roads;
-            s.parked_cars_on = p.parked_cars;
-            s.ui_animations = p.ui_animations;
-            s.min_screen_size_pct = p.min_screen_pct;
-            s.editor_tile_radius = p.tile_radius;
-            s.editor_visual_radius_m = p.visual_radius_m;
-            s.tex_max_256 = p.tex_edge > 0;
-            s.tex_max_256_from_file = p.tex_edge > 0;
-            if (p.tex_edge > 0) s.gfx.tex_edge = p.tex_edge;
-        }
-    }
-    // Laptop profile (omsi/perf_profile.hpp): a 2-core / 4 GB PC gets the cheap Vista values once; what the user
-    // changes afterwards is kept (the flag is saved with the prefs).
-    log::info("perf profile: " + omsi::perf::describe());
-    if (omsi::perf::laptop()) {
-        auto& s = editor_ui_settings;
-        if (!s.laptop_defaults) {
-            s.laptop_defaults = true;
-            s.show_sun_shadows = false; // (also the light shafts)
-            s.tex_max_256 = true;
-            s.tex_max_256_from_file = true;
-            s.min_screen_size_pct = (std::max)(s.min_screen_size_pct, 0.25f);
-            s.editor_visual_radius_m = (std::min)(s.editor_visual_radius_m, 300.f);
-            s.editor_tile_radius = (std::min)(s.editor_tile_radius, 1);
-            s.parked_cars_on = false;
-            s.ui_animations = false;
-            s.vsync = true;
-            s.gfx.msaa = 1;
-            s.gfx.post_aa = 1;
-            s.gfx.render_scale = (std::min)(s.gfx.render_scale, 0.75f);
-            s.gfx.aniso = (std::min)(s.gfx.aniso, 4);
-            s.gfx.ao = 0.f;
-            s.gfx.bloom = 0.f;
-            s.gfx.relief = 0.f;
-            log::info("perf profile laptop: first run - shadows off, 256 px textures, small far objects culled, "
-                      "parked cars as boxes, no UI animations, vsync");
-        }
-        s.shadow_map_size = (std::min)(s.shadow_map_size, 1024u);
-    }
-    // Relief of the textures: on, once, where it was never chosen (until now it was saved as 0 for everybody). Not on
-    // a laptop, where the material maps stay off too until somebody makes some.
-    if (auto& s = editor_ui_settings; !s.relief_default_set) {
-        s.relief_default_set = true;
-        if (omsi::perf::laptop()) s.gfx.material_maps = false;
-        else if (s.gfx.relief <= 0.f) s.gfx.relief = omsi::GraphicsSettings{}.relief;
-    }
     // Chrono scenarios of this map (Vista > Cronos): the preview date saved for THIS map lays the scenarios in
     // force on it over every tile read (0 / another map = the plain map). Saving is blocked while it does.
     const std::vector<map::ChronoScenario> chrono_scenarios = map::list_chrono_scenarios(cfg.global.root);
@@ -375,9 +286,11 @@
 
     int fbw = 0, fbh = 0;
     glfwGetFramebufferSize(window, &fbw, &fbh);
-    gfx::dx12::HelloO3dRenderer renderer;
+    const std::unique_ptr<gfx::dx12::HelloO3dRenderer> renderer_own =
+        warm ? std::move(cfg.warm->renderer) : std::make_unique<gfx::dx12::HelloO3dRenderer>();
+    gfx::dx12::HelloO3dRenderer& renderer = *renderer_own;
     report_boot(0.68f, std::string(omsi::ui::i18n::tr_lit("Inicializando gráficos: ")) + gfx::backend::label(gfx::backend::active()) + "…");
-    if (!renderer.initialize(glfwGetWin32Window(window), static_cast<std::uint32_t>((std::max)(fbw, 1)),
+    if (!warm && !renderer.initialize(glfwGetWin32Window(window), static_cast<std::uint32_t>((std::max)(fbw, 1)),
                              static_cast<std::uint32_t>((std::max)(fbh, 1)), true)) {
         log::error("HelloO3dRenderer init failed");
         if (gfx::gpu::start_failed("the renderer could not be made") || gfx::backend::relaunch_next()) return 0; // other card / next backend in a new process (docs/GFX_BACKENDS.md)
@@ -388,9 +301,11 @@
     renderer.set_vsync(editor_ui_settings.vsync && !std::getenv("OMSI_BENCH_NO_VSYNC"));
     renderer.set_draw_shadow_decals(false); // scenery: skip shadow-decal pass (fewer draws → FPS)
 
-    ui::ImGuiOverlay imgui_overlay{};
+    const std::unique_ptr<ui::ImGuiOverlay> imgui_overlay_own =
+        warm ? std::move(cfg.warm->overlay) : std::make_unique<ui::ImGuiOverlay>();
+    ui::ImGuiOverlay& imgui_overlay = *imgui_overlay_own;
     report_boot(0.72f, omsi::ui::i18n::tr_lit("Cargando interfaz…"));
-    if (!imgui_overlay.initialize(window, renderer))
+    if (!warm && !imgui_overlay.initialize(window, renderer))
         log::warn("Dear ImGui overlay init failed — continuing without ImGui");
 
     ui::UltralightOverlay ultralight_overlay{};
@@ -490,6 +405,7 @@
     if (!editor_ui_settings.tex_max_256_from_file)
         editor_ui_settings.tex_max_256 = cfg.game_opts.tex_max_256;
     panel.apply_ui_settings(editor_ui_settings);
+    if (cfg.start_session) cfg.start_session(panel); // (the start menu's Ajustes: what is not kept in the file)
     gfx::dx12::set_texture_max_edge(editor_ui_settings.tex_max_256 ? static_cast<std::uint32_t>(editor_ui_settings.gfx.tex_edge) : 0u);
     log::info(std::string("texmax256=") + (editor_ui_settings.tex_max_256 ? "1" : "0") +
               (editor_ui_settings.tex_max_256_from_file ? " (editor Vista)" : " (options.cfg)"));
@@ -2116,6 +2032,7 @@
                 renderer.set_chunk_wind_sway(chunk, true); // tree prototype: wind sway (clones inherit)
                     renderer.grow_tree_crown(chunk, tex_resolved);
             }
+            renderer.set_chunk_tree_seed(chunk, obj.id);
             const bool abs_z = sco::skip_terrain_add(*sco);
             const float th = terrain_add(abs_z, obj.position.x + rx, obj.position.y + ry);
             const XMMATRIX S = DirectX::XMMatrixScaling(width, width, height);
@@ -2308,6 +2225,7 @@
                 ok = true;
             }
             if (!ok) return;
+            renderer.set_chunk_tree_seed(chunk, o.id);
             ScenePlace sp{};
             sp.object_id = o.id;
             sp.chunk = chunk;
@@ -2799,6 +2717,7 @@
     constexpr std::uint8_t kScoDynUv = 1u << 4;
     constexpr std::uint8_t kScoDynMatlChange = 1u << 5;
     constexpr std::uint8_t kScoDynCtc = 1u << 6;
+    constexpr std::uint8_t kScoDynPress = 1u << 7; // (it has a [mouseevent]: mod_cab_hover)
     std::vector<ScoDynamicSceneRef> sco_dynamic_scene_refs;
     std::size_t sco_dynamic_scene_size = static_cast<std::size_t>(-1);
     std::uint64_t sco_dynamic_obj_signature = 0;
@@ -2870,6 +2789,9 @@
         if (!sco->ctc.empty() && !sco->ctc_textures.empty()) flags |= kScoDynCtc;
         if (info.has_mesh_anims) flags |= kScoDynMeshAnim;
         if (renderer.chunk_has_uv_vars(sp.chunk)) flags |= kScoDynUv;
+        if (sp.sco_mesh_index >= 0 && static_cast<std::size_t>(sp.sco_mesh_index) < sco->meshes.size() &&
+            !sco->meshes[static_cast<std::size_t>(sp.sco_mesh_index)].mouse_event.empty())
+            flags |= kScoDynPress;
         if (flags) into.push_back({i, flags, sco, &info});
     };
     auto rebuild_sco_dynamic_scene_refs = [&]() {

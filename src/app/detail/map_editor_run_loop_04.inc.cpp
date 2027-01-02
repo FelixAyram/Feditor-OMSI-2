@@ -5006,9 +5006,9 @@
                     if (pack != editor_sfx.pack()) editor_sfx.set_pack(pack.empty() ? "blocky" : pack);
                     editor_sfx.set_enabled(panel.imgui_state().place_feedback);
                     {
-                        static bool s_ui_hook_set = false;
-                        if (!s_ui_hook_set) {
-                            s_ui_hook_set = true;
+                        static const void* s_ui_hook_for = nullptr; // (they look at this renderer: another map has another)
+                        if (s_ui_hook_for != &renderer) {
+                            s_ui_hook_for = &renderer;
                             ui::set_ui_auto_hooks([&](const std::filesystem::path& p) { renderer.set_pending_screenshot(p); },
                                                   [&] { glfwSetWindowShouldClose(window, GLFW_TRUE); });
                             ui::set_ui_sound_hook([&](int ev) {
@@ -5462,6 +5462,7 @@
                     fg->AddText(ImVec2(cx - ss.x * 0.5f, top + bs.y + 4.f), IM_COL32(255, 255, 255, 230), sub_line);
                 }
                 bus_wheels_draw();
+                cab_label_draw();
                 ui::set_top_bar_asleep(bus_drive_active && omsi_bus && mouse_drive.on && !autopilot.on && !sim_paused);
                 // driving with the mouse (O): OMSI's cross - the middle is straight ahead and no pedal, the cross where
                 // the mouse holds the wheel (left / right) and the pedals (up / down)

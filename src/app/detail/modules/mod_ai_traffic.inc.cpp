@@ -242,6 +242,7 @@
         float park = 15.f, dbl = 4.f, mood = 50.f, calls = 6.f, flats = 1.f;
         float motos = 14.f, bicis = 5.f; // % of the vehicles (mod_two_wheels)
         int near_m = 100, every = 4;     // the cars further away are worked out every so many times (AiEye)
+        bool by_horn = true, flashes = true, clears = true; // towards your bus (oo_traffic_set_manners)
         bool sent = false; // the traffic has them
         int stat[7]{0, 0, 0, 0, -1, 0, 0}; // oo_traffic_life
         double stat_t = 0.0;
@@ -3369,6 +3370,9 @@
             else if (key == "pinchaduras") ai_life.flats = std::clamp(v, 0.f, 20.f);
             else if (key == "motos") ai_life.motos = std::clamp(v, 0.f, 50.f);
             else if (key == "bicis") ai_life.bicis = std::clamp(v, 0.f, 40.f);
+            else if (key == "retroceden_con_bocina") ai_life.by_horn = v > 0.5f;
+            else if (key == "hacen_luces") ai_life.flashes = v > 0.5f;
+            else if (key == "despejan") ai_life.clears = v > 0.5f;
             else if (key == "radio_detalle") ai_life.near_m = static_cast<int>(std::clamp(v, 20.f, 400.f));
             else if (key == "lejos_cada") ai_life.every = static_cast<int>(std::clamp(v, 1.f, 12.f));
         }
@@ -3415,6 +3419,16 @@
         row("##flats", i18n::tr_lit("Ruedas pinchadas"), &l.flats, 20.f, l.flats < 0.5f ? i18n::tr_lit("ninguna") : "%.0f %%",
             i18n::tr_lit("Cuántos autos pinchan una rueda. Paran donde los demás puedan pasar o en un hueco entre los estacionados, "
                          "cambian la rueda o esperan el auxilio, y siguen."));
+        const auto manner = [&](const char* name, bool* v, const char* tip) {
+            if (ImGui::Checkbox(name, v)) l.sent = false, done = true;
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tip);
+        };
+        manner(i18n::tr_lit("Los autos sólo retroceden si tocás bocina"), &l.by_horn,
+               i18n::tr_lit("Dos bocinazos: el de adelante. Intermitente y un bocinazo: los de ese lado, para atrás o para adelante."));
+        manner(i18n::tr_lit("No frenan cruzados en tu camino"), &l.clears,
+               i18n::tr_lit("Si entran los dos, el que cruza acelera y te deja libre el paso."));
+        manner(i18n::tr_lit("Te hacen luces para que pases"), &l.flashes,
+               i18n::tr_lit("Cuando los dos esperan, el otro te da el paso con dos destellos."));
         const auto whole = [&](const char* id, const char* name, int* v, int lo, int hi, const char* fmt, const char* tip) {
             ImGui::TextUnformatted(name);
             ImGui::SetNextItemWidth(260.f);
@@ -3451,6 +3465,7 @@
             std::ofstream f(ai_life_file(), std::ios::trunc);
             f << "estacionan=" << std::lround(l.park) << "\ndoble_fila=" << std::lround(l.dbl) << "\nanimo=" << std::lround(l.mood)
               << "\nemergencias_hora=" << std::lround(l.calls) << "\npinchaduras=" << std::lround(l.flats) << "\nmotos=" << std::lround(l.motos) << "\nbicis=" << std::lround(l.bicis)
+              << "\nretroceden_con_bocina=" << (l.by_horn ? 1 : 0) << "\nhacen_luces=" << (l.flashes ? 1 : 0) << "\ndespejan=" << (l.clears ? 1 : 0)
               << "\nradio_detalle=" << l.near_m << "\nlejos_cada=" << l.every << "\n";
         }
     };
@@ -3464,6 +3479,7 @@
             oo_traffic_set_behaviour(sim, ai_life.park, ai_life.dbl, ai_life.mood, ai_life.calls);
             oo_traffic_set_two_wheels(sim, ai_life.motos, ai_life.bicis);
             oo_traffic_set_flats(sim, ai_life.flats);
+            oo_traffic_set_manners(sim, (ai_life.by_horn ? 1 : 0) | (ai_life.flashes ? 2 : 0) | (ai_life.clears ? 4 : 0));
         }
         if (now - ai_life.stat_t > 1.0) {
             ai_life.stat_t = now;

@@ -46,6 +46,7 @@
 #include "app/hello_cube_app.hpp"
 #include "app/hello_o3d_app.hpp"
 #include "app/map_editor_app.hpp"
+#include "app/start_menu.hpp"
 #include "app/beamng_main.hpp"
 #include "beamng/bng_session.hpp"
 #include "app/spline_creator_app.hpp"
@@ -396,6 +397,28 @@ static void open_console(int argc, char** argv) {
 }
 #endif
 
+#ifdef _WIN32
+static void guard_exit() {
+    // Exit guard: the editor has saved and closed; if the process is still here 4 s later (a static
+    // destructor or a worker joining forever - the window was gone and the process stayed for
+    // minutes), write where the main thread is to exit_hang.log and end the process.
+    static void* s_main_th = omsi::crash_report::open_current_thread();
+    std::thread([] {
+        std::this_thread::sleep_for(std::chrono::seconds(4));
+        if (std::FILE* f = std::fopen("exit_hang.log", "a")) {
+            for (int k = 0; k < 3; ++k) {
+                char st[1600];
+                omsi::crash_report::sample_thread_stack(s_main_th, st, sizeof(st));
+                std::fprintf(f, "EXIT_HANG sample %d: %s\n", k, st);
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            std::fclose(f);
+        }
+        TerminateProcess(GetCurrentProcess(), 0);
+    }).detach();
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // started by an AI's program, to talk to the open editor (omsi/mcp.hpp): nothing else may write on its output
@@ -701,6 +724,7 @@ int main(int argc, char** argv) {
         return true;
     };
 
+    bool start_menu = false;     // the map explorer by itself comes first, with no map and no editor behind it
     std::optional<std::filesystem::path> recover_now; // (said yes when the program started: not asked again)
     const auto recovered_text = [](const omsi::map::RecoveredEdits& r, const wchar_t* head, const wchar_t* foot) {
         const std::wstring when(r.when.begin(), r.when.end());
@@ -824,7 +848,9 @@ int main(int argc, char** argv) {
             static bool s_startup_update_done = false;
             if (!s_startup_update_done) {
                 s_startup_update_done = true;
-                if (omsi::updater::run_startup_update()) {
+                // (with the start menu nobody waits for the answer: it says so when it comes)
+                if (omsi::app::start_menu_wanted()) omsi::updater::start_check();
+                else if (omsi::updater::run_startup_update()) {
                     omsi::log::info("updater: installing, exiting");
                     omsi::log::shutdown();
                     return 0;
@@ -875,6 +901,8 @@ int main(int argc, char** argv) {
                     sel.entrypoint_index = 0;
                     sel.view_only = true;
                 }
+                start_menu = omsi::app::start_menu_wanted() && max_frames < 0 && screenshot_path.empty() && !editor_verify &&
+                             !test_spline_creator && !sa_entry_hop_test && !load_only;
                 selection = sel;
                 save_game_pref("omsi");
                 omsi::ui::map_hub::set_context(omsi_root, {});
@@ -918,6 +946,33 @@ int main(int argc, char** argv) {
         boot_loading.update(fraction, status);
     };
     boot_progress(0.02f, omsi::ui::i18n::tr_lit("Iniciando…"));
+
+    std::shared_ptr<omsi::app::WarmEditor> warm;
+    bool start_play = false;
+    std::function<void(omsi::ui::EditorSidePanel&)> start_session;
+#ifdef _WIN32
+    if (start_menu) {
+        auto pick = omsi::app::run_start_menu(omsi_root, game_opts.tex_max_256, boot_progress);
+        if (pick.kind == omsi::app::StartPick::Kind::Quit) {
+            boot_loading.close();
+            pick.warm.reset();
+            omsi::sco::stop_font_index();
+            omsi::log::shutdown();
+            guard_exit();
+            return pick.rc;
+        }
+        if (pick.kind == omsi::app::StartPick::Kind::Map) {
+            selection->global_cfg = pick.global_cfg;
+            if (!pick.omsi_root.empty()) selection->omsi_root = pick.omsi_root;
+            selection->entrypoint_index = pick.entry;
+            selection->view_only = pick.view_only;
+            start_play = pick.play;
+        }
+        start_session = std::move(pick.session);
+        warm = std::move(pick.warm);
+        boot_progress(0.03f, omsi::ui::i18n::tr_lit("Iniciando…"));
+    }
+#endif
 
     if (!selection->omsi_root.empty() && omsi::options::is_valid_omsi_root(selection->omsi_root)) {
         omsi_root = selection->omsi_root;
@@ -1117,6 +1172,9 @@ int main(int argc, char** argv) {
         editor_cfg.workspace = current_ws;
         editor_cfg.boot_progress = boot_progress;
         editor_cfg.view_only = view_only;
+        editor_cfg.warm = std::exchange(warm, nullptr);
+        editor_cfg.start_session = std::exchange(start_session, {});
+        editor_cfg.start_play = std::exchange(start_play, false);
         bool ctrl_s_saved = false;
         bool had_map_edits = false;
         editor_cfg.ctrl_s_saved_out = &ctrl_s_saved;
@@ -1224,25 +1282,7 @@ int main(int argc, char** argv) {
         omsi::sco::stop_font_index();
         omsi::log::shutdown();
 #if defined(_WIN32)
-        {
-            // Exit guard: the editor has saved and closed; if the process is still here 4 s later (a static
-            // destructor or a worker joining forever - the window was gone and the process stayed for
-            // minutes), write where the main thread is to exit_hang.log and end the process.
-            static void* s_main_th = omsi::crash_report::open_current_thread();
-            std::thread([] {
-                std::this_thread::sleep_for(std::chrono::seconds(4));
-                if (std::FILE* f = std::fopen("exit_hang.log", "a")) {
-                    for (int k = 0; k < 3; ++k) {
-                        char st[1600];
-                        omsi::crash_report::sample_thread_stack(s_main_th, st, sizeof(st));
-                        std::fprintf(f, "EXIT_HANG sample %d: %s\n", k, st);
-                        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                    }
-                    std::fclose(f);
-                }
-                TerminateProcess(GetCurrentProcess(), 0);
-            }).detach();
-        }
+        guard_exit();
 #endif
         return rc;
     }

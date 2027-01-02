@@ -1295,7 +1295,7 @@ bool Gen::extend(const ExtendRequest& req, const Recipe& rec) {
             if (fs::exists(keep, ec) || !MoveFileExW(m.to.c_str(), keep.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(m.to.filename()));
             aside.push_back(m.to);
         }
-        if (!MoveFileExW(m.from.c_str(), m.to.c_str(), 0)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(m.to.filename()));
+        if (!MoveFileExW(m.from.c_str(), m.to.c_str(), MOVEFILE_COPY_ALLOWED)) return fail(std::string(tr_lit("No se pudo escribir ")) + path_utf8(m.to.filename()));
         added.push_back(m.to);
     }
     if (opt.aerials)

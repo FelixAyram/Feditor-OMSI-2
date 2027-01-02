@@ -1164,7 +1164,14 @@
                 a = story_buttons({yes, i18n::tr_lit("No, por la puerta de atrás")});
                 break;
             case 3:
-            case 4: a = story_buttons({i18n::tr_lit("Bajo la rampa"), i18n::tr_lit("No tengo rampa"), i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")}); break;
+            case 4:
+                if (!story_ask.text.empty()) { // (the bus has one: they wait until it is down)
+                    a = story_buttons({i18n::tr_lit("Bajo la rampa"), i18n::tr_lit("No tengo rampa"), i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")});
+                } else {
+                    a = story_buttons({i18n::tr_lit("Bajo yo a ayudar (F7)"), i18n::tr_lit("Que ayude alguien a subirla a mano")});
+                    a = a == 1 ? 3 : a == 2 ? 4 : 0;
+                }
+                break;
             case 5: {
                 const auto d = omsi::duty::current();
                 std::snprintf(t, sizeof(t), i18n::tr_lit("La %s a %s"), d.line.empty() ? "?" : d.line.c_str(), d.destination.empty() ? "?" : d.destination.c_str());
@@ -1670,7 +1677,7 @@
             const std::size_t all = (std::min)(static_cast<std::size_t>(people.n), people.all.size());
             for (std::size_t i = 0; i < all * 2; ++i) { // (nobody has one here: beside somebody, those about get theirs)
                 const auto& q = people.all[i % all];
-                if (i < all ? q.prop != want : q.bus != UINT64_MAX) continue;
+                if (i < all ? (q.prop & 15) != want : q.bus != UINT64_MAX) continue;
                 camera.target_x = q.m[12], camera.target_y = q.m[13], camera.target_z = camera.ground_z = q.m[14] + 0.9f;
                 camera.radius = 3.6f, camera.phi = 1.25f;
                 camera.reset_mouse();

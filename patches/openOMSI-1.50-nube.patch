@@ -1,0 +1,1884 @@
+diff --git a/crates/omsi-sim/src/ai_traffic/body_link.rs b/crates/omsi-sim/src/ai_traffic/body_link.rs
+index f73266c..cfdc247 100644
+--- a/crates/omsi-sim/src/ai_traffic/body_link.rs
++++ b/crates/omsi-sim/src/ai_traffic/body_link.rs
+@@ -24,6 +24,10 @@ pub const WINDOW_BACK: f32 = 10.0;
+ pub const WINDOW_AHEAD: f32 = 4.0;
+ /// Spacing of the way's samples the window is searched by (m).
+ const SAMPLE: f32 = 0.5;
++/// Metres the way may go per metre along it (a lane change or a bay goes sideways too), and the jump
++/// where two lanes do not quite meet.
++const WAY_STRETCH: f64 = 1.5;
++const WAY_SLACK: f64 = 0.6;
+ /// The body is refused as off its way further than this beyond the edge of its lane (m),
+ /// turned more than `MAX_TURN` degrees from the way there, or more than `MAX_RISE` metres
+ /// above or below it.
+@@ -52,14 +56,49 @@ pub fn project(state: &AiState, net: &Network, body: &AiBody, half_lane: f32) ->
+     let at = body.rotation_at();
+     let point = |d: f32| state.way_point(net, rot + d);
+     // the nearest sample, then the nearest point of the pieces on either side of it
+-    let n = ((WINDOW_BACK + WINDOW_AHEAD) / SAMPLE).round() as usize;
++    const N: usize = ((WINDOW_BACK + WINDOW_AHEAD) / SAMPLE) as usize;
++    let n = N;
++    let mut samples = [None::<DVec3>; N + 1];
+     let mut best = (f64::MAX, 0usize);
+-    let samples: Vec<DVec3> = (0..=n).map(|k| point(-WINDOW_BACK + k as f32 * SAMPLE)).collect();
+-    for (k, p) in samples.iter().enumerate() {
++    let mut look = |k: usize, best: &mut (f64, usize)| {
++        let p = point(-WINDOW_BACK + k as f32 * SAMPLE);
++        samples[k] = Some(p);
+         let d = (p.truncate() - at).length_squared();
+-        if d < best.0 {
+-            best = (d, k);
++        if d < best.0 || (d == best.0 && k < best.1) {
++            *best = (d, k);
+         }
++        d.sqrt()
++    };
++    // (Feditor) from the planner's place both ways. The body mostly stands on its way, and a sample
++    // metres from it says that those next to it are no nearer than the best so far: they are passed
++    // over. All 29 of them for every car and step were a sixth of the traffic's time.
++    let start = (WINDOW_BACK / SAMPLE) as usize;
++    let from_start = look(start, &mut best);
++    for back in [true, false] {
++        let (mut k, mut d) = (start, from_start);
++        loop {
++            let over = ((d - best.0.sqrt() - WAY_SLACK) / (SAMPLE as f64 * WAY_STRETCH)).max(1.0) as usize;
++            k = if back {
++                let Some(k) = k.checked_sub(over) else { break };
++                k
++            } else if k + over <= n {
++                k + over
++            } else {
++                break;
++            };
++            d = look(k, &mut best);
++        }
++    }
++    // (the one on either side of the nearest, which it is measured between)
++    for k in [best.1.saturating_sub(1), (best.1 + 1).min(n)] {
++        if samples[k].is_none() {
++            samples[k] = Some(point(-WINDOW_BACK + k as f32 * SAMPLE));
++        }
++    }
++    #[cfg(all(test, debug_assertions))]
++    {
++        let whole = (0..=n).map(|k| (point(-WINDOW_BACK + k as f32 * SAMPLE).truncate() - at).length_squared()).fold(f64::MAX, f64::min);
++        assert!(best.0.sqrt() <= whole.sqrt() + 1e-9, "a nearer sample of the way was passed over: {} {}", best.0.sqrt(), whole.sqrt());
+     }
+     let k = best.1;
+     if k == 0 || k == n {
+@@ -68,7 +107,7 @@ pub fn project(state: &AiState, net: &Network, body: &AiBody, half_lane: f32) ->
+     }
+     let mut found: Option<(f64, f32, DVec3, DVec2)> = None;
+     for (a, b) in [(k - 1, k), (k, k + 1)] {
+-        let (pa, pb) = (samples[a], samples[b]);
++        let (pa, pb) = (samples[a]?, samples[b]?);
+         let seg = (pb - pa).truncate();
+         let len2 = seg.length_squared();
+         let u = if len2 > 1e-9 { ((at - pa.truncate()).dot(seg) / len2).clamp(0.0, 1.0) } else { 0.0 };
+diff --git a/crates/omsi-sim/src/ai_traffic/control.rs b/crates/omsi-sim/src/ai_traffic/control.rs
+index e3cedfd..43b3ca9 100644
+--- a/crates/omsi-sim/src/ai_traffic/control.rs
++++ b/crates/omsi-sim/src/ai_traffic/control.rs
+@@ -242,6 +242,25 @@ impl TrafficSim {
+             .collect()
+     }
+ 
++    /// (Feditor) The own shapes of the vehicles so near, where they are known: they go with `boxes`.
++    pub fn shapes(&self, near: DVec3, radius: f64) -> Vec<crate::hull_store::Placed> {
++        let mut out = Vec::new();
++        for c in &self.cars {
++            // (a two-wheeler is its rider and frame, as `boxes` has it)
++            if c.rider.is_some() || (c.vehicle.position - near).length() > radius || c.tow.is_some_and(|w| w.by == super::tow::Puller::Player) {
++                continue;
++            }
++            let id = (-2 - c.id as i64, c.vehicle.physics.mass_kg);
++            let own = (&c.vehicle.ty, c.vehicle.position, c.vehicle.body_heading());
++            for (ty, at, heading) in std::iter::once(own).chain(c.vehicle.trailers.iter().map(|t| (&t.ty, t.position, t.body_heading()))) {
++                if let (Some(bb), Some(h)) = (ty.def.bounding_box, crate::hull_store::of(&ty.def.path)) {
++                    out.push(crate::hull_store::Placed::new(h, id, bb, at, heading));
++                }
++            }
++        }
++        out
++    }
++
+     /// Deliver the player's moving-vehicle contacts to the AI cars so their collision
+     /// scripts and per-instance damage visuals respond to the same impact.
+     pub fn player_impacts(&mut self, impacts: Vec<crate::vehicle::DynamicImpact>) {
+diff --git a/crates/omsi-sim/src/ai_traffic/face_off.rs b/crates/omsi-sim/src/ai_traffic/face_off.rs
+index d00139d..0f34a22 100644
+--- a/crates/omsi-sim/src/ai_traffic/face_off.rs
++++ b/crates/omsi-sim/src/ai_traffic/face_off.rs
+@@ -109,6 +109,10 @@ impl TrafficSim {
+             let pressed = c.horn.asked.0 >= 2 && now - c.horn.asked.1 < 10.0;
+             let patient = if c.nature == Character::Kind { KIND_TURN } else { HIS_TURN };
+             let his_turn = pressed || (mine, u64::MAX - id) < (o.rank, u64::MAX - o.id) || (o.rank != 4 && c.stopped > patient);
++            // (before the player's eyes nobody backs up unless he is hooted at: `near_bus`)
++            if !self.may_back(i, ts, o.id != PLAYER) {
++                continue;
++            }
+             if !his_turn {
+                 self.ask_for_room(i, o.id);
+                 continue;
+@@ -166,7 +170,7 @@ impl TrafficSim {
+         let Some(j) = self.tangled_with(i) else { return };
+         let (me, o) = (&self.cars[i], &self.cars[j]);
+         let (mine, theirs) = ((self.rank_of(i), u64::MAX - me.id), (self.rank_of(j), u64::MAX - o.id));
+-        if mine >= theirs && me.stopped < HIS_TURN || o.backs_for_room() {
++        if mine >= theirs && me.stopped < HIS_TURN || o.backs_for_room() || !self.may_back(i, ts, true) {
+             return;
+         }
+         let id = o.id;
+diff --git a/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs
+new file mode 100644
+index 0000000..65eab0e
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/feditor_bench_tests.rs
+@@ -0,0 +1,41 @@
++//! (Feditor) What the traffic costs, by the clock: `cargo test --release -p omsi-sim --lib -- bench_ --ignored --nocapture
++//! --test-threads 1`. Figures to compare two versions on one machine, not checks.
++
++use super::scenario_tests::{add_car, crossroads, traffic, Fixture};
++use super::*;
++
++#[test]
++#[ignore = "a measurement"]
++fn bench_crossroads() {
++    for bus in [false, true] {
++        let f = Fixture::new();
++        let mut t = traffic(&f, crossroads(900.0));
++        t.near_bus.backs_alone = false;
++        let (mut seed, mut cars, mut took) = (0x500u64, 0usize, Vec::new());
++        let mut by = -150.0f64;
++        for step in 0..std::env::var("BENCH_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(9000usize) {
++            if step % 40 == 0 {
++                let lane = (step / 40) % 4;
++                if !t.cars.iter().any(|c| c.state.lane == lane && c.state.s < 20.0) {
++                    seed += 0x101;
++                    add_car(&mut t, &f, lane, 3.0, seed, Some(9.0));
++                }
++            }
++            // (up and down the north road, and it waits at the crossroads now and then)
++            by = if by > 150.0 { -150.0 } else { by + if (step / 400) % 3 == 0 { 0.0 } else { 0.35 } };
++            let speed = if (step / 400) % 3 == 0 { 0.0 } else { 7.0 };
++            let p = bus.then_some((DVec3::new(1.75, by, 0.0), 0.0, 6.0, 1.25, speed));
++            let at = std::time::Instant::now();
++            t.tick(0.05, p);
++            if step > 2000 {
++                took.push(at.elapsed().as_secs_f64() * 1e6);
++                cars += t.cars.len();
++            }
++        }
++        let n = took.len();
++        let mean = took.iter().sum::<f64>() / n as f64;
++        took.sort_by(f64::total_cmp);
++        let cars = cars as f64 / n as f64;
++        println!("BENCH traffic bus={bus} cars={cars:.0} mean={mean:.1}us p50={:.1} p99={:.1} max={:.1} a car={:.2}us", took[n / 2], took[n * 99 / 100], took[n - 1], mean / cars);
++    }
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs b/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs
+new file mode 100644
+index 0000000..c788174
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/feditor_near_bus_tests.rs
+@@ -0,0 +1,175 @@
++//! (Feditor) Manners towards the player's bus (`near_bus`).
++
++use super::scenario_tests::{add_car, side_road, street, traffic, Fixture};
++use super::*;
++
++const DT: f32 = 0.05;
++
++fn at(t: &TrafficSim, id: u64) -> Option<&AiCar> {
++    t.cars.iter().find(|c| c.id == id)
++}
++
++/// A street to the north, and the bus nose to nose with a car on it. How far the car backs up in 12 s.
++fn backs(alone: bool, toots: usize) -> f64 {
++    let f = Fixture::new();
++    let mut net = Network { lanes: vec![street(DVec3::new(0.0, 0.0, 0.0), 0.0, 200.0)], ..Default::default() };
++    net.link(1.5);
++    let mut t = traffic(&f, net);
++    t.near_bus.backs_alone = alone;
++    let id = add_car(&mut t, &f, 0, 100.0, 0x42, Some(0.0));
++    let p = (DVec3::new(0.0, 100.0 + 2.3 + 1.5 + 6.0, 0.0), 180.0, 6.0, 1.25, 0.0);
++    let y = at(&t, id).unwrap().vehicle.position.y;
++    let mut now = 0.0f32;
++    while now < 24.0 {
++        let k = ((now - 4.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 4.0) % 0.5 < 0.2;
++        t.tick(DT, Some(p));
++        now += DT;
++    }
++    y - at(&t, id).unwrap().vehicle.position.y
++}
++
++#[test]
++fn nobody_backs_up_unless_the_horn_asks() {
++    assert!(backs(true, 0) > 1.0, "left to themselves they do: {:.2}", backs(true, 0));
++    let quiet = backs(false, 0);
++    assert!(quiet.abs() < 0.3, "without the horn: {quiet:.2} m");
++    let asked = backs(false, 2);
++    assert!(asked > 1.0, "asked: {asked:.2} m");
++}
++
++/// A car from the side road is over its line already, at 3 m/s, when the bus comes along the main road: its front
++/// `far` metres from the car's way, at `v`. (How slow it gets in the bus's way, do they touch.)
++fn crossing(clears: bool, far: f64, v: f32) -> (f32, bool) {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    t.near_bus.clears = clears;
++    let id = add_car(&mut t, &f, 4, 5.5, 0x99, Some(3.0));
++    let (mut bx, mut slow, mut touch) = (-far - 7.0, f32::MAX, false);
++    for _ in 0..(7.0 / DT) as usize {
++        bx += (v * DT) as f64;
++        t.tick(DT, Some((DVec3::new(bx, 0.0, 0.0), 90.0, 6.0, 1.25, v)));
++        let Some(c) = at(&t, id) else { break };
++        let foot = car_foot(c, 0.0);
++        if foot.center.y.abs() < foot.half_len + 1.2 && bx < 0.0 {
++            slow = slow.min(c.state.speed);
++        }
++        let bus = Footprint { car: 0, center: DVec2::new(bx, 0.0), fwd: DVec2::X, right: DVec2::new(0.0, -1.0), half_len: 6.0, half_w: 1.25, speed: v, z: 0.0 };
++        touch |= bus.overlaps(&foot, 0.0);
++    }
++    (slow, touch)
++}
++
++#[test]
++fn one_already_across_the_bus_s_way_does_not_stop_in_it() {
++    for (far, v) in [(14.0, 5.0), (18.0, 8.0), (30.0, 12.0)] {
++        let (slow, touch) = crossing(true, far, v);
++        let was = crossing(false, far, v);
++        eprintln!("{far} m, {v} m/s: now {slow:.1} {touch}, before {was:?}");
++        assert!(!touch, "from {far} at {v}: they touch");
++        assert!(slow > 2.0, "from {far} at {v}: it stands in the way, {slow:.1} m/s");
++    }
++}
++
++/// A car at the side road's line before a main road busy with cars, the bus behind it. When it is over the line.
++fn goes_after(toots: usize) -> (Option<f32>, f32) {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    let id = add_car(&mut t, &f, 3, 80.0, 0x99, Some(0.0));
++    let mut seed = 0x200;
++    for k in 0..8 {
++        seed += 1;
++        add_car(&mut t, &f, 0, 20.0 + 21.0 * k as f32, seed, Some(8.0));
++    }
++    let (mut now, mut hard) = (0.0f32, 0.0f32);
++    while now < 30.0 {
++        if !t.cars.iter().any(|c| c.state.lane == 0 && c.state.s < 23.0) {
++            seed += 1;
++            add_car(&mut t, &f, 0, 2.0, seed, Some(8.0));
++        }
++        for c in t.cars.iter_mut().filter(|c| c.id != id) {
++            c.state.max_speed_kmh = 29.0;
++        }
++        let c = at(&t, id).unwrap();
++        let p = (c.vehicle.position - DVec3::new(0.0, 2.3 + 2.0 + 6.0, 0.0), 0.0, 6.0, 1.25, 0.0);
++        let k = ((now - 3.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 3.0) % 0.5 < 0.2;
++        t.tick(DT, Some(p));
++        now += DT;
++        hard = t.cars.iter().map(|c| -c.state.acc).fold(hard, f32::max);
++        if at(&t, id).is_none_or(|c| c.state.lane != 3) {
++            return (Some(now), hard);
++        }
++    }
++    (None, hard)
++}
++
++#[test]
++fn hooted_at_again_and_again_it_goes_and_the_others_let_it() {
++    let (alone, _) = goes_after(0);
++    let (urged, hard) = goes_after(4);
++    eprintln!("alone {alone:?}, hooted at {urged:?}, braking {hard:.1}");
++    let urged = urged.expect("it goes");
++    assert!(urged < 12.0 && alone.is_none_or(|a| a > urged + 2.0), "alone {alone:?}, hooted at {urged:.1}");
++    assert!(hard < 5.0, "nobody has to stand on his brakes: {hard:.1}");
++}
++
++/// Both stand, the car waiting for the bus: he flashes twice, and not again at once.
++#[test]
++fn one_who_waits_for_a_bus_that_waits_flashes() {
++    let f = Fixture::new();
++    let mut t = traffic(&f, side_road());
++    t.near_bus.backs_alone = false;
++    let id = add_car(&mut t, &f, 0, 180.0, 0x42, Some(0.0));
++    // (the bus across the road before him, a little to the left)
++    let p = (DVec3::new(0.0, 4.0, 0.0), 225.0, 6.0, 1.25, 0.0);
++    let (mut on, mut times, mut last) = (false, 0, Default::default());
++    for _ in 0..(16.0 / DT) as usize {
++        t.tick(DT, Some(p));
++        let now = at(&t, id).unwrap().manner.flashes(t.time);
++        let c = at(&t, id).unwrap();
++        last = (c.why, c.waits_on, c.stopped, c.state.speed);
++        times += u32::from(now && !on);
++        on = now;
++    }
++    assert!((2..=4).contains(&times), "{times} {last:?}");
++}
++
++/// The bus beside a car that stands on its right; how far `toots` move it.
++fn beside(blinker: u8, toots: usize) -> f64 {
++    let f = Fixture::new();
++    let mut net = Network { lanes: vec![street(DVec3::new(3.5, 0.0, 0.0), 0.0, 300.0)], ..Default::default() };
++    net.link(1.5);
++    let mut t = traffic(&f, net);
++    t.near_bus.backs_alone = false;
++    t.player_blinker = blinker;
++    let id = add_car(&mut t, &f, 0, 101.0, 0x70, Some(0.0));
++    let p = (DVec3::new(0.0, 100.0, 0.0), 0.0, 6.0, 1.25, 0.0);
++    let y = at(&t, id).unwrap().vehicle.position.y;
++    let mut now = 0.0f32;
++    while now < 15.0 {
++        let k = ((now - 1.0) / 0.5).floor();
++        t.makes_room.horn = k >= 0.0 && (k as usize) < toots && (now - 1.0) % 0.5 < 0.2;
++        // (something before it: it cannot go on)
++        t.others = vec![(1, (DVec3::new(3.5, 101.0 + 2.3 + 2.5, 0.0), 0.0, 2.0, 0.9, 0.0))];
++        // (held where it is but for what it is asked)
++        let c = t.cars.iter_mut().find(|c| c.id == id).unwrap();
++        (c.state.max_speed_kmh, c.state.speed) = (0.0, if c.curb.is_some() { c.state.speed } else { 0.0 });
++        let (was, lane) = (c.state.s, c.state.lane);
++        t.tick(DT, Some(p));
++        let c = t.cars.iter_mut().find(|c| c.id == id).unwrap();
++        if c.curb.is_none() && c.state.lane == lane && c.state.s > was {
++            c.state.s = was;
++        }
++        now += DT;
++    }
++    at(&t, id).unwrap().vehicle.position.y - y
++}
++
++#[test]
++fn one_toot_and_the_indicator_mean_those_on_that_side() {
++    assert!(beside(2, 1) < -2.5, "asked: {:.2}", beside(2, 1));
++    assert!(beside(2, 2) < -2.5, "two are the same: {:.2}", beside(2, 2));
++    assert!(beside(2, 0).abs() < 0.5, "only the indicator: {:.2}", beside(2, 0));
++    assert!(beside(0, 1).abs() < 0.5, "only a toot: {:.2}", beside(0, 1));
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/junctions.rs b/crates/omsi-sim/src/ai_traffic/junctions.rs
+index 38624f5..1ec32dc 100644
+--- a/crates/omsi-sim/src/ai_traffic/junctions.rs
++++ b/crates/omsi-sim/src/ai_traffic/junctions.rs
+@@ -582,7 +582,7 @@ impl TrafficSim {
+         let committed = car.reserved.contains(&jn.lanes[0].0);
+         // a junction kept for an emergency vehicle: wait at the entry (unless too close to
+         // stop there)
+-        if let Some(owner) = self.emergency_entry_hold(i, jn, committed) {
++        if let Some(owner) = self.emergency_entry_hold(i, jn, committed).or_else(|| self.urged_entry_hold(i, jn)) {
+             let room = entry - st.front - 0.6;
+             if v <= 1.0 || room >= v * v / (2.0 * MAX_BRAKE * 0.7) {
+                 let old = std::mem::take(&mut self.cars[i].reserved);
+@@ -991,7 +991,8 @@ impl TrafficSim {
+         // (Omsi.exe: a vehicle whose script sets `TrafficPriority` takes a junction ahead of
+         // any reservation but one of a vehicle already on the path, FUN_00716970; here an
+         // emergency vehicle on an active drive, `emergency`)
+-        let prio = |c: &AiCar| self.emergency.is_siren(c.id);
++        // (Feditor: one the player has hooted on its way goes before the others, as far as they can still stop)
++        let prio = |c: &AiCar| self.emergency.is_siren(c.id) || (self.urged(c) && c.id != car.id);
+         let me_prio = prio(car);
+         // (on the movement kept for it, it waits only for who is in the junction or has
+         // decided to go: not for those that stand for it)
+diff --git a/crates/omsi-sim/src/ai_traffic/make_way.rs b/crates/omsi-sim/src/ai_traffic/make_way.rs
+index 2c5f613..feebbd7 100644
+--- a/crates/omsi-sim/src/ai_traffic/make_way.rs
++++ b/crates/omsi-sim/src/ai_traffic/make_way.rs
+@@ -427,7 +427,8 @@ impl TrafficSim {
+                 self.riders_draw_aside(p);
+             }
+         }
+-        let two = rooms.beeps.hear(rooms.horn && ts.player.is_some(), ts.dt);
++        let one = self.manners_step(rooms.horn, ts);
++        let two = (rooms.beeps.hear(rooms.horn && ts.player.is_some(), ts.dt) && !self.just_asked()) || one;
+         if two {
+             rooms.asked_until = self.time + ASKED;
+         }
+@@ -708,7 +709,8 @@ impl TrafficSim {
+             self.cars[i].room = Some(Room { doing: Doing::Moves, ..room });
+             return;
+         }
+-        if let Some(chain) = self.back_up(i, None, Some(k), ROOM_CARS, ts) {
++        let backs = asked || self.may_back(i, ts, false);
++        if let Some(chain) = backs.then(|| self.back_up(i, None, Some(k), ROOM_CARS, ts)).flatten() {
+             for (j, back, bend) in chain {
+                 self.set_off(j, vec![Leg { len: -back, k: bend }], book);
+                 self.cars[j].room = Some(Room { from, doing: Doing::Moves, at: now, tried: 0, stuck: false });
+@@ -738,7 +740,7 @@ impl TrafficSim {
+     }
+ 
+     /// Car `i`, driven `d` metres on along its way.
+-    fn foot_on_way(&self, c: &AiCar, d: f32) -> Footprint {
++    pub fn foot_on_way(&self, c: &AiCar, d: f32) -> Footprint {
+         let st = &c.state;
+         let (p, q) = (st.way_point(&self.net, d), st.way_point(&self.net, d - (st.rear * 0.6).clamp(1.0, 3.0)));
+         let fwd = (p - q).truncate().normalize_or(dir(c.vehicle.heading));
+diff --git a/crates/omsi-sim/src/ai_traffic/model.rs b/crates/omsi-sim/src/ai_traffic/model.rs
+index dcda5c1..73192b9 100644
+--- a/crates/omsi-sim/src/ai_traffic/model.rs
++++ b/crates/omsi-sim/src/ai_traffic/model.rs
+@@ -235,6 +235,8 @@ pub struct AiCar {
+     pub face_at: f32,
+     /// (Feditor) Until then it counts on getting by those who stand in the crossing before it (`tangle`).
+     pub gets_by: f32,
++    /// (Feditor) Towards the player's bus (`near_bus`).
++    pub manner: super::near_bus::Manner,
+     /// The way it came there, to drive out again.
+     pub way_back: Vec<super::curb::Leg>,
+ }
+@@ -876,6 +878,7 @@ impl TrafficSim {
+             aside: None,
+             face_at: f32::MIN,
+             gets_by: f32::MIN,
++            manner: Default::default(),
+             way_back: Vec::new(),
+             park: None,
+             seed,
+diff --git a/crates/omsi-sim/src/ai_traffic/near_bus.rs b/crates/omsi-sim/src/ai_traffic/near_bus.rs
+new file mode 100644
+index 0000000..7c7e5b5
+--- /dev/null
++++ b/crates/omsi-sim/src/ai_traffic/near_bus.rs
+@@ -0,0 +1,304 @@
++//! (Feditor) Manners towards the player's bus.
++//!
++//! * Nobody backs up unless the horn asks for it (`backs_alone` off): one toot with an indicator on means those on
++//!   that side, two toots those ahead, as `player_gap::meant` has it. Out of the player's sight
++//!   the drivers still sort out their jams by themselves, and so does one who has stood before another car for
++//!   three quarters of a minute.
++//! * Somebody crossing the bus's way looks whether both fit when he drives on: he does not brake for the bus only to
++//!   stand in its lane, he puts his foot down and is out of it.
++//! * One who gives way and is hooted at again and again goes, and those who can still stop let him.
++//! * One who waits for the bus flashes his headlights when it waits as well: go ahead. And one who was let
++//!   through by a flash of the bus thanks for it.
++
++use super::*;
++
++/// Further from the bus than this nobody sees a car back up (m).
++const SIGHT: f64 = 90.0;
++/// The horn is heard for so long after it (s).
++const HEARD: f32 = 10.0;
++/// He has stood so long before another car that he sorts it out without the horn (s).
++const LONG: f32 = 45.0;
++/// So many toots in so many seconds are impatience, and what they do lasts so long (s).
++const MANY: usize = 3;
++const WITHIN: f32 = 9.0;
++const URGED: f32 = 8.0;
++/// How far ahead he weighs whether both fit (s), and what he keeps free round the bus (m): from outside its way,
++/// and once he is in it.
++const WEIGHS: f32 = 6.0;
++const ROOM: (f64, f64) = (0.7, 0.3);
++/// Two flashes: how long each is on and the pause between (s), and nobody flashes more often than this (s).
++const ON: f32 = 0.2;
++const PAUSE: f32 = 0.18;
++const AGAIN: f32 = 9.0;
++
++/// Of the traffic (`TrafficSim::near_bus`).
++#[derive(Debug, Clone)]
++pub struct NearBus {
++    /// The drivers back up of their own accord too, as openOMSI has it.
++    pub backs_alone: bool,
++    /// They flash their headlights.
++    pub flashes: bool,
++    /// Who is across the bus's way drives on out of it.
++    pub clears: bool,
++    horn: bool,
++    heard: f32,
++    /// One toot asked for something then.
++    asked: f32,
++    toots: Vec<f32>,
++    /// Those hooted on their way just now.
++    urged: Vec<u64>,
++}
++
++impl Default for NearBus {
++    fn default() -> NearBus {
++        NearBus { backs_alone: true, flashes: true, clears: true, horn: false, heard: f32::MIN, asked: f32::MIN, toots: Vec::new(), urged: Vec::new() }
++    }
++}
++
++/// Of one driver (`AiCar::manner`).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Manner {
++    /// He goes, hooted at, until then.
++    pub urged: f32,
++    /// He clears the bus's way, until then.
++    pub clears: f32,
++    /// The bus stands in his way.
++    pub stopped_by: bool,
++    /// His last flash began then.
++    flash: f32,
++}
++
++impl Default for Manner {
++    fn default() -> Manner {
++        Manner { urged: f32::MIN, clears: f32::MIN, stopped_by: false, flash: f32::MIN }
++    }
++}
++
++impl Manner {
++    /// Are his headlights on for a flash at `now`?
++    pub fn flashes(&self, now: f32) -> bool {
++        let t = now - self.flash;
++        (0.0..ON).contains(&t) || (ON + PAUSE..2.0 * ON + PAUSE).contains(&t)
++    }
++}
++
++impl NearBus {
++    /// The bus's horn sounds or not at `now`: has a toot just ended?
++    fn hear(&mut self, sounds: bool, now: f32) -> bool {
++        let ended = self.horn && !sounds;
++        self.horn = sounds;
++        if sounds {
++            self.heard = now;
++        }
++        if ended {
++            self.toots.retain(|t| now - t < WITHIN);
++            self.toots.push(now);
++        }
++        ended
++    }
++}
++
++/// Where the bus `p` is in `t` seconds if it goes on round its curve `turn` (1/m, + = right): grown by `room`.
++fn bus_in(p: &PlayerBox, turn: f64, t: f32, room: f64) -> Footprint {
++    let turn = if turn.abs() < 0.01 { 0.0 } else { turn.clamp(-0.12, 0.12) };
++    // (round a quarter turn at most, then straight on)
++    let s = (p.4 * t) as f64;
++    let bent = if turn == 0.0 { 0.0 } else { s.clamp(-std::f64::consts::FRAC_PI_2 / turn.abs(), std::f64::consts::FRAC_PI_2 / turn.abs()) };
++    let (at, h) = super::curb::move_on((p.0.truncate(), p.1), bent, turn);
++    let (at, h) = super::curb::move_on((at, h), s - bent, 0.0);
++    let (sin, cos) = h.to_radians().sin_cos();
++    Footprint { car: usize::MAX, center: at, fwd: DVec2::new(sin, cos), right: DVec2::new(cos, -sin), half_len: p.2 as f64 + room, half_w: p.3 as f64 + room * 0.5, speed: p.4, z: p.0.z }
++}
++
++impl TrafficSim {
++    /// The horn this step, and what comes of it besides the two toots of `make_way`. True: one toot asks as two do
++    /// (the bus indicates to a side).
++    pub fn manners_step(&mut self, horn: bool, ts: &TickScene) -> bool {
++        let Some(p) = ts.player else {
++            self.near_bus.horn = false;
++            return false;
++        };
++        let ended = self.near_bus.hear(horn, self.time);
++        if !self.near_bus.urged.is_empty() {
++            let (cars, index, now) = (&self.cars, &self.index_of, self.time);
++            self.near_bus.urged.retain(|id| index.get(id).and_then(|&k| cars.get(k)).is_some_and(|c| c.id == *id && c.manner.urged > now));
++        }
++        if ended && self.near_bus.toots.len() >= MANY {
++            self.urge(&p);
++        }
++        if self.near_bus.flashes {
++            self.look_to_flash(&p, ts.player_standing);
++        }
++        // (the first of two toots: the second says nothing new)
++        let one = ended && !self.near_bus.backs_alone && matches!(self.player_blinker, 1 | 2) && self.time - self.near_bus.asked > 2.0;
++        if one {
++            self.near_bus.asked = self.time;
++        }
++        one
++    }
++
++    /// Has one toot just asked already?
++    pub fn just_asked(&self) -> bool {
++        (1e-3..1.5).contains(&(self.time - self.near_bus.asked))
++    }
++
++    /// May car `i` back up? `before`: the one it stands before, if that is one of the traffic.
++    pub fn may_back(&self, i: usize, ts: &TickScene, before: bool) -> bool {
++        let c = &self.cars[i];
++        self.near_bus.backs_alone
++            || self.time - self.near_bus.heard < HEARD
++            || before && c.stopped > LONG
++            || ts.player.as_ref().is_none_or(|p| (p.0 - c.vehicle.position).truncate().length() > SIGHT)
++    }
++
++    /// Hooted at again and again: the first ahead of the bus who stands only to give way goes.
++    fn urge(&mut self, p: &PlayerBox) {
++        let (sin, cos) = p.1.to_radians().sin_cos();
++        let (fwd, right) = (DVec2::new(sin, cos), DVec2::new(cos, -sin));
++        let ahead = self.cars.iter().enumerate().filter_map(|(i, c)| {
++            let f = car_foot(c, 0.0);
++            let rel = f.center - p.0.truncate();
++            let gap = rel.dot(fwd) - p.2 as f64 - f.half_len;
++            let meant = (f.z - p.0.z).abs() < 3.0 && rel.dot(right).abs() < 2.6 && (-1.0..18.0).contains(&gap) && f.fwd.dot(fwd) > 0.3;
++            meant.then_some((gap, i))
++        });
++        let Some((_, mut i)) = ahead.min_by(|a, b| a.0.total_cmp(&b.0).then(self.cars[a.1].id.cmp(&self.cars[b.1].id))) else { return };
++        // (the first of the queue it stands in)
++        for _ in 0..6 {
++            let c = &self.cars[i];
++            if c.yielding || c.state.speed > 1.0 {
++                break;
++            }
++            let Some(&k) = c.lead_car.and_then(|id| self.index_of.get(&id)) else { break };
++            if k == i || (self.cars[k].vehicle.position - c.vehicle.position).length() > 15.0 {
++                break;
++            }
++            i = k;
++        }
++        let now = self.time;
++        let c = &mut self.cars[i];
++        if !c.yielding || c.light_hold || c.is_rail() {
++            return;
++        }
++        c.manner.urged = now + URGED;
++        let id = c.id;
++        c.yield_pass = c.yield_pass.max(now + URGED);
++        c.state.start_timer = c.state.start_timer.min(0.2);
++        self.near_bus.urged.retain(|&o| o != id);
++        self.near_bus.urged.push(id);
++    }
++
++    /// Who was hooted on his way and wants across the way of car `i`, if that one can still stop gently at its
++    /// junction `jn`: it lets him go first.
++    pub fn urged_entry_hold(&self, i: usize, jn: &junctions::Junction) -> Option<u64> {
++        if self.near_bus.urged.is_empty() || jn.inside {
++            return None;
++        }
++        let c = &self.cars[i];
++        let v = c.state.speed;
++        let room = jn.lanes[0].1 - c.state.front - 0.6;
++        self.near_bus.urged.iter().copied().find(|&id| {
++            let Some(o) = self.index_of.get(&id).and_then(|&k| self.cars.get(k)).filter(|o| o.id == id && o.id != c.id && self.urged(o)) else { return false };
++            let held = c.yield_to == Some(id);
++            if self.urged(c) || !held && room < v * v / (2.0 * c.state.decel.max(1.0)) + 0.5 * v {
++                return false;
++            }
++            self.way_lanes(&o.state, 45.0).iter().any(|&(l, _)| jn.lanes.iter().any(|m| self.net.crossings[m.0].iter().any(|x| x.other == l)))
++        })
++    }
++
++    /// Has car `i` been hooted on its way: do those who can still stop let it go?
++    pub fn urged(&self, c: &AiCar) -> bool {
++        c.manner.urged > self.time
++    }
++
++    /// Car `i`, whose way the bus is in or about to be in: does it get across before or behind the bus if it just
++    /// drives on, or would it only stop in the middle of the bus's way? `free`: metres its own way is free for.
++    pub fn clears_bus(&self, i: usize, p: &PlayerBox, free: f32) -> bool {
++        let c = &self.cars[i];
++        let st = &c.state;
++        if !self.near_bus.clears || p.4 < 0.5 || c.is_rail() || c.light_hold || c.curb.is_some() || (p.0.z - c.vehicle.position.z).abs() > 3.0 {
++            return false;
++        }
++        let now = car_foot(c, 0.0);
++        let bus = bus_in(p, self.player_turn, 0.0, 0.0);
++        if (now.center - bus.center).length() > 45.0 {
++            return false;
++        }
++        const STEP: f32 = 0.25;
++        let steps = (WEIGHS / STEP) as usize;
++        // the ground the bus drives over in that time
++        let way: Vec<Footprint> = (0..=steps).map(|k| bus_in(p, self.player_turn, k as f32 * STEP, 0.2)).collect();
++        let in_way = |f: &Footprint| way.iter().any(|b| b.overlaps(f, 0.0));
++        let inside = in_way(&now);
++        let room = if inside { ROOM.1 } else { ROOM.0 };
++        let most = st.speed.max(st.curve_speed(&self.net)).max(4.0);
++        let (mut v, mut d) = (st.speed, 0.0f32);
++        let (mut across, mut been) = (false, inside);
++        let mut meets = false;
++        let mut out = false;
++        for k in 1..=steps {
++            v = (v + st.accel.max(1.5) * STEP).min(most);
++            d += v * STEP;
++            let f = self.foot_on_way(c, d);
++            let b = bus_in(p, self.player_turn, k as f32 * STEP, room);
++            across |= in_way(&f) && f.fwd.dot(b.fwd).abs() < 0.75;
++            let is_in = in_way(&f);
++            been |= is_in;
++            if b.overlaps(&f, 0.0) {
++                meets = true;
++                break;
++            }
++            if been && !is_in {
++                // (before the bus, not behind it: there its tail may follow)
++                out = (f.center - b.center).dot(b.fwd) > 0.0;
++                break;
++            }
++        }
++        // (one that goes the bus's way, or towards it, keeps its distance as ever; and nobody drives up behind
++        // somebody else who stands there)
++        if !(across || inside && now.fwd.dot(bus.fwd).abs() < 0.75) || free < d + 1.0 {
++            return false;
++        }
++        if out && !meets {
++            return true;
++        }
++        if !inside {
++            return false;
++        }
++        // in it already, and it will be close: braking he would stand there. He goes on unless his own nose
++        // would run into the bus
++        let brakes = st.speed * st.speed / (2.0 * 5.0);
++        let stands = self.foot_on_way(c, brakes);
++        let nose = self.foot_on_way(c, brakes.max(1.0) + 1.0);
++        in_way(&stands) && !bus_in(p, self.player_turn, 0.4, 0.2).overlaps(&nose, 0.0)
++    }
++
++    /// Who flashes his headlights at the bus.
++    fn look_to_flash(&mut self, p: &PlayerBox, standing: f32) {
++        let now = self.time;
++        let waves = self.player_waving();
++        let (at, fwd) = (p.0.truncate(), DVec2::new(p.1.to_radians().sin(), p.1.to_radians().cos()));
++        let mut first: Option<(f64, usize)> = None;
++        for (i, c) in self.cars.iter().enumerate() {
++            let rel = c.vehicle.position.truncate() - at;
++            let far = rel.length();
++            if far > 40.0 || now - c.manner.flash < AGAIN || c.is_rail() || c.rider.is_some() || c.at_curb() || rel.dot(fwd) < p.2 as f64 * 0.5 {
++                continue;
++            }
++            let me = car_foot(c, 0.0);
++            if me.fwd.dot(rel) > -0.25 * far {
++                continue; // (the driver does not see his lights)
++            }
++            // both wait: after you; or he was waved on, and goes
++            let after_you = (c.waits_on == Some(stats::WAITS_ON_PLAYER) || c.manner.stopped_by) && c.stopped > 1.2 && p.4.abs() < 1.5 && standing < 30.0 && !c.light_hold;
++            let thanks = waves && standing > 0.5 && (0.6..5.0).contains(&c.state.speed) && c.state.acc > 0.3;
++            if (after_you || thanks) && first.is_none_or(|f| far < f.0) {
++                first = Some((far, i));
++            }
++        }
++        if let Some((_, i)) = first {
++            self.cars[i].manner.flash = now;
++        }
++    }
++}
+diff --git a/crates/omsi-sim/src/ai_traffic/obstacles.rs b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+index b101637..0d55162 100644
+--- a/crates/omsi-sim/src/ai_traffic/obstacles.rs
++++ b/crates/omsi-sim/src/ai_traffic/obstacles.rs
+@@ -360,6 +360,11 @@ impl TrafficSim {
+                 if (f.z - p3.z).abs() > BODY_LEVEL {
+                     continue;
+                 }
++                // (out of reach whichever way it stands and however long it counts below)
++                let far = f.half_len + f.half_w + 3.0 * hw + BODY_AHEAD_MAX.max(BODY_AHEAD_UNKNOWN_MAX) + 1.0;
++                if (f.center - p).length_squared() > far * far {
++                    continue;
++                }
+                 // (Feditor) a moving body counts as longer ahead of it - where it will be in
+                 // the next second or so, and half a metre to spare: a car that only looked at
+                 // where the other stood now cut in at a merge or across a crossing and the two
+diff --git a/crates/omsi-sim/src/ai_traffic/player_gap.rs b/crates/omsi-sim/src/ai_traffic/player_gap.rs
+index 587ca21..3bdcf03 100644
+--- a/crates/omsi-sim/src/ai_traffic/player_gap.rs
++++ b/crates/omsi-sim/src/ai_traffic/player_gap.rs
+@@ -8,6 +8,7 @@
+ 
+ use super::make_way::Rooms;
+ use super::*;
++use crate::traffic::wrap_deg;
+ 
+ /// Room beside the bus at least, what is liked on top of it, and beside the kerb (m).
+ pub const BESIDE: f32 = 0.25;
+@@ -18,6 +19,8 @@ const STEP_UP: f64 = 0.05;
+ const ACROSS: f32 = 0.15;
+ /// Past the lane's edge with no kerb in sight (m).
+ const VERGE: f32 = 0.6;
++/// Turning in a junction he cuts inside his lane by so much at most (m).
++const CUTS: f32 = 1.6;
+ /// How far ahead it is looked for (m).
+ const LOOK: f32 = 45.0;
+ /// The tightest curve on the way over (m).
+@@ -131,7 +134,10 @@ impl TrafficSim {
+             // (towards the oncoming traffic no further than the line; nor into a lane beside)
+             let kerb_side = side * self.net.oncoming_sign() < 0.0;
+             let beside = if side > 0.0 { lane.right } else { lane.left };
+-            if !kerb_side || beside.is_some() {
++            // (turning in a junction he may cut it: there is no line on that side, only the ground that steps up)
++            let cuts = self.net.crossings.get(l).is_some_and(|c| !c.is_empty()) && wrap_deg(lane.end_heading() - lane.start_heading()) * side > 35.0;
++            let half = if cuts { half + CUTS } else { half };
++            if (!kerb_side || beside.is_some()) && !cuts {
+                 most = most.min(half);
+             }
+             let mut s = from;
+@@ -265,7 +271,7 @@ impl TrafficSim {
+             Err(short) => {
+                 // nose to nose with it, and there would be room: back a little, then round it
+                 let c = &self.cars[i];
+-                if c.stopped > 2.5 && now > c.room_rest && ts.player.is_some_and(|p| p.4.abs() < 0.5) {
++                if c.stopped > 2.5 && now > c.room_rest && self.may_back(i, ts, false) && ts.player.is_some_and(|p| p.4.abs() < 0.5) {
+                     self.cars[i].room_rest = now + 12.0;
+                     self.push_back(i, short, false, ts, book);
+                 }
+diff --git a/crates/omsi-sim/src/ai_traffic/setup.rs b/crates/omsi-sim/src/ai_traffic/setup.rs
+index 67fba45..bc25b6e 100644
+--- a/crates/omsi-sim/src/ai_traffic/setup.rs
++++ b/crates/omsi-sim/src/ai_traffic/setup.rs
+@@ -201,6 +201,7 @@ impl TrafficSim {
+             player_hook: None,
+             deep: Vec::new(),
+             makes_room: Default::default(),
++            near_bus: Default::default(),
+             removals: [0; Removal::COUNT],
+             ran_out: 0,
+             admission: Default::default(),
+diff --git a/crates/omsi-sim/src/ai_traffic/tick.rs b/crates/omsi-sim/src/ai_traffic/tick.rs
+index 71b975e..9e2183f 100644
+--- a/crates/omsi-sim/src/ai_traffic/tick.rs
++++ b/crates/omsi-sim/src/ai_traffic/tick.rs
+@@ -641,9 +641,16 @@ impl TrafficSim {
+         // the player's bus, wherever it overlaps this car's way, or a LAN player's (the
+         // nearest in the way stands for "the player's bus" in what follows)
+         let (mut player, mut player_standing) = (player, player_standing);
++        let mut clears = false;
+         if let Some(p) = player.as_ref() {
+             if let Some(l) = self.player_in_way(i, p) {
+-                if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
++                // ((Feditor) both fit, or it would stop in the bus's way: then it drives on out of it)
++                let c = &self.cars[i];
++                let free = lead.map(|x| x.0.gap).into_iter().chain(c.light_at.map(|a| a - c.state.front)).chain(c.wait_at.map(|a| a - c.state.front)).fold(f32::MAX, f32::min);
++                clears = self.clears_bus(i, p, free);
++                if clears {
++                    self.cars[i].manner.clears = self.time + 0.3;
++                } else if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
+                     lead = Some((l, Some(usize::MAX)));
+                 }
+             }
+@@ -655,6 +662,9 @@ impl TrafficSim {
+             }
+         }
+         for (id, o) in others.iter() {
++            // (the bus's own coupled sections only where they are)
++            let still = PlayerBox::from((o.0, o.1, o.2, o.3, 0.0));
++            let o = if clears && *id >= 0xFFFF_0000 { &still } else { o };
+             if let Some(l) = self.player_in_way(i, o) {
+                 if lead.map(|x| l.gap < x.0.gap).unwrap_or(true) {
+                     lead = Some((l, Some(usize::MAX)));
+@@ -1270,6 +1280,7 @@ impl TrafficSim {
+         let priority_warning = self.priority_warning(i, lead.map(|l| l.0)) || (self.cars[i].on_call && self.cars[i].state.speed > 1.0);
+         let car = &mut self.cars[i];
+         car.lead_car = lead_id;
++        car.manner.stopped_by = lead.is_some_and(|l| l.1 == Some(usize::MAX) && l.0.gap < 15.0);
+         if car.state.speed.abs() < 0.1 && !car.at_stop() {
+             car.stopped += dt;
+         } else {
+@@ -1371,6 +1382,8 @@ impl TrafficSim {
+         let own = (car.state.accel, car.state.desire);
+         if let Some(o) = car.sideways.pass.over {
+             (car.state.accel, car.state.desire) = o.foot(own);
++        } else if car.manner.clears > self.time {
++            car.state.accel = own.0.max(1.5) * 1.4;
+         }
+         let mut on_road = car.state.drive(&self.net, dt, lead_now, stop_at);
+         (car.state.accel, car.state.desire) = own;
+@@ -1449,7 +1462,7 @@ impl TrafficSim {
+             steer_deg: 0.0,
+             blinker: car.state.blinker,
+             brake: car.state.braking,
+-            lights: self.night,
++            lights: self.night != car.manner.flashes(self.time),
+             at_station: car.at_station() as i32,
+             at_station_side: car.at_station_side(),
+             priority_warning,
+diff --git a/crates/omsi-sim/src/ai_traffic.rs b/crates/omsi-sim/src/ai_traffic.rs
+index 79a57de..83452c7 100644
+--- a/crates/omsi-sim/src/ai_traffic.rs
++++ b/crates/omsi-sim/src/ai_traffic.rs
+@@ -30,6 +30,7 @@ pub mod lights;
+ pub mod make_way;
+ pub mod mirror;
+ pub mod model;
++pub mod near_bus;
+ pub mod obstacles;
+ pub mod foot_grid;
+ pub mod parked;
+@@ -51,6 +52,8 @@ mod scenario_tests;
+ #[cfg(test)]
+ mod junction_tests;
+ #[cfg(test)]
++mod feditor_bench_tests;
++#[cfg(test)]
+ mod feditor_ring_tests;
+ #[cfg(test)]
+ mod feditor_curb_tests;
+@@ -61,6 +64,8 @@ mod feditor_push_tests;
+ #[cfg(test)]
+ mod feditor_face_tests;
+ #[cfg(test)]
++mod feditor_near_bus_tests;
++#[cfg(test)]
+ mod feditor_tangle_tests;
+ #[cfg(test)]
+ pub(crate) mod service_tests;
+@@ -399,6 +404,8 @@ pub struct TrafficSim {
+     pub deep: Vec<deep::Deep>,
+     /// (Feditor) The room a long vehicle needs in its turn, and the player's horn (`make_way`).
+     pub makes_room: make_way::Rooms,
++    /// (Feditor) The drivers' manners towards the player's bus: who backs up, who flashes (`near_bus`).
++    pub near_bus: near_bus::NearBus,
+     /// Cars taken off the road, by `Removal` (diagnostics).
+     pub removals: [u64; Removal::COUNT],
+     /// (Feditor) Those of them that ran out of road (diagnostics).
+diff --git a/crates/omsi-sim/src/hull.rs b/crates/omsi-sim/src/hull.rs
+index 2665d82..4bca02c 100644
+--- a/crates/omsi-sim/src/hull.rs
++++ b/crates/omsi-sim/src/hull.rs
+@@ -198,7 +198,49 @@ pub fn from_triangles(tris: &[[Vec3; 3]], bb: [f32; 6]) -> Vec<Hull> {
+     out
+ }
+ 
++/// The shortest way out of `b` for the convex outline `a`: how deep, which way, and where they meet.
++fn way_out(a: &[DVec2], b: &[DVec2], axes: impl Iterator<Item = DVec2>) -> Option<(f64, DVec2)> {
++    let span = |pts: &[DVec2], x: DVec2| pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.dot(x)), hi.max(p.dot(x))));
++    let mut best: Option<(f64, DVec2)> = None;
++    for x in axes {
++        let ((min_a, max_a), (min_b, max_b)) = (span(a, x), span(b, x));
++        if max_a <= min_b || max_b <= min_a {
++            return None;
++        }
++        let (d, n) = if max_b - min_a < max_a - min_b { (max_b - min_a, x) } else { (max_a - min_b, -x) };
++        if best.is_none_or(|b| d < b.0) {
++            best = Some((d, n));
++        }
++    }
++    best
++}
++
++fn edges(pts: &[DVec2]) -> impl Iterator<Item = DVec2> + '_ {
++    (0..pts.len()).filter_map(|i| {
++        let e = pts[(i + 1) % pts.len()] - pts[i];
++        (e.length_squared() > 1e-6).then(|| DVec2::new(e.y, -e.x).normalize())
++    })
++}
++
+ impl WorldHull {
++    /// The box `b` as an outline.
++    pub fn of_box(b: &Obb) -> WorldHull {
++        WorldHull { pts: b.corners().to_vec(), z0: b.z0, z1: b.z1, soft: false }
++    }
++
++    /// How the outline touches another one (as [`Obb::contact`]).
++    pub fn meets(&self, o: &WorldHull) -> Option<Contact> {
++        if self.z1 <= o.z0 || o.z1 <= self.z0 {
++            return None;
++        }
++        let at = *o.pts.first()?;
++        let local = |p: &[DVec2]| p.iter().map(|p| *p - at).collect::<Vec<DVec2>>();
++        let (mine, theirs) = (local(&self.pts), local(&o.pts));
++        let (depth, normal) = way_out(&mine, &theirs, edges(&mine).chain(edges(&theirs)))?;
++        let point = centroid(&clip(&theirs, &mine)).unwrap_or_else(|| theirs.iter().sum::<DVec2>() / theirs.len() as f64) + at;
++        Some(Contact { normal, depth, point, z0: self.z0.max(o.z0), z1: self.z1.min(o.z1) })
++    }
++
+     /// How the outline touches the obstacle `o` (as [`Obb::contact`]).
+     pub fn contact(&self, o: &Obb) -> Option<Contact> {
+         if self.z1 <= o.z0 || o.z1 <= self.z0 {
+@@ -207,24 +249,7 @@ impl WorldHull {
+         let at = o.center;
+         let mine: Vec<DVec2> = self.pts.iter().map(|p| *p - at).collect();
+         let box_: [DVec2; 4] = o.corners().map(|p| p - at);
+-        let span = |pts: &[DVec2], a: DVec2| pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.dot(a)), hi.max(p.dot(a))));
+-        let mut best: Option<(f64, DVec2)> = None;
+-        let n = mine.len();
+-        let edges = (0..n).filter_map(|i| {
+-            let e = mine[(i + 1) % n] - mine[i];
+-            (e.length_squared() > 1e-6).then(|| DVec2::new(e.y, -e.x).normalize())
+-        });
+-        for a in o.axes().into_iter().chain(edges) {
+-            let ((min_a, max_a), (min_b, max_b)) = (span(&mine, a), span(&box_, a));
+-            if max_a <= min_b || max_b <= min_a {
+-                return None;
+-            }
+-            let (d, n) = if max_b - min_a < max_a - min_b { (max_b - min_a, a) } else { (max_a - min_b, -a) };
+-            if best.is_none_or(|b| d < b.0) {
+-                best = Some((d, n));
+-            }
+-        }
+-        let (depth, normal) = best?;
++        let (depth, normal) = way_out(&mine, &box_, o.axes().into_iter().chain(edges(&mine)))?;
+         let point = centroid(&clip(&box_, &mine)).map(|p| p + at).unwrap_or(o.center);
+         Some(Contact { normal, depth, point, z0: self.z0.max(o.z0), z1: self.z1.min(o.z1) })
+     }
+@@ -234,15 +259,23 @@ impl WorldHull {
+ /// heights are those of all the outlines that touch: a wall stops the whole front, not the
+ /// one band of it that happens to be furthest in.
+ pub fn touch(hulls: &[WorldHull], o: &Obb) -> Option<(Contact, bool)> {
++    deepest(hulls.iter().filter_map(|h| Some((h.contact(o)?, h.soft))))
++}
++
++/// The same between two bodies that both have outlines of their own.
++pub fn touch_shape(hulls: &[WorldHull], theirs: &[WorldHull]) -> Option<(Contact, bool)> {
++    deepest(hulls.iter().flat_map(|h| theirs.iter().filter_map(|o| Some((h.meets(o)?, h.soft || o.soft)))))
++}
++
++fn deepest(touches: impl Iterator<Item = (Contact, bool)>) -> Option<(Contact, bool)> {
+     let mut best: Option<(Contact, bool)> = None;
+-    for h in hulls {
+-        let Some(c) = h.contact(o) else { continue };
++    for (c, is_soft) in touches {
+         best = Some(match best {
+-            None => (c, h.soft),
++            None => (c, is_soft),
+             Some((b, soft)) => {
+                 let (z0, z1) = (b.z0.min(c.z0), b.z1.max(c.z1));
+-                let take = (soft && !h.soft) || (soft == h.soft && c.depth > b.depth);
+-                let (c, s) = if take { (c, h.soft) } else { (b, soft) };
++                let take = (soft && !is_soft) || (soft == is_soft && c.depth > b.depth);
++                let (c, s) = if take { (c, is_soft) } else { (b, soft) };
+                 (Contact { z0, z1, ..c }, s)
+             }
+         });
+diff --git a/crates/omsi-sim/src/hull_store.rs b/crates/omsi-sim/src/hull_store.rs
+new file mode 100644
+index 0000000..032ba4c
+--- /dev/null
++++ b/crates/omsi-sim/src/hull_store.rs
+@@ -0,0 +1,190 @@
++//! (Feditor) The shapes of the traffic's vehicles for collisions, worked out once for each model and by a thread
++//! of their own: the outlines of `hull`, from the meshes as the file has them, while those are still at hand
++//! (an AI model keeps no vertices). Nobody waits for them: until a model's are there its box does.
++//!
++//! They cost nothing on the road either. The player's vehicle goes by the boxes, and only where it comes
++//! within `NEAR` of one are the outlines of the two looked at (`RigidBody::collide`).
++
++use crate::hull::{from_triangles, Hull, WorldHull};
++use glam::{DVec2, DVec3, Vec3};
++use parking_lot::Mutex;
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::sync::mpsc::{channel, Sender};
++use std::sync::{Arc, LazyLock};
++
++/// How far outside its box a vehicle's own shape is asked already (m): its mirrors reach out of it.
++pub const NEAR: f64 = 0.3;
++/// Nobody needs the shape of a vehicle further away than this from the player's (m).
++pub const REACH: f64 = 25.0;
++
++type Tris = Vec<[Vec3; 3]>;
++type Job = (PathBuf, Tris, [f32; 6]);
++
++#[derive(Default)]
++struct Store {
++    /// None: being worked out, or nothing came of it.
++    known: HashMap<PathBuf, Option<Arc<Vec<Hull>>>>,
++    to: Option<Sender<Job>>,
++}
++
++static STORE: LazyLock<Mutex<Store>> = LazyLock::new(Default::default);
++
++/// Work out the shape of the model `file`, once. `tris` is asked for its triangles only if it is new.
++pub fn prepare(file: &Path, bb: [f32; 6], tris: impl FnOnce() -> Tris) {
++    {
++        let mut s = STORE.lock();
++        if s.known.contains_key(file) {
++            return;
++        }
++        s.known.insert(file.to_path_buf(), None);
++    }
++    let mut job = (file.to_path_buf(), tris(), bb);
++    let mut s = STORE.lock();
++    for _ in 0..2 {
++        if s.to.is_none() {
++            let (to, from) = channel::<Job>();
++            let run = move || {
++                for (file, tris, bb) in from {
++                    let hulls = std::panic::catch_unwind(|| from_triangles(&tris, bb)).unwrap_or_default();
++                    if !hulls.is_empty() {
++                        STORE.lock().known.insert(file, Some(Arc::new(hulls)));
++                    }
++                }
++            };
++            if std::thread::Builder::new().name("formas".into()).spawn(run).is_err() {
++                return; // (the boxes do)
++            }
++            s.to = Some(to);
++        }
++        match s.to.as_ref().map(|to| to.send(job)) {
++            Some(Err(back)) => (job, s.to) = (back.0, None),
++            _ => return,
++        }
++    }
++}
++
++/// The shape of the model `file`, once it is there.
++pub fn of(file: &Path) -> Option<Arc<Vec<Hull>>> {
++    STORE.lock().known.get(file)?.clone()
++}
++
++/// Is a mesh of this file rain, a light cone or a shadow: drawn round the body and nothing to run into?
++pub fn is_air(file: &str) -> bool {
++    let file = file.to_ascii_lowercase();
++    ["shadow", "schatten", "regen", "rain", "lichtkegel", "lightcone", "schein", "beam", "reflex"].iter().any(|w| file.contains(w))
++}
++
++/// Does a mesh from `lo` to `hi` lie so far out of the `[boundingbox]` that it is no part of the body?
++pub fn is_outside(lo: Vec3, hi: Vec3, bb: [f32; 6]) -> bool {
++    let (half, mid) = (Vec3::new(bb[0], bb[1], bb[2]) * 0.5, Vec3::new(bb[3], bb[4], bb[5]));
++    let reach = Vec3::new(crate::hull::REACH, crate::hull::REACH, 0.6);
++    (lo - mid).cmplt(-half - reach).any() || (hi - mid).cmpgt(half + reach).any()
++}
++
++/// A vehicle's shape where it stands.
++#[derive(Debug, Clone)]
++pub struct Placed {
++    pub hulls: Arc<Vec<Hull>>,
++    /// The number its boxes carry (`Obb::id`); a coupled part has the same one, and its boxes lie nearer to it.
++    pub id: i64,
++    /// And their weight (kg): an open door has the car's number too, and is a box of its own.
++    pub mass: f32,
++    pub at: DVec3,
++    /// Degrees.
++    pub heading: f64,
++    /// The middle of its box.
++    pub mid: DVec2,
++}
++
++impl Placed {
++    pub fn new(hulls: Arc<Vec<Hull>>, (id, mass): (i64, f32), bb: [f32; 6], at: DVec3, heading: f64) -> Placed {
++        let (s, c) = heading.to_radians().sin_cos();
++        let (x, y) = (bb[3] as f64, bb[4] as f64);
++        Placed { hulls, id, mass, at, heading, mid: DVec2::new(at.x + x * c + y * s, at.y - x * s + y * c) }
++    }
++
++    pub fn world(&self) -> Vec<WorldHull> {
++        let (s, c) = self.heading.to_radians().sin_cos();
++        let put = |h: &Hull| WorldHull {
++            pts: h.pts.iter().map(|p| DVec2::new(self.at.x + p.x as f64 * c + p.y as f64 * s, self.at.y - p.x as f64 * s + p.y as f64 * c)).collect(),
++            z0: self.at.z + h.z0 as f64,
++            z1: self.at.z + h.z1 as f64,
++            soft: h.soft,
++        };
++        self.hulls.iter().map(put).collect()
++    }
++}
++
++/// Whose box `o` is, of `shapes`.
++pub fn whose(shapes: &[Placed], o: &crate::collision::Obb) -> Option<usize> {
++    if o.mass <= 0.0 || o.id > -2 {
++        return None;
++    }
++    let near = |p: &Placed| (p.mid - o.center).length_squared();
++    (0..shapes.len()).filter(|&k| shapes[k].id == o.id && shapes[k].mass == o.mass).min_by(|&a, &b| near(&shapes[a]).total_cmp(&near(&shapes[b])))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::collision::Obb;
++    use crate::hull::touch_shape;
++
++    /// A car whose bonnet narrows to a point at its nose.
++    fn wedge() -> Vec<[Vec3; 3]> {
++        let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
++        let mut t = Vec::new();
++        for (a, b) in [((-0.9, -2.2), (0.9, -2.2)), ((0.9, -2.2), (0.9, 1.0)), ((0.9, 1.0), (0.1, 2.2)), ((0.1, 2.2), (-0.1, 2.2)), ((-0.1, 2.2), (-0.9, 1.0)), ((-0.9, 1.0), (-0.9, -2.2))] {
++            let (p, q, r, s) = (at(a.0, a.1, 0.3), at(b.0, b.1, 0.3), at(b.0, b.1, 1.4), at(a.0, a.1, 1.4));
++            t.push([p, q, r]);
++            t.push([p, r, s]);
++        }
++        t
++    }
++    const BB: [f32; 6] = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++
++    #[test]
++    fn a_model_s_shape_is_worked_out_once_and_nobody_waits_for_it() {
++        let file = Path::new("prueba/hull_store/cuna.sco");
++        assert!(of(file).is_none());
++        prepare(file, BB, wedge);
++        prepare(file, BB, || panic!("asked for again"));
++        let t = std::time::Instant::now();
++        while of(file).is_none() {
++            assert!(t.elapsed().as_secs() < 10, "it never came");
++            std::thread::sleep(std::time::Duration::from_millis(2));
++        }
++        // one nothing comes of: the box stays
++        let none = Path::new("prueba/hull_store/nada.sco");
++        prepare(none, BB, Vec::new);
++        std::thread::sleep(std::time::Duration::from_millis(30));
++        assert!(of(none).is_none());
++    }
++
++    #[test]
++    fn the_corner_of_the_box_is_air_where_the_body_is_round() {
++        let hulls = Arc::new(from_triangles(&wedge(), BB));
++        let car = Placed::new(hulls, (-9, 1000.0), BB, DVec3::new(4.0e6, 100.0, 0.0), 90.0);
++        let post = |x: f64, y: f64| {
++            let mut o = Obb::point(DVec3::new(4.0e6 + x, 100.0 + y, 0.0), 0.1);
++            o.z1 = 2.0;
++            [WorldHull::of_box(&o)]
++        };
++        // (it points east: its nose at x 2.2, its right side at y -0.9)
++        assert!(touch_shape(&post(2.1, -0.8), &car.world()).is_none(), "beside the nose");
++        let (c, soft) = touch_shape(&post(2.25, 0.0), &car.world()).expect("the nose itself");
++        assert!(!soft && c.normal.x > 0.9 && c.depth < 0.1, "{c:?}");
++        assert!(touch_shape(&post(-1.0, -0.95), &car.world()).is_some_and(|t| t.0.normal.y < -0.9), "its side");
++    }
++
++    #[test]
++    fn a_coupled_part_s_boxes_are_its_own() {
++        let h = Arc::new(from_triangles(&wedge(), BB));
++        let s = [Placed::new(h.clone(), (-9, 1000.0), BB, DVec3::ZERO, 0.0), Placed::new(h, (-9, 1000.0), BB, DVec3::new(0.0, -6.0, 0.0), 0.0)];
++        let b = |y: f64, id: u64| Obb::point(DVec3::new(0.0, y, 0.0), 0.5).moving(DVec2::ZERO, 1000.0, id);
++        assert_eq!((whose(&s, &b(1.5, 7)), whose(&s, &b(-5.0, 7)), whose(&s, &b(1.5, 8))), (Some(0), Some(1), None));
++        assert_eq!(whose(&s, &Obb::point(DVec3::ZERO, 0.5)), None, "a wall is a box");
++        assert_eq!(whose(&s, &Obb::point(DVec3::ZERO, 0.5).moving(DVec2::ZERO, 45.0, 7)), None, "and an open door");
++    }
++}
+diff --git a/crates/omsi-sim/src/lib.rs b/crates/omsi-sim/src/lib.rs
+index 370cfe9..eecdd11 100644
+--- a/crates/omsi-sim/src/lib.rs
++++ b/crates/omsi-sim/src/lib.rs
+@@ -12,6 +12,7 @@ pub mod handover;
+ pub mod host;
+ pub mod htmltex;
+ pub mod hull;
++pub mod hull_store;
+ pub mod ibis;
+ pub mod image_decode;
+ pub mod human;
+diff --git a/crates/omsi-sim/src/people/model.rs b/crates/omsi-sim/src/people/model.rs
+index 88a4683..a1523ae 100644
+--- a/crates/omsi-sim/src/people/model.rs
++++ b/crates/omsi-sim/src/people/model.rs
+@@ -417,6 +417,8 @@ pub struct PeopleSim {
+     /// rule alone.
+     pub crowd_share: f32,
+     pub crowd_people: f32,
++    /// (Feditor) never more than this at one stop, whoever asks for them; 0: no limit.
++    pub crowd_most: usize,
+     /// (Feditor) So many walk the pavements near the player, whatever the map's own numbers
+     /// make of `pedestrians`. None: the map's.
+     pub crowd_walking: Option<usize>,
+diff --git a/crates/omsi-sim/src/people/pax_tick.rs b/crates/omsi-sim/src/people/pax_tick.rs
+index 2a460a3..d5a8991 100644
+--- a/crates/omsi-sim/src/people/pax_tick.rs
++++ b/crates/omsi-sim/src/people/pax_tick.rs
+@@ -311,6 +311,12 @@ impl PeopleSim {
+             room = OUTSIDE_ROOM;
+         }
+         let dist = d.length() as f32;
++        // (Feditor: round the bus and the cars that stand in between, not through them)
++        if p0.st == 1 && p0.inside.is_none() && p0.pax_state != 2.0 {
++            if let Some(first) = self.round_to(p0.pos.truncate(), tgt.truncate()) {
++                d = (first - p0.pos.truncate()).extend(0.0);
++            }
++        }
+         let mut st = p0.st;
+         let mut pt = p0.pt;
+         let mut link = p0.link;
+diff --git a/crates/omsi-sim/src/people/populate.rs b/crates/omsi-sim/src/people/populate.rs
+index a662d07..29ca4ae 100644
+--- a/crates/omsi-sim/src/people/populate.rs
++++ b/crates/omsi-sim/src/people/populate.rs
+@@ -3,6 +3,9 @@
+ 
+ use super::*;
+ 
++/// (Feditor) Nobody comes out of nothing at a stop this near to somebody who looks (m).
++const SEEN_COME: f64 = 45.0;
++
+ impl PeopleSim {
+     pub fn clear_waiting(&mut self) -> usize {
+         let waiting = |p: &Person| {
+@@ -277,14 +280,27 @@ impl PeopleSim {
+                 let none_due = self.due_dests.as_ref().is_some_and(|d| d.get(&id).is_none_or(|set| set.is_empty()));
+                 let served = if self.stop_targets.is_some() && (s.lines.is_empty() || none_due) { 0.0 } else { 1.0 };
+                 let w = (self.density.max(0.0) * mean * s.factor * served).round().max(0.0) as usize;
+-                forced.unwrap_or(w.max(crowd)).min(s.spots.len())
++                let most = if self.crowd_most > 0 { self.crowd_most } else { usize::MAX };
++                forced.unwrap_or(w.max(crowd).min(most)).min(s.spots.len())
+             };
+             let s = self.stops.get_mut(&id).unwrap();
+             s.want = want;
+             s.clock_ms += dt * 1000.0;
+             if !changed {
+                 let r = self.rand_f() as f32;
+-                if self.stops[&id].clock_ms <= r * 5000.0 + 10000.0 {
++                // (Feditor: with the editor's own share of people a stop is not filled up again while a bus takes them - it
++                // never got away - nor before somebody's eyes, and slowly after that)
++                let (least, more) = if self.crowd_share > 0.0 && forced.is_none() {
++                    let pos = self.stops[&id].pos;
++                    if !self.stops[&id].buses.is_empty() || self.anchors().any(|c| (c - pos).length() < SEEN_COME) {
++                        self.stops.get_mut(&id).unwrap().clock_ms = 0.0;
++                        continue;
++                    }
++                    (40_000.0, 50_000.0)
++                } else {
++                    (10_000.0, 5_000.0)
++                };
++                if self.stops[&id].clock_ms <= r * more + least {
+                     continue;
+                 }
+             }
+diff --git a/crates/omsi-sim/src/people/round.rs b/crates/omsi-sim/src/people/round.rs
+index 51b51a5..b6f7ee5 100644
+--- a/crates/omsi-sim/src/people/round.rs
++++ b/crates/omsi-sim/src/people/round.rs
+@@ -6,11 +6,13 @@ use super::*;
+ 
+ /// How far from a vehicle's side they walk (m), and how long they wait before they go round: on the road, on a pavement (s).
+ const CLEAR: f64 = BODY_OUTSIDE + 0.04;
+-const WAIT_ROAD: f32 = 2.0;
+-const WAIT_PAVEMENT: f32 = 8.0;
++const WAIT_ROAD: f32 = 0.6;
++const WAIT_PAVEMENT: f32 = 0.5;
++/// Who finds no way round on the pavement turns back after this long (s).
++const GIVES_UP: f32 = 8.0;
+ /// The longest way round, over the straight one (m).
+ const FAR_ROAD: f64 = 14.0;
+-const FAR_PAVEMENT: f64 = 8.0;
++const FAR_PAVEMENT: f64 = 16.0;
+ 
+ /// What somebody does about the vehicles before them.
+ #[derive(Debug, Clone, Copy, PartialEq)]
+@@ -108,6 +110,35 @@ pub fn way_round(from: DVec2, to: DVec2, blocks: &[Block]) -> Option<(DVec2, f64
+     }
+ }
+ 
++/// Where somebody at `from` who wants straight `to` a place goes first, with the standing vehicles `near` on that line: the
++/// corner the shortest way round them leads to. None: nothing is in the way, or they are there. A place at a vehicle's
++/// side (its door) is reached from that side.
++pub fn past(from: DVec2, to: DVec2, near: &[Block]) -> Option<DVec2> {
++    let off = CLEAR + 0.08;
++    let out = |p: DVec2| {
++        let mut p = p;
++        for _ in 0..3 {
++            let Some(k) = near.iter().find(|k| k.near(p, off - 0.01)) else { break };
++            let (q, inside) = k.closest(p);
++            let away = if inside { q - p } else { p - q };
++            let way = if away.length() > 1e-4 { away.normalize() } else { (q - k.center).normalize_or(DVec2::Y) };
++            p = q + way * off;
++        }
++        p
++    };
++    if (to - from).length() < 1.2 {
++        return None;
++    }
++    if near.iter().any(|k| k.near(from, -0.05)) {
++        return Some(out(from));
++    }
++    let goal = out(to);
++    if (goal - from).length() < 0.7 || !near.iter().any(|k| through(k, from, goal, 0.02)) {
++        return None;
++    }
++    way_round(from, goal, near).map(|w| w.0)
++}
++
+ /// What somebody at `pos` on `walk`, who wants to go `dir`, does about the standing vehicles `near`; `waited` (s) counts
+ /// how long one has been in the way. `side`: how far to the right of the path they walk.
+ #[allow(clippy::too_many_arguments)]
+@@ -152,6 +183,13 @@ pub fn step(net: &Network, walk: &PedWalk, pos: DVec2, dir: DVec2, side: f64, ne
+ }
+ 
+ impl PeopleSim {
++    /// `past` with the vehicles that stand about.
++    pub fn round_to(&self, from: DVec2, to: DVec2) -> Option<DVec2> {
++        let blocks = &self.scratch.blocks;
++        let near: Vec<Block> = self.scratch.blocks_at(from).iter().map(|&k| blocks[k as usize]).filter(|k| k.vel.length() < 0.5 && k.near(from, 20.0)).collect();
++        if near.is_empty() { None } else { past(from, to, &near) }
++    }
++
+     /// The pedestrians with a standing vehicle before them.
+     pub fn round_vehicles(&mut self, wants: &mut [Want], gone: &[bool], net: Option<&Network>, traffic: Option<&TrafficSim>, dt: f32) {
+         let Some(net) = net else { return };
+@@ -160,6 +198,16 @@ impl PeopleSim {
+             if gone[i] || p.puppet.is_some() || p.remote {
+                 continue;
+             }
++            if let State::Leaving { to } = &p.state {
++                let (pos, to, speed) = (p.position.truncate(), to.truncate(), wants[i].vel.length());
++                if speed > 0.2 {
++                    if let Some(first) = self.round_to(pos, to) {
++                        wants[i].vel = (first - pos).normalize_or_zero() * speed;
++                        wants[i].corridor = None;
++                    }
++                }
++                continue;
++            }
+             let State::Strolling(walk) = &p.state else { continue };
+             let (pos, speed) = (p.position.truncate(), wants[i].vel.length());
+             if speed < 0.2 {
+@@ -200,7 +248,7 @@ impl PeopleSim {
+                         walk.turn_back();
+                         wants[i].vel = DVec2::ZERO;
+                         p.car_wait = 0.0;
+-                    } else if waited > WAIT_PAVEMENT {
++                    } else if waited > GIVES_UP {
+                         p.detour = p.detour.max(4.0);
+                         p.car_wait = 0.0;
+                     } else if p.detour <= 0.0 {
+@@ -290,6 +338,27 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn to_a_door_on_the_far_side_they_go_round_the_bus() {
++        let k = bus(0.0, 1.25);
++        for (from, to) in [(DVec2::new(-4.0, k.center.y), DVec2::new(1.2, k.center.y + 2.0)), (DVec2::new(5.0, k.center.y - 1.0), DVec2::new(-6.0, k.center.y))] {
++            let (mut at, mut far) = (from, 0.0);
++            for _ in 0..4000 {
++                let goal = past(at, to, &[k]).unwrap_or(to);
++                let step = (goal - at).clamp_length_max(0.03);
++                at += step;
++                far += step.length();
++                assert!(!k.near(at, -0.06), "through the bus at {at}");
++                if (at - to).length() < 0.05 {
++                    break;
++                }
++            }
++            assert!((at - to).length() < 0.06, "never there: {at}");
++            assert!(far < (to - from).length() + 2.0 * k.half.y, "{far}");
++        }
++        assert_eq!(past(DVec2::new(4.0, 0.0), DVec2::new(4.0, 9.0), &[k]), None, "along its side");
++    }
++
+     #[test]
+     fn behind_an_articulated_bus_they_turn_back() {
+         // two sections and a car close behind, the path through the joint
+diff --git a/crates/omsi-sim/src/people/spawn.rs b/crates/omsi-sim/src/people/spawn.rs
+index 09688c3..c4bd30d 100644
+--- a/crates/omsi-sim/src/people/spawn.rs
++++ b/crates/omsi-sim/src/people/spawn.rs
+@@ -174,6 +174,7 @@ impl PeopleSim {
+             pedestrians: 14,
+             crowd_share: 0.0,
+             crowd_people: 0.0,
++            crowd_most: 0,
+             crowd_walking: None,
+             nature: None,
+             to_stop: HashSet::new(),
+diff --git a/crates/omsi-sim/src/rigid/body.rs b/crates/omsi-sim/src/rigid/body.rs
+index eb93657..7f606a7 100644
+--- a/crates/omsi-sim/src/rigid/body.rs
++++ b/crates/omsi-sim/src/rigid/body.rs
+@@ -52,7 +52,7 @@ impl RigidBody {
+         let inv_min_turn_radius = if def.inv_min_turn_radius > 0.0 { def.inv_min_turn_radius } else { max_steer_deg.to_radians().tan() / s };
+         let springs: f32 = def.axles.iter().map(|a| 2.0 * if a.spring > 0.0 { a.spring } else { 150.0 }).sum();
+         let body_freq = (springs / (mass / 1000.0)).max(0.0).sqrt();
+-        RigidBody { mass, inertia, cog, position: DVec3::ZERO, orientation: Quat::IDENTITY, velocity: Vec3::ZERO, omega: Vec3::ZERO, wheels, wheel_axle, steer_deg: 0.0, kappa: 0.0, max_steer_deg, rot_pnt_long: def.rot_pnt_long, inv_min_turn_radius, body_freq, holding: true, rolling_resistance: if def.rolling_resistance > 0.0 { def.rolling_resistance } else { 0.008 * mass * 9.81 }, accel_body: Vec3::ZERO, friction: 0.85, wheel_impacts: Vec::new(), coupled: Vec::new(), spawned_inside: None, wheel_walls: true, hulls: std::sync::Arc::default(), aero: realism::Aero::of(def.bounding_box.map(|b| [b[0], b[1], b[2]]), mass), air_density: realism::air_density(20.0, 0.0), wind: Vec3::ZERO, wetness: 0.0, road_s: 0.0, realistic: realistic_default(), volume: Vec::new(), volume_steer: 0.0, volume_rev: 0, size: def.bounding_box.map(|b| Vec3::new(b[0], b[1], b[2])).filter(|b| (1.5..=4.5).contains(&b.x) && (3.0..=30.0).contains(&b.y) && (1.0..=5.0).contains(&b.z)), file_inertia: inertia, car: None }
++        RigidBody { mass, inertia, cog, position: DVec3::ZERO, orientation: Quat::IDENTITY, velocity: Vec3::ZERO, omega: Vec3::ZERO, wheels, wheel_axle, steer_deg: 0.0, kappa: 0.0, max_steer_deg, rot_pnt_long: def.rot_pnt_long, inv_min_turn_radius, body_freq, holding: true, rolling_resistance: if def.rolling_resistance > 0.0 { def.rolling_resistance } else { 0.008 * mass * 9.81 }, accel_body: Vec3::ZERO, friction: 0.85, wheel_impacts: Vec::new(), coupled: Vec::new(), spawned_inside: None, wheel_walls: true, hulls: std::sync::Arc::default(), shapes: std::sync::Arc::default(), aero: realism::Aero::of(def.bounding_box.map(|b| [b[0], b[1], b[2]]), mass), air_density: realism::air_density(20.0, 0.0), wind: Vec3::ZERO, wetness: 0.0, road_s: 0.0, realistic: realistic_default(), volume: Vec::new(), volume_steer: 0.0, volume_rev: 0, size: def.bounding_box.map(|b| Vec3::new(b[0], b[1], b[2])).filter(|b| (1.5..=4.5).contains(&b.x) && (3.0..=30.0).contains(&b.y) && (1.0..=5.0).contains(&b.z)), file_inertia: inertia, car: None }
+     }
+ 
+     /// Place the body at rest with its wheels on the ground plane at `origin.z`: heading
+@@ -181,6 +181,14 @@ impl RigidBody {
+         b
+     }
+ 
++    /// The box `me` of the body grown by as far as its own shape may reach out of it.
++    fn reach_box(&self, me: &Obb) -> Obb {
++        let mut far = *me;
++        far.half += glam::DVec2::splat(self.hull_reach() as f64);
++        (far.z0, far.z1) = (far.z0 - 0.6, far.z1 + 0.6);
++        far
++    }
++
+     /// The body's own outlines where it stands (none without `hulls`).
+     fn world_hulls(&self) -> Vec<crate::hull::WorldHull> {
+         let origin = self.origin();
+@@ -950,8 +958,11 @@ impl RigidBody {
+         let mut answered: Vec<usize> = Vec::new();
+         {
+             let me = self.body_box(bb);
+-            let shape = self.world_hulls();
+-            let touching: Vec<i64> = obstacles.iter().enumerate().filter(|(i, o)| o.id >= 0 && o.mass <= 0.0 && !skip(*i) && if shape.is_empty() { me.contact(o).is_some() } else { crate::hull::touch(&shape, o).is_some() }).map(|(_, o)| o.id).collect();
++            // (Feditor: by the boxes first; the body's own outlines only for what comes near them)
++            let far = self.reach_box(&me);
++            let shape = std::cell::OnceCell::new();
++            let touches = |o: &Obb| if self.hulls.is_empty() { me.contact(o).is_some() } else { far.overlaps(o) && crate::hull::touch(shape.get_or_init(|| self.world_hulls()), o).is_some() };
++            let touching: Vec<i64> = obstacles.iter().enumerate().filter(|(i, o)| o.id >= 0 && o.mass <= 0.0 && !skip(*i) && touches(o)).map(|(_, o)| o.id).collect();
+             match self.spawned_inside.as_mut() {
+                 None => self.spawned_inside = Some(touching),
+                 // (once out of one, it counts again)
+@@ -960,25 +971,39 @@ impl RigidBody {
+         }
+         let inside = self.spawned_inside.clone().unwrap_or_default();
+         let start_position = self.position;
++        // (Feditor) the vehicles whose own shape is known, and those answered already: one of them is several
++        // boxes, and one crash
++        let shapes = self.shapes.clone();
++        let of: Vec<Option<usize>> = obstacles.iter().map(|o| crate::hull_store::whose(&shapes, o)).collect();
++        let mut theirs: Vec<Option<Vec<crate::hull::WorldHull>>> = vec![None; shapes.len()];
++        let mut met: Vec<usize> = Vec::new();
+         for _ in 0..4 {
+             let me = self.body_box(bb);
+-            let shape = self.world_hulls();
+-            let mut far = me;
+-            far.half += glam::DVec2::splat(self.hull_reach() as f64);
+-            (far.z0, far.z1) = (far.z0 - 0.6, far.z1 + 0.6);
++            let shape = std::cell::OnceCell::new();
++            let far = self.reach_box(&me);
+             let mut deepest: Option<(usize, crate::collision::Contact, bool)> = None;
+             for (i, o) in obstacles.iter().enumerate() {
+                 if skip(i) || answered.contains(&i) || (o.id >= 0 && inside.contains(&o.id)) {
+                     continue;
+                 }
+-                let (c, soft) = if shape.is_empty() {
++                let (c, soft) = if let Some(k) = of[i] {
++                    let mut near = *o;
++                    near.half += glam::DVec2::splat(crate::hull_store::NEAR);
++                    near.z1 += crate::hull_store::NEAR;
++                    if met.contains(&k) || !far.overlaps(&near) {
++                        continue;
++                    }
++                    let mine = shape.get_or_init(|| if self.hulls.is_empty() { vec![crate::hull::WorldHull::of_box(&me)] } else { self.world_hulls() });
++                    let Some(t) = crate::hull::touch_shape(mine, theirs[k].get_or_insert_with(|| shapes[k].world())) else { continue };
++                    t
++                } else if self.hulls.is_empty() {
+                     let Some(c) = me.contact(o) else { continue };
+                     (c, false)
+                 } else {
+                     if !far.overlaps(o) {
+                         continue;
+                     }
+-                    let Some(t) = crate::hull::touch(&shape, o) else { continue };
++                    let Some(t) = crate::hull::touch(shape.get_or_init(|| self.world_hulls()), o) else { continue };
+                     t
+                 };
+                 // An obstacle with no number (its box at NaN) gives a NaN depth that no test
+@@ -999,6 +1024,7 @@ impl RigidBody {
+             }
+             let Some((i, c, soft)) = deepest else { break };
+             answered.push(i);
++            met.extend(of[i]);
+             let o = &obstacles[i];
+             let n = Vec3::new(c.normal.x as f32, c.normal.y as f32, 0.0);
+             // A wall as tall as the vehicle stops it at the height of its centre of gravity (a
+diff --git a/crates/omsi-sim/src/rigid/mod.rs b/crates/omsi-sim/src/rigid/mod.rs
+index b25dc7c..7683a3f 100644
+--- a/crates/omsi-sim/src/rigid/mod.rs
++++ b/crates/omsi-sim/src/rigid/mod.rs
+@@ -554,6 +554,9 @@ pub struct RigidBody {
+     pub wheel_walls: bool,
+     /// The body's own shape for collisions (see [`crate::hull`]); empty = the `[boundingbox]`.
+     pub hulls: std::sync::Arc<Vec<crate::hull::Hull>>,
++    /// (Feditor) The own shapes of the moving obstacles about it (see [`crate::hull_store`]); one that is not
++    /// among them is its box.
++    pub shapes: std::sync::Arc<Vec<crate::hull_store::Placed>>,
+     /// How the air meets the vehicle (see [`realism::Aero`]), its density (kg/m³) and the
+     /// wind (world, m/s).
+     pub aero: realism::Aero,
+diff --git a/crates/omsi-sim/src/rigid/tests.rs b/crates/omsi-sim/src/rigid/tests.rs
+index dc8f580..19e6ac3 100644
+--- a/crates/omsi-sim/src/rigid/tests.rs
++++ b/crates/omsi-sim/src/rigid/tests.rs
+@@ -1384,3 +1384,63 @@ fn nan_obstacle_leaves_the_bus_alone() {
+     }
+     assert!(rb.position.is_finite() && rb.velocity.is_finite(), "{:?}", rb.position);
+ }
++
++/// (Feditor) The boxes only tell who is near: a car whose own shape is known is met where its body is, once, though
++/// it is several boxes; and not at all in the empty corner of its box.
++#[test]
++fn a_car_s_own_shape_decides_once_its_box_is_near() {
++    use crate::{hull::Hull, hull_store::Placed};
++    let def = bus();
++    let bb: [f32; 6] = [2.5, 11.0, 2.8, 0.0, 0.0, 1.7];
++    let cbb = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++    // a car with a pointed nose, seen from above
++    let pts = [[-0.9, -2.2], [0.9, -2.2], [0.9, 0.5], [0.1, 2.2], [-0.1, 2.2], [-0.9, 0.5]].map(glam::Vec2::from_array).to_vec();
++    let shape = std::sync::Arc::new(vec![Hull { pts, z0: 0.3, z1: 1.4, soft: false }]);
++    let hits = |x: f64, y: f64, known: bool| {
++        let at = DVec3::new(x, y, 0.0);
++        let whole = Obb::from_box(cbb, at, 180.0).moving(glam::DVec2::ZERO, 1000.0, 7);
++        let front = Obb::from_box([1.8, 1.1, 1.2, 0.0, 1.65, 0.8], at, 180.0).moving(glam::DVec2::ZERO, 1000.0, 7);
++        let mut rb = RigidBody::from_definition(&def, &[]);
++        rb.place(DVec3::ZERO, 0.0);
++        rb.velocity = Vec3::new(0.0, 5.0, 0.0);
++        if known {
++            rb.shapes = std::sync::Arc::new(vec![Placed::new(shape.clone(), (-9, 1000.0), cbb, at, 180.0)]);
++        }
++        rb.collide(bb, &[whole, front], &|_| false, 1.0 / 30.0).len()
++    };
++    // it comes towards the bus: the corners of the two boxes in each other, its nose clear of the bus
++    let corner = (1.25 + 0.9 - 0.1, 5.5 + 2.2 - 0.1);
++    assert!(hits(corner.0, corner.1, false) > 0, "the boxes touch");
++    assert_eq!(hits(corner.0, corner.1, true), 0, "the bodies do not");
++    // its nose in the bus: one crash
++    assert_eq!(hits(0.3, 5.5 + 2.2 - 0.1, true), 1);
++    assert_eq!(hits(0.3, 20.0, true), 0);
++}
++
++/// (Feditor) What it costs to look for crashes among so many cars, by the clock.
++#[test]
++#[ignore = "a measurement"]
++fn bench_collide() {
++    use crate::{hull::Hull, hull_store::Placed};
++    let def = bus();
++    let bb: [f32; 6] = [2.5, 11.0, 2.8, 0.0, 0.0, 1.7];
++    let cbb = [1.8, 4.4, 1.2, 0.0, 0.0, 0.8];
++    let pts: Vec<glam::Vec2> = (0..12).map(|k| (k as f32 * 0.5236).sin_cos()).map(|(s, c)| glam::Vec2::new(0.9 * c, 2.2 * s)).collect();
++    let shape = std::sync::Arc::new((0..6).map(|k| Hull { pts: pts.clone(), z0: 0.3 + 0.2 * k as f32, z1: 0.5 + 0.2 * k as f32, soft: false }).collect::<Vec<_>>());
++    for (name, near) in [("40 cars, none near", 0), ("40 cars, 3 beside the bus", 3)] {
++        for known in [false, true] {
++            let at = |k: usize| if k < near { DVec3::new(2.45, k as f64 * 4.8 - 4.8, 0.0) } else { DVec3::new(12.0 + 3.0 * (k % 4) as f64, k as f64 * 3.0 - 60.0, 0.0) };
++            let boxes: Vec<Obb> = (0..40usize).map(|k| Obb::from_box(cbb, at(k), 0.0).moving(glam::DVec2::ZERO, 1000.0, 7 + k as u64)).collect();
++            let mut rb = RigidBody::from_definition(&def, &[]);
++            rb.place(DVec3::ZERO, 0.0);
++            if known {
++                rb.shapes = std::sync::Arc::new((0..40usize).map(|k| Placed::new(shape.clone(), (-9 - k as i64, 1000.0), cbb, at(k), 0.0)).collect());
++            }
++            let t = std::time::Instant::now();
++            for _ in 0..20000 {
++                std::hint::black_box(rb.collide(bb, &boxes, &|_| false, 1.0 / 30.0).len());
++            }
++            println!("BENCH collide {name} shapes={known}: {:.2}us", t.elapsed().as_secs_f64() * 1e6 / 20000.0);
++        }
++    }
++}
+diff --git a/crates/omsi-sim/src/rigid/thread.rs b/crates/omsi-sim/src/rigid/thread.rs
+index c7330ef..1c49e1e 100644
+--- a/crates/omsi-sim/src/rigid/thread.rs
++++ b/crates/omsi-sim/src/rigid/thread.rs
+@@ -50,6 +50,8 @@ pub struct StepInput {
+     pub wind: Vec3,
+     pub wheel_walls: bool,
+     pub hulls: Arc<Vec<crate::hull::Hull>>,
++    /// (Feditor) Those of the moving `boxes` whose own shape is known.
++    pub shapes: Arc<Vec<crate::hull_store::Placed>>,
+     pub coupled: Vec<CoupledPart>,
+     pub bounding_box: Option<[f32; 6]>,
+     pub collision: Option<Arc<CollisionWorld>>,
+@@ -77,6 +79,7 @@ impl StepInput {
+             wind: Vec3::ZERO,
+             wheel_walls: false,
+             hulls: Arc::default(),
++            shapes: Arc::default(),
+             coupled: Vec::new(),
+             bounding_box: None,
+             collision: None,
+@@ -377,6 +380,7 @@ fn run(shared: &Shared) {
+             rb.wind = inp.wind;
+             rb.wheel_walls = inp.wheel_walls;
+             rb.hulls = inp.hulls.clone();
++            rb.shapes = inp.shapes.clone();
+             rb.coupled.clone_from(&inp.coupled);
+             for (i, w) in rb.wheels.iter_mut().enumerate() {
+                 w.spring_factor = inp.springs.get(i).copied().unwrap_or(1.0);
+diff --git a/crates/omsi-sim/src/traffic/lane.rs b/crates/omsi-sim/src/traffic/lane.rs
+index deb7f98..708ec02 100644
+--- a/crates/omsi-sim/src/traffic/lane.rs
++++ b/crates/omsi-sim/src/traffic/lane.rs
+@@ -45,6 +45,9 @@ pub struct Lane {
+     /// Heading (degrees, clockwise from north) at each point: the tangent of the spline or
+     /// arc the lane was sampled from, not the direction of the chord to the next point.
+     pub headings: Vec<f32>,
++    /// (Feditor) The same as unit vectors: taken from the angles at every look along a lane,
++    /// their sines were a sixth of the traffic's whole time.
++    pub(crate) dirs: Vec<DVec2>,
+     /// Signed curvature at each point (1/m, positive = turning right).
+     pub curvature: Vec<f32>,
+     /// Cumulative distance at each point.
+@@ -157,18 +160,36 @@ impl Lane {
+ 
+     /// Closest point of the lane's polyline to `p`: (distance along the lane, distance to it).
+     pub fn nearest_point(&self, p: DVec3) -> Option<(f32, f64)> {
++        let n = self.points.len().saturating_sub(1);
++        // (Feditor) One metre of lane brings it at most a metre nearer: a piece so far off says how many after
++        // it cannot be the nearest, once a few points spread over the lane say how near it comes at least.
++        let long = n > 16 && self.dist.len() == self.points.len();
++        let near = if long { self.points.iter().step_by(8).map(|q| (*q - p).length_squared()).fold(f64::MAX, f64::min).sqrt() } else { 0.0 };
+         let mut best: Option<(f32, f64)> = None;
+-        for k in 0..self.points.len().saturating_sub(1) {
++        let mut k = 0;
++        while k < n {
+             let a = self.points[k];
+             let b = self.points[k + 1];
+             let ab = b - a;
+             let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+-            let d = (a + ab * t - p).length();
++            // (squared: the root of the nearest one alone)
++            let d = (a + ab * t - p).length_squared();
+             if best.map(|b| d < b.1).unwrap_or(true) {
+                 best = Some((self.dist[k] + (self.dist[k + 1] - self.dist[k]) * t as f32, d));
+             }
++            k += 1;
++            if long {
++                // (from the end of this piece; the lengths are single precision, with room for that)
++                let clear = d.sqrt() - near - 0.02 - self.length() as f64 * 1e-5;
++                if clear > 0.0 {
++                    let to = self.dist[k] - ab.length() as f32 + clear as f32;
++                    while k < n && self.dist[k + 1] < to {
++                        k += 1;
++                    }
++                }
++            }
+         }
+-        best
++        best.map(|(s, d)| (s, d.sqrt()))
+     }
+ 
+     pub fn length(&self) -> f32 {
+@@ -199,10 +220,13 @@ impl Lane {
+     fn locate(&self, s: f32) -> (usize, f32) {
+         // (a position gone NaN takes the lane's start rather than stopping the game)
+         let s = if s.is_nan() { 0.0 } else { s.clamp(0.0, self.length()) };
+-        let i = match self.dist.binary_search_by(|d| d.total_cmp(&s)) {
++        // (Feditor: the samples stand evenly on most lanes: the one it would be there, if it is)
++        let last = self.points.len() - 2;
++        let guess = ((s / self.length().max(1e-6) * (last + 1) as f32) as usize).min(last);
++        let i = if self.dist[guess] < s && s < self.dist[guess + 1] { guess } else { match self.dist.binary_search_by(|d| d.total_cmp(&s)) {
+             Ok(i) => i.min(self.points.len() - 2),
+             Err(i) => i.saturating_sub(1).min(self.points.len() - 2),
+-        };
++        } };
+         let (d0, d1) = (self.dist[i], self.dist[i + 1]);
+         (i, if d1 > d0 { (s - d0) / (d1 - d0) } else { 0.0 })
+     }
+@@ -228,8 +252,7 @@ impl Lane {
+         if len < 1e-6 {
+             return lin;
+         }
+-        let d0 = heading_dir(self.headings[i] as f64);
+-        let d1 = heading_dir(self.headings[i + 1] as f64);
++        let (d0, d1) = (self.dirs[i], self.dirs[i + 1]);
+         // tangents far off the chord (a kink in hand-made samples) would make the curve loop
+         let c = chord / len;
+         if d0.dot(c) < 0.8 || d1.dot(c) < 0.8 {
+@@ -336,7 +359,7 @@ impl LaneBuilder {
+     pub fn curve(points: Vec<DVec3>, headings: Vec<f32>, curvature: Vec<f32>, kind: LaneKind, width: f32) -> Lane {
+         let dist = cumulative(&points);
+         let speed_limit_kmh = if kind == LaneKind::Air { AIR_NO_LIMIT_KMH } else { 50.0 };
+-        Lane { key: None, reversed: false, kind, width, points, headings, curvature, dist, speed_limit_kmh, next: Vec::new(), traffic_light: None, turn: 0, source: 0, offset: 0.0, name: String::new(), invisible: false, density: 1.0, group_density: Vec::new(), no_cars: false, rule_bus: false, rule_trucks: false, no_overtaking: false, left: None, right: None, priority: DEFAULT_PRIORITY, blocks: Vec::new(), crossing_problem: false, ring: false, track: None }
++        Lane { key: None, reversed: false, kind, width, points, dirs: headings.iter().map(|&h| heading_dir(h as f64)).collect(), headings, curvature, dist, speed_limit_kmh, next: Vec::new(), traffic_light: None, turn: 0, source: 0, offset: 0.0, name: String::new(), invisible: false, density: 1.0, group_density: Vec::new(), no_cars: false, rule_bus: false, rule_trucks: false, no_overtaking: false, left: None, right: None, priority: DEFAULT_PRIORITY, blocks: Vec::new(), crossing_problem: false, ring: false, track: None }
+     }
+ 
+     /// Lane from bare points: headings from the neighbouring points on both sides (the
+diff --git a/crates/omsi-sim/src/traffic/tests.rs b/crates/omsi-sim/src/traffic/tests.rs
+index 06a3544..7ab4740 100644
+--- a/crates/omsi-sim/src/traffic/tests.rs
++++ b/crates/omsi-sim/src/traffic/tests.rs
+@@ -1401,3 +1401,40 @@ fn a_door_program_without_green_holds_its_stop_in_state_four() {
+     gdr.advance(3.0);
+     assert!(!gdr.held, "green with yellow (state 8) is a go phase: the changeover to it is not held");
+ }
++
++/// (Feditor) The pieces passed over on a long lane are never the nearest: the same place as looking at all of them.
++#[test]
++fn the_nearest_point_of_a_long_lane_is_the_one_of_every_piece() {
++    let whole = |l: &Lane, p: DVec3| {
++        let mut best: Option<(f32, f64)> = None;
++        for k in 0..l.points.len() - 1 {
++            let (a, ab) = (l.points[k], l.points[k + 1] - l.points[k]);
++            let t = ((p - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
++            let d = (a + ab * t - p).length_squared();
++            if best.is_none_or(|b| d < b.1) {
++                best = Some((l.dist[k] + (l.dist[k + 1] - l.dist[k]) * t as f32, d));
++            }
++        }
++        best.map(|(s, d)| (s, d.sqrt()))
++    };
++    let mut seed = 7u64;
++    let mut r = || {
++        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
++        (seed >> 40) as f64 / (1u64 << 24) as f64 - 0.5
++    };
++    for turns in 0..60 {
++        let (mut at, mut h, mut points) = (DVec3::new(r() * 1e5, r() * 1e5, 0.0), r() * 6.0, Vec::new());
++        for _ in 0..20 + turns * 5 {
++            points.push(at);
++            h += r() * 0.6;
++            let step = 0.1 + (r() + 0.5) * 4.0;
++            at += DVec3::new(h.sin() * step, h.cos() * step, r() * 0.3);
++        }
++        let middle = points[points.len() / 2];
++        let lane = LaneBuilder::polyline(points, LaneKind::Street, 3.0);
++        for _ in 0..200 {
++            let p = middle + DVec3::new(r() * 300.0, r() * 300.0, r() * 6.0);
++            assert_eq!(lane.nearest_point(p), whole(&lane, p));
++        }
++    }
++}
+diff --git a/crates/omsi-sim/src/vehicle/damage.rs b/crates/omsi-sim/src/vehicle/damage.rs
+index 144f337..fc04b9d 100644
+--- a/crates/omsi-sim/src/vehicle/damage.rs
++++ b/crates/omsi-sim/src/vehicle/damage.rs
+@@ -65,22 +65,16 @@ impl VehicleInstance {
+     pub fn set_precise_collision(&mut self, on: bool) -> usize {
+         self.hulls = Arc::default();
+         let (true, Some(bb)) = (on, self.ty.def.bounding_box) else { return 0 };
+-        let half = Vec3::new(bb[0], bb[1], bb[2]) * 0.5;
+-        let mid = Vec3::new(bb[3], bb[4], bb[5]);
+-        let reach = Vec3::new(crate::hull::REACH, crate::hull::REACH, 0.6);
+         let mut tris: Vec<[Vec3; 3]> = Vec::new();
+         for (i, mesh) in self.ty.meshes.iter().enumerate() {
+             let Some(def) = self.ty.model.meshes.get(mesh.def_index) else { continue };
+-            let file = def.file.to_ascii_lowercase();
+-            // rain, light cones and shadows are drawn round the body and are nothing to run into
+-            let air = ["shadow", "schatten", "regen", "rain", "lichtkegel", "lightcone", "schein", "beam", "reflex"];
+-            if def.is_shadow || !mesh.skin.is_empty() || air.iter().any(|w| file.contains(w)) || self.mesh_props.get(i).is_some_and(|p| !p.visible) {
++            if def.is_shadow || !mesh.skin.is_empty() || crate::hull_store::is_air(&def.file) || self.mesh_props.get(i).is_some_and(|p| !p.visible) {
+                 continue;
+             }
+             // (as modelled: doors shut, wheels straight)
+             let p = &mesh.data.positions;
+             let Some((lo, hi)) = p.iter().fold(None, |b: Option<(Vec3, Vec3)>, q| Some(b.map_or((*q, *q), |(lo, hi)| (lo.min(*q), hi.max(*q))))) else { continue };
+-            if (lo - mid).cmplt(-half - reach).any() || (hi - mid).cmpgt(half + reach).any() {
++            if crate::hull_store::is_outside(lo, hi, bb) {
+                 continue;
+             }
+             for t in mesh.data.indices.chunks_exact(3) {
+diff --git a/crates/omsi-sim/src/vehicle/drive.rs b/crates/omsi-sim/src/vehicle/drive.rs
+index ffeb967..90d4fc5 100644
+--- a/crates/omsi-sim/src/vehicle/drive.rs
++++ b/crates/omsi-sim/src/vehicle/drive.rs
+@@ -417,6 +417,7 @@ impl VehicleInstance {
+         inp.waters.clone_from(&self.host.waters);
+         inp.wheel_walls = self.wheel_walls;
+         inp.hulls = self.hulls.clone();
++        inp.shapes = self.dynamic_shapes.clone();
+         inp.coupled = std::mem::take(&mut rb.coupled);
+         inp.bounding_box = self.ty.def.bounding_box;
+         inp.collision = self.collision.clone();
+@@ -491,6 +492,7 @@ impl VehicleInstance {
+                 };
+             rb.wheel_walls = self.wheel_walls;
+             rb.hulls = self.hulls.clone();
++            rb.shapes = self.dynamic_shapes.clone();
+             let rail_turns: Option<Vec<(f32, f32)>> = self.on_rails().then(|| rb.wheels.iter().map(|w| (w.rotation_deg, w.turned)).collect());
+             rb.step(dt, m_wheel, brakes, steer, probe);
+             for (w, (r, t)) in rb.wheels.iter_mut().zip(rail_turns.into_iter().flatten()) {
+diff --git a/crates/omsi-sim/src/vehicle/instance.rs b/crates/omsi-sim/src/vehicle/instance.rs
+index b9a6ea4..15c77cf 100644
+--- a/crates/omsi-sim/src/vehicle/instance.rs
++++ b/crates/omsi-sim/src/vehicle/instance.rs
+@@ -279,6 +279,7 @@ impl VehicleInstance {
+             skin_plans: SkinPlans::default(),
+             collision: None,
+             dynamic_boxes: Vec::new(),
++            dynamic_shapes: Arc::default(),
+             dynamic_impacts: Vec::new(),
+             damage_dents: Vec::new(),
+             broken_glass: Vec::new(),
+diff --git a/crates/omsi-sim/src/vehicle/mod.rs b/crates/omsi-sim/src/vehicle/mod.rs
+index 743f1e8..4a3647b 100644
+--- a/crates/omsi-sim/src/vehicle/mod.rs
++++ b/crates/omsi-sim/src/vehicle/mod.rs
+@@ -163,6 +163,8 @@ pub struct VehicleInstance {
+     pub collision: Option<Arc<crate::collision::CollisionWorld>>,
+     /// Moving obstacles (AI vehicles) for this frame, set by the app.
+     pub dynamic_boxes: Vec<crate::collision::Obb>,
++    /// (Feditor) The own shapes of the nearest of them, where they are known (see [`crate::hull_store`]).
++    pub dynamic_shapes: Arc<Vec<crate::hull_store::Placed>>,
+     /// Contacts with moving vehicles, handed back to traffic after the player's physics step.
+     pub dynamic_impacts: Vec<DynamicImpact>,
+     /// New dents waiting for their per-instance render mesh to be updated.
+diff --git a/crates/omsi-sim/src/vehicle/types.rs b/crates/omsi-sim/src/vehicle/types.rs
+index c7a7b33..4720d4f 100644
+--- a/crates/omsi-sim/src/vehicle/types.rs
++++ b/crates/omsi-sim/src/vehicle/types.rs
+@@ -617,6 +617,21 @@ impl VehicleType {
+             }
+         }
+         if !keep_meshes {
++            // (Feditor) its own shape for collisions, by another thread, before its vertices go
++            if let Some(bb) = def.bounding_box.filter(|_| !def.is_rail()) {
++                crate::hull_store::prepare(&def.path, bb, || {
++                    let body = |(m, b): &(&VehicleMesh, &(Vec3, Vec3))| {
++                        m.skin.is_empty() && b.1.x > b.0.x && !crate::hull_store::is_outside(b.0, b.1, bb) && model.meshes.get(m.def_index).is_none_or(|d| !d.is_shadow && !crate::hull_store::is_air(&d.file))
++                    };
++                    let corner = |m: &VehicleMesh, i: u32| m.data.positions.get(i as usize).copied();
++                    meshes
++                        .iter()
++                        .zip(&mesh_boxes)
++                        .filter(body)
++                        .flat_map(|(m, _)| m.data.indices.chunks_exact(3).filter_map(move |t| Some([corner(m, t[0])?, corner(m, t[1])?, corner(m, t[2])?])))
++                        .collect()
++                });
++            }
+             // a `[smoothskin]` mesh (the bellows of an articulated bus, `[setbone]`-bound to
+             // the joint's dummies) keeps its vertices and its bones even for an AI copy: it
+             // is reshaped as the joint turns (`scene::own_skinned_meshes`), which needs the

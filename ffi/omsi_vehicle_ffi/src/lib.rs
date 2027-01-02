@@ -318,7 +318,9 @@ mod traits;
 mod wheels;
 mod duty;
 mod controllers;
+mod control_names;
 mod street_water;
+mod wild;
 
 /// The depot file (.hof) a bus of the folder `bus_dir` runs with on the map of `map_dir`: the one the map's ailists
 /// depot groups name (before it, the map's own `<map>.hof` when it has one), from the bus's own folder first, else
@@ -728,6 +730,8 @@ pub extern "C" fn oo_meet_traffic(bus: *mut OoBus, t: *mut traffic::OoTraffic, o
     with_bus(bus, (), |b| {
         let hits = b.v.take_dynamic_impacts();
         b.v.dynamic_boxes = traffic::meet(t, b.v.position, on != 0, hits);
+        // (their own shapes too, worked out once for each model, for where the boxes come near: with the bus's own)
+        b.v.dynamic_shapes = Arc::new(if on != 0 && !b.v.hulls.is_empty() { traffic::shapes(t, b.v.position) } else { Vec::new() });
     })
 }
 

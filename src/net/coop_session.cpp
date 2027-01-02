@@ -21,6 +21,7 @@
 #include "omsi/online/shape.hpp"
 #include "omsi/fs_cow.hpp"
 #include "omsi/vfs_overlay.hpp"
+#include "omsi/map_elsewhere.hpp"
 #include "omsi/map_packager.hpp"
 #include <unordered_set>
 #include <memory>
@@ -2422,6 +2423,7 @@ void Session::choose_update_my_map() {
         fs::create_directories((backup / u8p(r)).parent_path(), ec);
         fs::copy_file(src, backup / u8p(r), fs::copy_options::overwrite_existing, ec);
     }
+    if (std::string why; !omsi::map::elsewhere::prepare(d_->omsi_root, live, why)) d_->sys_msg(why + " " + omsi::ui::i18n::tr_lit("El mapa se guarda en la carpeta de OMSI."));
     d_->host_copy = false;
     d_->fetch_ram = false;
     d_->request_files(live);
@@ -2433,6 +2435,7 @@ void Session::choose_host_version() {
     const fs::path mine = d_->omsi_root / "maps" / u8p(d_->room_map);
     const fs::path copy = d_->omsi_root / "maps" / u8p(d_->room_map + "_coop");
     std::error_code ec;
+    if (std::string why; !omsi::map::elsewhere::prepare(d_->omsi_root, copy, why)) d_->sys_msg(why + " " + omsi::ui::i18n::tr_lit("El mapa se guarda en la carpeta de OMSI."));
     fs::create_directories(copy, ec);
     // start from the local files, as links (no copy, no space): only what differs comes over the network
     // and replaces its link with a real file
