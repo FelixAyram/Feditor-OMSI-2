@@ -1,0 +1,69 @@
+diff --git a/crates/omsi-sim/src/people/model.rs b/crates/omsi-sim/src/people/model.rs
+index 88a4683..a1523ae 100644
+--- a/crates/omsi-sim/src/people/model.rs
++++ b/crates/omsi-sim/src/people/model.rs
+@@ -417,6 +417,8 @@ pub struct PeopleSim {
+     /// rule alone.
+     pub crowd_share: f32,
+     pub crowd_people: f32,
++    /// (Feditor) never more than this at one stop, whoever asks for them; 0: no limit.
++    pub crowd_most: usize,
+     /// (Feditor) So many walk the pavements near the player, whatever the map's own numbers
+     /// make of `pedestrians`. None: the map's.
+     pub crowd_walking: Option<usize>,
+diff --git a/crates/omsi-sim/src/people/populate.rs b/crates/omsi-sim/src/people/populate.rs
+index a662d07..29ca4ae 100644
+--- a/crates/omsi-sim/src/people/populate.rs
++++ b/crates/omsi-sim/src/people/populate.rs
+@@ -3,6 +3,9 @@
+ 
+ use super::*;
+ 
++/// (Feditor) Nobody comes out of nothing at a stop this near to somebody who looks (m).
++const SEEN_COME: f64 = 45.0;
++
+ impl PeopleSim {
+     pub fn clear_waiting(&mut self) -> usize {
+         let waiting = |p: &Person| {
+@@ -277,14 +280,27 @@ impl PeopleSim {
+                 let none_due = self.due_dests.as_ref().is_some_and(|d| d.get(&id).is_none_or(|set| set.is_empty()));
+                 let served = if self.stop_targets.is_some() && (s.lines.is_empty() || none_due) { 0.0 } else { 1.0 };
+                 let w = (self.density.max(0.0) * mean * s.factor * served).round().max(0.0) as usize;
+-                forced.unwrap_or(w.max(crowd)).min(s.spots.len())
++                let most = if self.crowd_most > 0 { self.crowd_most } else { usize::MAX };
++                forced.unwrap_or(w.max(crowd).min(most)).min(s.spots.len())
+             };
+             let s = self.stops.get_mut(&id).unwrap();
+             s.want = want;
+             s.clock_ms += dt * 1000.0;
+             if !changed {
+                 let r = self.rand_f() as f32;
+-                if self.stops[&id].clock_ms <= r * 5000.0 + 10000.0 {
++                // (Feditor: with the editor's own share of people a stop is not filled up again while a bus takes them - it
++                // never got away - nor before somebody's eyes, and slowly after that)
++                let (least, more) = if self.crowd_share > 0.0 && forced.is_none() {
++                    let pos = self.stops[&id].pos;
++                    if !self.stops[&id].buses.is_empty() || self.anchors().any(|c| (c - pos).length() < SEEN_COME) {
++                        self.stops.get_mut(&id).unwrap().clock_ms = 0.0;
++                        continue;
++                    }
++                    (40_000.0, 50_000.0)
++                } else {
++                    (10_000.0, 5_000.0)
++                };
++                if self.stops[&id].clock_ms <= r * more + least {
+                     continue;
+                 }
+             }
+diff --git a/crates/omsi-sim/src/people/spawn.rs b/crates/omsi-sim/src/people/spawn.rs
+index 09688c3..c4bd30d 100644
+--- a/crates/omsi-sim/src/people/spawn.rs
++++ b/crates/omsi-sim/src/people/spawn.rs
+@@ -174,6 +174,7 @@ impl PeopleSim {
+             pedestrians: 14,
+             crowd_share: 0.0,
+             crowd_people: 0.0,
++            crowd_most: 0,
+             crowd_walking: None,
+             nature: None,
+             to_stop: HashSet::new(),

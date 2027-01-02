@@ -931,6 +931,12 @@ pub extern "C" fn oo_people_set_arms(p: *mut OoPeople, ids: *const u64, n: usize
     })
 }
 
+/// Never more than `most` wait at one stop (0: no limit).
+#[unsafe(no_mangle)]
+pub extern "C" fn oo_people_set_stop_most(p: *mut OoPeople, most: i32) {
+    with_p(p, (), |p| lock(&p.step).sim.crowd_most = most.max(0) as usize)
+}
+
 /// The crowd openOMSI is to keep round `centre`.
 fn crowd(s: &mut Sim, t: Option<&OoTraffic>, centre: DVec3) {
     use super::folk::city::{by_hour, by_place, by_weather};

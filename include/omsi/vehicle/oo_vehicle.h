@@ -603,6 +603,7 @@ int32_t oo_people_humans(OoPeople* p); /* how many there are to choose from, eac
 /* while no step runs. questions: 0 none, 1 they ask the player who drives, 2 the editor drives the bus: nobody asks, and
    after a minute with its doors open at a stop nobody else gets on */
 void oo_people_set_folk(OoPeople* p, float share, int32_t questions);
+void oo_people_set_stop_most(OoPeople* p, int32_t most); /* while no step runs: never more than so many wait at one stop (0: no limit) */
 void oo_people_set_dogs(OoPeople* p, float share); /* while no step runs: which share of those who stroll has a dog */
 void oo_people_set_arms(OoPeople* p, const uint64_t* ids, size_t n); /* while no step runs: whose arm is out (oo_wild_arms) */
 /* while no step runs: rain 0..1 (snow 1: it snows), police on the pavements, by_town 1: the share of _set_crowd is that of an

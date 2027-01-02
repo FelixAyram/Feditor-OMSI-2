@@ -9,6 +9,7 @@
         int most = 260;         // people at the most
         int skins = 24;         // of them with a skin of their own
         float density = 100.f;  // % of those the map asks for
+        int stop_most = 10;     // never more than so many at one stop
         int stops = 60;         // % of the stops with people whatever the timetable says (0: the map's rule alone)
         int each = 5;           // how many wait at one of those
         int walking = 70;       // on the pavements round the camera
@@ -116,6 +117,7 @@
             else if (key == "tope") people_opt.most = (std::clamp)(v, 10, 600), older = true;
             else if (key == "detalle") people_opt.skins = (std::clamp)(v, 0, 60);
             else if (key == "cantidad") people_opt.density = static_cast<float>((std::clamp)(v, 10, 500));
+            else if (key == "parada_tope") people_opt.stop_most = (std::clamp)(v, 1, 40);
             else if (key == "paradas") people_opt.stops = (std::clamp)(v, 0, 100), newer = true;
             else if (key == "por_parada") people_opt.each = (std::clamp)(v, 1, 30);
             else if (key == "caminando") people_opt.walking = (std::clamp)(v, 0, 300);
@@ -176,6 +178,8 @@
                              "donde y cuando el mapa lo pide."));
             row("##crowdeach", i18n::tr_lit("Personas por parada"), &o.each, 1, 30,
                 i18n::tr_lit("Más o menos cuántas esperan en cada una de esas paradas."));
+            row("##stopmost", i18n::tr_lit("Personas por parada como máximo"), &o.stop_most, 1, 40,
+                i18n::tr_lit("Nunca esperan más, pida lo que pida el mapa. Con un bus cargando o con vos cerca no aparece gente nueva."));
             row("##crowdwalk", i18n::tr_lit("Personas caminando por las veredas"), &o.walking, 0, 300,
                 i18n::tr_lit("Alrededor de la cámara, con el tráfico encendido y donde el mapa tiene veredas. Como mucho la mitad del "
                              "máximo."));
@@ -199,7 +203,7 @@
         if (done) {
             std::ofstream f(people_file(), std::ios::trunc);
             f << "gente=" << (o.on ? 1 : 0) << "\ntope=" << o.most << "\ndetalle=" << o.skins << "\ncantidad=" << std::lround(o.density) << "\nparadas=" << o.stops
-              << "\npor_parada=" << o.each << "\ncaminando=" << o.walking << "\nnecesidades=" << o.needs
+              << "\npor_parada=" << o.each << "\nparada_tope=" << o.stop_most << "\ncaminando=" << o.walking << "\nnecesidades=" << o.needs
               << "\npreguntas=" << (o.questions ? 1 : 0) << "\nsegun_lugar=" << (o.by_town ? 1 : 0) << "\npolicias=" << o.police << "\nversion=2\n";
         }
     };
@@ -376,6 +380,7 @@
             p.limits_sent = true;
             oo_people_set_limits(p.sim, people_opt.most, people_opt.skins, people_opt.density * 0.01f);
             oo_people_set_crowd(p.sim, people_opt.stops * 0.01f, static_cast<float>(people_opt.each), people_opt.walking);
+            oo_people_set_stop_most(p.sim, people_opt.stop_most);
             p.asks_sent = -1;
         }
         // (the questions are for the player: the editor at the wheel cannot answer, and its bus stood at the stop for good)
