@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.felixayram.feditor">
     <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+    <!-- Only for making a new map: streets, heights and aerials of the place -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Only if the user asks for the quick way of reading the folder; picking it with Android's own picker needs none -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>

@@ -120,7 +120,13 @@ final class HomeScreen implements MainActivity.Screen {
         box.addView(r, Ui.lp(Ui.FILL, Ui.WRAP));
         Ui.gap(r, 0, 12);
 
-        l.addView(Ui.gap(Ui.title(a, a.getString(R.string.maps)), 0, 24));
+        LinearLayout head = Ui.row(a);
+        head.addView(Ui.title(a, a.getString(R.string.maps)), Ui.share());
+        TextView make = Ui.button(a, a.getString(R.string.new_map), true, () -> a.show(new NewMap(a)));
+        Ui.enable(make, found != null && found.optBoolean("omsi") && !reading);
+        head.addView(make);
+        l.addView(head, Ui.lp(Ui.FILL, Ui.WRAP));
+        Ui.gap(head, 0, 24);
         JSONArray list = maps == null ? null : maps.optJSONArray("maps");
         if (list == null) return;
         if (list.length() == 0 && !reading) l.addView(Ui.gap(Ui.text(a, a.getString(R.string.no_maps), 16, Ui.DIM), 0, 8));

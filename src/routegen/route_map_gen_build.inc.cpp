@@ -3140,7 +3140,12 @@ void Gen::patch_global() {
     if (left_hand) (void)mark_left_hand(raw);
     const bool u16 = raw.size() > 1 && static_cast<unsigned char>(raw[0]) == 0xFF && static_cast<unsigned char>(raw[1]) == 0xFE;
     std::wstring t;
+#ifdef _WIN32
     if (u16) t.assign(reinterpret_cast<const wchar_t*>(raw.data() + 2), (raw.size() - 2) / 2);
+#else // (Android: wchar_t has four bytes there)
+    if (u16)
+        for (std::size_t i = 2; i + 1 < raw.size(); i += 2) t += static_cast<wchar_t>(static_cast<unsigned char>(raw[i]) | static_cast<unsigned char>(raw[i + 1]) << 8);
+#endif
     else t.assign(raw.begin(), raw.end());
     auto set_after = [&](const std::wstring& key, const std::wstring& v) {
         auto at = t.find(key);
@@ -3166,7 +3171,11 @@ void Gen::patch_global() {
     std::ofstream o(cfg, std::ios::binary | std::ios::trunc);
     if (u16) {
         o.write("\xFF\xFE", 2);
+#ifdef _WIN32
         o.write(reinterpret_cast<const char*>(t.data()), static_cast<std::streamsize>(t.size() * 2));
+#else
+        for (const wchar_t c : t) o.put(static_cast<char>(c & 255)), o.put(static_cast<char>(c >> 8 & 255));
+#endif
     } else {
         for (const wchar_t c : t) o.put(static_cast<char>(c));
     }

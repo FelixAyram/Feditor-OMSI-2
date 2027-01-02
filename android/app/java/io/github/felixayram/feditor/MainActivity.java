@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
         });
         root.setOnApplyWindowInsetsListener((v, i) -> {
             insets = i;
-            if (screen instanceof HomeScreen) fit();
+            if (screen instanceof HomeScreen || screen instanceof NewMap) fit();
             return v.onApplyWindowInsets(i);
         });
     }
@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
         root.removeAllViews();
         root.setPadding(0, 0, 0, 0);
         root.addView(s.view(), new FrameLayout.LayoutParams(Ui.FILL, Ui.FILL));
-        full(!(s instanceof HomeScreen));
+        full(s instanceof MapScreen || s instanceof DriveScreen);
         if (s instanceof DriveScreen) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         fit();
@@ -104,6 +104,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         if (request == Folder.PICK && result == RESULT_OK && data != null && data.getData() != null) folder.take(data);
         else if (request != Folder.ALLOW) return;
+        if (screen instanceof NewMap) return; // (it goes on with its own)
         if (folder.picked()) show(new HomeScreen(this, true));
     }
     @Override public void onRequestPermissionsResult(int request, String[] p, int[] r) { onActivityResult(Folder.ALLOW, RESULT_OK, null); }
@@ -113,6 +114,7 @@ public final class MainActivity extends Activity {
         if (screen instanceof MapScreen) ((MapScreen) screen).lay();
         else if (screen instanceof DriveScreen) ((DriveScreen) screen).lay();
         else if (screen instanceof HomeScreen) ((HomeScreen) screen).lay();
+        else if (screen instanceof NewMap) ((NewMap) screen).lay();
     }
     @Override protected void onResume() {
         super.onResume();

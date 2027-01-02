@@ -116,7 +116,7 @@ def run():
     shot("objects")
     x, y = wait("Search by name", "Buscar por nombre")
     adb("shell", "input", "tap", str(x), str(y))
-    adb("shell", "input", "text", "tree")
+    adb("shell", "input", "text", "arbol")
     time.sleep(2)
     shot("search")
     hits = [(b[0] + b[2]) // 2 for t, d, b in nodes() if "·" in t], [(b[1] + b[3]) // 2 for t, d, b in nodes() if "·" in t]
@@ -207,6 +207,56 @@ def extra():
     tap("Back to the map", "Volver al mapa", whole=True)
     wait("Look", "Mirar", whole=True)
     alive("leaving the bus")
+    new_map()
+
+
+def new_map():
+    """A small map of a real place. The services of others may be down: then that is said, and no error."""
+    adb("shell", "appops", "set", PKG, "MANAGE_EXTERNAL_STORAGE", "allow", check=False)
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+    time.sleep(5)
+    tap("New map", "Crear mapa", whole=True)
+    tap("A place", "Una zona", whole=True)
+    shot("new-map")
+    tap("Town, neighbourhood or street", "Pueblo, barrio o calle")
+    adb("shell", "input", "text", "Miramar%sBuenos%sAires")
+    tap("Search", "Buscar", whole=True)
+    time.sleep(12)
+    shot("new-places")
+    hit = find("Miramar,")
+    if not hit:
+        print("new map: the search of places did not answer:", [t for t, _, _ in nodes() if t])
+        return
+    if not find("Make the map", "Crear el mapa", whole=True):
+        adb("shell", "input", "tap", str(hit[0]), str(hit[1]))
+        time.sleep(1)
+    w, h = [int(i) for i in re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1]]
+    for _ in range(6):
+        if find("Make the map", "Crear el mapa", whole=True):
+            break
+        adb("shell", "input", "swipe", str(w // 2), str(h * 3 // 4), str(w // 2), str(h // 4), "300")
+        time.sleep(1)
+    shot("new-options")
+    tap("Make the map", "Crear el mapa", whole=True)
+    time.sleep(2)
+    shot("new-name")
+    tap("Make the map", "Crear el mapa", whole=True)
+    top, began = 0, time.time()
+    while time.time() < began + 420:
+        time.sleep(5)
+        alive("making a map")
+        top = max(top, memory())
+        if find("The map is ready", "El mapa está listo", "The map was not finished", "El mapa no se terminó"):
+            break
+    shot("new-made")
+    print(f"new map: {time.time() - began:.0f} s, memory {top:.0f} MB:", [t for t, _, _ in nodes() if t][:6])
+    if find("The map is ready", "El mapa está listo"):
+        tap("Open", "Abrir", whole=True)
+        wait("Look", "Mirar", whole=True)
+        time.sleep(15)
+        shot("new-open")
+        alive("opening the new map")
 
 
 try:

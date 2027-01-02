@@ -70,8 +70,9 @@ done
 
 # ---- screens ----
 mkdir -p "$out/assets"; cp "$root/LICENSE" "$root/NOTICE.md" "$out/assets/"
+[ "$out/assets/gen.zip" -nt "$here/assets.py" ] || python3 "$here/assets.py" "$out/assets/gen.zip"
 "$tools/aapt2" compile --dir "$here/app/res" -o "$out/java/res.zip"
-"$tools/aapt2" link -o "$out/java/base.apk" -I "$jar" --manifest "$here/app/AndroidManifest.xml" --java "$out/java/gen" -A "$out/assets" --min-sdk-version $min \
+"$tools/aapt2" link -o "$out/java/base.apk" -0 zip -I "$jar" --manifest "$here/app/AndroidManifest.xml" --java "$out/java/gen" -A "$out/assets" --min-sdk-version $min \
   --target-sdk-version $target --version-code "$code" --version-name "$version" "$out/java/res.zip"
 find "$here/app/java" "$out/java/gen" -name '*.java' > "$out/java/sources"
 javac -nowarn -encoding UTF-8 --release 11 -classpath "$jar" -d "$out/java/classes" @"$out/java/sources" 2>&1 | { grep -v '^Picked up\|^Note:' || true; }

@@ -111,8 +111,18 @@ bool read_text_file(const fs::path& p, std::string& text, bool& utf16) {
     text.assign(static_cast<std::size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w, wn, text.data(), n, nullptr, nullptr);
     return true;
-#else
-    return false;
+#else // (Android: wchar_t has four bytes there)
+    text.clear();
+    for (std::size_t i = 2; i + 1 < raw.size(); i += 2) {
+        const auto unit = [&raw](std::size_t at) { return static_cast<std::uint32_t>(static_cast<unsigned char>(raw[at]) | static_cast<unsigned char>(raw[at + 1]) << 8); };
+        std::uint32_t c = unit(i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < raw.size()) c = 0x10000 + ((c - 0xD800) << 10) + (unit(i + 2) - 0xDC00), i += 2;
+        if (c < 0x80) text += static_cast<char>(c);
+        else if (c < 0x800) text += static_cast<char>(0xC0 | c >> 6), text += static_cast<char>(0x80 | (c & 63));
+        else if (c < 0x10000) text += static_cast<char>(0xE0 | c >> 12), text += static_cast<char>(0x80 | (c >> 6 & 63)), text += static_cast<char>(0x80 | (c & 63));
+        else text += static_cast<char>(0xF0 | c >> 18), text += static_cast<char>(0x80 | (c >> 12 & 63)), text += static_cast<char>(0x80 | (c >> 6 & 63)), text += static_cast<char>(0x80 | (c & 63));
+    }
+    return true;
 #endif
 }
 

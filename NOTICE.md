@@ -177,7 +177,8 @@ openOMSI, without any code of openOMSI's own app, screens or touch controls. Dri
 
 | Component | Licence |
 |---|---|
-| stb_image (`third_party/stb`) | MIT or public domain |
+| stb_image, stb_image_write (`third_party/stb`), stb_truetype (`android/native/third_party`) | MIT or public domain |
+| Zstandard decoder (`third_party/zstd`) | BSD-3-Clause |
 | bcdec (`third_party/bcdec`) | MIT or public domain |
 | miniz (`third_party/miniz`) | MIT |
 | The Rust crates of openOMSI's simulation | MIT, Apache-2.0 and other permissive licences |

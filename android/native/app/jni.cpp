@@ -1,6 +1,8 @@
 // What Java calls (Native.java)
+#include "app/net.hpp"
 #include "app/saf.hpp"
 #include "app/surface.hpp"
+#include "gen/gen.hpp"
 #include "omsi/logger.hpp"
 
 #include <android/native_window_jni.h>
@@ -33,7 +35,7 @@ double since(const Scan& s) { return std::chrono::duration<double>(std::chrono::
 
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void*) {
     JNIEnv* e = nullptr;
-    if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK || !saf_start(vm, e)) return JNI_ERR;
+    if (vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) != JNI_OK || !saf_start(vm, e) || !net_start(e)) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
 #ifdef FEDITOR_SIM
@@ -52,7 +54,11 @@ FN(void, start)(JNIEnv* e, jclass, jobject app, jbyteArray files, jbyteArray cac
     g_app = std::make_unique<App>(f, bytes(e, cache), threads);
     g_screen = std::make_unique<Screen>(*g_app);
 }
-FN(jbyteArray, cmd)(JNIEnv* e, jclass, jbyteArray name, jbyteArray arg) { return bytes(e, g_app->cmd(bytes(e, name), bytes(e, arg))); }
+FN(jbyteArray, cmd)(JNIEnv* e, jclass, jbyteArray name, jbyteArray arg) {
+    const auto n = bytes(e, name);
+    if (n.rfind("gen_", 0) == 0) return bytes(e, gen::cmd(n, bytes(e, arg), vfs::k_omsi));
+    return bytes(e, g_app->cmd(n, bytes(e, arg)));
+}
 FN(void, touch)(JNIEnv*, jclass, jint action, jint id, jfloat x, jfloat y, jdouble t) { g_screen->touch({static_cast<Touch::Action>(action), id, x, y, t}); }
 FN(void, axes)(JNIEnv*, jclass, jfloat steer, jfloat throttle, jfloat brake) { g_app->axes(steer, throttle, brake); }
 FN(void, key)(JNIEnv* e, jclass, jbyteArray action, jboolean down) { g_app->key(bytes(e, action), down); }
