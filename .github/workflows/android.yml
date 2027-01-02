@@ -105,8 +105,8 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "emulator" "platform-tools" "${{ matrix.image }}" > /dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "${{ matrix.image }}" -d pixel_5
-          printf 'hw.ramSize=${{ matrix.memory }}\nhw.gpu.enabled=yes\nhw.lcd.width=${{ matrix.width }}\nhw.lcd.height=${{ matrix.height }}\nhw.lcd.density=${{ matrix.density }}\nskin.name=${{ matrix.width }}x${{ matrix.height }}\nskin.path=_no_skin\nsdcard.size=800M\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n phone -k "${{ matrix.image }}" -d pixel_5 -c 800M
+          printf 'hw.ramSize=${{ matrix.memory }}\nhw.gpu.enabled=yes\nhw.lcd.width=${{ matrix.width }}\nhw.lcd.height=${{ matrix.height }}\nhw.lcd.density=${{ matrix.density }}\nskin.name=${{ matrix.width }}x${{ matrix.height }}\nskin.path=_no_skin\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
       - run: |
           "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory ${{ matrix.memory }} $([ ${{ matrix.es }} = 2 ] && echo "-feature -GLESDynamicVersion") > emulator.log 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"

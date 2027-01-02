@@ -97,7 +97,11 @@ def run():
     sdk = int(adb("shell", "getprop", "ro.build.version.sdk"))
     timetable()
     adb("install", "-r", *(["-g"] if sdk >= 23 else []), apk, timeout=300)
-    adb("shell", "mkdir", "-p", "/sdcard/Download/Feditor")
+    for _ in range(60):  # (the memory card of an old one comes some time after the rest)
+        adb("shell", "mkdir -p /sdcard/Download/Feditor", check=False)
+        if "Feditor" in adb("shell", "ls /sdcard/Download", check=False):
+            break
+        time.sleep(2)
     for d in sorted(demo.iterdir()):
         adb("push", str(d), "/sdcard/Download/Feditor/", timeout=300)
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed", check=False)  # (the system's own hint over the map)
