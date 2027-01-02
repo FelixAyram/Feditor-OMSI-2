@@ -25,3 +25,4 @@
 #include "gen10_lineas.inc.cpp"
 #include "gen10_paradas_pais.inc.cpp"
 #include "gen10_herramientas.inc.cpp"
+#include "gen10_tranvias.inc.cpp"

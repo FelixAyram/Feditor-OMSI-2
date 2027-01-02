@@ -903,6 +903,18 @@ std::string kind_suffix(int form) {
     return {};
 }
 
+constexpr Rgb kGravel{122, 116, 106};
+constexpr float kGuide = 1.3f; // m from the middle of a guided lane to its kerbs
+// The gravel between the strips of a guided busway: stones of 3 to 8 px, lighter and darker.
+void gravel(Canvas& t, unsigned seed) {
+    for (int y = 0; y < t.h; ++y)
+        for (int x = 0; x < t.w; ++x) {
+            const float a = vnoise(static_cast<float>(x) / 4.f, static_cast<float>(y) / 4.f, t.w / 4, t.h / 4, seed + 7), b = vnoise(static_cast<float>(x) / 32.f, static_cast<float>(y) / 32.f, t.w / 32, t.h / 32, seed + 8);
+            const float k = (a - 0.5f) * 70.f + (b - 0.5f) * 26.f;
+            for (int i = 0; i < 3; ++i) t.at(x, y)[i] = (std::clamp)(t.at(x, y)[i] + k, 0.f, 255.f);
+        }
+}
+
 constexpr Rgb kBikeGreen{84, 112, 82}, kBikeRed{142, 72, 60};
 
 // the painted bicycle: is there ink at u (0..1 across, from its left), v (0..1 down from its top)?
@@ -919,7 +931,7 @@ bool bike_ink(double u, double v) {
 
 
 bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& kinds, const Palette& pal, bool left_hand, bool paint) {
-    const bool words = c.bus_lane || c.bus_f || c.bus_b; // ("SOLO BUS" every 24 m)
+    const bool words = !c.guided && (c.bus_lane || c.bus_f || c.bus_b); // ("SOLO BUS" every 24 m)
     const bool bikes = (c.bike && !c.foot) || c.cyc_l_dm || c.cyc_r_dm; // (and a bicycle)
     const int surf = c.bus_lane ? 0 : c.surf;
     // the place's photographed tiles (a street added to a map with some: the map's own); not on a Metrobus or a bike path
@@ -936,11 +948,12 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     const double rh = c.road_half(), w = rh * 2, vlen = longer ? 24.0 : 12.0;
     const int W = w > 9 || (styled && surf == 1) ? 1024 : 512, H = longer || styled ? 2048 : 1024;
     // (a Metrobus is cast in concrete, lighter than the street)
-    Canvas t(W, H, c.bus_lane ? Rgb{146, 142, 134} : c.bike && !c.foot ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
+    Canvas t(W, H, c.guided ? kGravel : c.bus_lane ? Rgb{146, 142, 134} : c.bike && !c.foot ? (how.bike_red ? kBikeRed : kBikeGreen) : surf == 1 ? kSett : surf == 2 ? kConcrete : surf == 3 ? kEarth : c.tone ? pal.road[c.tone] : pal.asphalt);
     const auto seed = static_cast<unsigned>(c.fwd * 7 + c.back * 31 + c.lane_dm);
     if (lay(t, st, tile, w, vlen, surf == 1 ? kSett : surf == 2 ? kConcrete : c.tone ? pal.road[c.tone] : pal.asphalt, surf ? 0.f : pal.ref > 0 ? 0.65f : 0.3f)) {
         if (surf == 0) surface(t, w, vlen, c.tone, seed, true);
-    } else if (surf == 1) setts(t, w, vlen, seed);
+    } else if (c.guided) gravel(t, seed);
+    else if (surf == 1) setts(t, w, vlen, seed);
     else if (surf == 2) slabs(t, w, vlen, 4, false, seed);
     else if (surf == 3) earth(t, w, vlen, seed);
     else if (c.tone && !c.bike) surface(t, w, vlen, c.tone, seed);
@@ -955,6 +968,15 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     };
     const double lw = c.lane_dm * 0.1;
     const auto lanes = lanes_of(c, left_hand);
+    if (c.guided) // what it runs on: a strip of concrete under the wheels of each side, cast 12 m at a time
+        for (const auto& l : lanes) {
+            if (l.typ != 0) continue;
+            for (const double side : {-1.0, 1.0}) {
+                const int a = X(l.x + side * 0.93 - 0.37), b = X(l.x + side * 0.93 + 0.37);
+                t.rect(a, 0, b, H, {158, 155, 147}, 0.94f);
+                for (double y = 0; y < vlen - 0.01; y += 12) t.rect(a, static_cast<int>(y * py), b, static_cast<int>(y * py) + (std::max)(2, static_cast<int>(0.03 * py)), {84, 82, 78}, 0.7f);
+            }
+        }
     // tyres darken the lanes' tracks, the gutters collect dirt
     for (const auto& l : lanes) {
         if (l.typ != 0) continue;
@@ -964,7 +986,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
                 for (int y = 0; y < H; ++y) t.mix(x, y, {58, 58, 60}, a * (surf == 1 || surf == 3 ? 0.09f : 0.16f));
             }
     }
-    for (int x = 0; x < X(-rh + 0.35); ++x)
+    for (int x = 0; !c.guided && x < X(-rh + 0.35); ++x)
         for (int y = 0; y < H; ++y) t.mix(x, y, {104, 98, 88}, 0.35f), t.mix(W - 1 - x, y, {104, 98, 88}, 0.35f);
     if (st && surf != 3 && c.rank < 3) { // a cover in the middle of a lane, a drain in each gutter
         for (const auto& l : lanes)
@@ -974,7 +996,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             }
         for (const int side : {-1, 1}) stamp(t, st, st->drain, w, vlen, rh + side * (rh - 0.06 - st->drain.metres * 0.5), side < 0 ? 2.6 : 2.9);
     }
-    if (c.bus_lane) // the joints of its slabs
+    if (c.bus_lane && !c.guided) // the joints of its slabs
         for (int k = 0; k < 6; ++k) t.rect(0, static_cast<int>(k * 4.0 * py), W, static_cast<int>(k * 4.0 * py) + (std::max)(2, static_cast<int>(0.03 * py)), {84, 82, 78}, 0.7f);
     // the words lie the way each lane drives
     const auto word = [&](double cx, bool against, double y0, std::string_view s) {
@@ -987,6 +1009,7 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
             }
     };
     const auto bus_words = [&] {
+        if (c.guided) return;
         const auto own = bus_paths(c, left_hand);
         for (std::size_t q = 0; q < lanes.size(); ++q) {
             const auto& l = lanes[q];
@@ -1039,8 +1062,8 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     bike_lanes();
     const bool quiet = c.rank == 0 && c.fwd + c.back <= 2 && !c.bus_lane;
     double x = -rh + (c.cyc_l_dm + c.park_l_dm) * 0.1;
-    if (c.bus_lane) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
-    const bool lines = surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
+    if (c.bus_lane && !c.guided) stripe(-rh + 0.12, -rh + 0.27, 0, vlen, yellow), stripe(rh - 0.27, rh - 0.12, 0, vlen, yellow);
+    const bool lines = c.guided ? false : surf == 1 ? c.rank >= 2 || words : surf != 3; // (nobody paints a cobbled side street, or earth)
     // a broken line, its marks and gaps as often as they go into the picture
     const auto broken = [&](double a, double b, double mark, double gap, Rgb col) {
         double per = mark + gap;
@@ -1166,6 +1189,16 @@ bool write_road(const fs::path& dir, const RoadClass& c, const std::set<int>& ki
     } else if (kind != 0) {
         strip(0, R, zr, 0.97f, R + 0.6f, -0.35f, 0.98f, vr);
     }
+    if (c.guided) // the kerbs that steer: on both sides of each lane, 2.60 m apart and 18 cm high
+        for (const auto& l : lanes) {
+            if (l.typ != 0) continue;
+            for (const float side : {-1.f, 1.f}) {
+                const float in = static_cast<float>(l.x) + side * kGuide, out = in + side * 0.16f, lo = (std::min)(in, out), hi = (std::max)(in, out);
+                strip(3, lo, zr - 0.02f, 0.f, lo, zr + 0.18f, 0.05f, 0.25f);
+                strip(3, lo, zr + 0.18f, 0.05f, hi, zr + 0.18f, 0.09f, 0.25f);
+                strip(3, hi, zr + 0.18f, 0.09f, hi, zr - 0.02f, 0.14f, 0.25f);
+            }
+        }
     // concrete: parapets, decks, the walls of ramps and cuttings
     const float HL = Sl > 0 ? R + Sl : R + 0.35f, HR = Sr > 0 ? R + Sr : R + 0.35f, zl = Sl > 0 ? zs : zr - 0.2f, zi = Sr > 0 ? zs : zr - 0.2f, vc = 0.25f;
     auto wall = [&](float x0, float z0, float x1, float z1) {

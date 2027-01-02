@@ -21,8 +21,9 @@ void Gen::plan_wires() {
 
     // --- the tramways
     std::map<std::pair<int, int>, std::vector<std::pair<V2d, V2d>>> fed; // those with a wire, by 40 m
+    const auto wired = wires::wired_trams(osm, fr);
     for (const auto& [id, w] : osm.ways)
-        if (wires::tram_wired(w.tags))
+        if (wired.count(id))
             for (std::size_t i = 1; i < w.nodes.size(); ++i)
                 if (const auto a = osm.nodes.find(w.nodes[i - 1]), b = osm.nodes.find(w.nodes[i]); a != osm.nodes.end() && b != osm.nodes.end()) {
                     const V2d p = fr.to_plane(a->second.lat, a->second.lon), q = fr.to_plane(b->second.lat, b->second.lon);

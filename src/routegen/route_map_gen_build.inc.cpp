@@ -3683,7 +3683,7 @@ bool Gen::run() {
         if (opt.buildings) alone("towers", [&] { add_towers(t); });
         alone("illuminations", [&] { add_illuminations(t); });
         if (opt.buildings) alone("great places", [&] { add_great_places(t); });
-        if (opt.decor > 0) alone("promenade", [&] { add_promenade(t); });
+        if (opt.decor > 0) alone("promenade", [&] { add_promenade(t), add_seafront(t); });
         alone("decor", [&] { add_decor(t); });
         alone("zebras", [&] { add_zebras(t); });
         alone("marks", [&] { add_marks(t); });

@@ -74,6 +74,7 @@
 #include "routegen/rail_level.hpp"
 #include "routegen/yard_stops.hpp"
 #include "routegen/route_map_gen_wires.hpp"
+#include "routegen/seafront.hpp"
 #include "routegen/crossing_gear.hpp"
 #include "routegen/footways.hpp"
 #include "routegen/light_posts.hpp"
@@ -1732,7 +1733,10 @@ struct Gen {
     void plan_rail_things();
     void add_rail_things(map::MapTileData& t);
     // (route_map_gen_wires.inc.cpp) the wires of the trams and the trolleybuses, and what they hang from
-    std::once_flag wires_once;
+    std::once_flag wires_once, seafront_once;
+    std::map<TileKey, std::pair<std::string, double>> seafront_things; // (route_map_gen_seafront.inc.cpp) each tile's: its stem, its height
+    void plan_seafront();
+    void add_seafront(map::MapTileData& t);
     std::map<TileKey, std::vector<RailThing>> wire_things;
     void plan_wires();
     void add_wires(map::MapTileData& t); // (after add_houses: they are tied to the fronts)
@@ -2487,6 +2491,7 @@ bool under_ground(const Tags& t); // (route_map_gen_metro.inc.cpp)
 #include "routegen/route_map_gen_steps.inc.cpp"
 #include "routegen/route_map_gen_decks.inc.cpp"
 #include "routegen/route_map_gen_wires.inc.cpp"
+#include "routegen/route_map_gen_seafront.inc.cpp"
 #include "routegen/route_map_gen_press.inc.cpp"
 #include "routegen/route_map_gen_isles.inc.cpp"
 #include "routegen/route_map_gen_build.inc.cpp"

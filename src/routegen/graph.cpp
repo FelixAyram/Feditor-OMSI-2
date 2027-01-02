@@ -59,6 +59,7 @@ int rank_of(const std::string& h) {
 // (a Metrobus) are mapped as service ways only buses may use, and 9 de Julio - lights, zebras, 60 km/h - as a trunk road.
 std::string kind_of(const Tags& t) {
     const std::string& h = tag(t, "highway");
+    if (h == "bus_guideway") return h; // (closed to the rest, as its tags say too: no Metrobus for that)
     if (h == "service") {
         const auto yes = [&](const char* k) { return tag(t, k) == "designated" || tag(t, k) == "yes"; };
         // (a terminal's own lanes are "private" as often as "no": Keleti, Budapest)
@@ -196,7 +197,7 @@ RoadClass classify(const Edge& e, bool left_hand) {
         c.cyc_r_dm = cy & 2 ? dm : 0;
         if (width > 0) width = (std::max)(2.8, width - 0.1 * (c.cyc_l_dm + c.cyc_r_dm)); // (the rest is for the cars)
     }
-    const double lw = c.rank >= 3 || e.highway == "busway" ? 3.5 : c.rank == 2 ? 3.2 : 3.0;
+    const double lw = c.rank >= 3 || e.highway == "busway" || e.highway == "bus_guideway" ? 3.5 : c.rank == 2 ? 3.2 : 3.0;
     const bool own_road = e.highway == "busway" || e.highway == "bus_guideway"; // (one lane each way unless somebody counted more: the aerial shows the avenue round it)
     if (own_road && (lanes <= 0 || lanes > 12)) lanes = e.oneway ? 1 : 2;
     if (lanes <= 0 || lanes > 12) {
@@ -235,7 +236,7 @@ RoadClass classify(const Edge& e, bool left_hand) {
     c.lane_dm = c.lane_dm == 28 ? 27 : c.lane_dm == 29 || c.lane_dm == 31 ? 30 : c.lane_dm == 33 ? 32 : c.lane_dm == 34 ? 35 : c.lane_dm; // (10 cm nobody sees: one .sli for all of them)
     if (e.highway == "service" && width == 0) c.lane_dm = e.oneway ? 32 : 26;
     // bus lanes painted at the kerb (its own carriageway is a street of its own, see kind_of)
-    if (c.rank < 3 && e.highway != "busway" && !e.roundabout) {
+    if (c.rank < 3 && e.highway != "busway" && e.highway != "bus_guideway" && !e.roundabout) {
         const auto is = [&](const char* k, const char* v) { return tag(e.tags, k) == v; };
         const auto count = [&](const char* k, const char* way) { return std::atoi(tag(e.tags, (std::string(k) + way).c_str()).c_str()) > 0; };
         const char *near_side = left_hand ? "busway:left" : "busway:right", *far_side = left_hand ? "busway:right" : "busway:left";
@@ -315,7 +316,8 @@ RoadClass classify(const Edge& e, bool left_hand) {
     if (e.roundabout) (left_hand ? c.side_r_dm : c.side_l_dm) = (std::min)(side, 10); // (its island: a kerb)
     c.bus_lane = e.highway == "busway" || e.highway == "bus_guideway"; // (its lanes: no cars, see inst())
     if (c.bus_lane) c.park_l_dm = c.park_r_dm = c.side_l_dm = c.side_r_dm = 0;
-    if (c.bus_lane) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
+    c.guided = e.highway == "bus_guideway";
+    if (c.bus_lane && !c.guided) c.side_l_dm = c.side_r_dm = 3; // (the kerb that keeps the cars out)
     if (c.bus_f == 1) (left_hand ? c.park_l_dm : c.park_r_dm) = 0;
     if (c.bus_b == 1) (left_hand ? c.park_r_dm : c.park_l_dm) = 0;
     if (const int bay = bay_of(e.tags, left_hand); bay && c.rank < 3 && !link && !c.bus_lane && !e.roundabout) { // (a strip like the parking one, as wide as a bus; nobody parks in it)
@@ -398,14 +400,14 @@ V2d Frame::from_file(V2d f, std::int32_t gx, std::int32_t gy) const {
 double Frame::scale(std::int32_t gy) const { return kTileEq * std::cos(lat_of_row(32767.0 - gy + 0.5)) / s0_; }
 
 bool RoadClass::operator<(const RoadClass& o) const {
-    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, foot, tone, walk, yellow) <
-           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.foot, o.tone, o.walk, o.yellow);
+    return std::tie(fwd, back, lane_dm, park_l_dm, park_r_dm, side_l_dm, side_r_dm, rank, bus_lane, guided, bus_f, bus_b, surf, cyc_l_dm, cyc_r_dm, bike, foot, tone, walk, yellow) <
+           std::tie(o.fwd, o.back, o.lane_dm, o.park_l_dm, o.park_r_dm, o.side_l_dm, o.side_r_dm, o.rank, o.bus_lane, o.guided, o.bus_f, o.bus_b, o.surf, o.cyc_l_dm, o.cyc_r_dm, o.bike, o.foot, o.tone, o.walk, o.yellow);
 }
 static std::string bus_mark(int at, char way) { return at <= 0 ? std::string() : std::string(1, way) + (at > 1 ? std::to_string(at) : std::string()); }
 std::string RoadClass::stem() const {
     if (foot) return "paseo_w" + std::to_string(lane_dm) + (surf == 1 ? "_adoquin" : surf == 3 ? "_tierra" : "");
     if (bike) return "ciclovia_w" + std::to_string(lane_dm);
-    return (bus_lane ? "metrobus_" : "calle_") + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
+    return (guided ? "guiada_" : bus_lane ? "metrobus_" : "calle_") + std::to_string(fwd) + "_" + std::to_string(back) + "_w" + std::to_string(lane_dm) + "_e" +
            std::to_string(park_l_dm) + "_" + std::to_string(park_r_dm) + "_v" + std::to_string(side_l_dm) +
            (side_l_dm != side_r_dm ? "-" + std::to_string(side_r_dm) : "") + "_t" + std::to_string(rank) + (bus_f || bus_b ? std::string("_bus") + bus_mark(bus_f, 'i') + bus_mark(bus_b, 'v') : "") +
            (surf == 1 ? "_adoquin" : surf == 2 ? "_hormigon" : surf == 3 ? "_tierra" : "") +
@@ -2098,11 +2100,11 @@ Network build_network(const OsmData& d,
             if (!any && !some && !passes) continue;
             only_added = !any && !passes;
         }
-        const double reach = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" ? (std::max)(corridor * 1.5, corridor + 80.0) : corridor;
+        const double reach = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" || kind_of(w->tags) == "bus_guideway" ? (std::max)(corridor * 1.5, corridor + 80.0) : corridor;
         const std::string& junction = tag(w->tags, "junction");
         const bool ring = (junction == "roundabout" || junction == "circular") &&
                           std::any_of(w->nodes.begin(), w->nodes.end(), [&](std::int64_t n) { return route_nodes_all.count(n) > 0; });
-        const double own = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" ? 45.0 : 22.0;
+        const double own = rank_of(kind_of(w->tags)) >= 2 || kind_of(w->tags) == "busway" || kind_of(w->tags) == "bus_guideway" ? 45.0 : 22.0;
         const auto wanted = [&](V2d a, V2d b) {
             if (only) return ring || beside_route(a, b, own);
             return near_route((a + b) * 0.5, reach) && (near_route(a, reach) || near_route(b, reach));

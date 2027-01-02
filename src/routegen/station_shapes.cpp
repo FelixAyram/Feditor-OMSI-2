@@ -176,6 +176,12 @@ V2d Tracks::spot(const Line& l, double s) const {
     return l.p[i] + (l.p[i + 1] - l.p[i]) * ((s - l.s[i]) / (l.s[i + 1] - l.s[i]));
 }
 
+bool crossed(const Tracks& t, V2d a, V2d b) {
+    const double l = len(b - a);
+    if (l < 0.1) return false;
+    const auto v = t.across(a, norm(b - a), l);
+    return std::any_of(v.begin(), v.end(), [&](double m) { return m > 0 && m < l; });
+}
 std::vector<double> Tracks::across(V2d o, V2d r, double reach) const {
     std::vector<double> v;
     if (lines_.empty()) return v;

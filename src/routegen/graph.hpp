@@ -62,6 +62,7 @@ struct RoadClass {
     int side_l_dm = 30, side_r_dm = 30; // sidewalks (0 none), or the half of the median beside it
     int rank = 0;              // 0 residential / service, 1 collector, 2 main road, 3 motorway
     bool bus_lane = false;     // buses only: a Metrobus' / BRT's own carriageway
+    bool guided = false;       // (with bus_lane) a guided busway: two strips of concrete between the kerbs that steer the bus, gravel elsewhere
     int bus_f = 0, bus_b = 0;  // a bus lane painted on it, along / against: 0 none, 1 the kerb's lane, 2 the one beside it...
     int surf = 0;              // what it is paved with: 0 asphalt, 1 setts, 2 concrete, 3 nothing (earth, gravel)
     int cyc_l_dm = 0, cyc_r_dm = 0; // bike lanes, at the kerb (outside the parking strip)
